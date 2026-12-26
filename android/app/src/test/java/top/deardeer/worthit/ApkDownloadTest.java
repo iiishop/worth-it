@@ -6,6 +6,7 @@ import okhttp3.mockwebserver.*;
 import okio.Buffer;
 import java.io.*;
 
+import java.net.InetAddress;
 import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.util.Random;
@@ -45,8 +46,10 @@ public class ApkDownloadTest {
                 return serve(x);
             }
         });
-        server.start();
-        OkHttpClient client = new OkHttpClient.Builder().addInterceptor(chain -> {
+        // Cancellation may deprioritize a route. Only advertise the address the server binds.
+        InetAddress loopback = InetAddress.getLoopbackAddress();
+        server.start(loopback, 0);
+        OkHttpClient client = new OkHttpClient.Builder().dns(host -> java.util.List.of(loopback)).addInterceptor(chain -> {
             String path = chain.request().url().encodedPath() + (chain.request().url().query() == null ? "" : "?" + chain.request().url().query());
             return chain.proceed(chain.request().newBuilder()
                 .url(server.url(path)).build());

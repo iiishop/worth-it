@@ -4,6 +4,7 @@ import static org.junit.Assert.*;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.InetAddress;
 import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.util.HexFormat;
@@ -49,9 +50,11 @@ public class BodyCancelTest {
                     .throttleBody(SIZE / 4, 5, TimeUnit.SECONDS);
             }
         });
-        server.start();
+        // Cancellation may deprioritize a route. Only advertise the address the server binds.
+        InetAddress loopback = InetAddress.getLoopbackAddress();
+        server.start(loopback, 0);
         try {
-            OkHttpClient client = new OkHttpClient.Builder().addInterceptor(chain -> {
+            OkHttpClient client = new OkHttpClient.Builder().dns(host -> java.util.List.of(loopback)).addInterceptor(chain -> {
                 String path = chain.request().url().encodedPath();
                 Response response = chain.proceed(chain.request().newBuilder().url(server.url(path)).build());
                 if (stall != Stall.RANGE || !"bytes=0-0".equals(chain.request().header("Range")))
