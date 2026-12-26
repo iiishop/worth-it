@@ -9,8 +9,14 @@ export interface OcrLine {
   text: string;
   box: NormalizedBox;
 }
+export interface ImageLabel {
+  label: string;
+  confidence: number;
+}
+export type RecognitionMode = "order_screenshot" | "product_photo";
 export interface OcrResult {
   lines: OcrLine[];
+  imageLabels?: ImageLabel[];
   imageWidth: number;
   imageHeight: number;
 }
@@ -24,6 +30,8 @@ export type OrderCategoryId =
   | "other";
 
 export interface OrderScreenshotParseResult {
+  recognitionMode: RecognitionMode;
+  imageLabels: ImageLabel[]; // filtered summary only
   name: string | null;
   titleTruncated: boolean;
   purchasePriceCents: number | null;
