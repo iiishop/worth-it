@@ -1,6 +1,6 @@
 import { day } from "../domain/model";
 import { toFen } from "./shareText";
-import { isPrivateOrderText } from "./orderScreenshotPrivacy";
+import { privateRows } from "./orderScreenshotPrivacy";
 import type {
   OcrLine,
   OcrResult,
@@ -183,35 +183,54 @@ function itemSupport(text: string) {
   );
 }
 
-// A merchant heading needs a separate title and price/specification.
-// Do not decide that an identifier fragment is a title from its brand alone.
-function cardStart(rows: OcrLine[], i: number, blocked: Set<OcrLine>) {
-  const { text } = rows[i];
-  if (/^(商品信息|订单详情|订单信息)$/.test(text)) return true;
-  const next = rows[i + 1];
-  if (!next || blocked.has(next)) return false;
-  if (/^(京东自营|京东超市)$|(?:官方旗舰店|官方专卖店)$/.test(text)) {
-    const support = rows[i + 2];
-    return (
-      !store.test(next.text) &&
-      !paid.test(next.text) &&
-      !!support &&
-      !blocked.has(support) &&
-      itemSupport(support.text)
-    );
+// A category match is deliberately weaker than evidence for a product.
+// In a protected section require a concrete product head noun, not a
+// category anywhere in a longer phrase. Never infer a brand from it.
+const itemName =
+  /(?:相机|耳机|键盘|鼠标|显示器|平板电脑|充电宝|旅行箱|背包|手提包|帆布包|短袖|外套|运动鞋|折叠椅|台灯|手办|盲盒|洗面奶)$/;
+const merchantHeading = /^(京东自营|京东超市)$|(?:官方旗舰店|官方专卖店)$/;
+const platformLabel = /^(闲鱼|京东|淘宝|天猫|拼多多)$/;
+
+function confirmedCards(rows: OcrLine[], blocked: Set<OcrLine>) {
+  const confirmed = new Set<OcrLine>();
+  for (const [i, title] of rows.entries()) {
+    if (blocked.has(title)) continue;
+    const before = rows[i - 1];
+    const next = rows[i + 1];
+    const support = next && !blocked.has(next) && itemSupport(next.text);
+    if (
+      before &&
+      !blocked.has(before) &&
+      merchantHeading.test(before.text) &&
+      support &&
+      (itemName.test(title.text) || /^[a-z0-9][a-z0-9 ….-]*$/i.test(title.text))
+    ) {
+      confirmed.add(before);
+      confirmed.add(title);
+    } else if (
+      itemName.test(title.text) &&
+      !channels.some(([, pattern]) => pattern.test(title.text)) &&
+      (support || /^订单(?:编)?号/.test(next?.text ?? ""))
+    ) {
+      confirmed.add(title);
+    } else continue;
+    if (support) confirmed.add(next);
   }
-  if (/^(闲鱼|京东|淘宝|天猫|拼多多)$/.test(text))
-    return (
-      categories.some(([, pattern]) => pattern.test(next.text)) &&
-      !store.test(next.text)
-    );
-  return (
-    !store.test(text) &&
-    /\p{Script=Han}/u.test(text) &&
-    categories.some(([, pattern]) => pattern.test(text)) &&
-    itemSupport(next.text)
-  );
+  return confirmed;
 }
+
+// These markers may supply a fact but cannot authorize adjacent text.
+const markers: [string, RegExp][] = [
+  ["拼多多", /^(?:多多支付|再次拼单|来拼小圈|拼单时间(?:[:\s\d./年月日-]*))$/],
+  ["淘宝", /^支付宝交易号/],
+  ["闲鱼", /^(?:感谢使用闲鱼|卖家昵称|成交价)/],
+  ["京东", /^(?:秒送|JD)$/i],
+];
+function platformFact(text: string) {
+  if (platformLabel.test(text)) return text;
+  return markers.find(([, pattern]) => pattern.test(text))?.[0] ?? null;
+}
+const timeLabel = /^(?:下单|拼单|付款|支付|创建)时间/;
 
 function orderLines(input: OcrResult) {
   const ordered = input.lines
@@ -225,67 +244,45 @@ function orderLines(input: OcrResult) {
       box,
     }))
     .sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x);
-  // Classify the original text before looking for products. Every private
-  // row starts a protected span, even if an identifier already has a value.
-  const blocked = new Set<OcrLine>();
-  for (const [i, line] of ordered.entries()) {
-    const phone = ordered
-      .slice(i, i + 3)
-      .map((row) => row.text)
-      .join("")
-      .replace(/[ -]/g, "");
-    const phoneStart = /^1[\d*×]{10}/.test(phone);
-    if (phoneStart || isPrivateOrderText(line.text)) blocked.add(line);
-    const before = ordered[i - 1];
-    if (
-      phoneStart &&
-      before &&
-      /^[\p{Script=Han}·]{2,4}$|^[a-zA-Z ]{2,32}$/u.test(before.text) &&
-      !store.test(before.text)
-    )
-      blocked.add(before);
-  }
-
+  const cutoff = ordered.findIndex((row) => feed.test(row.text));
+  const rows = cutoff < 0 ? ordered : ordered.slice(0, cutoff);
+  const blocked = privateRows(rows);
+  const cards = confirmedCards(rows, blocked);
   const lines: OcrLine[] = [];
   const factLines: OcrLine[] = [];
   let channel: string | null = null;
-  let protectedSpan = false;
-  for (const [i, line] of ordered.entries()) {
+  let restricted = false;
+  for (const [i, line] of rows.entries()) {
     const { text } = line;
-    if (feed.test(text)) {
-      if (/来拼小圈/.test(text)) channel ??= "拼多多";
-      blocked.add(line);
-      break;
-    }
+    channel ??= platformFact(text);
     if (blocked.has(line)) {
-      // Only a known label may convey a platform, never its private value.
-      if (/^支付宝交易号/.test(text)) channel ??= "淘宝";
-      if (/^卖家昵称/.test(text)) channel ??= "闲鱼";
-      protectedSpan = true;
+      restricted = true;
       continue;
     }
-    if (protectedSpan) {
-      if (cardStart(ordered, i, blocked)) protectedSpan = false;
-      else {
-        // A total is useful even if no title can be trusted. It does not
-        // terminate the span or make later fragments eligible as card data.
-        if (
-          paid.test(text) ||
-          date.test(text) ||
-          amount.test(text) ||
-          (wrappedLabel.test(ordered[i - 1].text) &&
-            /^\d+(?:\.\d{1,2})?$/.test(text))
-        )
-          factLines.push(line);
-        blocked.add(line);
-        continue;
-      }
-    }
-    channel ??= channels.find(([, pattern]) => pattern.test(text))?.[0] ?? null;
-    if (text) {
-      lines.push(line);
+    // A validated card admits its own rows only. Never reopen the rest
+    // of the screenshot because a price or a platform label was found.
+    if (!restricted || cards.has(line)) {
+      if (!restricted || merchantHeading.test(text))
+        channel ??=
+          channels.find(([, pattern]) => pattern.test(text))?.[0] ?? null;
+      if (text) lines.push(line);
       factLines.push(line);
+      continue;
     }
+    const previous = rows[i - 1].text;
+    if (
+      paid.test(text) ||
+      amount.test(text) ||
+      timeLabel.test(text) ||
+      (timeLabel.test(previous) && date.test(text)) ||
+      (wrappedLabel.test(previous) && /^\d+(?:\.\d{1,2})?$/.test(text))
+    )
+      factLines.push(line);
+    blocked.add(line);
+  }
+  if (cutoff >= 0) {
+    channel ??= platformFact(ordered[cutoff].text);
+    blocked.add(ordered[cutoff]);
   }
   return { lines, factLines, channel, blocked };
 }
