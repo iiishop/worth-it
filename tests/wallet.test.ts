@@ -162,3 +162,61 @@ it("aborts a debit if the destination overflows or the ledger write fails", asyn
   }
   expect((await db.potBalances.get(a.id))?.balanceCents).toBe(200);
 });
+
+// This prebuild predates the gift schema. Exercise the payment transaction
+// directly until gift creation can go through Library.saveItem after rebase.
+class PaymentFixture extends Library {
+  post(old?: typeof item, next?: typeof item) {
+    return this.transaction("rw", this.itemWriteTables, () =>
+      this.applyPayment(old, next),
+    );
+  }
+}
+
+it("ignores unbound, dangling and priced gifts on create, delete and undo", async () => {
+  const tx = new PaymentFixture(db.name);
+  try {
+    const gift = { ...item, isReceivedGift: true, currentPrice: 999 };
+    await tx.post(undefined, gift);
+    expect(await db.accounts.count()).toBe(0);
+    const slot = await db.createAccount(card, "CNY", 300);
+    for (const potBalanceId of [slot.id, "missing"]) {
+      const row = { ...gift, potBalanceId };
+      await tx.post(undefined, row);
+      expect(await db.potBalances.get(slot.id)).toEqual(slot);
+      await db.items.put(row);
+      await db.removeItem(row.id);
+      expect(await db.potBalances.get(slot.id)).toEqual(slot);
+      await tx.post(undefined, row);
+      expect(await db.potBalances.get(slot.id)).toEqual(slot);
+    }
+  } finally {
+    tx.close();
+  }
+});
+
+it("refunds only a prior purchase and charges the new binding once after a gift", async () => {
+  const tx = new PaymentFixture(db.name);
+  try {
+    const a = await db.createAccount(card, "CNY", 300);
+    const b = await db.createAccount(
+      { ...card, id: "other", isDefault: false },
+      "CNY",
+      500,
+    );
+    const paid = { ...item, potBalanceId: a.id };
+    const gift = { ...paid, isReceivedGift: true, purchasePrice: 222 };
+    await db.saveItem(paid);
+    expect((await db.potBalances.get(a.id))?.balanceCents).toBe(199);
+    await tx.post(paid, gift);
+    await tx.post(gift, gift);
+    expect((await db.potBalances.get(a.id))?.balanceCents).toBe(300);
+    await db.items.put(gift);
+    const next = { ...item, purchasePrice: 75, potBalanceId: b.id };
+    await Promise.all([db.saveItem(next), db.saveItem(next)]);
+    expect((await db.potBalances.get(a.id))?.balanceCents).toBe(300);
+    expect((await db.potBalances.get(b.id))?.balanceCents).toBe(425);
+  } finally {
+    tx.close();
+  }
+});

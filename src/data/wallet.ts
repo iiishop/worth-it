@@ -18,6 +18,8 @@ import {
 import { quoteTransfer } from "../domain/accounts";
 import type { ItemRecord } from "../domain/model";
 
+type PaymentItem = ItemRecord & { isReceivedGift?: boolean };
+
 export const walletFields = {
   accounts: z.array(accountSchema),
   pots: z.array(potSchema),
@@ -201,7 +203,10 @@ export class Wallet extends Dexie {
     await this.potBalances.update(id, { balanceCents, updatedAt: Date.now() });
   }
   // Caller owns the ledger write in this same Dexie transaction.
-  protected async applyPayment(old?: ItemRecord, next?: ItemRecord) {
+  protected async applyPayment(previous?: PaymentItem, current?: PaymentItem) {
+    // A gift has no payment leg, even if an old slot or reference price remains.
+    const old = previous?.isReceivedGift ? undefined : previous;
+    const next = current?.isReceivedGift ? undefined : current;
     const before = old?.potBalanceId,
       after = next?.potBalanceId;
     if (before && before === after) {
