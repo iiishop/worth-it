@@ -13,6 +13,8 @@ import { Choice, Cover, Mark, Money, Original } from "../components/Parts";
 import { Layer } from "../components/Layer";
 import {
   adoptSource,
+  previewShare,
+  changesSource,
   needsSourceChoice,
   edit,
   recognize,
@@ -134,7 +136,9 @@ export function Editor({
     stop();
     const n = sequence.current;
     const hints = extractShare(text);
-    set((old) => recognize(old, n, text));
+    set((old) =>
+      typed ? previewShare(old, n, text) : recognize(old, n, text),
+    );
     report("");
     loading(!!hints.sourceUrl);
     if (typed) {
@@ -224,7 +228,6 @@ export function Editor({
   const suggestions = {
     name: d.hints?.title,
     channel: d.hints?.channel,
-    url: d.hints?.sourceUrl,
     image: result?.imageUrl,
     current:
       result?.currentPrice === undefined
@@ -544,10 +547,15 @@ export function Editor({
                   stop();
                   loading(false);
                   report("");
-                  change({ url: e.target.value, hints: undefined, share: "" });
+                  change({ url: e.target.value });
                 }}
               />
               <em>{errors.url}</em>
+              {changesSource(d) && (
+                <small>
+                  保存后会移除旧来源的参考价和网络封面，保留本次手填内容和本地照片。
+                </small>
+              )}
             </label>
             <label>
               备注

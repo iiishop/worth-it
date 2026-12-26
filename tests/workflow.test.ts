@@ -178,10 +178,17 @@ it("keeps a different source pending until explicitly accepted", () => {
     image: product.imageUrl,
   });
   expect(adopted.stamp).toBeGreaterThan(1);
-  expect(edit(old, { url })).toMatchObject({
-    current: "",
-    stamp: undefined,
-    image: "",
+  const typed = edit(old, { url });
+  expect(typed).toMatchObject({
+    current: "1.50",
+    stamp: 1,
+    image: "https://jd.com/old",
+  });
+  expect(validate(typed, "2026-01-01").item).toMatchObject({
+    sourceUrl: url,
+    currentPrice: undefined,
+    currentPriceUpdatedAt: undefined,
+    imageDataUrl: undefined,
   });
 });
 

@@ -37,6 +37,15 @@ export function startDraft(
     current: amount(base?.currentPrice),
     stamp: base?.currentPriceUpdatedAt,
     url: base?.sourceUrl ?? "",
+    // The input can be incomplete. Only this source owns the current metadata.
+    source: {
+      url: base?.sourceUrl ?? "",
+      confirmed: !!(
+        base?.sourceUrl ||
+        base?.currentPrice != null ||
+        base?.imageDataUrl
+      ),
+    },
     image: base?.imageDataUrl ?? "",
     note: base?.note ?? "",
     status: base?.status ?? "active",
@@ -51,93 +60,111 @@ export function startDraft(
 }
 export type Draft = ReturnType<typeof startDraft>;
 export function edit(d: Draft, patch: Partial<Draft>): Draft {
-  const changed =
-    patch.url !== undefined && d.url !== patch.url && (!!d.url || !!d.base);
   return {
     ...d,
-    ...(changed && !d.manual.has("current")
-      ? { current: "", stamp: undefined }
-      : {}),
-    ...(changed && !d.manual.has("image") && !d.image.startsWith("data:")
-      ? { image: "" }
-      : {}),
+    ...(patch.current !== undefined ? { stamp: undefined } : {}),
+    ...(patch.url !== undefined ? { share: "", hints: undefined } : {}),
     ...patch,
     manual: new Set([...d.manual, ...Object.keys(patch)]),
   };
 }
+
+// Intermediate typing never switches the source or makes a pending result valid.
+export function previewShare(d: Draft, request: number, share: string): Draft {
+  return {
+    ...d,
+    request,
+    share,
+    hints: share ? extractShare(share) : undefined,
+  };
+}
+
+export function needsSourceChoice(d: Draft) {
+  const candidate = d.hints?.sourceUrl;
+  return (
+    !!candidate &&
+    (candidate !== d.source.url || d.url !== d.source.url) &&
+    (d.source.confirmed || d.manual.has("url"))
+  );
+}
+
+// Called only on adoption, automatic replacement of an unconfirmed suggestion,
+// or projection of a valid final URL for submission. Never mutates the input.
+function switchSource(
+  d: Draft,
+  url: string,
+  mode: "auto" | "adopt" | "submit",
+): Draft {
+  const confirmed = mode !== "auto";
+  if (url === d.source.url) return { ...d, url, source: { url, confirmed } };
+  const next = { ...d, url, source: { url, confirmed } };
+  if (!d.manual.has("current")) {
+    next.current = "";
+    next.stamp = undefined;
+  }
+  if (!d.manual.has("image") && !d.image.startsWith("data:")) next.image = "";
+  if (mode !== "submit" && !d.base && !d.manual.has("name")) next.name = "";
+  if (mode !== "submit" && !d.base && !d.manual.has("channel"))
+    next.channel = "其他";
+  return next;
+}
+
+function fillEmpty(d: Draft): Draft {
+  const hints = d.hints;
+  if (!hints?.sourceUrl || hints.sourceUrl !== d.source.url) return d;
+  const next = { ...d };
+  if (!d.manual.has("name") && !d.name) next.name = hints.title ?? "";
+  if (!d.manual.has("channel") && !d.base && d.channel === "其他")
+    next.channel = hints.channel;
+  if ("status" in hints && hints.status === "success") {
+    if (
+      !d.manual.has("current") &&
+      !d.current &&
+      hints.currentPrice !== undefined
+    ) {
+      next.current = amount(hints.currentPrice);
+      next.stamp = Date.now();
+    }
+    if (!d.manual.has("image") && !d.image && hints.imageUrl)
+      next.image = hints.imageUrl;
+  }
+  return next;
+}
+
 export function recognize(
   d: Draft,
   request: number,
   share: string,
   result?: LinkResult,
 ): Draft {
-  if (result && request !== d.request) return d;
-  const local = extractShare(share);
-  const source = local.sourceUrl ?? "";
-  const retry = !!source && source === d.hints?.sourceUrl;
-  const hints = result ?? local;
-  const next = { ...d, share, request, hints: share ? hints : undefined };
-  // An edit can preview another product, but no field may cross sources.
+  if (result && (request !== d.request || share !== d.share)) return d;
+  const preview = previewShare(d, request, share);
+  const url = preview.hints?.sourceUrl;
+  if (!url) return preview;
+  if (result?.sourceUrl && result.sourceUrl !== url) return d;
+  const next = result
+    ? { ...preview, hints: { ...result, sourceUrl: url } }
+    : preview;
   if (needsSourceChoice(next)) return next;
-  if (!result && retry) return next;
-  const auto = {
-    name: hints.title ?? "",
-    channel: hints.channel,
-    url: source,
-    image: result?.imageUrl ?? "",
-    current: amount(result?.currentPrice),
-  };
-  for (const key of Object.keys(auto) as (keyof typeof auto)[]) {
-    if (d.manual.has(key)) continue;
-    if (d.base) {
-      if (key === "name" || key === "channel") continue;
-      if (
-        key === "current" &&
-        d.base.currentPrice !== undefined &&
-        source === d.base.sourceUrl
-      )
-        continue;
-      if (
-        key === "image" &&
-        d.base.imageDataUrl &&
-        (source === d.base.sourceUrl || d.image.startsWith("data:"))
-      )
-        continue;
-    }
-    if ((result || retry) && !auto[key]) continue;
-    if (retry && result?.status !== "success" && d[key]) continue;
-    next[key] = auto[key];
-    if (key === "current") next.stamp = auto.current ? Date.now() : undefined;
-  }
-  return next;
-}
-
-export function needsSourceChoice(d: Draft) {
-  const candidate = d.hints?.sourceUrl ?? "";
-  return (
-    candidate !== d.url &&
-    (d.manual.has("url") ||
-      !!d.base?.sourceUrl ||
-      !!(
-        d.base &&
-        !d.base.sourceUrl &&
-        (d.base.currentPrice !== undefined || d.base.imageDataUrl)
-      ))
+  return fillEmpty(
+    url === d.source.url ? next : switchSource(next, url, "auto"),
   );
 }
 
 export function adoptSource(d: Draft) {
-  const hints = d.hints;
-  if (!hints?.sourceUrl) return d;
-  const linked = edit(d, { url: hints.sourceUrl });
-  return recognize(
-    linked,
-    d.request,
-    d.share,
-    "status" in hints ? hints : undefined,
-  );
+  const url = d.hints?.sourceUrl;
+  if (!url) return d;
+  return fillEmpty(switchSource(d, url, "adopt"));
 }
-export function validate(d: Draft, today: string) {
+
+export function changesSource(d: Draft) {
+  return d.url !== d.source.url && (!d.url || !!publicUrl(d.url));
+}
+
+export function validate(draft: Draft, today: string) {
+  const d = changesSource(draft)
+    ? switchSource(draft, draft.url, "submit")
+    : draft;
   const errors: Record<string, string> = {};
   const moneyError = "请填写非负金额，最多两位小数且不超出范围";
   const price = toFen(d.paid),

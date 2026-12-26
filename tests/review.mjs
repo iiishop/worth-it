@@ -269,3 +269,119 @@ export async function sources(browser, url) {
     "source mismatch, adoption, same-source 403 and persistence passed",
   );
 }
+
+// Exercise the real entry flow and read back the stored source tuple after every reload.
+export async function sourceEdits(browser, url) {
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  page.setDefaultTimeout(5000);
+  const click = (name) =>
+    page.getByRole("button", { name, exact: true }).click();
+  const field = (name) =>
+    page.locator('.layer:not([inert]) [name="' + name + '"]');
+  const share = page.locator(".layer:not([inert]) .paste textarea");
+  const source = "https://item.jd.com/second",
+    image = "https://item.jd.com/new.svg";
+  let blocked = false;
+  await page.route("https://item.jd.com/**", (route) => {
+    if (route.request().url().endsWith(".svg"))
+      return route.fulfill({
+        contentType: "image/svg+xml",
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><circle cx="32" cy="32" r="30"/></svg>',
+      });
+    return route.fulfill(
+      blocked
+        ? { status: 403 }
+        : {
+            contentType: "text/html",
+            body:
+              '<script type="application/ld+json">' +
+              JSON.stringify({
+                "@type": "Product",
+                image,
+                offers: { price: 765 },
+              }) +
+              "</script>",
+          },
+    );
+  });
+  await page.goto(url);
+  await click("记一物");
+  await field("name").fill("台灯");
+  await field("paid").fill("25");
+  await field("current").fill("19");
+  async function saveAndRead() {
+    await click("保存");
+    await page.locator(".sheet").waitFor({ state: "detached" });
+    await page.reload();
+    await page.locator(".card").click();
+    await click("编辑");
+    return page.evaluate(async () => {
+      const db = await new Promise((resolve) => {
+        const request = indexedDB.open("WorthIt");
+        request.onsuccess = () => resolve(request.result);
+      });
+      const row = await new Promise((resolve) => {
+        const request = db.transaction("items").objectStore("items").getAll();
+        request.onsuccess = () => resolve(request.result[0]);
+      });
+      db.close();
+      return [
+        row.sourceUrl,
+        row.currentPrice,
+        row.currentPriceUpdatedAt,
+        row.imageDataUrl,
+        row.purchasePrice,
+      ];
+    });
+  }
+  const original = await saveAndRead();
+  assert.equal(original[1], 1900);
+  assert.ok(original[2] > 0);
+  await share.fill("【淘宝】台灯 ¥25");
+  await page.getByText(/未找到可打开的链接/).waitFor();
+  assert.deepEqual(await saveAndRead(), original);
+  await share.pressSequentially(source);
+  await page.getByText(/已读取公开信息/).waitFor();
+  assert.deepEqual(await saveAndRead(), original);
+  await field("url").fill("h");
+  await field("url").fill("");
+  assert.deepEqual(await saveAndRead(), original);
+  await share.fill(source);
+  await page.getByText(/已读取公开信息/).waitFor();
+  await click(/采用新链接/);
+  const accepted = await saveAndRead();
+  assert.ok(accepted[2] > original[2]);
+  assert.deepEqual(accepted, [source, 76500, accepted[2], image, 2500]);
+  await field("url").fill("");
+  await field("url").fill(source);
+  assert.deepEqual(await saveAndRead(), accepted);
+  await field("current").fill("");
+  await click("移除封面");
+  await saveAndRead();
+  await share.fill(source);
+  await page.getByText(/已读取公开信息/).waitFor();
+  assert.equal(await field("current").inputValue(), "765.00");
+  await share.fill("");
+  blocked = true;
+  await share.fill(source);
+  await page.getByText(/平台需要登录或验证/).waitFor();
+  const filled = await saveAndRead();
+  assert.ok(filled[2] > accepted[2]);
+  assert.deepEqual(filled, [source, 76500, filled[2], image, 2500]);
+  await field("url").fill("");
+  assert.deepEqual(await saveAndRead(), [
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    2500,
+  ]);
+  await page.close();
+  console.log(
+    "unlinked edits, adoption, URL reversal, retry after clear, removal persisted",
+  );
+}
