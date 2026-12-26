@@ -18,20 +18,29 @@ export function formatMoney(cents: number) {
   return (cents < 0 ? "-" : "") + digits.slice(0, -2) + "." + digits.slice(-2);
 }
 export function cost(item: ItemRecord, today: string) {
+  if (item.itemKind === "instant")
+    return { days: 0, net: item.purchasePrice, daily: 0 };
   const end =
     item.status === "active"
       ? today
       : item.status === "sold"
         ? item.soldDate
-        : item.retiredDate;
+        : item.status === "finished"
+          ? item.finishedDate
+          : item.retiredDate;
   const start = ordinal(item.purchaseDate);
-  const days = start > ordinal(today) ? 0 : Math.max(1, ordinal(end) - start);
+  const days =
+    start > ordinal(today)
+      ? 0
+      : Math.max(
+          1,
+          ordinal(end) - start + Number(item.itemKind === "consumable"),
+        );
   const net =
     item.purchasePrice - (item.status === "sold" ? (item.resalePrice ?? 0) : 0);
   const divisor = BigInt(days);
   const daily = days
-    ? Number((2n * BigInt(Math.abs(net)) + divisor) / (2n * divisor)) *
-      Math.sign(net)
+    ? roundedDaily(BigInt(Math.abs(net)), divisor) * Math.sign(net)
     : 0;
   return { days, net, daily: daily || 0 };
 }
@@ -96,6 +105,7 @@ export function summary(
   const entries = [];
   for (const item of items) {
     if (
+      item.itemKind !== "durable" ||
       (filter.ownerId !== undefined && filter.ownerId !== item.ownerId) ||
       (filter.tag !== undefined && !item.tags.includes(filter.tag))
     )
@@ -155,4 +165,182 @@ export function summary(
       .sort((a, b) => b.price - a.price || a.id.localeCompare(b.id))
       .map((e) => e.id),
   };
+}
+
+type Filter = { ownerId?: string; tag?: string };
+function selected(items: readonly ItemRecord[], filter: Filter) {
+  const seen = new Set<string>();
+  return items.filter((row) => {
+    if (
+      seen.has(row.id) ||
+      (filter.ownerId !== undefined && row.ownerId !== filter.ownerId) ||
+      (filter.tag !== undefined && !row.tags.includes(filter.tag))
+    )
+      return false;
+    seen.add(row.id);
+    return true;
+  });
+}
+
+export function instantLedger(
+  items: readonly ItemRecord[],
+  filter: Filter = {},
+) {
+  const groups = new Map<
+    string,
+    { date: string; subtotalCents: number; items: ItemRecord[] }
+  >();
+  const rows = selected(items, filter)
+    .filter((i) => i.itemKind === "instant")
+    .sort(
+      (a, b) =>
+        b.purchaseDate.localeCompare(a.purchaseDate) ||
+        (b.occurredTime ?? "").localeCompare(a.occurredTime ?? "") ||
+        b.createdAt - a.createdAt,
+    );
+  for (const row of rows) {
+    const date = row.purchaseDate;
+    const group = groups.get(date) ?? {
+      date,
+      subtotalCents: 0,
+      items: [] as ItemRecord[],
+    };
+    group.items.push(row);
+    group.subtotalCents = add(group.subtotalCents, row.purchasePrice);
+    groups.set(date, group);
+  }
+  return [...groups.values()];
+}
+
+// Cash outflows by purchase date. Resale income stays in the durable net view.
+export function spendingSummary(
+  items: readonly ItemRecord[],
+  today: string,
+  filter: Filter & { range?: "month" | "30d" | "year" | "all" } = {},
+) {
+  const end = ordinal(today);
+  const start =
+    filter.range === "30d"
+      ? end - 29
+      : filter.range === "month"
+        ? ordinal(today.slice(0, 7) + "-01")
+        : filter.range === "year"
+          ? ordinal(today.slice(0, 4) + "-01-01")
+          : -Infinity;
+  const categories = new Map<string, number>(),
+    months = new Map<string, number>(),
+    days = new Map<string, number>();
+  let totalCents = 0;
+  for (const item of selected(items, filter)) {
+    const date = ordinal(item.purchaseDate);
+    if (date < start || date > end) continue;
+    totalCents = add(totalCents, item.purchasePrice);
+    accumulate(categories, item.categoryId, item.purchasePrice);
+    accumulate(months, item.purchaseDate.slice(0, 7), item.purchasePrice);
+    accumulate(days, item.purchaseDate, item.purchasePrice);
+  }
+  return {
+    totalCents,
+    categories: shares(categories, totalCents),
+    months: [...months].sort().map(([month, amount]) => ({ month, amount })),
+    days: [...days].sort().map(([date, amount]) => ({ date, amount })),
+  };
+}
+
+// Combine partial batches before rounding. Reducing by the common factor
+// keeps the denominator at the least common multiple of cycle lengths.
+function gcd(a: bigint, b: bigint) {
+  while (b) [a, b] = [b, a % b];
+  return a;
+}
+function roundedDaily(amount: bigint, days: bigint) {
+  return Number((2n * amount + days) / (2n * days));
+}
+
+// Use observed calendar days, including both endpoints. Only the overlapping
+// fraction of each batch belongs to the window, even if bought before it.
+export function computeDailyLivingCost(
+  items: readonly ItemRecord[],
+  windowDays: number,
+  today: string,
+  filter: Filter = {},
+) {
+  if (!Number.isSafeInteger(windowDays) || windowDays < 1)
+    throw new RangeError("统计天数必须为正整数");
+  const end = ordinal(today),
+    start = end - windowDays + 1;
+  let first = end,
+    durableDailyCents = 0,
+    instant = 0,
+    consumed = 0n,
+    denominator = 1n;
+  for (const row of selected(items, filter)) {
+    const bought = ordinal(row.purchaseDate);
+    if (bought > end) continue;
+    first = Math.min(first, bought);
+    if (row.itemKind === "instant") {
+      if (bought >= start) instant = add(instant, row.purchasePrice);
+    } else if (row.itemKind === "consumable") {
+      const last =
+        row.status === "finished"
+          ? Math.min(end, ordinal(row.finishedDate))
+          : end;
+      const overlap = Math.max(0, last - Math.max(start, bought) + 1);
+      if (!overlap) continue;
+      const cycle = BigInt(last - bought + 1);
+      const factor = cycle / gcd(denominator, cycle);
+      denominator *= factor;
+      consumed =
+        consumed * factor +
+        BigInt(row.purchasePrice) * BigInt(overlap) * (denominator / cycle);
+    } else if (row.status === "active") {
+      durableDailyCents = add(durableDailyCents, cost(row, today).daily);
+    }
+  }
+  const days = end - Math.max(first, start) + 1;
+  const instantDailyCents = roundedDaily(BigInt(instant), BigInt(days)),
+    consumableDailyCents = roundedDaily(consumed, denominator * BigInt(days));
+  const totalDailyLivingCents = add(
+    add(durableDailyCents, consumableDailyCents),
+    instantDailyCents,
+  );
+  const basisPoints = { durable: 0, consumable: 0, instant: 0 };
+  for (const part of shares(
+    new Map([
+      ["durable", durableDailyCents],
+      ["consumable", consumableDailyCents],
+      ["instant", instantDailyCents],
+    ]),
+    totalDailyLivingCents,
+  )) {
+    basisPoints[part.categoryId as keyof typeof basisPoints] = part.basisPoints;
+  }
+  return {
+    durableDailyCents,
+    consumableDailyCents,
+    instantDailyCents,
+    totalDailyLivingCents,
+    basisPoints,
+  };
+}
+
+// The first tag is the core tag. Derive history so edits and restores cannot
+// leave a stale running average. Open batches have no completed cycle yet.
+export function averageConsumptionDays(
+  items: readonly ItemRecord[],
+  target: ItemRecord,
+) {
+  let total = 0,
+    count = 0;
+  for (const row of selected(items, {})) {
+    if (
+      row.status === "finished" &&
+      (row.name.trim() === target.name.trim() ||
+        (target.tags.length > 0 && target.tags[0] === row.tags[0]))
+    ) {
+      total += cost(row, row.finishedDate).days;
+      count++;
+    }
+  }
+  return count ? total / count : null;
 }

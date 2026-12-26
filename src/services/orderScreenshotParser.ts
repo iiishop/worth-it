@@ -1,3 +1,4 @@
+import { parsePayment } from "./payment";
 import { day } from "../domain/model";
 import { toFen } from "./shareText";
 import { privateRows } from "./orderScreenshotPrivacy";
@@ -259,8 +260,8 @@ function platformFact(text: string) {
 }
 const timeLabel = /^(?:下单|拼单|付款|支付|创建)时间/;
 
-function orderLines(input: OcrResult) {
-  const ordered = input.lines
+function orderedLines(input: OcrResult) {
+  return input.lines
     .map(({ text, box }) => ({
       text: text
         .split("…")
@@ -271,6 +272,9 @@ function orderLines(input: OcrResult) {
       box,
     }))
     .sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x);
+}
+
+function orderLines(ordered: OcrLine[]) {
   const cutoff = ordered.findIndex((row) => feed.test(row.text));
   const rows = cutoff < 0 ? ordered : ordered.slice(0, cutoff);
   const blocked = privateRows(rows);
@@ -334,7 +338,13 @@ function summarizeLabels(input: OcrResult) {
 export function parseOrderScreenshot(
   input: OcrResult,
 ): OrderScreenshotParseResult {
-  const { lines, factLines, channel, blocked } = orderLines(input);
+  const ordered = orderedLines(input);
+  const payment = parsePayment(
+    ordered,
+    ordered.some((row) => platformLabel.test(row.text)),
+  );
+  if (payment) return payment;
+  const { lines, factLines, channel, blocked } = orderLines(ordered);
   const { imageLabels, visual } = summarizeLabels(input);
   const { purchaseDate, purchasePriceCents } = facts(factLines, channel);
   const merchantIndex = lines.findIndex(({ text }) => store.test(text));

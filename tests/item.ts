@@ -1,5 +1,6 @@
 import type { ItemRecord } from "../src/domain/model";
 export const item: ItemRecord = {
+  itemKind: "durable",
   ownerId: "self",
   tags: [],
   id: "a",

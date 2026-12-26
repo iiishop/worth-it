@@ -7,6 +7,7 @@ function retention(current: number, original: number) {
 
 // ItemRecord prices already use integer cents. Keep fractions until display.
 export function computeItemValuation(item: ItemRecord, today: string) {
+  if (item.itemKind !== "durable") return null;
   const current = item.currentPrice;
   if (current === undefined || !Number.isSafeInteger(current) || current < 0)
     return null;
@@ -30,7 +31,12 @@ export function computePortfolioValuation(
     totalCurrentMarketCents = 0;
   const valued = [];
   for (const item of items) {
-    if (item.status !== "active" || item.purchaseDate > today) continue;
+    if (
+      item.itemKind !== "durable" ||
+      item.status !== "active" ||
+      item.purchaseDate > today
+    )
+      continue;
     totalActiveCount++;
     const value = computeItemValuation(item, today);
     if (!value) continue;

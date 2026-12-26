@@ -27,7 +27,7 @@ it("upgrades the actual v1 stores and keeps deleted presets deleted after reopen
     categories: "id,&name,order",
     settings: "",
   });
-  const { tags, ownerId, ...legacy } = item;
+  const { itemKind, tags, ownerId, ...legacy } = item;
   await old.table("items").add(legacy);
   old.close();
   await db.open();

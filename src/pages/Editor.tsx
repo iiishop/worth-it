@@ -71,7 +71,11 @@ export function Settlement({ d, change, today, errors }: Fields) {
         </>
       )}
       <label>
-        {d.status === "sold" ? "售出日" : "退役日"}
+        {d.status === "sold"
+          ? "售出日"
+          : d.status === "finished"
+            ? "用完日"
+            : "退役日"}
         <input
           name="end"
           type="date"
@@ -529,7 +533,13 @@ export function Editor({
               <Choice
                 label="状态"
                 style="chips"
-                options={Object.entries(statuses)}
+                options={Object.entries(statuses).filter(
+                  ([key]) =>
+                    key === "active" ||
+                    (d.base?.itemKind === "consumable"
+                      ? key === "finished"
+                      : d.base?.itemKind !== "instant" && key !== "finished"),
+                )}
                 value={d.status}
                 select={(status) =>
                   change({ status: status as Draft["status"] })

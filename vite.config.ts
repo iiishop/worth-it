@@ -11,6 +11,8 @@ export default defineConfig({
       provider: "v8",
       include: [
         "src/domain/cost.ts",
+        "src/domain/itemKind.ts",
+        "src/services/payment.ts",
         "src/services/orderScreenshotParser.ts",
         "src/services/orderScreenshotPrivacy.ts",
       ],

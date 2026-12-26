@@ -1,3 +1,4 @@
+import { localDay } from "../domain/cost";
 import Dexie, { type Table } from "dexie";
 import { z } from "zod";
 import {
@@ -56,15 +57,22 @@ const builtins: CategoryRecord[] = [
   builtin: true,
 }));
 
+const legacyItem = itemSchema.refine((row) => row.itemKind === "durable");
 const snapshotFields = {
   items: z.array(
     z.preprocess(
       (value) => ({ ...(value as object), ownerId: "self", tags: [] }),
-      itemSchema,
+      legacyItem,
     ),
   ),
   categories: z.array(categorySchema),
   settings: settingsSchema,
+};
+const modernFields = {
+  ...snapshotFields,
+  exportedAt: z.iso.datetime(),
+  owners: z.array(ownerSchema),
+  tagAffinity: z.array(affinitySchema).optional(),
 };
 const backup = z
   .discriminatedUnion("version", [
@@ -75,16 +83,18 @@ const backup = z
       ...snapshotFields,
     }),
     z.strictObject({
+      ...modernFields,
       version: z.literal(3),
-      exportedAt: z.iso.datetime(),
-      ...snapshotFields,
+      items: z.array(legacyItem),
+    }),
+    z.strictObject({
+      ...modernFields,
+      version: z.literal(4),
       items: z.array(itemSchema),
-      owners: z.array(ownerSchema),
-      tagAffinity: z.array(affinitySchema).optional(),
     }),
   ])
   .transform((snapshot) =>
-    snapshot.version === 3 ? snapshot : { ...snapshot, owners: defaultOwners },
+    "owners" in snapshot ? snapshot : { ...snapshot, owners: defaultOwners },
   )
   .refine(({ items, categories, owners }) => {
     const ownerIds = new Set(owners.map((o) => o.id));
@@ -97,6 +107,10 @@ const backup = z
       items.some((i) => !ownerIds.has(i.ownerId))
     )
       return false;
+    const parents = items.flatMap((i) =>
+      i.reorderedFrom ? [i.reorderedFrom] : [],
+    );
+    if (new Set(parents).size !== parents.length) return false;
     const ids = new Map(categories.map((c) => [c.id, c]));
     return (
       ids.size === categories.length &&
@@ -141,6 +155,14 @@ export class Library extends Dexie {
           .table("items")
           .toCollection()
           .modify({ ownerId: "self", tags: [] });
+      });
+    this.version(3)
+      .stores({
+        items:
+          "id,categoryId,purchaseDate,status,updatedAt,ownerId,*tags,itemKind,&reorderedFrom",
+      })
+      .upgrade(async (tx) => {
+        await tx.table("items").toCollection().modify({ itemKind: "durable" });
       });
     this.on("populate", (tx) => tx.table("owners").bulkAdd(defaultOwners));
   }
@@ -255,6 +277,85 @@ export class Library extends Dexie {
       await this.items.put(row);
     });
   }
+  markConsumableFinished(id: string, date: string) {
+    return this.transaction("rw", this.itemWriteTables, async () => {
+      const row = await this.items.get(id);
+      if (row?.itemKind !== "consumable" || date > localDay(new Date()))
+        throw Error("消耗品或用完日期无效");
+      if (row.status === "finished" && row.finishedDate === date) return row;
+      if (row.status !== "active") throw Error("消耗品已用完");
+      const done = itemSchema.parse({
+        ...row,
+        status: "finished",
+        finishedDate: date,
+        updatedAt: Math.max(Date.now(), row.updatedAt + 1),
+      });
+      await this.saveItem(done);
+      return done;
+    });
+  }
+  // One successor per batch. A retry after a lost receipt finds the same row.
+  reorderConsumable(
+    id: string,
+    overrides: Partial<
+      Pick<ItemRecord, "purchasePrice" | "quantity" | "channel" | "note">
+    > = {},
+  ) {
+    return this.transaction("rw", this.itemWriteTables, async () => {
+      const source = await this.items.get(id);
+      if (source?.itemKind !== "consumable") throw Error("找不到消耗品");
+      const existing = await this.items
+        .where("reorderedFrom")
+        .equals(id)
+        .first();
+      if (existing) {
+        if (
+          Object.entries(overrides).some(
+            ([key, value]) => Reflect.get(existing, key) !== value,
+          )
+        )
+          throw Error("已复购，请刷新后核对");
+        return existing;
+      }
+      const {
+        name,
+        categoryId,
+        ownerId,
+        tags,
+        channel,
+        imageDataUrl,
+        storeName,
+        skuSpec,
+        purchasePrice,
+        quantity,
+        sourceUrl,
+      } = source;
+      const now = Date.now();
+      const next = itemSchema.parse({
+        name,
+        categoryId,
+        ownerId,
+        tags,
+        channel,
+        imageDataUrl,
+        storeName,
+        skuSpec,
+        purchasePrice,
+        quantity,
+        sourceUrl,
+        ...overrides,
+        id: crypto.randomUUID(),
+        itemKind: "consumable",
+        status: "active",
+        reorderedFrom: id,
+        purchaseDate: localDay(new Date(now)),
+        createdAt: now,
+        updatedAt: now,
+      });
+      await this.saveItem(next);
+      return next;
+    });
+  }
   removeItem(id: string) {
     return this.transaction("rw", this.items, this.tagAffinity, async () => {
       const old = await this.items.get(id);
@@ -267,7 +368,7 @@ export class Library extends Dexie {
     return this.transaction("r", this.tables, async () =>
       JSON.stringify(
         backup.parse({
-          version: 3,
+          version: 4,
           owners: await this.listOwners(),
           tagAffinity: await this.tagAffinity.toArray(),
           exportedAt: new Date().toISOString(),

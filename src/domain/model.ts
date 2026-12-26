@@ -27,7 +27,26 @@ export const ownerSchema = z
       !!o.isPreset === (o.id === "partner"),
   );
 export type OwnerRecord = z.infer<typeof ownerSchema>;
+const preset = z.enum([
+  "breakfast",
+  "lunch",
+  "dinner",
+  "coffee",
+  "snack",
+  "daily",
+  "transport",
+  "other",
+]);
+export type QuickPreset = z.infer<typeof preset>;
 const common = {
+  itemKind: z.enum(["durable", "consumable", "instant"]).default("durable"),
+  quantity: text.optional(),
+  reorderedFrom: text.optional(),
+  occurredTime: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+    .optional(),
+  quickPreset: preset.optional(),
   ownerId: text,
   tags: z.array(z.string()).transform(normalizeTags),
   storeName: z.string().optional(),
@@ -61,6 +80,11 @@ export const itemSchema = z
     z.strictObject({ ...common, status: z.literal("active") }),
     z.strictObject({
       ...common,
+      status: z.literal("finished"),
+      finishedDate: day,
+    }),
+    z.strictObject({
+      ...common,
       status: z.literal("sold"),
       soldDate: day,
       resalePrice: money.optional(),
@@ -74,6 +98,16 @@ export const itemSchema = z
   .refine(
     (i) =>
       i.updatedAt >= i.createdAt &&
+      (i.itemKind === "durable" ||
+        i.status === "active" ||
+        (i.itemKind === "consumable" && i.status === "finished")) &&
+      (i.status !== "finished" ||
+        (i.itemKind === "consumable" && i.finishedDate >= i.purchaseDate)) &&
+      (i.itemKind === "consumable" ||
+        (i.quantity === undefined && i.reorderedFrom === undefined)) &&
+      i.reorderedFrom !== i.id &&
+      (i.itemKind === "instant" ||
+        (i.quickPreset === undefined && i.occurredTime === undefined)) &&
       (i.currentPriceUpdatedAt === undefined || i.currentPrice !== undefined) &&
       (i.status !== "sold" || i.soldDate >= i.purchaseDate) &&
       (i.status !== "retired" || i.retiredDate >= i.purchaseDate),
