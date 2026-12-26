@@ -9,7 +9,11 @@ export default defineConfig({
   test: {
     coverage: {
       provider: "v8",
-      include: ["src/domain/cost.ts"],
+      include: [
+        "src/domain/cost.ts",
+        "src/services/orderScreenshotParser.ts",
+        "src/services/orderScreenshotPrivacy.ts",
+      ],
       thresholds: { 100: true },
     },
   },

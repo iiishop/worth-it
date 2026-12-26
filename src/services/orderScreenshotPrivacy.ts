@@ -1,5 +1,5 @@
 // Apply before selecting any title, specification or merchant, including
-// model-produced fields. Never include the rejected value in diagnostics.
+// thumbnail model hints. Never include the rejected value in diagnostics.
 export function isPrivateOrderText(text: string): boolean {
   const compact = text.normalize("NFKC").replace(/[\s\p{Cf}·•()—_-]/gu, "");
   return [

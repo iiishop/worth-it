@@ -21,13 +21,7 @@ export interface OcrResult {
   imageHeight: number;
 }
 export type OrderCategoryId =
-  | "digital"
-  | "clothes"
-  | "home"
-  | "peripheral"
-  | "daily"
-  | "hobby"
-  | "other";
+  "digital" | "clothes" | "home" | "peripheral" | "daily" | "hobby" | "other";
 
 export interface OrderScreenshotParseResult {
   recognitionMode: RecognitionMode;
@@ -43,9 +37,10 @@ export interface OrderScreenshotParseResult {
   thumbnailCropBox: NormalizedBox | null;
   confidence: number; // 0..1
   warnings: string[]; // fixed codes only, including "partial"
-  sourceEngine: "ocr" | "vision";
+  sourceEngine: "ocr";
+  modelHints: string[]; // thumbnail OCR clues, never appended to the title
 }
 
 // parseOrderScreenshot(input: OcrResult) in orderScreenshotParser.ts
-// Both engines reject sensitive text via isPrivateOrderText(text: string)
+// Reject sensitive text via isPrivateOrderText(text: string)
 // exported by orderScreenshotPrivacy.ts before returning any free text.
