@@ -597,3 +597,4 @@ export function parseOrderScreenshot(
     sourceEngine: "ocr",
   };
 }
+export { parseHoldingScreenshot } from "./holdingScreenshotParser";

@@ -246,6 +246,9 @@ export function validate(draft: Draft, today: string) {
     errors.url = "请填写有效的公开商品链接";
   const now = Math.max(Date.now(), (d.base?.updatedAt ?? 0) + 1);
   const item: ItemRecord = {
+    currency: d.base?.currency ?? "CNY",
+    fxRateToBase: d.base?.fxRateToBase ?? "1",
+    baseCurrency: d.base?.baseCurrency ?? "CNY",
     itemKind: d.kind,
     isReceivedGift: durable && d.gift,
     giftFrom: durable && d.gift ? d.from.trim() || undefined : undefined,
@@ -282,6 +285,10 @@ export function validate(draft: Draft, today: string) {
           status: "sold",
           soldDate: d.end,
           resalePrice: d.unknown ? undefined : refund,
+          resaleFxRateToBase:
+            !d.unknown && d.base?.status === "sold"
+              ? d.base.resaleFxRateToBase
+              : undefined,
         }
       : d.status === "retired"
         ? { status: "retired", retiredDate: d.end }

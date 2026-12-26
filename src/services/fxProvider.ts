@@ -1,8 +1,7 @@
 import { day } from "../domain/model";
 import { marketRequest, positiveDecimal, unavailable } from "./marketRequest";
 
-const currencies = ["CNY", "USD", "GBP", "JPY", "EUR", "HKD"] as const;
-type Currency = (typeof currencies)[number];
+import { currencies, type Currency } from "../domain/currency";
 
 export interface FxRequest {
   currency: Currency;

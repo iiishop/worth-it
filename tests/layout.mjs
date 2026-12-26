@@ -61,6 +61,9 @@ export async function layout(browser, url, width, height) {
     const tx = db.transaction("items", "readwrite");
     for (let i = 0; i < 5; i++)
       tx.objectStore("items").add({
+        currency: "CNY",
+        baseCurrency: "CNY",
+        fxRateToBase: "1",
         id: String(i),
         name: ["耳机", "台灯", "背包", "手表", "相机"][i],
         categoryId: i ? "home" : "digital",

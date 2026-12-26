@@ -54,6 +54,9 @@ export async function priceWindows(browser, url) {
       tx.objectStore("items").add({
         id: "shared",
         name: "合成耳机",
+        currency: "CNY",
+        baseCurrency: "CNY",
+        fxRateToBase: "1",
         purchasePrice: 32000,
         purchaseDate: "2025-01-01",
         ownerId: "self",

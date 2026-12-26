@@ -897,6 +897,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
             <Quick
               key={savedQuick.id}
               initial={savedQuick}
+              baseCurrency={data.settings.baseCurrency}
               today={today}
               busy={busy}
               error={error}

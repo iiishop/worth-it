@@ -23,6 +23,9 @@ async function detailTransition(browser, url, theme) {
     const tx = db.transaction("items", "readwrite");
     for (let n = 0; n < 12; n++)
       tx.objectStore("items").add({
+        currency: "CNY",
+        baseCurrency: "CNY",
+        fxRateToBase: "1",
         id: String(n).padStart(2, "0"),
         name: large ? "合成手机 vivo X200 防摔软壳 透明磨砂版" : "样品" + n,
         categoryId: n === 11 ? "home" : "digital",

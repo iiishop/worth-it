@@ -47,6 +47,7 @@ export function Owners({
       "rw",
       library.owners,
       library.items,
+      library.cashFlows,
       async () => {
         const persisted = await library.owners.get(row.id);
         if (JSON.stringify(persisted) !== JSON.stringify(baseline.current))

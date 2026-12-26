@@ -155,6 +155,7 @@ export function quickDraft(items: ItemRecord[]) {
 }
 export type QuickDraft = ReturnType<typeof quickDraft>;
 export function Quick({
+  baseCurrency,
   initial,
   today,
   busy,
@@ -164,6 +165,7 @@ export function Quick({
   waiting,
 }: {
   initial: QuickDraft;
+  baseCurrency: ItemRecord["baseCurrency"];
   today: string;
   busy: boolean;
   error: string;
@@ -264,6 +266,9 @@ export function Quick({
     const now = new Date();
     save(
       itemSchema.parse({
+        currency: baseCurrency,
+        baseCurrency,
+        fxRateToBase: "1",
         id: d.id,
         itemKind: "instant",
         name: presets[d.scene],
