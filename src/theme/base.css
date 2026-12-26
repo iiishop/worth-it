@@ -1,0 +1,6 @@
+@import "tailwindcss";
+body {
+  background: #f5f5ed;
+  color: #18382f;
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+}

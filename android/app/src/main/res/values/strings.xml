@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">WorthIt</string>
+    <string name="title_activity_main">WorthIt</string>
+    <string name="package_name">top.deardeer.worthit</string>
+    <string name="custom_url_scheme">top.deardeer.worthit</string>
+</resources>
