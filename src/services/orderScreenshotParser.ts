@@ -191,6 +191,31 @@ const itemName =
 const merchantHeading = /^(京东自营|京东超市)$|(?:官方旗舰店|官方专卖店)$/;
 const platformLabel = /^(闲鱼|京东|淘宝|天猫|拼多多)$/;
 
+// With a trusted merchant, explicit variant and a priced order, the
+// structure identifies the title slot independently of the category.
+function hasCardDetails(
+  title: string,
+  spec: string,
+  total: OcrLine | undefined,
+  blocked: Set<OcrLine>,
+) {
+  return (
+    !!total &&
+    !blocked.has(total) &&
+    /^(?:规格|颜色|颜色分类|型号|已选|尺码|容量)[:\s]+\S|^(?:数量\s*)?[×xX*]\s*\d+/.test(
+      spec,
+    ) &&
+    paid.test(total.text) &&
+    /\d/.test(total.text) &&
+    !controls.test(title) &&
+    !store.test(title) &&
+    !paid.test(title) &&
+    !skuPrefix.test(title) &&
+    !channels.some(([, re]) => re.test(title)) &&
+    /[\p{Script=Han}a-z]{2}/iu.test(title)
+  );
+}
+
 function confirmedCards(rows: OcrLine[], blocked: Set<OcrLine>) {
   const confirmed = new Set<OcrLine>();
   for (const [i, title] of rows.entries()) {
@@ -203,7 +228,9 @@ function confirmedCards(rows: OcrLine[], blocked: Set<OcrLine>) {
       !blocked.has(before) &&
       merchantHeading.test(before.text) &&
       support &&
-      (itemName.test(title.text) || /^[a-z0-9][a-z0-9 ….-]*$/i.test(title.text))
+      (itemName.test(title.text) ||
+        /^[a-z0-9][a-z0-9 ….-]*$/i.test(title.text) ||
+        hasCardDetails(title.text, next.text, rows[i + 2], blocked))
     ) {
       confirmed.add(before);
       confirmed.add(title);
