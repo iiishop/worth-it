@@ -63,6 +63,8 @@ export async function recovery(browser, url) {
           purchasePrice: 32000,
           channel: "官网",
           status: "active",
+          ownerId: "self",
+          tags: [],
           createdAt: 1,
           updatedAt: 1,
         });

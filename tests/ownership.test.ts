@@ -1,0 +1,272 @@
+import "fake-indexeddb/auto";
+import Dexie from "dexie";
+import { it, expect, afterEach, beforeEach } from "vitest";
+import { Library } from "../src/data/library";
+import { commit, startDraft, validate, Conflict } from "../src/pages/workflow";
+import { item } from "./item";
+
+let db: Library;
+beforeEach(() => {
+  db = new Library("ownership");
+});
+afterEach(async () => {
+  await db.delete();
+});
+const tagged = {
+  ...item,
+  ownerId: "partner",
+  tags: ["常买"],
+  storeName: "样品店",
+  skuSpec: "120W",
+};
+it("upgrades the actual v1 stores and keeps deleted presets deleted after reopening", async () => {
+  const old = new Dexie(db.name);
+  old.version(1).stores({
+    items: "id,categoryId,purchaseDate,status,updatedAt",
+    categories: "id,&name,order",
+    settings: "",
+  });
+  const { tags, ownerId, ...legacy } = item;
+  await old.table("items").add(legacy);
+  old.close();
+  await db.open();
+  expect(await db.items.get(item.id)).toEqual({
+    ...item,
+    ownerId: "self",
+    tags: [],
+  });
+  expect((await db.listOwners()).map((o) => o.id)).toEqual(["self", "partner"]);
+  await db.moveToSelfAndRemoveOwner("partner");
+  db.close();
+  await db.open();
+  await db.initialize();
+  expect((await db.listOwners()).map((o) => o.id)).toEqual(["self"]);
+});
+it("renames, validates, reorders and atomically reassigns owners", async () => {
+  await db.initialize();
+  const [self, partner] = await db.listOwners();
+  const custom = {
+    ...partner,
+    id: "friend",
+    name: "朋友",
+    isPreset: false,
+    order: 2,
+  };
+  await db.upsertOwner(custom);
+  await db.upsertOwner({ ...partner, name: "礼物" });
+  await db.reorderOwners(["self", "friend", "partner"]);
+  expect((await db.listOwners()).map((o) => o.name)).toEqual([
+    "我的",
+    "朋友",
+    "礼物",
+  ]);
+  await expect(
+    db.reorderOwners(["self", "friend", "friend"]),
+  ).rejects.toThrow();
+  await expect(db.upsertOwner({ ...self, name: "替换" })).rejects.toThrow();
+  await expect(db.moveToSelfAndRemoveOwner("self")).rejects.toThrow();
+  await db.saveItem(tagged);
+  const fail = () => {
+    throw Error("failure");
+  };
+  db.owners.hook("deleting", fail);
+  try {
+    await expect(db.moveToSelfAndRemoveOwner("partner")).rejects.toThrow(
+      "failure",
+    );
+  } finally {
+    db.owners.hook("deleting").unsubscribe(fail);
+  }
+  expect(await db.items.get(item.id)).toEqual(tagged);
+  await db.moveToSelfAndRemoveOwner("partner");
+  expect(await db.items.get(item.id)).toEqual({ ...tagged, ownerId: "self" });
+  await expect(db.saveItem(tagged)).rejects.toThrow();
+});
+it("preserves tags through the editor and counts only current contributions across edit/delete/undo", async () => {
+  await db.initialize();
+  await db.saveItem({ ...tagged, tags: [" #常买 ", "# #常买", " ", "##"] });
+  const stored = (await db.items.get(item.id))!;
+  expect(stored).toEqual(tagged);
+  const edited = validate(
+    startDraft(item.purchaseDate, stored),
+    item.purchaseDate,
+  ).item;
+  expect(edited).toMatchObject({
+    tags: tagged.tags,
+    ownerId: "partner",
+    skuSpec: "120W",
+    storeName: "样品店",
+  });
+  const first = await db.historyStats(tagged);
+  expect(first.get("常买")).toBeGreaterThan(0);
+  await db.saveItem({ ...tagged, id: "b" });
+  expect((await db.historyStats(tagged)).get("常买")).toBe(
+    first.get("常买")! * 2,
+  );
+  const next = { ...edited, tags: ["新"] };
+  await commit(db, stored, next);
+  await expect(commit(db, edited, undefined)).rejects.toBeInstanceOf(Conflict);
+  expect((await db.historyStats(tagged)).get("常买")).toBe(first.get("常买"));
+  await commit(db, next, undefined);
+  expect(await db.historyStats(tagged)).toEqual(first);
+  await commit(db, undefined, next);
+  expect((await db.historyStats(tagged)).get("新")).toBe(first.get("常买"));
+  await db.removeItem("b");
+  await db.removeItem(item.id);
+  expect(await db.tagAffinity.count()).toBe(0);
+});
+it("rebuilds history on restore and rolls back all stores on late failure", async () => {
+  await db.initialize();
+  await db.saveItem(tagged);
+  const json = await db.exportBackup();
+  const first = await db.historyStats(tagged);
+  await db.removeItem(item.id);
+  await db.moveToSelfAndRemoveOwner("partner");
+  const fail = () => {
+    throw Error("late");
+  };
+  db.tagAffinity.hook("creating", fail);
+  try {
+    await expect(db.importBackup(json)).rejects.toThrow("late");
+  } finally {
+    db.tagAffinity.hook("creating").unsubscribe(fail);
+  }
+  expect(await db.items.count()).toBe(0);
+  expect(await db.owners.count()).toBe(1);
+  const snapshot = JSON.parse(json);
+  expect(() =>
+    db.previewBackup(
+      JSON.stringify({
+        ...snapshot,
+        owners: snapshot.owners.filter(
+          (o: { id: string }) => o.id !== "partner",
+        ),
+      }),
+    ),
+  ).toThrow();
+  delete snapshot.tagAffinity;
+  await db.importBackup(JSON.stringify(snapshot));
+  expect(await db.historyStats(tagged)).toEqual(first);
+});
+it("bounds normalized contributions, moves categories and drops stale keys", async () => {
+  await db.initialize();
+  await db.saveCategory({
+    id: "custom",
+    name: "旅行",
+    order: 7,
+    color: "red",
+    icon: "train",
+    builtin: false,
+  });
+  const row = {
+    ...tagged,
+    categoryId: "custom",
+    tags: [
+      " #个人 ",
+      "＃个人",
+      ...Array.from({ length: 12 }, (_, i) => String(i)),
+    ],
+  };
+  await db.saveItem(row);
+  const stored = (await db.items.get(item.id))!;
+  expect(stored.tags).toEqual([
+    "个人",
+    "0",
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+  ]);
+  const original = await db.tagAffinity.toArray();
+  await db.saveItem(row);
+  expect(await db.tagAffinity.toArray()).toEqual(original);
+  await db.moveToOtherAndRemove("custom");
+  expect(await db.tagAffinity.toArray()).not.toEqual(original);
+  await db.removeItem(item.id);
+  expect(await db.tagAffinity.count()).toBe(0);
+});
+it("serializes owner removal against a concurrent save and never leaves dangling tags", async () => {
+  await db.initialize();
+  const other = new Library(db.name);
+  try {
+    await other.open();
+    const [move, save] = await Promise.allSettled([
+      db.moveToSelfAndRemoveOwner("partner"),
+      other.saveItem(tagged),
+    ]);
+    expect(move.status).toBe("fulfilled");
+    expect(await db.items.get(item.id)).toEqual(
+      save.status === "fulfilled" ? { ...tagged, ownerId: "self" } : undefined,
+    );
+    expect((await db.historyStats(tagged)).has("常买")).toBe(
+      save.status === "fulfilled",
+    );
+  } finally {
+    other.close();
+  }
+});
+it("preserves v3 custom owners and replaces stale cache entries with actual counts", async () => {
+  await db.initialize();
+  await db.upsertOwner({
+    id: "club",
+    name: "社团",
+    order: 2,
+    isBuiltIn: false,
+    icon: "star",
+    colorToken: "blue",
+  });
+  await db.saveItem({ ...tagged, ownerId: "club" });
+  const snapshot = JSON.parse(await db.exportBackup());
+  const original = await db.tagAffinity.toArray();
+  snapshot.tagAffinity[0].count = 999;
+  const json = JSON.stringify(snapshot);
+  expect(db.previewBackup(json)).toMatchObject({
+    ownerCount: 3,
+    tagCount: 1,
+    itemCount: 1,
+  });
+  await db.moveToSelfAndRemoveOwner("club");
+  await db.importBackup(json);
+  expect(await db.items.get(item.id)).toEqual({ ...tagged, ownerId: "club" });
+  expect(await db.tagAffinity.toArray()).toEqual(original);
+});
+it("rejects forged owner flags, duplicate owners and reserved order before replacement", async () => {
+  await db.initialize();
+  await db.saveItem(tagged);
+  const b = JSON.parse(await db.exportBackup());
+  const [self, partner] = b.owners;
+  for (const owners of [
+    [self, partner, partner],
+    [{ ...self, name: "被修改" }, partner],
+    [self, { ...partner, order: 0 }],
+    [self, { ...partner, isBuiltIn: true }],
+    [self, { ...partner, name: self.name }],
+  ]) {
+    const json = JSON.stringify({ ...b, owners });
+    expect(() => db.previewBackup(json)).toThrow();
+    await expect(db.importBackup(json)).rejects.toThrow();
+    expect(await db.items.get(item.id)).toEqual(tagged);
+  }
+});
+it("rolls back affinity when the actual item write fails", async () => {
+  await db.initialize();
+  await db.saveItem(tagged);
+  const before = await db.tagAffinity.toArray();
+  const fail = () => {
+    throw Error("item failed");
+  };
+  db.items.hook("updating", fail);
+  try {
+    await expect(db.saveItem({ ...tagged, tags: ["替换"] })).rejects.toThrow(
+      "item failed",
+    );
+  } finally {
+    db.items.hook("updating").unsubscribe(fail);
+  }
+  expect(await db.tagAffinity.toArray()).toEqual(before);
+  expect(await db.items.get(item.id)).toEqual(tagged);
+});

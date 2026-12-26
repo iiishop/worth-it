@@ -68,6 +68,8 @@ export async function layout(browser, url, width, height) {
         purchaseDate: new Date().toLocaleDateString("sv-SE"),
         channel: "官网",
         status: "active",
+        ownerId: "self",
+        tags: [],
         sourceUrl: "https://item.jd.com/old",
         createdAt: 1,
         updatedAt: 1,

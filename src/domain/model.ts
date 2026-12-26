@@ -6,7 +6,32 @@ const url = z.url({ protocol: /^https?$/ }).refine((value) => {
   return !u.username && !u.password;
 });
 export const day = z.iso.date();
+export function normalizeTags(tags: readonly string[]) {
+  const clean = tags.map((tag) => tag.replace(/^[\s#＃]+/u, "").trim());
+  return [...new Set(clean.filter(Boolean))].slice(0, 10);
+}
+export const ownerSchema = z
+  .strictObject({
+    id: text,
+    name: z.string().trim().min(1),
+    icon: text,
+    colorToken: text,
+    isBuiltIn: z.boolean(),
+    isPreset: z.boolean().optional(),
+    order: z.int().nonnegative(),
+  })
+  .refine(
+    (o) =>
+      o.isBuiltIn === (o.id === "self") &&
+      (o.order === 0) === (o.id === "self") &&
+      !!o.isPreset === (o.id === "partner"),
+  );
+export type OwnerRecord = z.infer<typeof ownerSchema>;
 const common = {
+  ownerId: text,
+  tags: z.array(z.string()).transform(normalizeTags),
+  storeName: z.string().optional(),
+  skuSpec: z.string().optional(),
   id: text,
   name: text,
   categoryId: text,

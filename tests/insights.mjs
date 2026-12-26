@@ -80,7 +80,7 @@ export async function insights(browser, url, width = 390, height = 844) {
   await click("设置");
   await capture("categories");
   const snap = await exportFile();
-  assert.equal(snap.version, 2);
+  assert.equal(snap.version, 3);
   assert.deepEqual(snap.settings, {
     hapticsEnabled: false,
     currencySymbol: "$",
@@ -91,6 +91,8 @@ export async function insights(browser, url, width = 390, height = 844) {
   const year = new Date().getFullYear();
   const row = {
     name: "耳机",
+    ownerId: "self",
+    tags: [],
     id: "a",
     purchasePrice: 90000,
     categoryId: "digital",
@@ -206,6 +208,10 @@ export async function insights(browser, url, width = 390, height = 844) {
   await button("撤销").waitFor();
   await click("设置");
   delete snap.exportedAt;
+  delete snap.owners;
+  delete snap.tagAffinity;
+  delete row.tags;
+  delete row.ownerId;
   await load(
     JSON.stringify({
       ...snap,
