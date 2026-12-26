@@ -1,0 +1,237 @@
+import { chromium } from "playwright";
+import { preview } from "vite";
+import assert from "node:assert/strict";
+import { readFile, mkdir } from "node:fs/promises";
+
+export async function insights(browser, url, width = 390, height = 844) {
+  const page = await browser.newPage({
+    viewport: { width, height },
+    locale: "zh-CN",
+    isMobile: true,
+    hasTouch: true,
+    reducedMotion: width === 412 ? "reduce" : "no-preference",
+  });
+  page.setDefaultTimeout(4500);
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const find = (s) => page.locator(s),
+    button = (name) =>
+      page
+        .getByRole("button", { name, exact: typeof name === "string" })
+        .last(),
+    click = (name) => button(name).click();
+  const shots = process.env.SCREENSHOTS;
+  async function capture(name) {
+    await page.waitForTimeout(320);
+    assert.equal(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+      true,
+      name,
+    );
+    if (shots) {
+      await mkdir(shots, { recursive: true });
+      await page.screenshot({
+        path: shots + "/" + width + "-" + name + ".png",
+      });
+    }
+  }
+  async function exportFile() {
+    const waiting = page.waitForEvent("download");
+    await click("导出 JSON");
+    const download = await waiting;
+    assert.match(download.suggestedFilename(), /^WorthIt-\d{8}T\d{6}Z\.json$/);
+    return JSON.parse(await readFile(await download.path(), "utf8"));
+  }
+  const load = (raw) =>
+    find(".preferences input[type=file]").setInputFiles({
+      name: "same.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(raw),
+    });
+  const confirm = () => click("确认替换本机数据");
+  await page.goto(url);
+  await click("统计");
+  await button("去记一物").waitFor();
+  await click("设置");
+  await capture("settings");
+  assert.ok(
+    await find(".nav").evaluate(
+      (el) => el.getBoundingClientRect().bottom <= innerHeight,
+    ),
+  );
+  for (const name of ["出行", "通勤"]) {
+    await click("新增分类");
+    await page.getByLabel("分类名称").fill(name);
+    await click("唱片");
+    await click("赤陶");
+    await click("保存分类");
+  }
+  await click("上移通勤");
+  await find('button[aria-label="上移通勤"]:disabled').waitFor();
+  await click("通勤");
+  await page.getByLabel("分类名称").fill("旅行");
+  await click("保存分类");
+  await click("$");
+  await page.getByRole("switch").click();
+  await page.getByRole("switch", { checked: false }).waitFor();
+  await page.reload();
+  await click("设置");
+  await capture("categories");
+  const snap = await exportFile();
+  assert.equal(snap.version, 2);
+  assert.deepEqual(snap.settings, {
+    hapticsEnabled: false,
+    currencySymbol: "$",
+  });
+  const travel = snap.categories.find((c) => c.name === "旅行");
+  assert.equal(travel.order, 7);
+  assert.equal(travel.icon, "hobby");
+  const year = new Date().getFullYear();
+  const row = {
+    name: "耳机",
+    id: "a",
+    purchasePrice: 90000,
+    categoryId: "digital",
+    purchaseDate: year + "-01-01",
+    channel: "官网",
+    status: "active",
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  snap.items = [
+    row,
+    {
+      ...row,
+      name: "车票",
+      purchasePrice: 60000,
+      id: "b",
+      categoryId: travel.id,
+    },
+    {
+      ...row,
+      id: "c",
+      name: "相机",
+      status: "sold",
+      soldDate: row.purchaseDate,
+      resalePrice: 62000,
+      purchasePrice: 60000,
+    },
+    {
+      ...row,
+      id: "d",
+      name: "旧物",
+      purchaseDate: year - 1 + "-01-01",
+      purchasePrice: 0,
+    },
+  ];
+  await load(
+    JSON.stringify({
+      ...snap,
+      items: [{ ...row, imageDataUrl: "data:image/png;base64,AAAA" }],
+    }),
+  );
+  await page.getByText(/无法恢复/).waitFor();
+  await load("{");
+  await page.getByText(/无法恢复/).waitFor();
+  await load(JSON.stringify(snap));
+  await page.getByText(/same.json/).waitFor();
+  await capture("preview");
+  await click("取消");
+  assert.equal((await exportFile()).items.length, 0);
+  await load(JSON.stringify(snap));
+  await confirm();
+  await click(/已恢复 4 件物品/);
+  await click("统计");
+  const total = () => find(".kpi .sr-only").first().textContent();
+  assert.equal(await total(), "$1,500.00");
+  await find(".donut circle")
+    .first()
+    .evaluate((el) =>
+      el.dispatchEvent(new MouseEvent("click", { bubbles: true })),
+    );
+  await page.getByText("60%", { exact: true }).first().waitFor();
+  await capture("ring");
+  await click("全部含已出退役");
+  assert.equal(await total(), "$2,100.00");
+  assert.equal(await find(".donut .sr-only").textContent(), "$1,500.00");
+  await click("在物品库查看");
+  assert.equal(await find(".card:visible").count(), 2);
+  await click("返回统计");
+  await click("全部时间");
+  await click(year + " 年");
+  await click("2 月");
+  await page.getByText("本月没有购入记录").waitFor();
+  await click("1 月");
+  await find(".trend").evaluate((e) => e.scrollIntoView({ block: "center" }));
+  await capture("trend");
+  await click("陪伴最久");
+  await find(".insights section")
+    .last()
+    .evaluate((e) => e.scrollIntoView({ block: "end" }));
+  await capture("ranking");
+  await find(".rankRow").last().click();
+  await click("已出闲置");
+  assert.equal(
+    await find(".settlement em")
+      .allTextContents()
+      .then((a) => a.join("")),
+    "",
+  );
+  await find(".settlement input[name=refund]").fill("12");
+  assert.ok(
+    await button("确认已出").evaluate(
+      (b) => b.getBoundingClientRect().bottom <= window.innerHeight + 1,
+    ),
+  );
+  await click("取消");
+  await page.keyboard.press("Escape");
+  await click("设置");
+  await click("删除旅行");
+  await click("移入其他并删除");
+  const moved = await exportFile();
+  assert.equal(moved.items.find((i) => i.id === "b").categoryId, "other");
+  await load(JSON.stringify({ ...snap, version: 42 }));
+  await page.getByText(/无法恢复/).waitFor();
+  assert.deepEqual((await exportFile()).items, moved.items);
+  await click("物品");
+  await click("记一物");
+  await find(".sheet input[name=name]").fill("会话草稿");
+  await click("关闭");
+  await button("继续填写").waitFor();
+  await find(".card").first().click();
+  await click("更多");
+  await click("删除");
+  await button("撤销").waitFor();
+  await click("设置");
+  delete snap.exportedAt;
+  await load(
+    JSON.stringify({
+      ...snap,
+      version: 1,
+      items: [{ ...row, purchasePrice: 0 }],
+    }),
+  );
+  await page.getByText("导出时间未提供").waitFor();
+  await page.getByText(/将清除 1 份/).waitFor();
+  await confirm();
+  await click(/已恢复 1 件物品/);
+  await button("记一物").waitFor();
+  assert.equal(await button("撤销").count(), 0);
+  await click("统计");
+  await page.getByText("暂无可计算的占比").waitFor();
+  assert.deepEqual(errors, []);
+  console.log(width, "insights & restore passed");
+  await page.close();
+}
+if (import.meta.main) {
+  const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
+  const browser = await chromium.launch();
+  try {
+    await insights(browser, server.resolvedUrls.local[0]);
+  } finally {
+    await browser.close();
+    await server.close();
+  }
+}

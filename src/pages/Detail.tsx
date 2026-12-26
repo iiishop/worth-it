@@ -34,6 +34,7 @@ import {
 } from "./workflow";
 
 type Props = {
+  origin: string;
   item: ItemRecord;
   today: string;
   category: string;
@@ -55,6 +56,7 @@ function Comparison({ item, today }: { item: ItemRecord; today: string }) {
   );
 }
 export function Detail({
+  origin,
   item,
   today,
   category,
@@ -65,6 +67,7 @@ export function Detail({
   openEditor,
   write,
 }: Props) {
+  const [touched, touch] = useState(false);
   const [more, menu] = useState(false),
     [d, set] = useState<Draft>();
   const [reading, loading] = useState(false),
@@ -89,9 +92,10 @@ export function Detail({
     },
     [],
   );
+  const next = d && validate(d, today);
   useLayoutEffect(() => {
     if (d) panel.current?.scrollIntoView({ block: "nearest" });
-  }, [!!d]);
+  }, [!!d, next?.preview]);
   function back() {
     if (busy) return;
     if (more) menu(false);
@@ -110,6 +114,7 @@ export function Detail({
   function begin(status: ItemRecord["status"]) {
     stop();
     pulse();
+    touch(false);
     set({ ...startDraft(today, item), status, end: today });
   }
   async function refresh() {
@@ -154,10 +159,10 @@ export function Detail({
       }
     }
   }
-  const next = d && validate(d, today);
+
   const date = endDate(item);
   return (
-    <Layer id={item.id} label="物品详情" close={back}>
+    <Layer id={origin} label="物品详情" close={back}>
       <div className="handle" />
       <header>
         <button aria-label="返回" onClick={back}>
@@ -182,7 +187,7 @@ export function Detail({
       </header>
       {more && (
         <div className="menu">
-          <p>删除「{item.name}」后可在提示中撤销</p>
+          <p>删除「{item.name}」后可在提示中撤销，刷新后失效</p>
           <button
             className="danger"
             disabled={busy}
@@ -195,15 +200,11 @@ export function Detail({
           {error && <em>{error}</em>}
         </div>
       )}
-      <Cover
-        id={item.id}
-        category={item.categoryId}
-        image={item.imageDataUrl}
-      />
+      <Cover id={origin} category={item.categoryId} image={item.imageDataUrl} />
       <motion.h1
         tabIndex={-1}
         layout="position"
-        layoutId={quiet ? undefined : shared(item.id, "title")}
+        layoutId={quiet ? undefined : shared(origin, "title")}
         transition={cardExpandSpring}
       >
         {item.name}
@@ -230,22 +231,27 @@ export function Detail({
         {notice === "结算已更新" && <small role="status">{notice}</small>}
         {d && next ? (
           <div className="stack settlement" ref={panel}>
-            <Settlement
-              d={d}
-              change={(patch) => set(edit(d, patch))}
-              today={today}
-              errors={next.errors}
-            />
-            {next.preview && (
-              <>
-                <small>净成本 · 陪伴 · 日均</small>
-                <div className="between">
-                  <Comparison item={item} today={today} />→
-                  <Comparison item={next.item} today={today} />
-                </div>
-              </>
-            )}
-            <div className="between">
+            <div className="stack settlementFields">
+              <Settlement
+                d={d}
+                change={(patch) => {
+                  touch(true);
+                  set(edit(d, patch));
+                }}
+                today={today}
+                errors={touched ? next.errors : {}}
+              />
+              {next.preview && (
+                <>
+                  <small>净成本 · 陪伴 · 日均</small>
+                  <div className="comparison">
+                    <Comparison item={item} today={today} />→
+                    <Comparison item={next.item} today={today} />
+                  </div>
+                </>
+              )}
+            </div>
+            <div className="settlementActions">
               <button disabled={busy} onClick={back}>
                 取消
               </button>

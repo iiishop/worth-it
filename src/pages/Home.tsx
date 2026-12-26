@@ -7,23 +7,26 @@ import {
 } from "react";
 import { liveQuery } from "dexie";
 import { AnimatePresence, MotionConfig } from "motion/react";
-import { ChartPie, LayoutGrid, Plus, Settings, Vibrate } from "lucide-react";
+import { ChartPie, LayoutGrid, Plus, Settings } from "lucide-react";
 import { library } from "../data/library";
 import { localDay } from "../domain/cost";
 import type { CategoryRecord, ItemRecord } from "../domain/model";
 import { pulse, setHaptics } from "../services/haptics";
 import { useQuiet } from "../theme/motion";
-import { Choice } from "../components/Parts";
+import { Insights, type Slice } from "./Insights";
+import { Preferences } from "./Preferences";
+import { useBack } from "../components/Layer";
+import { Choice, Display } from "../components/Parts";
 import { Receipts, type Receipt } from "../components/Receipts";
 import { Grid, matches } from "./Grid";
 import { Detail } from "./Detail";
 import { Editor } from "./Editor";
 import { commit, Conflict, startDraft, type Draft } from "./workflow";
 
-type Snapshot = {
+export type Snapshot = {
   items: ItemRecord[];
   categories: CategoryRecord[];
-  haptics: boolean;
+  settings: import("../domain/model").AppSettings;
 };
 function useLibrary() {
   const [data, set] = useState<Snapshot>(),
@@ -35,7 +38,7 @@ function useLibrary() {
       library.transaction("r", library.tables, async () => ({
         items: await library.items.toArray(),
         categories: await library.categories.orderBy("order").toArray(),
-        haptics: (await library.preferences()).hapticsEnabled,
+        settings: await library.preferences(),
       })),
     );
     const error = () => {
@@ -49,7 +52,8 @@ function useLibrary() {
       if (alive)
         subscription = query.subscribe({
           next: (value) => {
-            setHaptics(value.haptics);
+            if (!alive) return;
+            setHaptics(value.settings.hapticsEnabled);
             set(value);
             fail(false);
           },
@@ -102,6 +106,26 @@ function useDay() {
   return today;
 }
 export function Home() {
+  const [revision, invalidate] = useState(0);
+  const channel = useRef<BroadcastChannel | null>(null);
+  useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") return;
+    const bus = new BroadcastChannel("worthit-restore");
+    channel.current = bus;
+    bus.onmessage = () => invalidate((v) => v + 1);
+    return () => {
+      channel.current = null;
+      bus.close();
+    };
+  }, []);
+  return (
+    <Workspace
+      key={revision}
+      broadcast={() => channel.current?.postMessage("restored")}
+    />
+  );
+}
+function Workspace({ broadcast }: { broadcast: () => void }) {
   const { data, failed, reload } = useLibrary();
   const [tab, switchTo] = useState("物品"),
     [filter, update] = useState({ category: "", status: "", sort: "new" });
@@ -114,20 +138,36 @@ export function Home() {
     lock = useRef(false);
   const [receipts, queue] = useState<Receipt[]>([]),
     serial = useRef(0);
+  const [origin, source] = useState("");
+  const [slice, drill] = useState<Slice>();
+
+  const [visited, visit] = useState(false);
+  const [managing, manage] = useState(false);
   const anchors = useRef(new Map<string, number>());
   function navigate(value: string) {
     if (value === tab) return;
-    anchors.current.set(tab, window.scrollY);
+    if (!slice) anchors.current.set(tab, window.scrollY);
     report("");
+    if (value !== "物品") drill(undefined);
+    if (value === "统计") visit(true);
     switchTo(value);
   }
   useLayoutEffect(() => {
-    window.scrollTo(0, anchors.current.get(tab) ?? 0);
+    window.scrollTo(0, slice ? 0 : (anchors.current.get(tab) ?? 0));
   }, [tab]);
   const today = useDay(),
     quiet = useQuiet();
   const item = data?.items.find((i) => i.id === id);
   const [restored, focusRestored] = useState<string>();
+  useBack(() => navigate("统计"), !!slice && !id && !draft);
+  useEffect(() => {
+    if (
+      data &&
+      filter.category &&
+      !data.categories.some((c) => c.id === filter.category)
+    )
+      update({ ...filter, category: "" });
+  }, [data, filter]);
   const modal = !!draft || !!item;
   useLayoutEffect(() => {
     if (!modal) return;
@@ -202,7 +242,8 @@ export function Home() {
       setBusy(false);
     }
   }
-  function open(id: string) {
+  function open(id: string, layout = id) {
+    source(layout);
     select(id);
     report("");
     pulse("Medium");
@@ -219,8 +260,10 @@ export function Home() {
   }
   function dismiss(saved?: Draft) {
     const key = draft?.base?.id ?? "";
-    if (saved) drafts.current.set(key, saved);
-    else drafts.current.delete(key);
+    if (saved) {
+      drafts.current.set(key, saved);
+      notify({ message: "草稿仅本次保留，刷新后失效" });
+    } else drafts.current.delete(key);
     show(undefined);
     report("");
   }
@@ -276,153 +319,196 @@ export function Home() {
     ["设置", Settings],
   ] as const;
   return (
-    <MotionConfig reducedMotion={quiet ? "always" : "never"}>
-      <main inert={modal}>
-        <section hidden={tab !== "物品"}>
-          <button className="primary add" onClick={() => editor()}>
-            <Plus size={20} />
-            {drafts.current.has("") ? "继续填写" : "记一物"}
-          </button>
-          <Grid
-            items={data.items}
-            categories={data.categories}
-            today={today}
-            open={open}
-            filter={filter}
-            update={update}
-          />
-        </section>
-        {tab !== "物品" && (
-          <>
-            <header>
-              <h1>{tab}</h1>
-            </header>
-            <section className="paper stack">
-              {tab === "统计" ? (
-                <>
-                  <ChartPie />
-                  <h2>看看钱花在了哪里</h2>
-                  <p>分类占比、消费趋势和物品排行将在下一版开放。</p>
-                </>
-              ) : (
-                <>
-                  <div className="between">
-                    <span className="row">
-                      <Vibrate />
-                      操作震动
-                    </span>
-                    <button
-                      className="soft"
-                      role="switch"
-                      aria-label="操作震动"
-                      aria-checked={data.haptics}
-                      disabled={busy}
-                      onClick={() =>
-                        transact(
-                          () =>
-                            library.transaction(
-                              "rw",
-                              library.settings,
-                              async () => {
-                                await library.saveSettings({
-                                  ...(await library.preferences()),
-                                  hapticsEnabled: !data.haptics,
-                                });
-                              },
-                            ),
-                          () => setHaptics(!data.haptics),
-                        )
-                      }
-                    >
-                      {data.haptics ? "已开启" : "已关闭"}
-                    </button>
-                  </div>
-                  <p>分类管理与本地备份将在下一版开放。</p>
-                  {error && <em>{error}</em>}
-                </>
-              )}
-              <button
-                className="primary"
-                onClick={() => {
+    <Display.Provider
+      value={{
+        currencySymbol: data.settings.currencySymbol,
+        categories: data.categories,
+      }}
+    >
+      <MotionConfig reducedMotion={quiet ? "always" : "never"}>
+        <main inert={modal}>
+          <section hidden={tab !== "物品"}>
+            {slice ? (
+              <>
+                <div className="between">
+                  <span>{slice.label}</span>
+                  <button
+                    className="soft"
+                    onClick={() => {
+                      pulse();
+                      navigate("统计");
+                    }}
+                  >
+                    返回统计
+                  </button>
+                </div>
+                <Grid
+                  items={data.items.filter(
+                    (i) => slice.matches(i) && i.purchaseDate <= today,
+                  )}
+                  categories={data.categories}
+                  today={today}
+                  open={open}
+                  filter={{ category: "", status: "", sort: filter.sort }}
+                  update={update}
+                  temporary
+                />
+              </>
+            ) : (
+              <>
+                <button className="primary add" onClick={() => editor()}>
+                  <Plus size={20} />
+                  {drafts.current.has("") ? "继续填写" : "记一物"}
+                </button>
+                <Grid
+                  items={data.items}
+                  categories={data.categories}
+                  today={today}
+                  open={open}
+                  filter={filter}
+                  update={update}
+                />
+              </>
+            )}
+          </section>
+          <section hidden={tab !== "统计"}>
+            {visited && (
+              <Insights
+                data={data}
+                today={today}
+                open={open}
+                add={() => {
+                  navigate("物品");
+                  editor();
+                }}
+                show={(v) => {
+                  drill(v);
                   navigate("物品");
                   pulse();
                 }}
-              >
-                返回物品
-              </button>
-            </section>
-          </>
-        )}
-        <Choice
-          label="底部导航"
-          style="nav"
-          value={tab}
-          select={navigate}
-          options={tabs.map(([name, Icon]) => [
-            name,
-            <>
-              <Icon size={22} />
-              {name}
-            </>,
-          ])}
-        />
-      </main>
-      <div inert={!!draft}>
-        <AnimatePresence>
-          {item && (
-            <Detail
-              key={item.id}
-              item={item}
-              category={
-                data.categories.find((c) => c.id === item.categoryId)?.name ??
-                "其他"
-              }
-              today={today}
-              close={() => {
+              />
+            )}
+          </section>
+          {tab === "设置" && (
+            <Preferences
+              data={data}
+              manage={manage}
+              drafts={drafts.current.size}
+              undo={receipts.some((r) => r.removed)}
+              removed={(id) => {
+                for (const [key, d] of drafts.current) {
+                  const base =
+                    d.base?.categoryId === id
+                      ? { ...d.base, categoryId: "other" }
+                      : d.base;
+                  drafts.current.set(key, {
+                    ...d,
+                    base,
+                    category: d.category === id ? "other" : d.category,
+                  });
+                }
+              }}
+              restored={() => {
+                broadcast();
+                drafts.current.clear();
+                queue([]);
                 select(undefined);
+                show(undefined);
+                focusRestored(undefined);
+                anchors.current.clear();
+                visit(false);
+
+                update({ category: "", status: "", sort: "new" });
                 report("");
               }}
-              openEditor={() => editor(item)}
-              write={write}
+              view={() => navigate("物品")}
+            />
+          )}
+          <div inert={managing || busy}>
+            <Choice
+              label="底部导航"
+              style="nav"
+              value={tab}
+              select={navigate}
+              options={tabs.map(([name, Icon]) => [
+                name,
+                <>
+                  <Icon size={22} />
+                  {name}
+                </>,
+              ])}
+            />
+          </div>
+        </main>
+        <div inert={!!draft}>
+          <AnimatePresence>
+            {item && (
+              <Detail
+                key={item.id}
+                origin={origin}
+                item={item}
+                category={
+                  data.categories.find((c) => c.id === item.categoryId)?.name ??
+                  "其他"
+                }
+                today={today}
+                close={() => {
+                  select(undefined);
+                  report("");
+                }}
+                openEditor={() => editor(item)}
+                write={write}
+                busy={busy}
+                error={error}
+                hasDraft={drafts.current.has(item.id)}
+              />
+            )}
+          </AnimatePresence>
+        </div>
+        <AnimatePresence>
+          {draft && (
+            <Editor
+              key={session}
+              draft={draft}
+              categories={data.categories}
+              today={today}
+              close={dismiss}
+              save={save}
               busy={busy}
               error={error}
-              hasDraft={drafts.current.has(item.id)}
             />
           )}
         </AnimatePresence>
-      </div>
-      <AnimatePresence>
-        {draft && (
-          <Editor
-            key={session}
-            draft={draft}
-            categories={data.categories}
-            today={today}
-            close={dismiss}
-            save={save}
-            busy={busy}
-            error={error}
+        {receipts[0] && (
+          <Receipts
+            key={receipts[0].key}
+            queue={receipts}
+            remove={remove}
+            paused={modal || busy || tab === "设置"}
+            view={open}
+            undo={(row) => {
+              const missing = !data.categories.some(
+                (c) => c.id === row.categoryId,
+              );
+              return transact(
+                () =>
+                  commit(
+                    library,
+                    undefined,
+                    missing ? { ...row, categoryId: "other" } : row,
+                  ),
+                () => {
+                  focusRestored(row.id);
+                  notify({
+                    message: missing ? "原分类已删除，已恢复到其他" : "已恢复",
+                    view: row.id,
+                  });
+                },
+              );
+            }}
           />
         )}
-      </AnimatePresence>
-      {receipts[0] && (
-        <Receipts
-          key={receipts[0].key}
-          queue={receipts}
-          remove={remove}
-          paused={modal || busy || tab !== "物品"}
-          view={open}
-          undo={(row) =>
-            transact(
-              () => commit(library, undefined, row),
-              () => {
-                focusRestored(row.id);
-                notify({ message: "已恢复", view: row.id });
-              },
-            )
-          }
-        />
-      )}
-    </MotionConfig>
+      </MotionConfig>
+    </Display.Provider>
   );
 }

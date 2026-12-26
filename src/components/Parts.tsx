@@ -1,5 +1,7 @@
 import {
   useId,
+  createContext,
+  useContext,
   useLayoutEffect,
   useRef,
   useState,
@@ -27,7 +29,12 @@ import {
 } from "../theme/motion";
 import { formatMoney } from "../domain/cost";
 import { pulse } from "../services/haptics";
-const icons = new Map<string, [LucideIcon, string]>([
+import type { CategoryRecord } from "../domain/model";
+export const Display = createContext({
+  currencySymbol: "¥",
+  categories: [] as CategoryRecord[],
+});
+export const icons = new Map<string, [LucideIcon, string]>([
   ["digital", [Headphones, "#356688"]],
   ["clothes", [Shirt, "#904E61"]],
   ["home", [LampDesk, "#8B5B29"]],
@@ -37,8 +44,15 @@ const icons = new Map<string, [LucideIcon, string]>([
   ["other", [Package, "#64645D"]],
 ]);
 const icon = (id: string) => icons.get(id) ?? icons.get("other")!;
+export function categoryStyle(c?: CategoryRecord): [LucideIcon, string] {
+  if (!c || c.builtin) return icon(c?.id ?? "other");
+  return [icon(c.icon)[0], icon(c.color)[1]];
+}
+function useStyle(id: string) {
+  return categoryStyle(useContext(Display).categories.find((c) => c.id === id));
+}
 export function Mark({ id, size = 16 }: { id: string; size?: number }) {
-  const [Icon, color] = icon(id);
+  const [Icon, color] = useStyle(id);
   return <Icon aria-hidden color={color} size={size} />;
 }
 export function shared(id?: string, part = "surface") {
@@ -58,6 +72,7 @@ export function Cover({
   const quiet = useQuiet();
   const [failed, setFailed] = useState("");
   const [loaded, setLoaded] = useState("");
+  const [, color] = useStyle(category);
   const has = image && image !== failed;
   return (
     <motion.span
@@ -65,7 +80,7 @@ export function Cover({
       layoutId={quiet ? undefined : shared(id, "photo")}
       transition={cardExpandSpring}
       style={{
-        background: has ? "#eeeae0" : icon(category)[1] + "14",
+        background: has ? "#eeeae0" : color + "14",
         borderRadius: 12,
       }}
     >
@@ -102,12 +117,14 @@ export function Choice({
   options,
   value,
   select,
+  feedback = true,
   style = "strip",
   label,
 }: {
   options: [string, ReactNode, string?][];
   value: string;
   select: (id: string) => void;
+  feedback?: boolean;
   style?: string;
   label: string;
 }) {
@@ -128,7 +145,7 @@ export function Choice({
             aria-label={title}
             aria-pressed={id === value}
             onClick={(e) => {
-              if (value !== id) pulse("Light", label);
+              if (feedback && value !== id) pulse("Light", label);
               select(id);
               const button = e.currentTarget,
                 parent = button.parentElement!;
@@ -241,10 +258,11 @@ export function Money({
   value?: number;
   daily?: boolean;
 }) {
+  const { currencySymbol } = useContext(Display);
   if (value === undefined) return <>—</>;
   const text =
     (value < 0 ? "−" : "") +
-    "¥" +
+    currencySymbol +
     formatMoney(Math.abs(value)).replace(/\B(?=(\d{3})+\.)/g, ",");
   return (
     <strong className="money">
@@ -262,6 +280,7 @@ export function Badge({
   net: number;
   daily: number;
 }) {
+  const { currencySymbol } = useContext(Display);
   const label = !days
     ? ""
     : net < 0
@@ -269,9 +288,9 @@ export function Badge({
       : !net
         ? "零成本"
         : !daily
-          ? "不足 ¥0.01/天"
+          ? "不足 " + currencySymbol + "0.01/天"
           : daily < 100
-            ? "日均低于 ¥1"
+            ? "日均低于 " + currencySymbol + "1"
             : "";
   const old = useRef(daily),
     quiet = useQuiet();

@@ -1,0 +1,49 @@
+import "fake-indexeddb/auto";
+import { test, expect } from "vitest";
+import { Library } from "../src/data/library";
+import { describeFile } from "../src/services/backup";
+
+test("Preview uses the validated original, never the file modification time", async () => {
+  const db = new Library("preview");
+  await db.initialize();
+  const raw = await db.exportBackup();
+  const { exportedAt, ...v1 } = JSON.parse(raw);
+  const filename = "WorthIt-20220102T030405Z.json";
+  const preview = describeFile(filename, raw);
+  expect(preview.json).toBe(raw);
+  expect(preview.time).toBe(new Date(exportedAt).toLocaleString());
+  expect(preview.categoryCount).toBe(7);
+  const legacy = JSON.stringify({ ...v1, version: 1 });
+  expect(describeFile(filename, legacy).time).toContain("来自文件名");
+  for (const name of ["renamed.json", "WorthIt-20220230T030405Z.json"])
+    expect(describeFile(name, legacy).time).toBe("导出时间未提供");
+  expect(() => describeFile(filename, '{"version":2}')).toThrow();
+  await db.delete();
+});
+
+test("restore requests durable IndexedDB commits before reporting success", async () => {
+  const db = new Library("durability");
+  await db.initialize();
+  const json = await db.exportBackup();
+  let durability;
+  db.items.hook("creating", (_key, _obj, tx) => {
+    durability = tx.idbtrans.durability;
+  });
+  const snapshot = JSON.parse(json);
+  snapshot.items = [
+    {
+      name: "Lamp",
+      id: "1",
+      categoryId: "other",
+      purchaseDate: "2026-01-01",
+      purchasePrice: 100,
+      channel: "官网",
+      status: "active",
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ];
+  await db.importBackup(JSON.stringify(snapshot));
+  expect(durability).toBe("strict");
+  await db.delete();
+});

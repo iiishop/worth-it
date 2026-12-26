@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { Clipboard } from "@capacitor/clipboard";
 import { Capacitor } from "@capacitor/core";
 import { Check, ClipboardPaste, ImagePlus, Store, X } from "lucide-react";
@@ -9,7 +9,14 @@ import { parseLink, extractShare } from "../services/linkParser";
 import { pulse } from "../services/haptics";
 import { compress } from "../services/photo";
 import { useQuiet } from "../theme/motion";
-import { Choice, Cover, Mark, Money, Original } from "../components/Parts";
+import {
+  Display,
+  Choice,
+  Cover,
+  Mark,
+  Money,
+  Original,
+} from "../components/Parts";
 import { Layer } from "../components/Layer";
 import {
   adoptSource,
@@ -31,6 +38,7 @@ type Fields = {
   errors: Record<string, string>;
 };
 export function Settlement({ d, change, today, errors }: Fields) {
+  const symbol = useContext(Display).currencySymbol;
   if (d.status === "active")
     return d.base && d.base.status !== "active" ? (
       <p className="hint">恢复服役将清除结算日期与回血价，重新按今天计算。</p>
@@ -46,7 +54,7 @@ export function Settlement({ d, change, today, errors }: Fields) {
                 name="refund"
                 inputMode="decimal"
                 value={d.refund}
-                placeholder="¥ 0.00"
+                placeholder={symbol + " 0.00"}
                 onChange={(e) => change({ refund: e.target.value })}
               />
               <em>{errors.refund}</em>
@@ -247,16 +255,21 @@ export function Editor({
     ]),
   ];
   const blocked = result?.status === "partial_blocked";
+  const symbol = useContext(Display).currencySymbol;
   const fields = { d, change, today, errors };
   const dirty = d.manual.size > 0 || !!d.share;
   const computed = preview ? cost(item, today) : undefined;
   return (
     <Layer label={d.base ? "编辑物品" : "记一物"} close={leave}>
       <div className="handle" />
-      <header>
+      <header className="editorHeader">
         <h2>{d.base ? "编辑物品" : "记一物"}</h2>
         {dirty && (
-          <button disabled={busy} onClick={() => confirm(!discard)}>
+          <button
+            className="discardDraft"
+            disabled={busy}
+            onClick={() => confirm(!discard)}
+          >
             放弃草稿
           </button>
         )}
@@ -365,7 +378,11 @@ export function Editor({
               {needsSourceChoice(d) && d.hints?.sourceUrl ? (
                 <div>
                   <p>
-                    识别链接不同，采用后将更换来源并更新关联的参考价和网络封面。
+                    {result &&
+                    result.currentPrice === undefined &&
+                    !result.imageUrl
+                      ? "新链接未读取到价格和图片，采用后会移除旧来源的参考价和网络封面。手动填写的内容与本地照片保留。"
+                      : "识别链接不同，采用后将更换来源并更新关联的参考价和网络封面。"}
                   </p>
                   <button
                     className="soft"
@@ -458,7 +475,7 @@ export function Editor({
                 <input
                   name="paid"
                   inputMode="decimal"
-                  placeholder="¥ 0.00"
+                  placeholder={symbol + " 0.00"}
                   value={d.paid}
                   onChange={(e) => change({ paid: e.target.value })}
                 />
