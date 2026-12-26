@@ -356,6 +356,11 @@ it("keeps manual selections intact but prevents historical presale and excluded 
 });
 
 it.each([
+  "手机支架",
+  "手机 支架",
+  "笔记本支架",
+  "相机镜头",
+  "手机充电器",
   "蓝牙耳机",
   "蓝牙 耳机",
   "降噪耳机",

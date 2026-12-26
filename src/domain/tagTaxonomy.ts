@@ -19,7 +19,7 @@ const electronics = {
   手机: /手机(?!壳|套|膜|架|支架|链|包|绳|充电)|\b(?:iphone\d*|smartphone|mobile phone|pixel \d+)\b/,
   手机壳: /手机壳|手机套|\bphone case\b/,
   保护膜: /保护膜|钢化膜|\bscreen protector\b/,
-  支架: /支架|\b(?:phone|laptop) stand\b/,
+  支架: /支架|\b(?:phone|laptop|tablet) stand\b/,
   平板: /平板(?!壳|套|膜)|\b(?:ipad|tablet)\b/,
   笔记本: /笔记本(?!包|支架)|\b(?:macbook|thinkpad|laptop|notebook)\b/,
   电脑: /电脑(?!包|桌|椅)|台式机|\b(?:desktop pc|computer|imac)\b/,
@@ -251,11 +251,12 @@ export type BuiltInTag = keyof typeof tagTaxonomy;
 
 // Most entries consist entirely of literal aliases plus a bounded English
 // term. Avoid compiling hundreds of regexes on the first recommendation.
-// Only optimize this narrow shape. All other expressions run unchanged.
+// A negative lookahead or optional plural suffix need not occur in the
+// input. Strip them only from the hints; the original regex still decides.
 function literalHints(pattern: RegExp) {
   const parts =
-    /^([\p{Script=Han}|]+)\|\\b(?:([a-z -]+)|\(\?:([a-z |\-]+)\))\\b$/u.exec(
-      pattern.source,
+    /^([\p{Script=Han}|]+)\|\\b(?:([a-z0-9 '-]+)|\(\?:([a-z0-9 '|-]+)\))(?:s\?)?\\b$/u.exec(
+      pattern.source.replace(/\(\?![\p{Script=Han}|]+\)/gu, ""),
     );
   if (!parts) return;
   return [...parts[1].split("|"), ...(parts[2] ?? parts[3]).split("|")];
@@ -274,37 +275,84 @@ const patterns = Object.entries(tagTaxonomy).map(([tag, pattern]) => ({
 function compactHan(text: string) {
   return text.replace(/(?<=\p{Script=Han}) (?=\p{Script=Han})/gu, "");
 }
-const electronicPrefixes = Object.entries(electronics).map(
-  ([tag, pattern]) => ({
-    tag: tag as BuiltInTag,
+const electronicPrefixes = patterns
+  .filter(({ tag }) => tag in electronics)
+  .map(({ tag, pattern, hints }) => ({
+    tag,
+    hints,
     prefix: new RegExp("^(?:" + pattern.source + ")"),
-  }),
-);
+  }));
 const modifiers = new Set<BuiltInTag>(["蓝牙", "降噪", "快充"]);
 const specPrefix = /^(?:\d+(?:\.\d+)?\s*w|[1-4]c[1-3]a|无线|磁吸|wireless\b)/;
 
-export function accessoryPrefix(text: string) {
-  let rest = compactHan(text);
-  const compact = rest;
+// A device can qualify one accessory, but never another independent device.
+// Use the taxonomy for aliases. Its standalone-device lookaheads deliberately
+// reject e.g. 手机 in 手机支架, so allow the literal tag only as a qualifier.
+const devices = new Set<BuiltInTag>([
+  "手机",
+  "平板",
+  "笔记本",
+  "电脑",
+  "相机",
+  "显示器",
+  "电视",
+  "投影仪",
+  "阅读器",
+  "无人机",
+  "智能穿戴",
+  "路由器",
+]);
+
+function phraseLength(compact: string) {
+  let rest = compact;
   let end = 0;
+  let afterDevice = false;
   while (rest) {
     const spec = specPrefix.exec(rest)?.[0];
+    // OCR sometimes joins the device and wattage (ipad120W). Restore the
+    // word boundary for the qualifier only, without changing source offsets.
+    const beforeWatts = /^[a-z]+(?=\d+(?:\.\d+)?\s*w\b)/.exec(rest)?.[0];
     let length = spec?.length ?? 0;
     let modifier = true;
-    for (const { tag, prefix } of electronicPrefixes) {
+    let deviceLength = 0;
+    for (const { tag, prefix, hints } of electronicPrefixes) {
+      if (hints && !hints.some((word) => rest.startsWith(word))) continue;
       const match = prefix.exec(rest);
+      if (devices.has(tag)) {
+        if (afterDevice) continue;
+        const device =
+          match?.[0] ??
+          (rest.startsWith(tag)
+            ? tag
+            : beforeWatts && prefix.exec(beforeWatts)?.[0]);
+        if (device) deviceLength = Math.max(deviceLength, device.length);
+      }
       if (match && match[0].length > length) {
         length = match[0].length;
         modifier = modifiers.has(tag);
       }
     }
+    // A longer noun such as 手机壳 is already complete. Do not consume the
+    // next product or commit a speculative qualifier without its noun.
+    if (deviceLength && deviceLength >= length) {
+      if (length) end = compact.length - rest.length + length;
+      afterDevice = true;
+      rest = rest.slice(deviceLength).trimStart();
+      continue;
+    }
     if (!length) break;
     rest = rest.slice(length);
-    if (!modifier || !spec || /\d/.test(spec))
+    if (!modifier) return compact.length - rest.length;
+    if (!afterDevice && (!spec || /\d/.test(spec)))
       end = compact.length - rest.length;
-    if (!modifier) break;
     rest = rest.trimStart();
   }
+  return end;
+}
+
+export function accessoryPrefix(text: string) {
+  const compact = compactHan(text);
+  const end = phraseLength(compact);
   if (!end || compact === text) return text.slice(0, end);
   // Translate the compact match back to the original field offsets.
   let offset = 0;
