@@ -17,7 +17,7 @@ const channels: [string, RegExp][] = [
 ];
 const categories: [OrderCategoryId, RegExp][] = [
   ["peripheral", /键盘|鼠标|显示器|手柄|扩展坞|鼠垫/],
-  ["clothes", /短袖|衣|裤|鞋|袜|裙|外套|T恤|夹克|背包|帆布包|手提包/],
+  ["clothes", /短袖|衣|裤|鞋|袜|裙|外套|T恤|夹克|旅行箱|背包|帆布包|手提包/],
   ["home", /床|桌|椅|灯|沙发|家居|收纳|加湿器|枕/],
   ["daily", /洗面|洗发|护肤|面霜|口红|面膜|美妆|洁面|牙刷|纸巾/],
   ["hobby", /手办|模型|盲盒|玩具|积木|潮玩|收藏|乐高/],
@@ -27,7 +27,8 @@ const feed = /来拼小圈|品牌特卖|清仓.*折起|猜你喜欢|为你推荐
 const store = /店铺|旗舰店|专卖店|自营|京东自|超市|店$/;
 const date = /((?:19|20)\d{2})[-./年](\d{1,2})[-./月](\d{1,2})日?/;
 const paid = /实付(?:款|金额)?|成交价|到手价?|合计|总计|应付/;
-const discount = /优惠|共减|原价|已减|挂牌|退款|立减|运费|商品总价|折扣|减免/;
+const discount =
+  /(?:支付)?优惠|共减|原价|已减|挂牌|退款|立减|运费|商品总价|折扣|减免/;
 const amount = /(?:¥\s*(\d[\d,.]*)|(\d[\d,.]*)\s*元)/;
 const controls =
   /商品信息|感谢使用|订单|配送|发货|预售|时间|支付|付款|收货|交易|物流|放入我的潮玩柜|再次拼单|联系客服|联系卖家|更多|售后|评价|包邮|复制|小票|成功|^详情$|^(京东|秒送|淘宝|天猫|拼多多|闲鱼|JD)$/i;
@@ -57,6 +58,16 @@ const objects: [RegExp, string, OrderCategoryId][] = [
   [/^(cosmetics|美妆)$/i, "美妆", "daily"],
 ];
 
+// A single OCR row can contain several competing amounts. Keep the
+// label with its own value, including when its value wraps to the next row.
+const wrappedLabel = new RegExp("^(" + paid.source + ")[:\\s()]*$");
+const priceBoundary = new RegExp(
+  "(?=" + paid.source + "|" + discount.source + ")",
+);
+function priceFields(text: string) {
+  return text.replace(/免运费/g, "").split(priceBoundary);
+}
+
 function facts(lines: OcrLine[], channel: string | null) {
   const dates =
     channel === "淘宝" || channel === "天猫"
@@ -85,32 +96,36 @@ function facts(lines: OcrLine[], channel: string | null) {
       }
       continue;
     }
-    const inline = text.match(paid);
-    const key = inline?.[0] ?? previous.match(paid)?.[0];
-    const value = inline ? text.slice(inline.index! + inline[0].length) : text;
-    const m = value.match(amount);
-    const raw = m?.[1] ?? m?.[2] ?? value.match(/^[:\s]*(\d[\d,.]*)$/)?.[1];
-    if (
-      !raw ||
-      (!key && !m && !/^\d+\.\d\d$/.test(text)) ||
-      (discount.test(text) && !inline) ||
-      (!inline && !key && discount.test(previous) && !amount.test(previous)) ||
-      /[-−]\s*¥/.test(value)
-    )
-      continue;
-    const cents = toFen(raw);
-    const rank = !key
-      ? 1
-      : /合计|总计|应付/.test(key)
-        ? 2
-        : /到手/.test(key)
-          ? 3
-          : key === "成交价" && channel === "闲鱼"
-            ? 5
-            : 4;
-    if (cents !== undefined && rank > priceRank) {
-      purchasePriceCents = cents;
-      priceRank = rank;
+    const prior = priceFields(previous).at(-1)!;
+    for (const field of priceFields(text)) {
+      if (discount.test(field)) continue;
+      const inline = field.match(paid);
+      const key = inline?.[0] ?? prior.match(wrappedLabel)?.[1];
+      const value = inline ? field.slice(inline[0].length) : field;
+      const m = value.match(amount);
+      const raw =
+        m?.[1] ?? m?.[2] ?? value.match(/^[:\s]*(\d[\d,.]*)\s*$/)?.[1];
+      if (
+        !raw ||
+        (!key && !m && !/^\d+\.\d\d$/.test(field)) ||
+        (!inline && discount.test(prior) && !amount.test(prior)) ||
+        /[-−]\s*$/.test(value.slice(0, m?.index))
+      )
+        continue;
+      const cents = toFen(raw);
+      const rank = !key
+        ? 1
+        : /合计|总计|应付/.test(key)
+          ? 2
+          : /到手/.test(key)
+            ? 3
+            : key === "成交价" && channel === "闲鱼"
+              ? 5
+              : 4;
+      if (cents !== undefined && rank > priceRank) {
+        purchasePriceCents = cents;
+        priceRank = rank;
+      }
     }
   }
   return { purchaseDate, purchasePriceCents };
@@ -175,6 +190,8 @@ function orderLines(input: OcrResult) {
   let channel: string | null = null;
   // Contact labels, names and numbers may be separate OCR lines.
   const blocked = new Set<OcrLine>();
+  let inDelivery = false;
+  let inIdentifier = false;
   for (const [i, line] of ordered.entries()) {
     const phone = ordered
       .slice(i, i + 3)
@@ -182,17 +199,53 @@ function orderLines(input: OcrResult) {
       .join("")
       .replace(/[ -]/g, "");
     const phoneStart = /^1[\d*×]{10}/.test(phone);
-    if (!phoneStart && !isPrivateOrderText(line.text)) continue;
+    const compact = line.text.replace(/[\s\p{Cf}]/gu, "");
+    const next = ordered[i + 1];
+    const product =
+      categories.some(([, pattern]) => pattern.test(line.text)) &&
+      !store.test(line.text) &&
+      next &&
+      (paid.test(next.text) ||
+        amount.test(next.text) ||
+        skuPrefix.test(next.text) ||
+        /颜色|色|尺码|容量/.test(next.text));
+    // Ignore model numbering only for a supported item row. All other
+    // privacy checks, including street and building markers, still apply.
+    const privateText = isPrivateOrderText(
+      product
+        ? line.text.replace(/(?<!\d)\d{1,3}号(?=\p{Script=Han})/gu, "")
+        : line.text,
+    );
+    // Stay inside a delivery block across unlabeled fragments. A suffix
+    // like 店 alone is not proof that a new merchant card has started.
+    if (
+      phoneStart ||
+      /收货|收件|寄件|送至|配送至|地址|住址|联系人|姓名|手机号|电话/.test(
+        compact,
+      )
+    ) {
+      inDelivery = true;
+    } else if (inDelivery && !privateText) {
+      if (
+        product ||
+        /^(商品信息|订单详情|订单信息|闲鱼|京东|淘宝|天猫|拼多多)$/.test(
+          compact,
+        ) ||
+        paid.test(compact) ||
+        date.test(compact)
+      )
+        inDelivery = false;
+    }
+    if (/(?:交易号|订单编号|订单号)[:：]?$/.test(compact)) inIdentifier = true;
+    else if (!/^[A-Za-z0-9_-]+$/.test(compact)) inIdentifier = false;
+    if (!inDelivery && !inIdentifier && !privateText) continue;
     blocked.add(line);
     const before = ordered[i - 1],
       after = ordered[i + 1];
     const shortName = /^[\p{Script=Han}·]{2,4}$|^[a-zA-Z ]{2,32}$/u;
     if (
-      /(?:收件人?|收货(?:地址|信息|人)?|姓名|联系人|昵称|交易号|订单编号|订单号|尾号|银行卡号|电话|手机号)[:\s]*$/.test(
-        line.text,
-      ) &&
-      after &&
-      !store.test(after.text)
+      /(?:昵称|交易号|订单编号|订单号|尾号|银行卡号)[:\s]*$/.test(line.text) &&
+      after
     )
       blocked.add(after);
     if (
@@ -205,7 +258,9 @@ function orderLines(input: OcrResult) {
   }
   for (const line of ordered) {
     const { text } = line;
-    channel ??= channels.find(([, pattern]) => pattern.test(text))?.[0] ?? null;
+    if (!blocked.has(line) || /^(支付宝交易号|卖家昵称|来拼小圈)/.test(text))
+      channel ??=
+        channels.find(([, pattern]) => pattern.test(text))?.[0] ?? null;
     if (feed.test(text)) {
       blocked.add(line);
       break;
