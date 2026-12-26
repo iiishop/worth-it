@@ -354,3 +354,22 @@ it("keeps manual selections intact but prevents historical presale and excluded 
     expect(await db.tagAffinity.count()).toBe(0);
   }
 });
+
+it.each([
+  "蓝牙耳机",
+  "蓝牙 耳机",
+  "降噪耳机",
+  "转接头",
+  "无线充电器",
+  "无线 充电器",
+  "120W 快充充电器",
+])("never learns excluded accessory %s from a lamp", async (phrase) => {
+  await db.initialize();
+  await db.saveItem({ ...item, name: "台灯 不含" + phrase, tags: ["床头"] });
+  expect(await db.historyStats({ name: phrase })).toEqual(new Map());
+  expect((await db.historyStats({ name: "台灯" })).get("床头")).toBeGreaterThan(
+    0,
+  );
+  await db.removeItem(item.id);
+  expect(await db.tagAffinity.count()).toBe(0);
+});

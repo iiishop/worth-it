@@ -4,12 +4,13 @@ const wattage =
   /\b(?:18|20|22\.5|25|30|33|35|40|45|50|60|65|66|67|80|90|96|100|120|140|150|180|200|240)\s*w\b/;
 const portSpec = /\b(?:\d+(?:\.\d+)?w)?[1-4]c[1-3]a\b/;
 
-export const tagTaxonomy = {
+const electronics = {
   // Electronics, photography and desk
   快充: /快充|闪充|氮化镓|\b(?:fast charg(?:e|ing)|gan|pd3(?:\.\d)?)\b/,
   充电器: /充电器|充电头|电源适配器|\b(?:charger|power adapter)\b/,
   充电宝: /充电宝|移动电源|\bpower ?bank\b/,
-  无线充电: /无线充|磁吸充|\b(?:magsafe|wireless charging)\b/,
+  无线充电:
+    /(?:无线|磁吸)\s*充(?:电(?:器|头|线|宝)?)?|\b(?:magsafe|wireless charg(?:ing|er))\b/,
   线材: /线材|数据线|充电线|网线|视频线|\b(?:cables?|usb-c cord)\b/,
   电池: /电池|\bbatter(?:y|ies)\b/,
   插座: /插座|插排|排插|\bpower strip\b/,
@@ -49,7 +50,7 @@ export const tagTaxonomy = {
   摄影: /摄影|拍照|\bphotography\b/,
   相机: /相机(?!包|带|套)|微单|单反|拍立得|徕卡|\b(?:camera|dslr|leica|lumix|instax|gopro|rx100\w*)\b|松下\s*(?:lx\d|数码相机)/,
   CCD: /\b(?:ccd|(?:dmc[- ]?)?lx[235])\b/,
-  镜头: /镜头|\b(?:lens|lenses)\b/,
+  镜头: /镜头|\b(?:camera )?lens(?:es)?\b/,
   三脚架: /三脚架|\btripod\b/,
   胶片: /胶片|胶卷|\bfilm roll\b/,
   闪光灯: /闪光灯|\bspeedlight\b/,
@@ -60,7 +61,9 @@ export const tagTaxonomy = {
   阅读器: /阅读器|电纸书|\b(?:kindle|e-reader)\b/,
   投影仪: /投影仪|投影机|\bprojector\b/,
   电视: /电视(?!柜)|\b(?:tv|television)\b/,
-
+};
+export const tagTaxonomy = {
+  ...electronics,
   // Clothing and accessories
   穿搭: /穿搭|服装|\b(?:fashion|clothing|apparel)\b/,
   女装: /女装|女款|\bwomen's wear\b/,
@@ -263,6 +266,55 @@ const patterns = Object.entries(tagTaxonomy).map(([tag, pattern]) => ({
   hints: literalHints(pattern),
 }));
 
+// The same aliases used by matchTags also determine the extent of a negated
+// phrase. Prefer the longest noun (e.g. 固态硬盘 over 硬盘, laptop stand over
+// laptop), then rescan that span for overlapping tags and specifications.
+// OCR may insert spaces inside Han words. Compact only for matching, never
+// for raw roots or English word boundaries.
+function compactHan(text: string) {
+  return text.replace(/(?<=\p{Script=Han}) (?=\p{Script=Han})/gu, "");
+}
+const electronicPrefixes = Object.entries(electronics).map(
+  ([tag, pattern]) => ({
+    tag: tag as BuiltInTag,
+    prefix: new RegExp("^(?:" + pattern.source + ")"),
+  }),
+);
+const modifiers = new Set<BuiltInTag>(["蓝牙", "降噪", "快充"]);
+const specPrefix = /^(?:\d+(?:\.\d+)?\s*w|[1-4]c[1-3]a|无线|磁吸|wireless\b)/;
+
+export function accessoryPrefix(text: string) {
+  let rest = compactHan(text);
+  const compact = rest;
+  let end = 0;
+  while (rest) {
+    const spec = specPrefix.exec(rest)?.[0];
+    let length = spec?.length ?? 0;
+    let modifier = true;
+    for (const { tag, prefix } of electronicPrefixes) {
+      const match = prefix.exec(rest);
+      if (match && match[0].length > length) {
+        length = match[0].length;
+        modifier = modifiers.has(tag);
+      }
+    }
+    if (!length) break;
+    rest = rest.slice(length);
+    if (!modifier || !spec || /\d/.test(spec))
+      end = compact.length - rest.length;
+    if (!modifier) break;
+    rest = rest.trimStart();
+  }
+  if (!end || compact === text) return text.slice(0, end);
+  // Translate the compact match back to the original field offsets.
+  let offset = 0;
+  for (let i = 0; i < end; i++) {
+    if (text[offset] === " " && compact[i] !== " ") offset++;
+    offset++;
+  }
+  return text.slice(0, offset);
+}
+
 // A watt rating alone is ambiguous once another product has been identified.
 // A port layout or an explicit charger clue still supplies independent evidence.
 const chargerContext = new Set<BuiltInTag>([
@@ -285,9 +337,11 @@ export function matchTags(
 ): BuiltInTag[] {
   if (!text) return [];
   const matches: BuiltInTag[] = [];
+  const compact = compactHan(text);
   for (const { tag, pattern, hints } of patterns) {
-    if (hints && !hints.some((word) => text.includes(word))) continue;
-    if (pattern.test(text)) matches.push(tag);
+    const subject = tag in electronics ? compact : text;
+    if (hints && !hints.some((word) => subject.includes(word))) continue;
+    if (pattern.test(subject)) matches.push(tag);
   }
   if (
     portSpec.test(text) ||
