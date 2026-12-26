@@ -38,7 +38,38 @@ function clean(value: unknown) {
 }
 
 const challengeRedirect = /\blocation\s*(?:(?:\.\s*href\s*)?=|\.\s*(?:replace|assign)\s*\()\s*["'][^"']*(?:passport|login|signin|captcha|verify|challenge)/i
-const optionalAction = /^请(?:先)?登录\s*(?:后|再)?\s*(?:收藏|加入购物车|加购|点赞|关注)[！!。]?$/
+
+// Login is required for some actions even on public pages. Classify what
+// each prompt restricts, independently of its element type and trailing copy.
+const loginPrompt = /(?<request>(?:请|需要?|必须)先?)?登[录陆][,，]?(?:之?后)?[,，]?(?:再|[才方即]?(?:能|可以?)|以)?/g
+const accountAction = /^(?:收藏|加入购物车|加购|点赞|关注|领券|领取|评论|分享|购买|下单|查看(?:我的|订单|购物车|优惠券|会员价))/
+const pageAction = /^(?:继续|查看|浏览|访问|阅读|显示|解锁|进入|见|看到)/
+
+function requiresLogin(text: string) {
+  for (const clause of text.replace(/\s+/g, '').split(/[。！？；;!?]+/)) {
+    for (const prompt of clause.matchAll(loginPrompt)) {
+      // The action can also precede the condition, e.g. 收藏商品需要登录.
+      const action = clause.slice(prompt.index + prompt[0].length) || clause.slice(0, prompt.index)
+      if (accountAction.test(action)) continue
+      if (prompt.groups?.['request'] || pageAction.test(action)) return true
+    }
+  }
+  return /(?:sign\s*in|log\s*in)\s+to\s+(?:view|continue|access)/i.test(text)
+}
+
+function hasAccessNotice(root: DocumentFragment) {
+  // Keep inline fragments together, but don't let an adjacent button supply
+  // the object of an unrelated prompt. The template is detached and inert.
+  for (const node of root.querySelectorAll('script,style,title')) node.remove()
+  const text = root.textContent ?? ''
+  if (/验证码|安全验证|人机验证|拖动滑块|滑动验证|完成验证|verify you are human/i.test(text)) return true
+  if (!/登|sign\s*in|log\s*in/i.test(text)) return false
+  for (const block of root.querySelectorAll('main,section,div,p,button,[role="button"],br')) {
+    block.before('。')
+    block.after('。')
+  }
+  return requiresLogin(root.textContent ?? '')
+}
 
 export function readMetadata(html: string, base: string): PageMetadata | 'blocked' {
   // Parse in inert template content. Never attach remote nodes to the live document.
@@ -60,14 +91,7 @@ export function readMetadata(html: string, base: string): PageMetadata | 'blocke
   }
 
   const product = firstProduct(root)
-  // Structured data and optional controls are not page-level access notices.
-  for (const node of root.querySelectorAll('script,style')) node.remove()
-  for (const control of root.querySelectorAll('button,a,[role="button"]')) {
-    if (optionalAction.test(clean(control.textContent))) control.remove()
-  }
-  if (/请先登录|请登录后|验证码|安全验证|人机验证|拖动滑块|滑动验证|完成验证|verify you are human/i.test(root.textContent ?? '')) {
-    return 'blocked'
-  }
+  if (hasAccessNotice(root)) return 'blocked'
 
   const result: PageMetadata = {}
   const name = clean(product['name']) || ogTitle || title
