@@ -64,6 +64,10 @@ export const categorySchema = z.strictObject({
 export const settingsSchema = z.strictObject({
   hapticsEnabled: z.boolean(),
   currencySymbol: text,
+  visionEnabled: z.boolean().optional(),
+  visionBaseUrl: z.string().optional(),
+  visionApiKey: z.string().optional(),
+  visionModel: z.string().optional(),
 });
 export type ItemRecord = z.infer<typeof itemSchema>;
 export type CategoryRecord = z.infer<typeof categorySchema>;
