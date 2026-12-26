@@ -89,6 +89,7 @@ function Card({
 }
 
 type Props = {
+  temporary?: boolean;
   items: ItemRecord[];
   categories: CategoryRecord[];
   today: string;
@@ -97,6 +98,7 @@ type Props = {
   open: (id: string) => void;
 };
 export function Grid({
+  temporary,
   items,
   categories,
   today,
@@ -167,12 +169,12 @@ export function Grid({
           <Money value={visible?.investment} />
         </div>
         <div>
-          <small>今日全库日均</small>
+          <small>{temporary ? "范围日均" : "今日全库日均"}</small>
           <Money value={all?.daily} daily />
         </div>
       </section>
       {(!all || !visible) && <em>合计超出显示范围，请核对金额</em>}
-      {items.length > 0 && (
+      {!temporary && items.length > 0 && (
         <>
           <Choice
             label="筛选分类"
@@ -232,10 +234,12 @@ export function Grid({
         </>
       )}
       {rows.length ? (
-        <div className="gridlist">
-          {rows.map((item) => (
-            <Card key={item.id} item={item} today={today} open={open} />
-          ))}
+        <div className="gridHost">
+          <div className="gridlist">
+            {rows.map((item) => (
+              <Card key={item.id} item={item} today={today} open={open} />
+            ))}
+          </div>
         </div>
       ) : (
         <section className="empty">
@@ -243,8 +247,12 @@ export function Grid({
             <Archive size={52} strokeWidth={1.5} />
             <PackageOpen size={32} />
           </div>
-          <h2>{items.length ? "这个范围还没有物品" : "记下第一件物品"}</h2>
-          {items.length ? (
+          <h2>
+            {items.length || temporary
+              ? "这个范围还没有物品"
+              : "记下第一件物品"}
+          </h2>
+          {temporary ? null : items.length ? (
             <button
               className="soft"
               onClick={() => {

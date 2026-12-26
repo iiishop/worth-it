@@ -1,0 +1,658 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Reorder, useDragControls, motion } from "motion/react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  Download,
+  GripVertical,
+  Plus,
+  Upload,
+  Vibrate,
+  ShieldCheck,
+  Pencil,
+  Trash2,
+} from "lucide-react";
+import { library } from "../data/library";
+import type { AppSettings, CategoryRecord } from "../domain/model";
+import { icons, Mark, categoryStyle, Choice } from "../components/Parts";
+import { Layer } from "../components/Layer";
+import { describeFile, photoCount, saveFile } from "../services/backup";
+import { pulse, setHaptics } from "../services/haptics";
+import { controlSpring, useQuiet } from "../theme/motion";
+import type { Snapshot } from "./Home";
+
+type Props = {
+  data: Snapshot;
+  manage: (on: boolean) => void;
+  removed: (id: string) => void;
+  restored: () => void;
+  drafts: number;
+  undo: boolean;
+  view: () => void;
+};
+type Preview = ReturnType<typeof describeFile>;
+type Panel =
+  | { kind: "edit" | "delete"; category: CategoryRecord }
+  | { kind: "preview"; file: Preview }
+  | { kind: "reading" };
+const palette = [...icons.keys()];
+const names = ["耳机", "衣服", "台灯", "键盘", "喷瓶", "唱片", "收纳盒"];
+const colors = ["海蓝", "莓红", "琥珀", "紫藤", "松绿", "赤陶", "岩灰"];
+
+function CategoryForm({
+  initial,
+  categories,
+  submit,
+}: {
+  initial: CategoryRecord;
+  categories: CategoryRecord[];
+  submit: (v: CategoryRecord) => void;
+}) {
+  const [row, set] = useState(initial),
+    [dirty, touch] = useState(false);
+  const name = row.name.trim(),
+    duplicate = categories.some(
+      (c) => c.id !== row.id && c.name.trim() === name,
+    );
+  const [Icon, color] = categoryStyle(row);
+  return (
+    <>
+      <div className="row">
+        <Icon size={28} color={color} />
+        <h2>{name || "分类预览"}</h2>
+      </div>
+      <label>
+        分类名称
+        <input
+          value={row.name}
+          onChange={(e) => {
+            touch(true);
+            set({ ...row, name: e.target.value });
+          }}
+        />
+      </label>
+      {dirty && !name && <em>请填写分类名称</em>}
+      {duplicate && <em>已有同名分类</em>}
+      <small>图标</small>
+      <Choice
+        label="图标"
+        value={row.icon}
+        select={(icon) => set({ ...row, icon })}
+        options={palette.map((id, n) => {
+          const Shape = icons.get(id)![0];
+          return [id, <Shape />, names[n]];
+        })}
+      />
+      <small>配色</small>
+      <Choice
+        label="配色"
+        value={row.color}
+        select={(color) => set({ ...row, color })}
+        options={palette.map((id, n) => [
+          id,
+          <span className="swatch" style={{ background: icons.get(id)![1] }}>
+            {row.color === id && <Check size={16} />}
+          </span>,
+          colors[n],
+        ])}
+      />
+      <button
+        className="primary"
+        disabled={!name || duplicate}
+        onClick={() => submit({ ...row, name })}
+      >
+        保存分类
+      </button>
+    </>
+  );
+}
+type RowProps = {
+  row: CategoryRecord;
+  index: number;
+  last: boolean;
+  move: (delta: number) => void;
+  panel: (p: Panel) => void;
+  finish: (cancel: boolean) => void;
+};
+function CustomRow({ row, index, last, move, panel, finish }: RowProps) {
+  const controls = useDragControls(),
+    quiet = useQuiet();
+  return (
+    <Reorder.Item
+      value={row.id}
+      dragListener={false}
+      dragControls={controls}
+      dragMomentum={false}
+      transition={controlSpring}
+      whileDrag={quiet ? {} : { scale: 1.02 }}
+      onDragEnd={(e) => finish(e.type === "pointercancel")}
+    >
+      <div className="between">
+        <button
+          className="categoryName"
+          onClick={() => panel({ kind: "edit", category: row })}
+        >
+          <Mark id={row.id} />
+          {row.name}
+          <Pencil size={15} />
+        </button>
+        <div className="row">
+          <button
+            aria-label={"上移" + row.name}
+            disabled={!index}
+            onClick={() => move(-1)}
+          >
+            <ArrowUp size={18} />
+          </button>
+          <button
+            aria-label={"下移" + row.name}
+            disabled={last}
+            onClick={() => move(1)}
+          >
+            <ArrowDown size={18} />
+          </button>
+          <button
+            aria-label={"删除" + row.name}
+            onClick={() => panel({ kind: "delete", category: row })}
+          >
+            <Trash2 size={18} />
+          </button>
+          <span
+            className="grip"
+            onPointerDown={(e) => {
+              controls.start(e);
+              pulse("Medium");
+            }}
+          >
+            <GripVertical />
+          </span>
+        </div>
+      </div>
+    </Reorder.Item>
+  );
+}
+function Inventory({
+  items,
+  categories,
+  photos,
+  settings,
+}: {
+  items: number;
+  categories: number;
+  photos: number;
+  settings: AppSettings;
+}) {
+  return (
+    <p>
+      {items} 件物品 · {categories} 个分类 · {photos} 张本地照片
+      <br />
+      <small>
+        触觉{settings.hapticsEnabled ? "开启" : "关闭"} · 货币{" "}
+        {settings.currencySymbol}
+      </small>
+    </p>
+  );
+}
+
+export function Preferences({
+  data,
+  manage,
+  drafts,
+  undo,
+  removed,
+  restored,
+  view,
+}: Props) {
+  const { categories, settings, items } = data;
+  const [panel, set] = useState<Panel>(),
+    [message, tell] = useState(""),
+    [error, fail] = useState(""),
+    [busy, progress] = useState(""),
+    [count, done] = useState<number>();
+  useEffect(() => {
+    if (message) {
+      const timer = setTimeout(() => tell(""), 2400);
+      return () => clearTimeout(timer);
+    }
+  }, [message]);
+  const lock = useRef(false),
+    token = useRef(0),
+    input = useRef<HTMLInputElement>(null);
+  const [order, arrange] = useState<string[]>(),
+    pending = useRef<string[] | undefined>(undefined);
+  const builtins = categories.filter((c) => c.builtin),
+    custom = categories.filter((c) => !c.builtin),
+    ids = custom.map((c) => c.id);
+  const list =
+    order &&
+    order.length === ids.length &&
+    ids.every((id) => order.includes(id))
+      ? order
+      : ids;
+  const external = items.filter(
+    (i) => i.imageDataUrl && !i.imageDataUrl.startsWith("data:"),
+  ).length;
+  const target = panel?.kind === "delete" ? panel.category : undefined;
+  const affected = items.filter((i) => i.categoryId === target?.id).length;
+  const active = !!panel;
+  useLayoutEffect(() => {
+    manage(active || !!busy);
+    if (!active) return;
+    const old = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = old;
+    };
+  }, [active, busy, manage]);
+  useEffect(
+    () => () => {
+      token.current++;
+      manage(false);
+    },
+    [manage],
+  );
+  function close() {
+    if (lock.current) return;
+    token.current++;
+    set(undefined);
+    fail("");
+    tell("");
+  }
+  function open(p: Panel) {
+    set(p);
+    fail("");
+    tell("");
+    pulse();
+  }
+  async function run(
+    label: string,
+    work: () => Promise<string>,
+    feedback: "Success" | "Light" | "Warning" = "Success",
+  ) {
+    if (lock.current) return;
+    lock.current = true;
+    progress(label);
+    fail("");
+    tell("");
+    try {
+      const text = await work();
+      tell(text);
+      if (text !== "已取消保存") pulse(feedback);
+    } catch {
+      fail(
+        label === "正在恢复，请勿关闭"
+          ? "无法恢复，本机数据未更改 · 请重选文件"
+          : label === "正在导出"
+            ? "未能保存备份，请重试"
+            : "未保存，请核对最新列表后重试",
+      );
+      pulse("Warning");
+    } finally {
+      progress("");
+      lock.current = false;
+    }
+  }
+  function preference(change: Partial<AppSettings>) {
+    void run(
+      "正在保存",
+      async () => {
+        await library.transaction("rw", library.settings, async () =>
+          library.saveSettings({ ...(await library.preferences()), ...change }),
+        );
+        if (change.hapticsEnabled !== undefined)
+          setHaptics(change.hapticsEnabled);
+        return "偏好已保存";
+      },
+      "Light",
+    );
+  }
+  function reorder(next?: string[]) {
+    arrange(undefined);
+    pending.current = undefined;
+    if (!next || next.every((id, n) => ids[n] === id)) return;
+    void run("正在排序", async () => {
+      await library.reorderCategories(next);
+      return "排序已保存";
+    });
+  }
+  async function read(file: File) {
+    const id = ++token.current;
+    set({ kind: "reading" });
+    fail("");
+    tell("");
+    done(undefined);
+    try {
+      const raw = await file.text();
+      if (id !== token.current) return;
+      const preview = describeFile(file.name, raw);
+      // The schema checks the data URI. Decode each local photo before
+      // offering to replace the library. Never fetch external covers here.
+      if (preview.photos) {
+        for (const item of JSON.parse(raw).items) {
+          if (!item.imageDataUrl?.startsWith("data:")) continue;
+          const image = new Image();
+          image.src = item.imageDataUrl;
+          await image.decode();
+          if (id !== token.current) return;
+        }
+      }
+      set({ kind: "preview", file: preview });
+      pulse("Warning");
+    } catch {
+      if (id !== token.current) return;
+      set(undefined);
+      fail("无法恢复，本机数据未更改 · 重选文件");
+      pulse("Warning");
+    }
+  }
+  function restore(file: Preview) {
+    void run("正在恢复，请勿关闭", async () => {
+      await library.importBackup(file.json);
+      setHaptics(file.settings.hapticsEnabled);
+      restored();
+      set(undefined);
+      done(file.itemCount);
+      return "";
+    });
+  }
+  const receipt = (
+    <div role="status" className="feedback">
+      {error ? <em>{error}</em> : busy || message}
+    </div>
+  );
+  const backup = () => run("正在导出", saveFile);
+  return (
+    <>
+      <div inert={active || !!busy}>
+        <header>
+          <h1>设置</h1>
+          <small>记物 · 1.0.0</small>
+        </header>
+        <div className="stack preferences">
+          <section className="paper stack">
+            <div className="between">
+              <h2>分类管理</h2>
+              <button
+                className="soft"
+                onClick={() =>
+                  open({
+                    kind: "edit",
+                    category: {
+                      id: crypto.randomUUID(),
+                      builtin: false,
+                      name: "",
+                      icon: "digital",
+                      color: "digital",
+                      order:
+                        categories.reduce((v, c) => Math.max(v, c.order), 6) +
+                        1,
+                    },
+                  })
+                }
+              >
+                <Plus size={18} />
+                新增分类
+              </button>
+            </div>
+            <div className="builtins">
+              {builtins.map((c) => (
+                <span className="row" key={c.id}>
+                  <Mark id={c.id} />
+                  {c.name}
+                </span>
+              ))}
+            </div>
+            <small>
+              内置分类固定 ·{" "}
+              {ids.length
+                ? "点名称编辑，拖动右侧手柄排序"
+                : "可添加自己的图标与配色"}
+            </small>
+            {!!list.length && (
+              <Reorder.Group
+                axis="y"
+                values={list}
+                onReorder={(next) => {
+                  pending.current = next;
+                  arrange(next);
+                }}
+              >
+                {list.map((id, n) => (
+                  <CustomRow
+                    key={id}
+                    row={custom.find((c) => c.id === id)!}
+                    index={n}
+                    last={n === list.length - 1}
+                    panel={open}
+                    finish={(cancel) =>
+                      reorder(cancel ? undefined : pending.current)
+                    }
+                    move={(step) => {
+                      const next = [...ids];
+                      next.splice(n, 1);
+                      next.splice(n + step, 0, id);
+                      reorder(next);
+                    }}
+                  />
+                ))}
+              </Reorder.Group>
+            )}
+          </section>
+          <section className="paper stack">
+            <h2>手感与显示</h2>
+            <div className="between">
+              <span className="row">
+                <Vibrate size={20} />
+                触觉反馈
+              </span>
+              <button
+                role="switch"
+                aria-label="触觉反馈"
+                aria-checked={settings.hapticsEnabled}
+                className="toggle"
+                onClick={() =>
+                  preference({ hapticsEnabled: !settings.hapticsEnabled })
+                }
+              >
+                <motion.span
+                  transition={controlSpring}
+                  animate={{ x: settings.hapticsEnabled ? 22 : 0 }}
+                />
+              </button>
+            </div>
+            <div className="between">
+              <small>
+                {settings.hapticsEnabled
+                  ? "在支持震动的 Android 设备上体验"
+                  : "开启触觉反馈后可试震"}
+              </small>
+              <button
+                className="soft"
+                disabled={!settings.hapticsEnabled}
+                onClick={() => pulse("Medium")}
+              >
+                试震一下
+              </button>
+            </div>
+            <b>货币符号</b>
+            <small>
+              只改变显示符号，不换算金额 · {settings.currencySymbol}128.00
+            </small>
+            <Choice
+              feedback={false}
+              label="货币符号"
+              style="sort"
+              options={["¥", "$", "€", "£", "₩"].map((s) => [s, s])}
+              value={settings.currencySymbol}
+              select={(currencySymbol) => {
+                if (currencySymbol !== settings.currencySymbol)
+                  preference({ currencySymbol });
+              }}
+            />
+          </section>
+          <section className="paper stack">
+            <h2>本地备份</h2>
+            <p>明文 JSON 含物品、分类、设置、照片和备注，请妥善保管。</p>
+            <small>{external} 张网络封面只保存地址，离线可能无法显示。</small>
+            <div className="pair">
+              <button className="primary" onClick={backup}>
+                <Download size={18} />
+                导出 JSON
+              </button>
+              <button
+                className="soft"
+                onClick={() => {
+                  pulse();
+                  input.current?.click();
+                }}
+              >
+                <Upload size={18} />
+                导入恢复
+              </button>
+            </div>
+            <input
+              hidden
+              ref={input}
+              type="file"
+              accept="application/json,.json"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                if (f) void read(f);
+              }}
+            />
+            {count !== undefined && (
+              <button className="soft" onClick={view}>
+                已恢复 {count} 件物品 · 查看物品库
+              </button>
+            )}
+          </section>
+          <section className="paper stack">
+            <h2 className="row">
+              <ShieldCheck size={20} />
+              关于与隐私
+            </h2>
+            <p>
+              物品记录与本地照片保存在本机，不上传到云端。仅在你主动粘贴解析或刷新时读取公开商品信息。网络封面会向图片来源请求，原链接由浏览器打开。备份去向由你选择。
+            </p>
+            <small>
+              未保存草稿和删除撤销仅本次会话有效，刷新或重启后失效。
+            </small>
+          </section>
+        </div>
+      </div>
+      {!active && receipt}
+      {panel && (
+        <Layer label="管理本机数据" close={close}>
+          <header>
+            <h2>
+              {panel.kind === "edit"
+                ? ids.includes(panel.category.id)
+                  ? "编辑分类"
+                  : "新增分类"
+                : target
+                  ? "删除分类"
+                  : "导入恢复"}
+            </h2>
+            <button disabled={!!busy} onClick={close}>
+              取消
+            </button>
+          </header>
+          <div className="stack body" inert={!!busy}>
+            {panel.kind === "reading" && <p>正在校验备份…</p>}
+            {panel.kind === "edit" && (
+              <CategoryForm
+                initial={panel.category}
+                categories={categories}
+                submit={(v) =>
+                  run("正在保存", async () => {
+                    await library.transaction(
+                      "rw",
+                      library.categories,
+                      async () => {
+                        const current = await library.categories.get(v.id);
+                        if (
+                          JSON.stringify(current) !==
+                          JSON.stringify(
+                            panel.category.name ? panel.category : undefined,
+                          )
+                        )
+                          throw Error();
+                        await library.saveCategory(v);
+                      },
+                    );
+                    set(undefined);
+                    return "分类已保存";
+                  })
+                }
+              />
+            )}
+            {target && (
+              <>
+                <p>
+                  删除「{target.name}」？其中 {affected}{" "}
+                  件物品将移到「其他」，物品和照片都会保留。
+                </p>
+                <button
+                  className="danger"
+                  onClick={() =>
+                    run(
+                      "正在删除",
+                      async () => {
+                        await (affected
+                          ? library.moveToOtherAndRemove(target.id)
+                          : library.removeCategory(target.id));
+                        removed(target.id);
+                        set(undefined);
+                        return "分类已删除";
+                      },
+                      "Warning",
+                    )
+                  }
+                >
+                  {affected ? "移入其他并删除" : "删除分类"}
+                </button>
+              </>
+            )}
+            {panel.kind === "preview" && (
+              <>
+                <b>
+                  {panel.file.name} · v{panel.file.version}
+                </b>
+                <small>{panel.file.time}</small>
+                <h2>当前本机</h2>
+                <Inventory
+                  items={items.length}
+                  categories={categories.length}
+                  photos={photoCount(items)}
+                  settings={settings}
+                />
+                <h2>备份内容</h2>
+                <Inventory
+                  items={panel.file.itemCount}
+                  categories={panel.file.categoryCount}
+                  photos={panel.file.photos}
+                  settings={panel.file.settings}
+                />
+                <p>将替换本机数据，无法撤销。建议先导出当前备份。</p>
+                {(drafts > 0 || undo) && (
+                  <em>
+                    将清除 {drafts} 份未保存草稿及删除撤销记录，可取消返回处理。
+                  </em>
+                )}
+                <button className="soft" onClick={backup}>
+                  先备份
+                </button>
+                <button className="primary" onClick={() => restore(panel.file)}>
+                  确认替换本机数据
+                </button>
+              </>
+            )}
+          </div>
+          {receipt}
+        </Layer>
+      )}
+    </>
+  );
+}

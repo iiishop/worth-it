@@ -372,6 +372,9 @@ export async function sourceEdits(browser, url) {
   const filled = await saveAndRead();
   assert.ok(filled[2] > accepted[2]);
   assert.deepEqual(filled, [source, 76500, filled[2], image, 2500]);
+  await share.fill("https://item.jd.com/blocked-change");
+  await page.getByText(/新链接未读取到价格和图片，采用后会移除旧来源/).waitFor();
+  assert.equal(await field("current").inputValue(), "765.00");
   await field("url").fill("");
   assert.deepEqual(await saveAndRead(), [
     undefined,

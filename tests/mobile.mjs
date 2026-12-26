@@ -1,3 +1,4 @@
+import { insights } from "./insights.mjs";
 import { review, sources, sourceEdits } from "./review.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
@@ -252,8 +253,10 @@ try {
     [390, 844],
     [412, 915],
     [320, 480],
-  ])
+  ]) {
     await scenario(w, h, w === 412);
+    await insights(browser, server.resolvedUrls.local[0], w, h);
+  }
 } finally {
   await browser.close();
   await server.close();
