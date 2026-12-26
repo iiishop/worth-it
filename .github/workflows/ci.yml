@@ -32,7 +32,7 @@ jobs:
       - name: Build and verify signed APKs
         working-directory: android
         run: |
-          ./gradlew assembleDebug assembleRelease
+          ./gradlew :app:testDebugUnitTest assembleDebug assembleRelease
           for variant in debug release; do
             "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "app/build/outputs/apk/$variant/app-$variant.apk"
           done
