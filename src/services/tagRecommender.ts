@@ -37,13 +37,22 @@ function normalize(value?: string | null) {
   );
 }
 
+// Strip only an explicitly excluded badge or accessory, within its own field.
+// Keep the original store identity for history lookups.
+const excludedClue =
+  /(?:非|不是|并非|无|没有|未享受|不参加|不支持|不含|不包含|不带|不送|不配|不提供|不享受|不赠送|不包|不适用|不享)\s*(?:(?:京东|平台|百亿|官方)\s*)?(?:预售|预定款|自营|官方旗舰|官旗|二手|补贴|优惠|立减|共减|折扣|满减|特价|好价|(?:\d+(?:\.\d+)?\s*w\s*)?(?:快充|闪充|充电器|充电头|电源适配器|数据线|充电线|耳机)|pre-?order|charger)|\b(?:no|without|not|non)[ -]+(?:pre-?order|charger|fast charging|discount|subsidy|self-operated)\b/g;
+
+function evidence(value?: string | null) {
+  return normalize(value).replace(excludedClue, " ").trim();
+}
+
 const maxRoots = 12;
 const highConfidenceScore = 75;
 
 // Persist product roots, never notes, OCR text or photo labels. Cap the
 // per-item fan-out even for unrecognized names or long imported descriptions.
 export function affinityKeys(input: TagInput): string[] {
-  const product = normalize([input.name, input.skuSpec].join(" "));
+  const product = [input.name, input.skuSpec].map(evidence).join(" ").trim();
   const keys = new Set<string>();
   for (const tag of matchTags(product)) {
     keys.add("root:" + normalize(tag));
@@ -51,6 +60,8 @@ export function affinityKeys(input: TagInput): string[] {
   }
   for (const [word] of product.matchAll(/[a-z0-9]+|\p{Script=Han}+/gu)) {
     if (keys.size >= maxRoots) break;
+    // Bare wattage must not connect an appliance to a charger of the same power.
+    if (/^\d+w$/.test(word) && !keys.has("root:充电器")) continue;
     if (word.length >= 2 && word.length <= 24 && !/^\d+$/.test(word)) {
       keys.add("root:" + word);
     }
@@ -69,11 +80,11 @@ function orderTags(
   add: (tag: BuiltInTag, score: number) => void,
 ) {
   if (normalize(input.channel) === "闲鱼") add("二手", 80);
-  const store = normalize(input.storeName);
+  const store = evidence(input.storeName);
   if (store.includes("自营")) add("自营", 75);
   if (store.includes("官方旗舰") || store.includes("官旗")) add("官旗", 75);
   const discount = input.discountCents ?? 0;
-  const flags = normalize(input.orderFlags?.join(" "));
+  const flags = input.orderFlags?.map(evidence).join(" ") ?? "";
   if (/预售|\bpre-?order\b/.test(flags)) add("预售", 75);
   if (flags.includes("补贴")) add("补贴", 65);
   if (
@@ -112,19 +123,20 @@ export function recommendTags(
   }
 
   // Store badges already provide order context. Don't count them twice.
-  const merchant = normalize(input.storeName).replace(
+  const merchant = evidence(input.storeName).replace(
     /自营|官方旗舰|官旗/g,
     " ",
   );
-  const text = normalize(
-    [
-      input.name,
-      input.skuSpec,
-      merchant,
-      input.note,
-      ...(input.modelHints ?? []),
-    ].join(" "),
-  );
+  const text = [
+    input.name,
+    input.skuSpec,
+    merchant,
+    input.note,
+    ...(input.modelHints ?? []),
+  ]
+    .map(evidence)
+    .join(" ")
+    .trim();
   for (const tag of matchTags(text)) {
     add(tag, "keyword", 80);
     for (const related of relatedTags[tag] ?? []) add(related, "keyword", 45);

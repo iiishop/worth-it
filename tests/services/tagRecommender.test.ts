@@ -314,3 +314,61 @@ it("reserves metadata keys even when product roots reach their limit", () => {
   ]);
   expect(affinityKeys({ name: "123456", skuSpec: "A" })).toEqual([]);
 });
+
+const exclusions: [TagInput, string[]][] = [
+  [{ name: "现货非预售" }, ["预售"]],
+  [{ orderFlags: ["非预售", "无优惠"] }, ["预售", "好价"]],
+  [{ orderFlags: ["无百亿补贴", "不参加满减"] }, ["补贴", "好价"]],
+  [{ name: "非自营" }, ["自营"]],
+  [{ storeName: "非京东自营 非官方旗舰店" }, ["自营", "官旗"]],
+  [{ name: "不含充电器" }, ["充电器", "数码配件"]],
+  [{ skuSpec: "不含 120W 充电器" }, ["充电器", "快充", "数码配件"]],
+  [
+    { note: "不支持快充", modelHints: ["无补贴"] },
+    ["快充", "充电器", "补贴", "好价"],
+  ],
+];
+it.each(exclusions)(
+  "excludes negative evidence in %j from ranking and learning",
+  (input, excluded) => {
+    const names = tags(input),
+      keys = affinityKeys(input);
+    for (const tag of excluded) {
+      expect(names).not.toContain(tag);
+      expect(keys).not.toContain("root:" + tag);
+    }
+  },
+);
+
+it.each([
+  ["60W 台灯", "", "灯具"],
+  ["台灯", "120W", "灯具"],
+  ["65W 风扇", "", "风扇"],
+  ["speaker", "30 W", "音箱"],
+])(
+  "keeps appliance wattage out of charger roots for %s",
+  (name, skuSpec, expected) => {
+    const input = { name, skuSpec };
+    expect(tags(input)).toEqual([expected]);
+    expect(affinityKeys(input)).toContain("root:" + expected);
+    expect(affinityKeys(input)).not.toContain("root:快充");
+    expect(affinityKeys(input)).not.toContain("root:充电器");
+  },
+);
+it("keeps independent positive evidence adjacent to exclusions", () => {
+  const input = {
+    name: "预售台灯 不含充电器",
+    orderFlags: ["无优惠", "百亿补贴"],
+  };
+  expect(tags(input)).toEqual(
+    expect.arrayContaining(["预售", "灯具", "补贴", "好价"]),
+  );
+  expect(affinityKeys(input)).toContain("root:预售");
+  expect(affinityKeys(input)).not.toContain("root:充电器");
+  for (const name of ["120W", "2C1A", "120W2C1A"]) {
+    expect(tags({ name })).toEqual(expect.arrayContaining(["快充", "充电器"]));
+    expect(affinityKeys({ name })).toEqual(
+      expect.arrayContaining(["root:快充", "root:充电器"]),
+    );
+  }
+});

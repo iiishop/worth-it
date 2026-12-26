@@ -1,7 +1,8 @@
 // Inputs are NFKC-normalized and lowercased. Keep patterns stateless: these
 // same matches supply both recommendation evidence and canonical word roots.
-const chargingSpec =
-  /\b(?:(?:18|20|22\.5|25|30|33|35|40|45|50|60|65|66|67|80|90|96|100|120|140|150|180|200|240)\s*w(?:[1-4]c[1-3]a)?|[1-4]c[1-3]a)\b/;
+const wattage =
+  /\b(?:18|20|22\.5|25|30|33|35|40|45|50|60|65|66|67|80|90|96|100|120|140|150|180|200|240)\s*w\b/;
+const portSpec = /\b(?:\d+(?:\.\d+)?w)?[1-4]c[1-3]a\b/;
 
 export const tagTaxonomy = {
   // Electronics, photography and desk
@@ -245,17 +246,54 @@ export const tagTaxonomy = {
 
 export type BuiltInTag = keyof typeof tagTaxonomy;
 
-const patterns = Object.entries(tagTaxonomy) as [BuiltInTag, RegExp][];
-export function* matchTags(text: string): Generator<BuiltInTag> {
-  if (!text) return;
-  const charging = chargingSpec.test(text);
-  for (const [tag, pattern] of patterns) {
-    if (
-      pattern.test(text) ||
-      (charging && (tag === "快充" || tag === "充电器"))
-    )
-      yield tag;
+// Most entries consist entirely of literal aliases plus a bounded English
+// term. Avoid compiling hundreds of regexes on the first recommendation.
+// Only optimize this narrow shape. All other expressions run unchanged.
+function literalHints(pattern: RegExp) {
+  const parts =
+    /^([\p{Script=Han}|]+)\|\\b(?:([a-z -]+)|\(\?:([a-z |\-]+)\))\\b$/u.exec(
+      pattern.source,
+    );
+  if (!parts) return;
+  return [...parts[1].split("|"), ...(parts[2] ?? parts[3]).split("|")];
+}
+const patterns = Object.entries(tagTaxonomy).map(([tag, pattern]) => ({
+  tag: tag as BuiltInTag,
+  pattern,
+  hints: literalHints(pattern),
+}));
+
+// A watt rating alone is ambiguous once another product has been identified.
+// A port layout or an explicit charger clue still supplies independent evidence.
+const chargerContext = new Set<BuiltInTag>([
+  "充电器",
+  "快充",
+  "数码",
+  "数码配件",
+  "自营",
+  "官旗",
+  "预售",
+  "好价",
+  "二手",
+  "补贴",
+  "礼物",
+  "限量",
+]);
+export function matchTags(text: string): BuiltInTag[] {
+  if (!text) return [];
+  const matches: BuiltInTag[] = [];
+  for (const { tag, pattern, hints } of patterns) {
+    if (hints && !hints.some((word) => text.includes(word))) continue;
+    if (pattern.test(text)) matches.push(tag);
   }
+  if (
+    portSpec.test(text) ||
+    (wattage.test(text) && matches.every((tag) => chargerContext.has(tag)))
+  ) {
+    if (!matches.includes("充电器")) matches.unshift("充电器");
+    if (!matches.includes("快充")) matches.unshift("快充");
+  }
+  return matches;
 }
 
 // Broader terms are weaker suggestions, never recursive matches.

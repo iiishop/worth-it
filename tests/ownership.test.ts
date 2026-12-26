@@ -307,3 +307,14 @@ it("promotes only current selections through real history, undo and cold restore
   expect(await rank()).toEqual(restored);
   expect(restored[0].tag).toBe("出行装备");
 });
+
+it("does not learn charger associations from lamp wattage or excluded accessories", async () => {
+  await db.initialize();
+  await db.saveItem({ ...item, name: "60W 台灯 不含充电器", tags: ["床头"] });
+  expect(await db.historyStats({ name: "60W 充电器" })).toEqual(new Map());
+  expect((await db.historyStats({ name: "台灯" })).get("床头")).toBeGreaterThan(
+    0,
+  );
+  await db.removeItem(item.id);
+  expect(await db.tagAffinity.count()).toBe(0);
+});
