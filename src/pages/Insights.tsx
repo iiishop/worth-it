@@ -104,7 +104,7 @@ function Rows({
   const quiet = useQuiet(),
     rank = ["daily", "days", "price"].includes(mode);
   return (
-    <div>
+    <div className="rankRows">
       {items.map((i, n) => {
         const origin = "stats/" + mode + "/" + i.id,
           c = cost(i, today);
@@ -127,6 +127,7 @@ function Rows({
             <span className="rankBody">
               <span className="between">
                 <motion.span
+                  layout="position"
                   layoutId={quiet ? undefined : shared(origin, "title")}
                   transition={cardExpandSpring}
                 >

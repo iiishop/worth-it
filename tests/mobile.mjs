@@ -1,3 +1,5 @@
+import { layout } from "./layout.mjs";
+import { recovery } from "./recovery.mjs";
 import { insights } from "./insights.mjs";
 import { review, sources, sourceEdits } from "./review.mjs";
 import assert from "node:assert/strict";
@@ -245,6 +247,7 @@ async function scenario(width, height, quiet) {
   await page.close();
 }
 try {
+  await recovery(browser, server.resolvedUrls.local[0]);
   await sourceEdits(browser, server.resolvedUrls.local[0]);
   await sources(browser, server.resolvedUrls.local[0]);
   await review(browser, server.resolvedUrls.local[0]);
@@ -255,6 +258,7 @@ try {
     [320, 480],
   ]) {
     await scenario(w, h, w === 412);
+    await layout(browser, server.resolvedUrls.local[0], w, h);
     await insights(browser, server.resolvedUrls.local[0], w, h);
   }
 } finally {

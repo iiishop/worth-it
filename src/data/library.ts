@@ -62,7 +62,8 @@ export class Library extends Dexie {
   declare categories: Table<CategoryRecord, string>;
   declare settings: Table<AppSettings, string>;
   constructor(name = "WorthIt") {
-    super(name);
+    // Wait for durable commits before acknowledging writes in Android WebView.
+    super(name, { chromeTransactionDurability: "strict" });
     this.version(1).stores({
       items: "id,categoryId,purchaseDate,status,updatedAt",
       categories: "id,&name,order",

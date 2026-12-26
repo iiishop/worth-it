@@ -262,10 +262,14 @@ export function Editor({
   return (
     <Layer label={d.base ? "编辑物品" : "记一物"} close={leave}>
       <div className="handle" />
-      <header>
+      <header className="editorHeader">
         <h2>{d.base ? "编辑物品" : "记一物"}</h2>
         {dirty && (
-          <button disabled={busy} onClick={() => confirm(!discard)}>
+          <button
+            className="discardDraft"
+            disabled={busy}
+            onClick={() => confirm(!discard)}
+          >
             放弃草稿
           </button>
         )}

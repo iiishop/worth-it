@@ -32,8 +32,11 @@ type Props = {
   view: () => void;
 };
 type Preview = ReturnType<typeof describeFile>;
+type CategoryAction = { kind: "edit" | "delete"; category: CategoryRecord };
+class StaleCategory extends Error {}
 type Panel =
-  | { kind: "edit" | "delete"; category: CategoryRecord }
+  | { kind: "edit"; category: CategoryRecord }
+  | { kind: "delete"; category: CategoryRecord; itemIds: string[] }
   | { kind: "preview"; file: Preview }
   | { kind: "reading" };
 const palette = [...icons.keys()];
@@ -112,7 +115,7 @@ type RowProps = {
   index: number;
   last: boolean;
   move: (delta: number) => void;
-  panel: (p: Panel) => void;
+  panel: (p: CategoryAction) => void;
   finish: (cancel: boolean) => void;
 };
 function CustomRow({ row, index, last, move, panel, finish }: RowProps) {
@@ -233,8 +236,9 @@ export function Preferences({
   const external = items.filter(
     (i) => i.imageDataUrl && !i.imageDataUrl.startsWith("data:"),
   ).length;
-  const target = panel?.kind === "delete" ? panel.category : undefined;
-  const affected = items.filter((i) => i.categoryId === target?.id).length;
+  const deletion = panel?.kind === "delete" ? panel : undefined;
+  const target = deletion?.category;
+  const affected = deletion?.itemIds.length ?? 0;
   const active = !!panel;
   useLayoutEffect(() => {
     manage(active || !!busy);
@@ -259,8 +263,19 @@ export function Preferences({
     fail("");
     tell("");
   }
-  function open(p: Panel) {
-    set(p);
+  function open({ kind, category }: CategoryAction) {
+    set(
+      kind === "edit"
+        ? { kind, category }
+        : {
+            kind,
+            category,
+            itemIds: items
+              .filter((i) => i.categoryId === category.id)
+              .map((i) => i.id)
+              .sort(),
+          },
+    );
     fail("");
     tell("");
     pulse();
@@ -279,7 +294,18 @@ export function Preferences({
       const text = await work();
       tell(text);
       if (text !== "已取消保存") pulse(feedback);
-    } catch {
+    } catch (cause) {
+      if (cause instanceof StaleCategory) {
+        set(undefined);
+        tell("分类或归属已变化，请重新确认");
+        pulse("Warning");
+        return;
+      }
+      if (!panel && label !== "正在导出") {
+        tell("未保存，请核对最新列表后重试");
+        pulse("Warning");
+        return;
+      }
       fail(
         label === "正在恢复，请勿关闭"
           ? "无法恢复，本机数据未更改 · 请重选文件"
@@ -323,8 +349,9 @@ export function Preferences({
     tell("");
     done(undefined);
     try {
-      const raw = await file.text();
+      const bytes = await file.arrayBuffer();
       if (id !== token.current) return;
+      const raw = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
       const preview = describeFile(file.name, raw);
       // The schema checks the data URI. Decode each local photo before
       // offering to replace the library. Never fetch external covers here.
@@ -357,7 +384,7 @@ export function Preferences({
     });
   }
   const receipt = (
-    <div role="status" className="feedback">
+    <div role="status" className={error ? "inlineError" : "feedback"}>
       {error ? <em>{error}</em> : busy || message}
     </div>
   );
@@ -522,6 +549,7 @@ export function Preferences({
                 if (f) void read(f);
               }}
             />
+            {!active && error && receipt}
             {count !== undefined && (
               <button className="soft" onClick={view}>
                 已恢复 {count} 件物品 · 查看物品库
@@ -542,7 +570,7 @@ export function Preferences({
           </section>
         </div>
       </div>
-      {!active && receipt}
+      {!active && !error && receipt}
       {panel && (
         <Layer label="管理本机数据" close={close}>
           <header>
@@ -600,9 +628,30 @@ export function Preferences({
                     run(
                       "正在删除",
                       async () => {
-                        await (affected
-                          ? library.moveToOtherAndRemove(target.id)
-                          : library.removeCategory(target.id));
+                        await library.transaction(
+                          "rw",
+                          library.categories,
+                          library.items,
+                          async () => {
+                            const current = await library.categories.get(
+                              target.id,
+                            );
+                            const members = await library.items
+                              .where("categoryId")
+                              .equals(target.id)
+                              .primaryKeys();
+                            if (
+                              JSON.stringify(current) !==
+                                JSON.stringify(target) ||
+                              JSON.stringify(members.sort()) !==
+                                JSON.stringify(deletion.itemIds)
+                            )
+                              throw new StaleCategory();
+                            if (affected)
+                              await library.moveToOtherAndRemove(target.id);
+                            else await library.removeCategory(target.id);
+                          },
+                        );
                         removed(target.id);
                         set(undefined);
                         return "分类已删除";

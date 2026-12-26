@@ -420,6 +420,7 @@ select {
   position: fixed;
   inset: 0;
   z-index: 4;
+  overflow: clip;
   background: #25272152;
   display: flex;
   overscroll-behavior: none;
@@ -511,6 +512,10 @@ dd {
   background: var(--card);
   display: flex;
   flex-direction: column;
+}
+.sheet > header,
+.sheet > footer {
+  flex: none;
 }
 .sheet h2 {
   flex: 1;
@@ -1102,11 +1107,78 @@ main .feedback:not(:empty) {
   pointer-events: none;
   z-index: 3;
 }
-.settlement > .between:last-child {
-  position: sticky;
-  bottom: 0;
-  background: var(--card);
-  padding-block: 4px;
+/* Keep projected source geometry out of the document scroll extent. */
+.rankRows {
+  overflow: clip;
+  overflow-clip-margin: 6px;
+}
+.settlement {
+  max-height: calc(100dvh - var(--top) - var(--bottom) - 12px);
+  gap: 10px;
+}
+.settlementFields {
+  overflow-y: auto;
+  min-height: 0;
+  padding: 6px;
+  margin: -6px;
+  scroll-padding: 8px;
+}
+.settlementFields > * {
+  flex: none;
+}
+.settlementFields:empty {
+  display: none;
+}
+.comparison {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 8px;
+  align-items: center;
+}
+.settlementActions {
+  flex: none;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.settlementActions .primary {
+  padding-inline: 12px;
+}
+.inlineError {
+  padding: 12px;
+  background: #fce9e5;
+  border-radius: 12px;
+}
+@container (max-width: 19rem) {
+  .rankBody .between > span,
+  .shareRow .row {
+    flex: auto;
+  }
+  .editorHeader .discardDraft {
+    order: 1;
+    flex-basis: 100%;
+    justify-content: flex-start;
+    padding-left: 0;
+  }
+}
+@container (max-width: 16rem) {
+  .comparison {
+    grid-template-columns: 1fr;
+  }
+  .sheet > footer .between {
+    flex-direction: row;
+    align-items: center;
+  }
+  .sheet > footer .between > div {
+    flex: 1;
+  }
+  .sheet > footer button {
+    min-width: 0;
+    padding-inline: 12px;
+  }
+  .sheet > footer .money {
+    font-size: 1rem;
+  }
 }
 @keyframes grow {
   from {

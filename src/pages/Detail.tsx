@@ -231,25 +231,27 @@ export function Detail({
         {notice === "结算已更新" && <small role="status">{notice}</small>}
         {d && next ? (
           <div className="stack settlement" ref={panel}>
-            <Settlement
-              d={d}
-              change={(patch) => {
-                touch(true);
-                set(edit(d, patch));
-              }}
-              today={today}
-              errors={touched ? next.errors : {}}
-            />
-            {next.preview && (
-              <>
-                <small>净成本 · 陪伴 · 日均</small>
-                <div className="between">
-                  <Comparison item={item} today={today} />→
-                  <Comparison item={next.item} today={today} />
-                </div>
-              </>
-            )}
-            <div className="between">
+            <div className="stack settlementFields">
+              <Settlement
+                d={d}
+                change={(patch) => {
+                  touch(true);
+                  set(edit(d, patch));
+                }}
+                today={today}
+                errors={touched ? next.errors : {}}
+              />
+              {next.preview && (
+                <>
+                  <small>净成本 · 陪伴 · 日均</small>
+                  <div className="comparison">
+                    <Comparison item={item} today={today} />→
+                    <Comparison item={next.item} today={today} />
+                  </div>
+                </>
+              )}
+            </div>
+            <div className="settlementActions">
               <button disabled={busy} onClick={back}>
                 取消
               </button>

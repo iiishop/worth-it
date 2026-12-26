@@ -20,3 +20,30 @@ test("Preview uses the validated original, never the file modification time", as
   expect(() => describeFile(filename, '{"version":2}')).toThrow();
   await db.delete();
 });
+
+test("restore requests durable IndexedDB commits before reporting success", async () => {
+  const db = new Library("durability");
+  await db.initialize();
+  const json = await db.exportBackup();
+  let durability;
+  db.items.hook("creating", (_key, _obj, tx) => {
+    durability = tx.idbtrans.durability;
+  });
+  const snapshot = JSON.parse(json);
+  snapshot.items = [
+    {
+      name: "Lamp",
+      id: "1",
+      categoryId: "other",
+      purchaseDate: "2026-01-01",
+      purchasePrice: 100,
+      channel: "官网",
+      status: "active",
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ];
+  await db.importBackup(JSON.stringify(snapshot));
+  expect(durability).toBe("strict");
+  await db.delete();
+});
