@@ -1,0 +1,144 @@
+import { library } from "../data/library";
+import {
+  appendPricePoint,
+  historyForItem,
+  type PricePoint,
+  type TrackedItem,
+} from "../domain/priceHistory";
+import { parseLink } from "./linkParser";
+import { publicUrl } from "./shareText";
+
+const cooldown = 12 * 60 * 60 * 1000;
+const running = new Set<string>();
+type Identity = Pick<TrackedItem, "id">;
+type Source = Exclude<PricePoint["source"], "purchase">;
+
+function priceFields(
+  item: TrackedItem,
+  currentPrice: number,
+  source: Source,
+  now: number,
+) {
+  const recordedAt = new Date(now).toISOString();
+  return {
+    currentPrice,
+    currentPriceUpdatedAt: now,
+    updatedAt: Math.max(item.updatedAt, now),
+    priceHistory: appendPricePoint(historyForItem(item), {
+      recordedAt,
+      source,
+      priceCents: currentPrice,
+    }),
+    ...(source === "auto_fetch" ? { lastPriceAutoCheckAt: recordedAt } : {}),
+  };
+}
+
+/** Call before saving a new item with a parsed public offer. No second GET. */
+export function initializePrice(
+  item: TrackedItem,
+  now = Date.now(),
+): TrackedItem {
+  const base = {
+    ...item,
+    currentPrice: undefined,
+    currentPriceUpdatedAt: undefined,
+  };
+  if (item.currentPrice === undefined || !item.sourceUrl)
+    return { ...item, priceHistory: historyForItem(item) };
+  return {
+    ...item,
+    ...priceFields(base, item.currentPrice, "auto_fetch", now),
+  };
+}
+
+export function recordPrice(
+  { id }: Identity,
+  cents: number,
+  source: "manual" | "screenshot_ocr",
+  now = Date.now(),
+) {
+  return library.transaction("rw", library.items, async () => {
+    const item = await library.items.get(id);
+    if (!item) return { status: "stale" } as const;
+    await library.items.update(id, priceFields(item, cents, source, now));
+    return { status: "success" } as const;
+  });
+}
+
+export function maybeAutoRefreshPrice(
+  item: Identity,
+  now = Date.now(),
+  signal?: AbortSignal,
+) {
+  return refresh(item, true, now, signal);
+}
+export function refreshPriceNow(item: Identity, signal?: AbortSignal) {
+  return refresh(item, false, Date.now(), signal);
+}
+
+async function refresh(
+  { id }: Identity,
+  automatic: boolean,
+  now: number,
+  signal?: AbortSignal,
+) {
+  if (signal?.aborted) return { status: "cancelled" } as const;
+  if (running.has(id)) return { status: "skipped", reason: "busy" } as const;
+  running.add(id);
+  try {
+    const item: TrackedItem | undefined = await library.items.get(id);
+    if (
+      !item?.sourceUrl ||
+      !publicUrl(item.sourceUrl) ||
+      (automatic && item.status !== "active")
+    )
+      return { status: "skipped", reason: "ineligible" } as const;
+    if (
+      automatic &&
+      item.lastPriceAutoCheckAt &&
+      now - Date.parse(item.lastPriceAutoCheckAt) < cooldown
+    )
+      return { status: "skipped", reason: "cooldown" } as const;
+    const openUrl = item.sourceUrl;
+    const result = await parseLink(openUrl, signal);
+    if (signal?.aborted) return { status: "cancelled" } as const;
+
+    // Keep HTTP outside IndexedDB. Compare the persisted snapshot inside the
+    // write transaction, including same-ms changes and deletion during fetch.
+    return await library.transaction("rw", library.items, async () => {
+      const row: TrackedItem | undefined = await library.items.get(id);
+      if (signal?.aborted) return { status: "cancelled" } as const;
+      if (
+        !row ||
+        row.sourceUrl !== openUrl ||
+        row.status !== item.status ||
+        row.createdAt !== item.createdAt ||
+        row.updatedAt !== item.updatedAt ||
+        row.currentPrice !== item.currentPrice ||
+        row.currentPriceUpdatedAt !== item.currentPriceUpdatedAt ||
+        row.lastPriceAutoCheckAt !== item.lastPriceAutoCheckAt ||
+        JSON.stringify(row.priceHistory) !== JSON.stringify(item.priceHistory)
+      )
+        return { status: "stale" } as const;
+      if (result.status !== "success" || result.currentPrice === undefined) {
+        const check = {
+          lastPriceAutoCheckAt: new Date(now).toISOString(),
+          updatedAt: Math.max(now, row.updatedAt),
+        };
+        await library.items.update(id, check);
+        return {
+          status: "blocked_or_unavailable",
+          reason: result.status === "success" ? "no_price" : result.reason,
+          openUrl,
+        } as const;
+      }
+      await library.items.update(
+        id,
+        priceFields(row, result.currentPrice, "auto_fetch", now),
+      );
+      return { status: "success", currentPrice: result.currentPrice } as const;
+    });
+  } finally {
+    running.delete(id);
+  }
+}
