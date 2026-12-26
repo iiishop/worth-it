@@ -56,9 +56,10 @@ export function listenForScreenshots(
       .then(async () => {
         while (active) {
           const { id, dataUrl } = await inbox.peekScreenshot();
-          if (!active || !id || !dataUrl) return;
+          if (!active || !id) return;
           if (delivered.get(inbox) !== id) {
-            receive({ id, dataUrl });
+            if (dataUrl) receive({ id, dataUrl });
+            else fail();
             delivered.set(inbox, id);
           }
           await inbox.acknowledgeScreenshot({ id });

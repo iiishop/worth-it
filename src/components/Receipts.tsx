@@ -99,12 +99,26 @@ export function Receipts({ queue, paused, remove, view, undo }: Props) {
               ))}
           <motion.div
             role="status"
-            className="toast"
+            className={
+              r.message.startsWith("已保存") ? "toast celebrate" : "toast"
+            }
             style={{ x }}
             initial={quiet ? false : { y: 16, opacity: 0 }}
             animate={{ opacity: 1, y: 0 }}
             transition={quiet ? fade : toastSpring}
           >
+            {r.removed && (
+              <i
+                className="countdown"
+                style={{
+                  animation: "countdown 8.5s linear both",
+                  animationPlayState:
+                    paused || !active || focus || drag || failed
+                      ? "paused"
+                      : "running",
+                }}
+              />
+            )}
             <motion.span
               className="grow"
               onPanStart={() => touch(true)}

@@ -4,7 +4,11 @@ import tailwind from "@tailwindcss/vite";
 export default defineConfig({
   plugins: [react(), tailwind()],
   build: {
-    rollupOptions: { output: { manualChunks: { storage: ["dexie", "zod"] } } },
+    rollupOptions: {
+      output: {
+        manualChunks: { storage: ["dexie", "zod"], motion: ["motion/react"] },
+      },
+    },
   },
   test: {
     coverage: {

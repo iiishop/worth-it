@@ -90,6 +90,7 @@ export const downloadLanes = [1, 4, 8, 16] as const;
 export const stableVersion =
   /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 export const settingsSchema = z.strictObject({
+  themeMode: z.enum(["dark", "light", "system"]).catch("dark").default("dark"),
   hapticsEnabled: z.boolean(),
   currencySymbol: text,
   downloadLanes: z.literal(downloadLanes).default(16),

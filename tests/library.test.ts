@@ -27,6 +27,7 @@ it("seeds once, persists edits and protects category references across connectio
     currencySymbol: "¥",
     hapticsEnabled: true,
     downloadLanes: 16,
+    themeMode: "dark",
   });
   await db.saveCategory(custom);
   await db.saveCategory({ ...custom, name: "旅途" });
@@ -254,7 +255,11 @@ it("upgrades legacy preferences and all three backup formats without losing upda
   await db.initialize();
   const legacy = { currencySymbol: "$", hapticsEnabled: false };
   await db.settings.put(legacy, "app");
-  expect(await db.preferences()).toEqual({ ...legacy, downloadLanes: 16 });
+  expect(await db.preferences()).toEqual({
+    ...legacy,
+    downloadLanes: 16,
+    themeMode: "dark",
+  });
   const snapshot = JSON.parse(await db.exportBackup());
   snapshot.settings = legacy;
   for (const version of [3, 2, 1]) {
@@ -269,6 +274,7 @@ it("upgrades legacy preferences and all three backup formats without losing upda
   const updated = {
     ...legacy,
     downloadLanes: 4 as const,
+    themeMode: "system" as const,
     ignoredUpdateVersion: "1.2.0",
     lastUpdateCheckAt: 123,
   };

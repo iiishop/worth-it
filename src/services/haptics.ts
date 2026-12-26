@@ -9,7 +9,12 @@ export function pulse(
   kind: "Light" | "Medium" | "Success" | "Warning" = "Light",
   source: string = kind,
 ) {
-  if (!enabled || Capacitor.getPlatform() !== "android") return;
+  if (
+    (typeof document !== "undefined" && document.hidden) ||
+    !enabled ||
+    Capacitor.getPlatform() !== "android"
+  )
+    return;
   const now = performance.now();
   if (now - (last.get(source) ?? -Infinity) < 100) return;
   last.set(source, now);

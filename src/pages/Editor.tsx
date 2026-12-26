@@ -1,3 +1,5 @@
+import { OwnerChoice, Tags, useRecommendations } from "./Labels";
+import { Scanner, type Inbox } from "./Scanner";
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { Clipboard } from "@capacitor/clipboard";
 import { Capacitor } from "@capacitor/core";
@@ -15,6 +17,7 @@ import {
   Cover,
   Mark,
   Money,
+  ItemDaily,
   Original,
 } from "../components/Parts";
 import { Layer } from "../components/Layer";
@@ -86,15 +89,17 @@ export function Settlement({ d, change, today, errors }: Fields) {
   );
 }
 type Props = {
+  inbox: Inbox;
   draft: Draft;
   categories: CategoryRecord[];
   today: string;
   close: (draft?: Draft) => void;
-  save: (item: ItemRecord) => Promise<boolean>;
+  save: (item: ItemRecord, rect: DOMRect) => Promise<boolean>;
   busy: boolean;
   error: string;
 };
 export function Editor({
+  inbox,
   draft,
   categories,
   today,
@@ -111,13 +116,20 @@ export function Editor({
     [message, report] = useState(
       draft.share ? "已保留识别内容，可重新读取" : "",
     );
+  const scanStop = useRef(() => {}),
+    coverInput = useRef<HTMLInputElement>(null);
   const typing = useRef<number>(0);
   const link = useRef<AbortController | null>(null),
     sequence = useRef(draft.request),
     picture = useRef(0);
   const shareBox = useRef<HTMLTextAreaElement>(null),
     quiet = useQuiet();
-  const { item, errors: all, preview } = validate(d, today);
+  const recommendations = useRecommendations(d);
+  const {
+    item,
+    errors: all,
+    preview,
+  } = validate({ ...d, tags: recommendations.tags }, today);
   const errors = submitted ? all : {};
   const change: Change = (patch) => set((old) => edit(old, patch));
   function stop() {
@@ -127,6 +139,7 @@ export function Editor({
     link.current = null;
   }
   function cancel() {
+    scanStop.current();
     stop();
     picture.current++;
   }
@@ -138,7 +151,7 @@ export function Editor({
       return;
     }
     cancel();
-    close(d.manual.size || d.share ? d : undefined);
+    close(d.manual.size || d.share || d.scan ? d : undefined);
   }
   async function identify(text: string, typed = false) {
     stop();
@@ -215,7 +228,7 @@ export function Editor({
       if (ticket === picture.current) setPhoto("选图失败，请重新选择");
     }
   }
-  function persist() {
+  function persist(event: React.MouseEvent<HTMLButtonElement>) {
     if (busy) return;
     submit(true);
     const first = Object.keys(all)[0];
@@ -230,7 +243,7 @@ export function Editor({
     cancel();
     loading(false);
     setPhoto("");
-    void save(item);
+    void save(item, event.currentTarget.getBoundingClientRect());
   }
   const result = d.hints && "status" in d.hints ? d.hints : undefined;
   const suggestions = {
@@ -257,7 +270,7 @@ export function Editor({
   const blocked = result?.status === "partial_blocked";
   const symbol = useContext(Display).currencySymbol;
   const fields = { d, change, today, errors };
-  const dirty = d.manual.size > 0 || !!d.share;
+  const dirty = d.manual.size > 0 || !!d.share || !!d.scan;
   const computed = preview ? cost(item, today) : undefined;
   return (
     <Layer label={d.base ? "编辑物品" : "记一物"} close={leave}>
@@ -268,7 +281,10 @@ export function Editor({
           <button
             className="discardDraft"
             disabled={busy}
-            onClick={() => confirm(!discard)}
+            onClick={() => {
+              scanStop.current();
+              confirm(!discard);
+            }}
           >
             放弃草稿
           </button>
@@ -293,7 +309,19 @@ export function Editor({
         </section>
       ) : (
         <>
-          <motion.div layoutScroll inert={busy} className="stack body">
+          <motion.div
+            layoutScroll
+            data-filled={d.scan?.applied.join(",")}
+            inert={busy}
+            className="stack body"
+          >
+            <Scanner
+              d={d}
+              set={set}
+              inbox={inbox}
+              cancelRef={scanStop}
+              replace={() => coverInput.current?.click()}
+            />
             <section className="paste">
               <label className="pasteLabel" htmlFor={"share-" + d.id}>
                 粘贴链接或分享口令自动识别
@@ -437,6 +465,7 @@ export function Editor({
                   name="name"
                   value={d.name}
                   placeholder="这件物品叫什么？"
+                  onCompositionStart={() => change({ name: d.name })}
                   onChange={(e) => change({ name: e.target.value })}
                 />
                 <em>{errors.name}</em>
@@ -447,6 +476,7 @@ export function Editor({
                 <ImagePlus size={18} />
                 从相册选图
                 <input
+                  ref={coverInput}
                   type="file"
                   accept="image/*"
                   onChange={(e) => {
@@ -468,6 +498,16 @@ export function Editor({
                 </button>
               )}
               <small>{photo}</small>
+              {photo === "正在压缩…" && (
+                <button
+                  onClick={() => {
+                    picture.current++;
+                    setPhoto("");
+                  }}
+                >
+                  取消选图
+                </button>
+              )}
             </div>
             <div className="pair">
               <label>
@@ -508,6 +548,14 @@ export function Editor({
                 select={(category) => change({ category })}
               />
             </div>
+            <div>
+              归属
+              <OwnerChoice
+                value={d.ownerId}
+                select={(ownerId) => change({ ownerId })}
+              />
+            </div>
+            <Tags {...recommendations} change={(tags) => change({ tags })} />
             <div>
               购买渠道
               <Choice
@@ -591,8 +639,10 @@ export function Editor({
                 <div>
                   {computed?.days === 0 ? (
                     "待生效 · 0 天"
+                  ) : computed ? (
+                    <ItemDaily {...computed} />
                   ) : (
-                    <Money daily value={computed?.daily} />
+                    <>—</>
                   )}
                 </div>
               </div>

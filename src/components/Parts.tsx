@@ -32,16 +32,17 @@ import { pulse } from "../services/haptics";
 import type { CategoryRecord } from "../domain/model";
 export const Display = createContext({
   currencySymbol: "¥",
+  owners: [] as import("../domain/model").OwnerRecord[],
   categories: [] as CategoryRecord[],
 });
 export const icons = new Map<string, [LucideIcon, string]>([
-  ["digital", [Headphones, "#356688"]],
-  ["clothes", [Shirt, "#904E61"]],
-  ["home", [LampDesk, "#8B5B29"]],
-  ["peripheral", [Keyboard, "#67558A"]],
-  ["daily", [SprayCan, "#247060"]],
-  ["hobby", [Disc3, "#984424"]],
-  ["other", [Package, "#64645D"]],
+  ["digital", [Headphones, "var(--plot-1)"]],
+  ["clothes", [Shirt, "var(--plot-2)"]],
+  ["home", [LampDesk, "var(--plot-3)"]],
+  ["peripheral", [Keyboard, "var(--plot-4)"]],
+  ["daily", [SprayCan, "var(--plot-5)"]],
+  ["hobby", [Disc3, "var(--plot-6)"]],
+  ["other", [Package, "var(--plot-7)"]],
 ]);
 const icon = (id: string) => icons.get(id) ?? icons.get("other")!;
 export function categoryStyle(c?: CategoryRecord): [LucideIcon, string] {
@@ -80,7 +81,9 @@ export function Cover({
       layoutId={quiet ? undefined : shared(id, "photo")}
       transition={cardExpandSpring}
       style={{
-        background: has ? "#eeeae0" : color + "14",
+        background: has
+          ? "var(--slot)"
+          : "color-mix(in srgb, " + color + " 12%, var(--card))",
         borderRadius: 12,
       }}
     >
@@ -271,6 +274,25 @@ export function Money({
     </strong>
   );
 }
+export function ItemDaily({
+  days,
+  net,
+  daily,
+}: {
+  days: number;
+  net: number;
+  daily: number;
+}) {
+  const { currencySymbol } = useContext(Display);
+  if (days > 0 && net > 0 && BigInt(net) < BigInt(days))
+    return (
+      <strong className="money">
+        <Wheel value={1} text={"< " + currencySymbol + "0.01"} />
+        <small>/天</small>
+      </strong>
+    );
+  return <Money daily value={daily} />;
+}
 export function Badge({
   days,
   net,
@@ -287,7 +309,7 @@ export function Badge({
       ? "已赚回"
       : !net
         ? "零成本"
-        : !daily
+        : net < days
           ? "不足 " + currencySymbol + "0.01/天"
           : daily < 100
             ? "日均低于 " + currencySymbol + "1"

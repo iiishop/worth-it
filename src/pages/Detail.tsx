@@ -1,3 +1,6 @@
+import { Labels, Tags } from "./Labels";
+import { toFen } from "../services/shareText";
+import { formatMoney } from "../domain/cost";
 import { useLayoutEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import {
@@ -20,6 +23,7 @@ import {
   Cover,
   Mark,
   Money,
+  ItemDaily,
   Original,
   shared,
 } from "../components/Parts";
@@ -51,7 +55,7 @@ function Comparison({ item, today }: { item: ItemRecord; today: string }) {
     <div>
       <Money value={c.net} />
       <p>{c.days} 天</p>
-      <Money value={c.daily} daily />
+      <ItemDaily {...c} />
     </div>
   );
 }
@@ -67,6 +71,29 @@ export function Detail({
   openEditor,
   write,
 }: Props) {
+  const [quick, change] = useState<{
+    base: ItemRecord;
+    tags?: string[];
+    price?: string;
+  }>();
+  async function update() {
+    if (!quick) return;
+    const { base, price, tags } = quick;
+    const now = Math.max(Date.now(), base.updatedAt + 1);
+    if (
+      await write(base, {
+        ...base,
+        updatedAt: now,
+        ...(tags
+          ? { tags }
+          : {
+              currentPrice: price ? toFen(price) : undefined,
+              currentPriceUpdatedAt: price ? now : undefined,
+            }),
+      })
+    )
+      change(undefined);
+  }
   const [touched, touch] = useState(false);
   const [more, menu] = useState(false),
     [d, set] = useState<Draft>();
@@ -99,6 +126,7 @@ export function Detail({
   function back() {
     if (busy) return;
     if (more) menu(false);
+    else if (quick) change(undefined);
     else if (d) set(undefined);
     else {
       stop();
@@ -114,6 +142,7 @@ export function Detail({
   function begin(status: ItemRecord["status"]) {
     stop();
     pulse();
+    change(undefined);
     touch(false);
     set({ ...startDraft(today, item), status, end: today });
   }
@@ -221,9 +250,84 @@ export function Detail({
           {category} · {statuses[item.status]}
           <Badge {...c} />
         </div>
+        <Labels item={item} today={today} detail />
+        <div className="valuePanel">
+          <dl>
+            <dt>参考现价</dt>
+            <dd>
+              <Money value={item.currentPrice} />
+            </dd>
+          </dl>
+          {item.currentPriceUpdatedAt !== undefined && (
+            <small>
+              更新于 {new Date(item.currentPriceUpdatedAt).toLocaleString()}
+            </small>
+          )}
+          {!quick ? (
+            <div className="between">
+              <button
+                disabled={busy || hasDraft || !!d}
+                onClick={() => {
+                  stop();
+                  change({
+                    base: item,
+                    price:
+                      item.currentPrice === undefined
+                        ? ""
+                        : formatMoney(item.currentPrice),
+                  });
+                }}
+              >
+                更新现价
+              </button>
+              <button
+                disabled={busy || hasDraft || !!d}
+                onClick={() => {
+                  stop();
+                  change({ base: item, tags: item.tags });
+                }}
+              >
+                编辑标签
+              </button>
+            </div>
+          ) : (
+            <>
+              {quick.tags ? (
+                <Tags
+                  tags={quick.tags}
+                  change={(tags) => change({ ...quick, tags })}
+                />
+              ) : (
+                <label>
+                  现价 · 清空可移除
+                  <input
+                    inputMode="decimal"
+                    value={quick.price}
+                    onChange={(e) =>
+                      change({ ...quick, price: e.target.value })
+                    }
+                  />
+                </label>
+              )}
+              <div className="between">
+                <button onClick={() => change(undefined)}>取消</button>
+                <button
+                  className="primary"
+                  disabled={
+                    busy || (!!quick.price && toFen(quick.price) === undefined)
+                  }
+                  onClick={update}
+                >
+                  {quick.tags ? "保存标签" : "保存现价"}
+                </button>
+              </div>
+            </>
+          )}
+        </div>
         <div className="between">
           <div className="display">
-            {c.days ? <Money daily value={c.daily} /> : "待生效"}
+            <ItemDaily {...c} />
+            {!c.days && <small>待生效</small>}
           </div>
           陪伴 {c.days} 天
         </div>
@@ -332,17 +436,6 @@ export function Detail({
           )}
           <dt>购买渠道</dt>
           <dd>{item.channel}</dd>
-          <dt>参考现价</dt>
-          <dd>
-            <Money value={item.currentPrice} />
-            {item.currentPriceUpdatedAt !== undefined && (
-              <p>
-                <small>
-                  {new Date(item.currentPriceUpdatedAt).toLocaleString()}
-                </small>
-              </p>
-            )}
-          </dd>
         </dl>
         {url ? (
           <>
@@ -353,7 +446,7 @@ export function Detail({
                 {copy || "复制"}
               </button>
               <button
-                disabled={busy || !!d || hasDraft}
+                disabled={busy || !!d || !!quick || hasDraft}
                 onClick={reading ? stop : refresh}
               >
                 <RefreshCw size={16} />

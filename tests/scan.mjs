@@ -1,0 +1,216 @@
+import { chromium } from "playwright";
+import { preview } from "vite";
+import assert from "node:assert/strict";
+const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
+const browser = await chromium.launch();
+try {
+  for (const [width, height] of [
+    [360, 780],
+    [390, 844],
+    [412, 915],
+    [320, 480],
+  ]) {
+    const page = await browser.newPage({
+      viewport: { width, height },
+      reducedMotion: width === 412 ? "reduce" : "no-preference",
+    });
+    page.setDefaultTimeout(3500);
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.addInitScript(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 480;
+      canvas.height = 800;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "white";
+      ctx.fillRect(0, 0, 480, 800);
+      ctx.fillStyle = "blue";
+      ctx.fillRect(22, 180, 100, 100);
+      const dataUrl = canvas.toDataURL();
+      let wake,
+        queue = [{ id: "cold", dataUrl }];
+      window.sendImage = (id) => {
+        queue.push({ id, dataUrl });
+        wake();
+        wake();
+      };
+      window.acks = [];
+      window.jobs = [];
+      window.androidBridge = {};
+      window.Capacitor = {
+        PluginHeaders: [
+          "App",
+          "OrderScreenshot",
+          "Haptics",
+          "AppUpdater",
+          "CapacitorHttp",
+          "WindowTheme",
+        ].map((name) => ({
+          name,
+          methods: [
+            "addListener",
+            "removeListener",
+            "peekScreenshot",
+            "acknowledgeScreenshot",
+            "recognizeText",
+            "impact",
+            "notification",
+            "getInstalledVersion",
+            "get",
+            "downloadApk",
+            "cancelDownload",
+            "installApk",
+            "apply",
+          ].map((name) => ({
+            name,
+            rtype: name === "addListener" ? "callback" : "promise",
+          })),
+        })),
+        nativeCallback(plugin, method, opts, cb) {
+          if (plugin === "OrderScreenshot") wake = cb;
+          if (plugin === "AppUpdater") window.progress = cb;
+          return "1";
+        },
+        async nativePromise(plugin, method, opts) {
+          if (method === "getInstalledVersion")
+            return { versionName: "1.1.0", versionCode: 2 };
+          if (plugin === "CapacitorHttp" && method === "get") {
+            const name = "WorthIt-v1.2.0-release.apk";
+            return {
+              status: 200,
+              data: {
+                draft: false,
+                prerelease: false,
+                tag_name: "v1.2.0",
+                body: "合成更新",
+                assets: [
+                  {
+                    name,
+                    size: 123456,
+                    digest: "sha256:" + "a".repeat(64),
+                    browser_download_url:
+                      "https://github.com/iiishop/worth-it/releases/download/v1.2.0/" +
+                      name,
+                  },
+                ],
+              },
+            };
+          }
+          if (method === "downloadApk") {
+            window.lanes = opts.lanes;
+            window.progress({
+              totalBytes: 123456,
+              downloadedBytes: 100,
+              percent: 1,
+              activeLanes: opts.lanes,
+              speedBytesPerSec: 120000,
+            });
+            return new Promise((resolve, reject) => {
+              window.finish = () => resolve({ filePath: "verified" });
+              window.cancel = reject;
+            });
+          }
+          if (method === "cancelDownload") window.cancel(Error("cancelled"));
+          if (method === "installApk") {
+            window.installed = opts.filePath;
+            return { needsPermission: true };
+          }
+          if (method === "peekScreenshot") return queue[0] ?? {};
+          if (method === "acknowledgeScreenshot") {
+            window.acks.push(opts.id);
+            queue.shift();
+          }
+          if (method === "recognizeText")
+            return new Promise((resolve) =>
+              window.jobs.push((photo) =>
+                resolve({
+                  imageWidth: 480,
+                  imageHeight: 800,
+                  imageLabels: photo
+                    ? [{ label: "Camera", confidence: 0.98 }]
+                    : [],
+                  lines: photo
+                    ? []
+                    : [
+                        "京东",
+                        "合成耳机…",
+                        "实付款 ¥88",
+                        "下单时间 2026-01-01",
+                      ].map((text, i) => ({
+                        text,
+                        box: {
+                          x: 0.35,
+                          y: 0.1 + i * 0.12,
+                          width: 0.45,
+                          height: 0.03,
+                        },
+                      })),
+                }),
+              ),
+            );
+          return {};
+        },
+      };
+    });
+    await page.goto(server.resolvedUrls.local[0]);
+    const field = (n) =>
+      page.locator(".layer:not([inert]) input[name=" + n + "]");
+    const click = (name) =>
+      page.getByRole("button", { name, exact: true }).last().click();
+    await field("paid").fill("17");
+    await page.waitForFunction(() => window.jobs?.length === 1);
+    await page.evaluate(() => window.jobs[0]());
+    await page
+      .getByText(/标题不完整/)
+      .first()
+      .waitFor();
+    assert.equal(await field("paid").inputValue(), "17");
+    await page.locator(".scanReceipt").scrollIntoViewIfNeeded();
+    if (process.env.SCREENSHOTS)
+      await page.screenshot({
+        path: process.env.SCREENSHOTS + "/" + width + "-order.png",
+      });
+    await click("微调裁剪");
+    await click("放大");
+    await click("用作封面");
+    await page.locator(".preview img").waitFor();
+    await page.evaluate(() => window.sendImage("warm"));
+    await click("用于当前草稿");
+    await page.waitForFunction(() => window.jobs.length === 2);
+    await click("停止识别");
+    await click("重试识图");
+    await page.waitForFunction(() => window.jobs.length === 3);
+    await page.evaluate(() => window.jobs[2](true));
+    await page.waitForFunction(
+      () => document.querySelector("input[name=name]")?.value === "相机",
+    );
+    await page.evaluate(() => window.jobs[1]());
+    assert.deepEqual(await page.evaluate(() => window.acks), ["cold", "warm"]);
+    assert.equal(await field("name").inputValue(), "相机");
+    assert.equal(await field("paid").inputValue(), "17");
+    assert.equal(await page.locator(".receipts:visible").count(), 0);
+    await click("放弃草稿");
+    await click("确认放弃");
+    await click("查看");
+    await click("立即更新");
+    await page.getByText("16 线程加速").waitFor();
+    await click("取消下载");
+    await page.getByText("已取消下载").waitFor();
+    assert.equal(await page.evaluate(() => window.installed), undefined);
+    await click("立即更新");
+    await page.getByText("16 线程加速").waitFor();
+    await page.evaluate(() => window.finish());
+    await page.getByText("去系统设置").waitFor();
+    assert.equal(await page.evaluate(() => window.installed), "verified");
+    await click("暂不安装");
+    assert.deepEqual(errors, []);
+    console.log(
+      width,
+      "cold/warm, manual, cancellation, retry, simulated update passed",
+    );
+    await page.close();
+  }
+} finally {
+  await browser.close();
+  await server.close();
+}

@@ -1,3 +1,5 @@
+import { UpdateSettings } from "./Updates";
+import { Owners } from "./Owners";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Reorder, useDragControls, motion } from "motion/react";
 import {
@@ -23,6 +25,9 @@ import { controlSpring, useQuiet } from "../theme/motion";
 import type { Snapshot } from "./Home";
 
 type Props = {
+  openUpdate: () => void;
+  prefs: ReturnType<typeof import("../theme/preferences").usePreferences>;
+  ownerRemoved: (id: string) => void;
   data: Snapshot;
   manage: (on: boolean) => void;
   removed: (id: string) => void;
@@ -41,7 +46,7 @@ type Panel =
   | { kind: "reading" };
 const palette = [...icons.keys()];
 const names = ["耳机", "衣服", "台灯", "键盘", "喷瓶", "唱片", "收纳盒"];
-const colors = ["海蓝", "莓红", "琥珀", "紫藤", "松绿", "赤陶", "岩灰"];
+const colors = ["海蓝", "莓粉", "冰蓝", "紫藤", "雾蓝", "浅紫", "岩灰"];
 
 function CategoryForm({
   initial,
@@ -199,6 +204,9 @@ function Inventory({
 }
 
 export function Preferences({
+  openUpdate,
+  prefs,
+  ownerRemoved,
   data,
   manage,
   drafts,
@@ -319,20 +327,7 @@ export function Preferences({
       lock.current = false;
     }
   }
-  function preference(change: Partial<AppSettings>) {
-    void run(
-      "正在保存",
-      async () => {
-        await library.transaction("rw", library.settings, async () =>
-          library.saveSettings({ ...(await library.preferences()), ...change }),
-        );
-        if (change.hapticsEnabled !== undefined)
-          setHaptics(change.hapticsEnabled);
-        return "偏好已保存";
-      },
-      "Light",
-    );
-  }
+  const preference = prefs.save;
   function reorder(next?: string[]) {
     arrange(undefined);
     pending.current = undefined;
@@ -394,9 +389,10 @@ export function Preferences({
       <div inert={active || !!busy}>
         <header>
           <h1>设置</h1>
-          <small>记物 · 1.0.0</small>
+          <small>记物 · 1.1.0</small>
         </header>
         <div className="stack preferences">
+          <Owners data={data} removed={ownerRemoved} />
           <section className="paper stack">
             <div className="between">
               <h2>分类管理</h2>
@@ -468,6 +464,35 @@ export function Preferences({
           </section>
           <section className="paper stack">
             <h2>手感与显示</h2>
+            <b>
+              外观 ·{" "}
+              {settings.themeMode === "system"
+                ? "跟随系统"
+                : settings.themeMode === "dark"
+                  ? "暗夜钛金"
+                  : "冷调瓷白"}
+            </b>
+            <Choice
+              feedback={false}
+              label="外观"
+              style="sort"
+              value={settings.themeMode}
+              options={[
+                ["dark", "暗色"],
+                ["light", "浅色"],
+                ["system", "跟随系统"],
+              ]}
+              select={(v) => {
+                if (v !== settings.themeMode)
+                  preference({ themeMode: v as AppSettings["themeMode"] });
+              }}
+            />
+            {prefs.failed && (
+              <em>
+                未保存，已恢复原设置
+                <button onClick={() => preference(prefs.failed!)}>重试</button>
+              </em>
+            )}
             <div className="between">
               <span className="row">
                 <Vibrate size={20} />
@@ -520,7 +545,10 @@ export function Preferences({
           </section>
           <section className="paper stack">
             <h2>本地备份</h2>
-            <p>明文 JSON 含物品、分类、设置、照片和备注，请妥善保管。</p>
+            <p>
+              明文 JSON
+              含物品、分类、设置、照片、归属、标签和备注，含本机推荐历史，请妥善保管。
+            </p>
             <small>{external} 张网络封面只保存地址，离线可能无法显示。</small>
             <div className="pair">
               <button className="primary" onClick={backup}>
@@ -561,8 +589,14 @@ export function Preferences({
               <ShieldCheck size={20} />
               关于与隐私
             </h2>
+            <UpdateSettings
+              settings={settings}
+              change={preference}
+              open={openUpdate}
+            />
             <p>
-              物品记录与本地照片保存在本机，不上传到云端。仅在你主动粘贴解析或刷新时读取公开商品信息。网络封面会向图片来源请求，原链接由浏览器打开。备份去向由你选择。
+              截图在本机离线识别。Android 会联网检查 GitHub
+              正式版本。物品记录与本地照片保存在本机，不上传到云端。仅在你主动粘贴解析或刷新时读取公开商品信息。网络封面会向图片来源请求，原链接由浏览器打开。备份去向由你选择。
             </p>
             <small>
               未保存草稿和删除撤销仅本次会话有效，刷新或重启后失效。
@@ -677,6 +711,12 @@ export function Preferences({
                   settings={settings}
                 />
                 <h2>备份内容</h2>
+                <small>
+                  {panel.file.ownerCount} 个归属 ·{" "}
+                  {panel.file.version < 3
+                    ? panel.file.itemCount + " 件将归入我的"
+                    : "保留原归属"}
+                </small>
                 <Inventory
                   items={panel.file.itemCount}
                   categories={panel.file.categoryCount}

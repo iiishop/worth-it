@@ -110,6 +110,15 @@ public class OrderScreenshotTest {
             }
             runner.getTargetContext().startActivity(new Intent(send));
             await(view, "window.warm");
+            // Switching colors must preserve the padding applied by Capacitor on older WebViews.
+            runner.runOnMainSync(() -> {
+                android.view.View decor = activity.getWindow().getDecorView();
+                int top = decor.getPaddingTop(), bottom = decor.getPaddingBottom();
+                activity.appearance("light");
+                activity.appearance("dark");
+                assertEquals(top, decor.getPaddingTop());
+                assertEquals(bottom, decor.getPaddingBottom());
+            });
             activity.finish();
         } finally {
             resolver.delete(uri, null, null);

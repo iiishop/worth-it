@@ -1,4 +1,5 @@
-import { useMemo, useRef } from "react";
+import { Labels, OwnerChoice } from "./Labels";
+import { useState, useMemo, useRef } from "react";
 import { motion, useInView } from "motion/react";
 import { Archive, ChevronDown, PackageOpen } from "lucide-react";
 import { cost, summary } from "../domain/cost";
@@ -12,13 +13,22 @@ import {
   Cover,
   Mark,
   Money,
+  ItemDaily,
   shared,
 } from "../components/Parts";
 import { statuses } from "./workflow";
 
-export type Filter = { category: string; status: string; sort: string };
+export type Filter = {
+  owner: string;
+  tag: string;
+  category: string;
+  status: string;
+  sort: string;
+};
 export function matches(i: ItemRecord, f: Filter) {
   return (
+    (!f.owner || i.ownerId === f.owner) &&
+    (!f.tag || i.tags.includes(f.tag)) &&
     (!f.category || f.category === i.categoryId) &&
     (!f.status || (f.status === "active") === (i.status === "active"))
   );
@@ -79,9 +89,10 @@ function Card({
           </small>
           {item.status !== "active" && <small>{statuses[item.status]}</small>}
           <span className="rate">
-            {c.days ? <Money daily value={c.daily} /> : <>—</>}
+            <ItemDaily {...c} />
           </span>
           <Badge {...c} />
+          <Labels item={item} today={today} />
         </span>
       </motion.button>
     </motion.div>
@@ -106,10 +117,26 @@ export function Grid({
   update,
   open,
 }: Props) {
-  const all = useMemo(() => totals(items, today), [items, today]);
+  const [labels, toggle] = useState(false),
+    [query, search] = useState("");
+  const tags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const i of items)
+      if (matches(i, { ...f, tag: "" }))
+        for (const tag of i.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+    return [...counts.keys()].sort((a, b) => counts.get(b)! - counts.get(a)!);
+  }, [items, f]);
+  const all = useMemo(
+    () =>
+      totals(
+        items.filter((i) => !f.owner || i.ownerId === f.owner),
+        today,
+      ),
+    [items, today, f.owner],
+  );
   const scope = useMemo(
     () => items.filter((i) => matches(i, { ...f, category: "" })),
-    [items, f.status],
+    [items, f.status, f.owner, f.tag],
   );
   const { rows, visible, future } = useMemo(() => {
     const rows = scope.filter((i) => matches(i, f)),
@@ -153,7 +180,7 @@ export function Grid({
   const count = (id: string) =>
     scope.filter((i) => i.purchaseDate <= today && (!id || id === i.categoryId))
       .length;
-  const filtered = f.category || f.status;
+  const filtered = f.category || f.status || f.tag || f.owner;
   return (
     <>
       <header>
@@ -169,10 +196,76 @@ export function Grid({
           <Money value={visible?.investment} />
         </div>
         <div>
-          <small>{temporary ? "范围日均" : "今日全库日均"}</small>
+          <small>
+            {temporary ? "范围日均" : f.owner ? "归属日均" : "今日全库日均"}
+          </small>
           <Money value={all?.daily} daily />
         </div>
       </section>
+      {!temporary && items.length > 0 && (
+        <>
+          <div className="perspective">
+            <OwnerChoice
+              all
+              value={f.owner}
+              select={(owner) => update({ ...f, owner })}
+            />
+            {(tags.length > 0 || f.tag) && (
+              <button
+                className="tagFilter"
+                aria-expanded={labels}
+                onClick={() => {
+                  toggle(!labels);
+                  pulse();
+                }}
+              >
+                标签 {labels ? "−" : "＋"}
+              </button>
+            )}
+          </div>
+          {(tags.length > 0 || f.tag) && (
+            <div className="row wrap">
+              {f.tag && (
+                <button
+                  className="tag"
+                  onClick={() => update({ ...f, tag: "" })}
+                >
+                  {f.tag} ×
+                </button>
+              )}
+              {labels && (
+                <>
+                  {tags.length > 6 && (
+                    <input
+                      aria-label="全部标签"
+                      placeholder="搜索全部标签"
+                      value={query}
+                      onChange={(e) => search(e.target.value)}
+                    />
+                  )}
+                  {tags
+                    .filter((t) => t.includes(query))
+                    .slice(0, query ? undefined : 6)
+                    .map((tag) => (
+                      <button
+                        className="soft"
+                        key={tag}
+                        onClick={() => {
+                          update({ ...f, tag });
+                          toggle(false);
+                          search("");
+                          pulse();
+                        }}
+                      >
+                        {tag}
+                      </button>
+                    ))}
+                </>
+              )}
+            </div>
+          )}
+        </>
+      )}
       {(!all || !visible) && <em>合计超出显示范围，请核对金额</em>}
       {!temporary && items.length > 0 && (
         <>
@@ -256,7 +349,7 @@ export function Grid({
             <button
               className="soft"
               onClick={() => {
-                update({ ...f, status: "", category: "" });
+                update({ ...f, status: "", category: "", owner: "", tag: "" });
                 pulse();
               }}
             >

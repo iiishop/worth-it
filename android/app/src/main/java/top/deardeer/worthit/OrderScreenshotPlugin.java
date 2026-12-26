@@ -44,11 +44,15 @@ public class OrderScreenshotPlugin extends Plugin {
             if (uri == null && intent.getClipData() != null && intent.getClipData().getItemCount() == 1) {
                 uri = intent.getClipData().getItemAt(0).getUri();
             }
-            if (uri == null || !"content".equals(uri.getScheme())) return;
+            if (uri == null || !"content".equals(uri.getScheme()) ||
+                (intent.getClipData() != null && intent.getClipData().getItemCount() > 1)) {
+                enqueue(null);
+                return;
+            }
             Uri source = uri;
             worker.execute(() -> receive(source));
         } catch (RuntimeException ignored) {
-            // Malformed parcel or saturated queue. Never log the intent or URI.
+            enqueue(null);
         }
     }
 
@@ -57,18 +61,23 @@ public class OrderScreenshotPlugin extends Plugin {
             ScreenshotImage image = ScreenshotImage.read(getContext(), uri, null);
             try {
                 String dataUrl = image.jpeg();
-                execute(() -> {
-                    String id = UUID.randomUUID().toString();
-                    if (pending.size() == 3) pending.removeFirst();
-                    pending.addLast(new JSObject().put("id", id).put("dataUrl", dataUrl));
-                    notifyListeners("screenshotAvailable", new JSObject().put("id", id));
-                });
+                enqueue(dataUrl);
             } finally {
                 image.bitmap.recycle();
             }
         } catch (Exception ignored) {
-            // Invalid, oversized or no longer readable.
+            enqueue(null);
         }
+    }
+
+    // Deliver read failures through the same cold/warm queue. Never log the URI.
+    private void enqueue(String dataUrl) {
+        execute(() -> {
+            String id = UUID.randomUUID().toString();
+            if (pending.size() == 3) pending.removeFirst();
+            pending.addLast(new JSObject().put("id", id).put("dataUrl", dataUrl == null ? "" : dataUrl));
+            notifyListeners("screenshotAvailable", new JSObject().put("id", id));
+        });
     }
 
     @PluginMethod

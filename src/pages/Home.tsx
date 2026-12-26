@@ -1,3 +1,10 @@
+import { Updates } from "./Updates";
+import { SaveGuard } from "../components/SaveGuard";
+import { recoverPreferences, usePreferences } from "../theme/preferences";
+import {
+  listenForScreenshots,
+  type SharedScreenshot,
+} from "../services/nativeScreenshot";
 import {
   useCallback,
   useEffect,
@@ -25,6 +32,7 @@ import { commit, Conflict, startDraft, type Draft } from "./workflow";
 
 export type Snapshot = {
   items: ItemRecord[];
+  owners: import("../domain/model").OwnerRecord[];
   categories: CategoryRecord[];
   settings: import("../domain/model").AppSettings;
 };
@@ -36,6 +44,7 @@ function useLibrary() {
     let alive = true;
     const query = liveQuery(() =>
       library.transaction("r", library.tables, async () => ({
+        owners: await library.listOwners(),
         items: await library.items.toArray(),
         categories: await library.categories.orderBy("order").toArray(),
         settings: await library.preferences(),
@@ -48,18 +57,21 @@ function useLibrary() {
       }
     };
     let subscription: ReturnType<typeof query.subscribe> | undefined;
-    library.initialize().then(() => {
-      if (alive)
-        subscription = query.subscribe({
-          next: (value) => {
-            if (!alive) return;
-            setHaptics(value.settings.hapticsEnabled);
-            set(value);
-            fail(false);
-          },
-          error,
-        });
-    }, error);
+    library
+      .initialize()
+      .then(recoverPreferences)
+      .then(() => {
+        if (alive)
+          subscription = query.subscribe({
+            next: (value) => {
+              if (!alive) return;
+
+              set(value);
+              fail(false);
+            },
+            error,
+          });
+      }, error);
     return () => {
       alive = false;
       subscription?.unsubscribe();
@@ -126,9 +138,17 @@ export function Home() {
   );
 }
 function Workspace({ broadcast }: { broadcast: () => void }) {
-  const { data, failed, reload } = useLibrary();
+  const { data: stored, failed, reload } = useLibrary();
+  const prefs = usePreferences(stored?.settings);
+  const data = stored && { ...stored, settings: prefs.settings! };
   const [tab, switchTo] = useState("物品"),
-    [filter, update] = useState({ category: "", status: "", sort: "new" });
+    [filter, update] = useState({
+      category: "",
+      status: "",
+      sort: "new",
+      owner: "",
+      tag: "",
+    });
   const [session, newSession] = useState(0);
   const [id, select] = useState<string>(),
     [draft, show] = useState<Draft>(),
@@ -166,9 +186,16 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       filter.category &&
       !data.categories.some((c) => c.id === filter.category)
     )
-      update({ ...filter, category: "" });
+      update((f) => ({ ...f, category: "" }));
   }, [data, filter]);
-  const modal = !!draft || !!item;
+  useEffect(() => {
+    if (data && filter.owner && !data.owners.some((o) => o.id === filter.owner))
+      update((f) => ({ ...f, owner: "" }));
+  }, [data, filter.owner]);
+  const [updating, updates] = useState(false),
+    [guard, protect] = useState<DOMRect>();
+  const clear = useCallback(() => protect(undefined), []);
+  const modal = !!draft || !!item || updating;
   useLayoutEffect(() => {
     if (!modal) return;
     const saved = document.body.style.overflow;
@@ -264,16 +291,22 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       drafts.current.set(key, saved);
       notify({ message: "草稿仅本次保留，刷新后失效" });
     } else drafts.current.delete(key);
+    begin(undefined);
     show(undefined);
     report("");
   }
-  function save(row: ItemRecord) {
+  function save(row: ItemRecord, rect: DOMRect) {
     return transact(
       () => commit(library, draft?.base, row),
       () => {
+        protect(rect);
         dismiss();
         notify({
-          message: matches(row, filter) ? "已保存" : "已保存，不在当前筛选中",
+          message: matches(row, filter)
+            ? "已保存"
+            : "已保存到「" +
+              data?.owners.find((o) => o.id === row.ownerId)?.name +
+              "」，不在当前筛选中",
           view: row.id,
         });
       },
@@ -299,6 +332,44 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       !after,
     );
   }
+  const [images, enqueue] = useState<SharedScreenshot[]>([]),
+    [initial, begin] = useState<SharedScreenshot>(),
+    [deferred, defer] = useState(false);
+  const [shareError, setShareError] = useState(false);
+  useEffect(
+    () =>
+      listenForScreenshots(
+        (img) => enqueue((q) => [...q.slice(-2), img]),
+        () => setShareError(true),
+      ),
+    [],
+  );
+  function take(later = false) {
+    if (later) {
+      defer(true);
+      return;
+    }
+    enqueue((q) => q.slice(1));
+    defer(false);
+  }
+  function useImage() {
+    begin(images[0]);
+    take();
+    editor();
+  }
+  useEffect(() => {
+    if (
+      data &&
+      images.length &&
+      !draft &&
+      !busy &&
+      !updating &&
+      !managing &&
+      !deferred &&
+      !drafts.current.has("")
+    )
+      useImage();
+  }, [data, images, draft, busy, updating, managing, deferred]);
   if (failed)
     return (
       <main>
@@ -310,7 +381,9 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     return (
       <main>
         <h1>记物</h1>
-        <div className="paper metrics">正在读取…</div>
+        <div className="paper metrics">
+          {images.length ? "已收到图片，正在打开记一物" : "正在读取…"}
+        </div>
       </main>
     );
   const tabs = [
@@ -321,12 +394,35 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   return (
     <Display.Provider
       value={{
+        owners: data.owners,
         currencySymbol: data.settings.currencySymbol,
         categories: data.categories,
       }}
     >
       <MotionConfig reducedMotion={quiet ? "always" : "never"}>
         <main inert={modal}>
+          {shareError && (
+            <div className="hint" role="alert">
+              图片接收失败，请一次分享一张图片
+              <button
+                onClick={() => {
+                  setShareError(false);
+                  editor();
+                }}
+              >
+                重选或手填
+              </button>
+              <button onClick={() => setShareError(false)}>忽略</button>
+            </div>
+          )}
+          {images.length > 0 && !draft && !managing && (
+            <div className="hint">
+              <button onClick={useImage}>
+                {drafts.current.has("") ? "用于当前草稿" : "用收到的图片记一物"}
+              </button>
+              <button onClick={() => take()}>忽略</button>
+            </div>
+          )}
           <section hidden={tab !== "物品"}>
             {slice ? (
               <>
@@ -349,7 +445,13 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                   categories={data.categories}
                   today={today}
                   open={open}
-                  filter={{ category: "", status: "", sort: filter.sort }}
+                  filter={{
+                    owner: "",
+                    tag: "",
+                    category: "",
+                    status: "",
+                    sort: filter.sort,
+                  }}
                   update={update}
                   temporary
                 />
@@ -374,6 +476,8 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
           <section hidden={tab !== "统计"}>
             {visited && (
               <Insights
+                owner={filter.owner}
+                selectOwner={(owner) => update((f) => ({ ...f, owner }))}
                 data={data}
                 today={today}
                 open={open}
@@ -391,6 +495,21 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
           </section>
           {tab === "设置" && (
             <Preferences
+              openUpdate={() => updates(true)}
+              prefs={prefs}
+              ownerRemoved={(id) => {
+                for (const [key, d] of drafts.current) {
+                  drafts.current.set(key, {
+                    ...d,
+                    base:
+                      d.base?.ownerId === id
+                        ? { ...d.base, ownerId: "self" }
+                        : d.base,
+                    ownerId: d.ownerId === id ? "self" : d.ownerId,
+                  });
+                }
+                notify({ message: "归属已删除，相关物品和草稿已转入我的" });
+              }}
               data={data}
               manage={manage}
               drafts={drafts.current.size}
@@ -418,7 +537,13 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                 anchors.current.clear();
                 visit(false);
 
-                update({ category: "", status: "", sort: "new" });
+                update({
+                  category: "",
+                  status: "",
+                  sort: "new",
+                  owner: "",
+                  tag: "",
+                });
                 report("");
               }}
               view={() => navigate("物品")}
@@ -469,6 +594,12 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
           {draft && (
             <Editor
               key={session}
+              inbox={{
+                initial,
+                release: () => begin(undefined),
+                waiting: deferred ? undefined : images[0],
+                take,
+              }}
               draft={draft}
               categories={data.categories}
               today={today}
@@ -479,6 +610,16 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
             />
           )}
         </AnimatePresence>
+        <Updates
+          show={updating}
+          open={() => updates(true)}
+          close={() => updates(false)}
+          drafts={!!drafts.current.size}
+          idle={
+            !modal && !busy && !managing && !receipts.length && tab !== "设置"
+          }
+        />
+        {guard && <SaveGuard rect={guard} clear={clear} />}
         {receipts[0] && (
           <Receipts
             key={receipts[0].key}
@@ -490,17 +631,22 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
               const missing = !data.categories.some(
                 (c) => c.id === row.categoryId,
               );
+              const lost = !data.owners.some((o) => o.id === row.ownerId);
               return transact(
                 () =>
-                  commit(
-                    library,
-                    undefined,
-                    missing ? { ...row, categoryId: "other" } : row,
-                  ),
+                  commit(library, undefined, {
+                    ...row,
+                    categoryId: missing ? "other" : row.categoryId,
+                    ownerId: lost ? "self" : row.ownerId,
+                  }),
                 () => {
                   focusRestored(row.id);
                   notify({
-                    message: missing ? "原分类已删除，已恢复到其他" : "已恢复",
+                    message: lost
+                      ? "原归属已删除，已恢复到我的"
+                      : missing
+                        ? "原分类已删除，已恢复到其他"
+                        : "已恢复",
                     view: row.id,
                   });
                 },
