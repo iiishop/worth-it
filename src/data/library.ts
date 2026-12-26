@@ -9,7 +9,11 @@ import {
   type AppSettings,
 } from "../domain/model";
 
-const defaults: AppSettings = { currencySymbol: "¥", hapticsEnabled: true };
+const defaults: AppSettings = {
+  currencySymbol: "¥",
+  hapticsEnabled: true,
+  visionEnabled: false,
+};
 const builtins: CategoryRecord[] = [
   ["digital", "数码", "phone", "sky"],
   ["clothes", "服饰", "shirt", "violet"],
@@ -30,7 +34,9 @@ const builtins: CategoryRecord[] = [
 const snapshotFields = {
   items: z.array(itemSchema),
   categories: z.array(categorySchema),
-  settings: settingsSchema,
+  settings: settingsSchema.transform(
+    ({ visionApiKey: _key, ...portable }) => portable,
+  ),
 };
 const backup = z
   .discriminatedUnion("version", [
@@ -81,7 +87,10 @@ export class Library extends Dexie {
     });
   }
   async preferences() {
-    return settingsSchema.parse(await this.settings.get("app"));
+    return {
+      visionEnabled: false,
+      ...settingsSchema.parse(await this.settings.get("app")),
+    };
   }
   async saveSettings(value: AppSettings) {
     await this.settings.put(settingsSchema.parse(value), "app");
@@ -165,12 +174,23 @@ export class Library extends Dexie {
     const snapshot = parseBackup(json);
     // Let any write error escape the transaction so IndexedDB aborts all clears.
     await this.transaction("rw", this.tables, async () => {
+      // Credentials and consent belong to the original endpoint. Read them
+      // inside this transaction so a concurrent settings change cannot race.
+      const local = await this.settings.get("app");
+      const settings = { ...snapshot.settings, visionEnabled: false };
+      const restored = local?.visionApiKey
+        ? {
+            ...local,
+            hapticsEnabled: settings.hapticsEnabled,
+            currencySymbol: settings.currencySymbol,
+          }
+        : settings;
       await this.items.clear();
       await this.categories.clear();
       await this.settings.clear();
       await this.categories.bulkAdd(snapshot.categories);
       await this.items.bulkAdd(snapshot.items);
-      await this.settings.add(snapshot.settings, "app");
+      await this.settings.add(restored, "app");
     });
   }
 }

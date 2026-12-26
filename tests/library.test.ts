@@ -26,6 +26,7 @@ it("seeds once, persists edits and protects category references across connectio
   expect(await db.preferences()).toEqual({
     currencySymbol: "¥",
     hapticsEnabled: true,
+    visionEnabled: false,
   });
   await db.saveCategory(custom);
   await db.saveCategory({ ...custom, name: "旅途" });
@@ -242,4 +243,42 @@ it("requires a full permutation of current custom ids and persists order", async
     { ...second, order: 7 },
     { ...custom, order: 8 },
   ]);
+});
+
+it("keeps vision authorization device-local through backup and restore", async () => {
+  await db.initialize();
+  const local = {
+    ...(await db.preferences()),
+    visionApiKey: "synthetic",
+    visionEnabled: true,
+    visionBaseUrl: "https://local.invalid/v1",
+    visionModel: "test",
+  };
+  await db.saveSettings(local);
+  const raw = await db.exportBackup();
+  expect(raw).not.toContain("synthetic");
+  expect(raw).not.toContain("visionApiKey");
+  const snapshot = JSON.parse(raw);
+  expect(snapshot.settings).toMatchObject({
+    visionEnabled: true,
+    visionModel: "test",
+    visionBaseUrl: local.visionBaseUrl,
+  });
+  Object.assign(snapshot.settings, {
+    visionApiKey: "foreign",
+    visionBaseUrl: "https://foreign.invalid",
+    visionModel: "external",
+    currencySymbol: "€",
+  });
+  await db.importBackup(JSON.stringify(snapshot));
+  expect(await db.preferences()).toEqual({ ...local, currencySymbol: "€" });
+  await db.saveSettings({ currencySymbol: "¥", hapticsEnabled: true });
+  await db.importBackup(JSON.stringify(snapshot));
+  expect(await db.preferences()).toEqual({
+    currencySymbol: "€",
+    hapticsEnabled: true,
+    visionEnabled: false,
+    visionBaseUrl: "https://foreign.invalid",
+    visionModel: "external",
+  });
 });
