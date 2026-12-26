@@ -1,0 +1,118 @@
+package top.deardeer.worthit;
+
+import static org.junit.Assert.*;
+
+import android.app.Instrumentation;
+import android.content.ContentResolver;
+import android.content.ContentValues;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.net.Uri;
+import android.provider.MediaStore;
+import android.webkit.WebView;
+import androidx.test.filters.SdkSuppress;
+import androidx.test.platform.app.InstrumentationRegistry;
+import java.io.OutputStream;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import org.junit.Test;
+
+public class OrderScreenshotTest {
+    private final Instrumentation runner = InstrumentationRegistry.getInstrumentation();
+
+    private void await(WebView view, String expression) throws Exception {
+        ArrayBlockingQueue<String> values = new ArrayBlockingQueue<>(1);
+        for (int i = 0; i < 150; i++) {
+            runner.runOnMainSync(() -> view.evaluateJavascript(expression, values::offer));
+            if ("true".equals(values.poll(1, TimeUnit.SECONDS))) return;
+            Thread.sleep(100);
+        }
+        runner.runOnMainSync(() -> view.evaluateJavascript("window.stage", values::offer));
+        fail("stage " + values.poll(1, TimeUnit.SECONDS));
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    public void offlineColdAndWarmShare() throws Exception {
+        ContentResolver resolver = runner.getTargetContext().getContentResolver();
+        ContentValues fields = new ContentValues();
+        fields.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+        Uri uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, fields);
+        try {
+            Bitmap bitmap = Bitmap.createBitmap(900, 600, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(bitmap);
+            canvas.drawColor(Color.WHITE);
+            Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            paint.setTextSize(56);
+            canvas.drawText("测试商品名称", 100, 200, paint);
+            canvas.drawText("实付款 88", 100, 400, paint);
+            try (OutputStream out = resolver.openOutputStream(uri)) {
+                assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out));
+            }
+            ScreenshotImage direct = ScreenshotImage.read(runner.getTargetContext(), uri, null);
+            assertEquals(900, direct.width);
+            direct.bitmap.recycle();
+            Intent send = new Intent(runner.getTargetContext(), MainActivity.class)
+                .setAction(Intent.ACTION_SEND).setType("image/png")
+                .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            MainActivity activity = (MainActivity) runner.startActivitySync(send);
+            WebView view = activity.getBridge().getWebView();
+            await(view, "!!window.Capacitor?.Plugins?.OrderScreenshot");
+            await(view, """
+                (() => {
+                  if (!window.checkStarted) {
+                    window.checkStarted = true;
+                    window.stage = "peek";
+                    const plugin = window.Capacitor.Plugins.OrderScreenshot;
+                    (async () => {
+                      const {id, dataUrl} = await plugin.peekScreenshot();
+                      if (!id) { window.checkStarted = false; return; }
+                      window.stage = "ack";
+                      await plugin.acknowledgeScreenshot({id});
+                      if ((await plugin.peekScreenshot()).id) return;
+                      window.stage = "recognize";
+                      const r = await plugin.recognizeText({dataUrl});
+                      window.stage = ["result", r.lines.length, r.imageLabels?.length];
+                      await plugin.addListener('screenshotAvailable', async e => {
+                        const next = await plugin.peekScreenshot();
+                        const photo = await plugin.recognizeText({dataUrl: next.dataUrl});
+                        window.stage = ["photo", photo.imageLabels.length];
+                        window.warm = next.id === e.id && e.id !== id &&
+                          photo.imageLabels.some(item => item.label && item.confidence > 0 &&
+                            item.confidence <= 1);
+                      });
+                      window.cold = r.imageWidth === 900 && r.imageHeight === 600 &&
+                        Array.isArray(r.imageLabels) && r.imageLabels.length > 0 &&
+                        r.lines.some(l => l.text.replaceAll(' ', '').includes('商品') && l.box.x > 0 &&
+                          l.box.width > 0 && l.box.x + l.box.width <= 1);
+                    })().catch(() => { window.stage = ["failed",window.stage]; });
+                  }
+                  return window.cold;
+                })()
+                """);
+            // Replace the same URI with a synthetic clock, without any text.
+            canvas.drawColor(Color.WHITE);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(24);
+            canvas.drawCircle(450, 300, 250, paint);
+            paint.setStrokeWidth(10);
+            for (int i = 0; i < 12; i++) {
+                canvas.drawLine(450, 80, 450, 110, paint);
+                canvas.rotate(30, 450, 300);
+            }
+            canvas.drawLine(450, 300, 450, 140, paint);
+            canvas.drawLine(450, 300, 560, 340, paint);
+            try (OutputStream out = resolver.openOutputStream(uri, "wt")) {
+                assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out));
+            }
+            runner.getTargetContext().startActivity(new Intent(send));
+            await(view, "window.warm");
+            activity.finish();
+        } finally {
+            resolver.delete(uri, null, null);
+        }
+    }
+}
