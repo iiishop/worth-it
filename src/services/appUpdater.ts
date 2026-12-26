@@ -254,7 +254,9 @@ export class AppUpdater {
         throw error;
       } finally {
         task.started = false;
-        await handle?.remove().catch(() => {});
+        await handle
+          ?.remove()
+          .catch(() => console.warn("AppUpdater: listener cleanup failed"));
         await task.cancel;
         this.transfer = undefined;
       }
@@ -267,7 +269,9 @@ export class AppUpdater {
     const task = this.transfer;
     if (task) {
       task.cancel ??= task.started
-        ? this.native.cancelDownload().catch(() => {})
+        ? this.native
+            .cancelDownload()
+            .catch(() => console.warn("AppUpdater: cancellation failed"))
         : Promise.resolve();
     }
   }

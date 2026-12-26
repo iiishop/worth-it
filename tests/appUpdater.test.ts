@@ -304,8 +304,11 @@ it("never installs after failed verification or empty path", async () => {
 it("handles cancellation rejection and listener cleanup failure without leaking paths", async () => {
   const { app, native, remove } = fixture();
   await app.check();
-  native.cancelDownload.mockRejectedValueOnce(new Error());
-  remove.mockRejectedValueOnce(new Error());
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  native.cancelDownload.mockRejectedValueOnce(
+    new Error("/private/cache/a.apk"),
+  );
+  remove.mockRejectedValueOnce(new Error("sensitive bridge error"));
   native.downloadApk.mockImplementationOnce(async () => {
     app.cancel();
     throw new Error("aborted");
@@ -318,6 +321,13 @@ it("handles cancellation rejection and listener cleanup failure without leaking 
   await app.download();
   expect(app.getSnapshot().status).toBe("ready_to_install");
   expect(native.cancelDownload).toHaveBeenCalledOnce();
+  expect(warn.mock.calls).toEqual(
+    expect.arrayContaining([
+      ["AppUpdater: cancellation failed"],
+      ["AppUpdater: listener cleanup failed"],
+    ]),
+  );
+  expect(warn).toHaveBeenCalledTimes(2);
 });
 
 it.each([
@@ -426,14 +436,12 @@ it("validates each Android checksum redirect before contacting the CDN", async (
 
 it("stops Android redirect loops before making a fifth request", async () => {
   vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
-  const get = vi
-    .spyOn(CapacitorHttp, "get")
-    .mockResolvedValue({
-      status: 302,
-      data: "",
-      headers: { location: url },
-      url,
-    });
+  const get = vi.spyOn(CapacitorHttp, "get").mockResolvedValue({
+    status: 302,
+    data: "",
+    headers: { location: url },
+    url,
+  });
   const app = new AppUpdater(fixture().native, undefined, db);
   await app.check();
   expect(get).toHaveBeenCalledTimes(4);

@@ -4,6 +4,8 @@ import java.io.*;
 import java.net.ProtocolException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
@@ -19,6 +21,7 @@ final class ApkDownload {
     private final File directory;
     private final OkHttpClient client;
     private final Consumer<Progress> listener;
+    private final Set<Call> calls = new HashSet<>();
     private final AtomicLong bytes = new AtomicLong();
     private final long started = System.nanoTime();
     private volatile boolean cancelled;
@@ -31,17 +34,13 @@ final class ApkDownload {
     ApkDownload(File directory, OkHttpClient base, Consumer<Progress> listener) {
         this.directory = directory;
         this.listener = listener;
-        client = base.newBuilder().dispatcher(new Dispatcher()).followRedirects(false)
-            .retryOnConnectionFailure(false).addInterceptor(chain -> {
-                check();
-                return chain.proceed(chain.request());
-            }).build();
+        client = base.newBuilder().followRedirects(false).retryOnConnectionFailure(false).build();
     }
 
     synchronized void cancel() {
         cancelled = true;
         ready = null;
-        client.dispatcher().cancelAll();
+        for (Call call : calls) call.cancel();
     }
 
     private void check() throws IOException {
@@ -144,18 +143,33 @@ final class ApkDownload {
         return url;
     }
 
-    private Response request(HttpUrl url, String range, String tag) throws IOException {
+    // Synchronous calls leave OkHttp's dispatcher when execute() returns headers.
+    // Keep them cancellable until the response closes, including blocked body reads.
+    private final class Pending implements AutoCloseable {
+        final Call call;
+
+        Pending(Call call) {
+            this.call = call;
+            calls.add(call);
+        }
+
+        @Override public void close() {
+            synchronized (ApkDownload.this) { calls.remove(call); }
+        }
+    }
+
+    private synchronized Pending request(HttpUrl url, String range, String tag) throws IOException {
         check();
         Request.Builder request = new Request.Builder().url(url).header("Accept-Encoding", "identity");
         if (range != null) request.header("Range", "bytes=" + range);
         if (tag != null) request.header("If-Range", tag);
-        return client.newCall(request.build()).execute();
+        return new Pending(client.newCall(request.build()));
     }
 
     private void download(HttpUrl endpoint, File part, int lanes) throws IOException {
         for (int redirects = 0; redirects <= 5; redirects++) {
             String tag;
-            try (Response probe = request(endpoint, "0-0", null)) {
+            try (Pending pending = request(endpoint, "0-0", null); Response probe = pending.call.execute()) {
                 if (probe.isRedirect() && probe.header("Location") != null) {
                     endpoint = trusted(endpoint.resolve(probe.header("Location")));
                     continue;
@@ -172,7 +186,7 @@ final class ApkDownload {
                 if (in.read() < 0 || in.read() != -1) throw new ProtocolException("Invalid probe length");
             }
             if (!tag.matches("\"[!#-~]*\"")) {
-                try (Response full = request(endpoint, null, null)) {
+                try (Pending pending = request(endpoint, null, null); Response full = pending.call.execute()) {
                     single(full, part);
                 }
             } else {
@@ -257,7 +271,7 @@ final class ApkDownload {
             byte[] buffer = new byte[65536];
             for (int attempt = 0; ; attempt++) {
                 String range = offset + "-" + end;
-                try (Response response = request(url, range, tag)) {
+                try (Pending pending = request(url, range, tag); Response response = pending.call.execute()) {
                     if (response.code() >= 500 || response.code() == 408 || response.code() == 429)
                         throw new IOException("Service unavailable");
                     if (response.code() != 206 || !tag.equals(response.header("ETag"))
