@@ -6,6 +6,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(android.os.Bundle state) {
         registerPlugin(BackupFile.class);
+        registerPlugin(AppUpdaterPlugin.class);
         registerPlugin(OrderScreenshotPlugin.class);
         // BridgeActivity replays the launch intent when rebuilding the bridge.
         if (state != null && android.content.Intent.ACTION_SEND.equals(getIntent().getAction())) {
