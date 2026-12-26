@@ -1,4 +1,5 @@
 import "fake-indexeddb/auto";
+import { recommendTags } from "../src/services/tagRecommender";
 import Dexie from "dexie";
 import { it, expect, afterEach, beforeEach } from "vitest";
 import { Library } from "../src/data/library";
@@ -269,4 +270,40 @@ it("rolls back affinity when the actual item write fails", async () => {
   }
   expect(await db.tagAffinity.toArray()).toEqual(before);
   expect(await db.items.get(item.id)).toEqual(tagged);
+});
+
+it("promotes only current selections through real history, undo and cold restore", async () => {
+  await db.initialize();
+  const input = {
+    ...tagged,
+    name: "120W 充电器",
+    channel: "京东",
+    ownerId: "self",
+    tags: ["常用装备"],
+  };
+  const rank = async () => recommendTags(input, await db.historyStats(input));
+  const cold = await rank();
+  expect(cold.map((r) => r.tag)).not.toContain("常用装备");
+  await commit(db, undefined, input);
+  const learned = await rank();
+  expect(learned[0]).toMatchObject({
+    tag: "常用装备",
+    reasons: ["history"],
+    autoSelectRecommended: true,
+  });
+  const changed = { ...input, tags: ["出行装备"] };
+  await commit(db, input, changed);
+  expect((await rank())[0].tag).toBe("出行装备");
+  const backup = await db.exportBackup();
+  await commit(db, changed, undefined);
+  expect(await rank()).toEqual(cold);
+  await commit(db, undefined, changed);
+  const restored = await rank();
+  expect(restored.map((r) => r.tag)).not.toContain("常用装备");
+  await db.removeItem(input.id);
+  await db.importBackup(backup);
+  db.close();
+  await db.open();
+  expect(await rank()).toEqual(restored);
+  expect(restored[0].tag).toBe("出行装备");
 });
