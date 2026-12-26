@@ -1,0 +1,221 @@
+import { day } from "./model";
+import { bundled, type YearData } from "./holidayData";
+import { daysBetween, monthDay, plusDays, shanghaiDate } from "./civil";
+
+export interface Calendar {
+  weekdays?: number[];
+  years?: Record<number, YearData>;
+  longWeek?: string; // Monday of a six-day work week
+  overrides?: Record<
+    string,
+    "leave" | "paidLeave" | "overtime" | "work" | "rest"
+  >;
+}
+const lunarAndQingming = new Set([
+  "2025-01-28",
+  "2025-01-29",
+  "2025-01-30",
+  "2025-01-31",
+  "2025-04-04",
+  "2025-05-31",
+  "2025-10-06",
+  "2026-02-16",
+  "2026-02-17",
+  "2026-02-18",
+  "2026-02-19",
+  "2026-04-05",
+  "2026-06-19",
+  "2026-09-25",
+  "2027-02-05",
+  "2027-02-06",
+  "2027-02-07",
+  "2027-02-08",
+  "2027-04-05",
+  "2027-06-09",
+  "2027-09-15",
+]);
+export function resolveDay(date: string, c: Calendar = {}) {
+  const year = Number(day.parse(date).slice(0, 4)),
+    data = c.years?.[year] ?? bundled[year];
+  const weekday = new Date(date).getUTCDay();
+  const saturday =
+    weekday === 6 &&
+    !!c.longWeek &&
+    Math.floor(daysBetween(c.longWeek, date) / 7) % 2 === 0;
+  const scheduled =
+    data?.work.includes(date) ||
+    (!data?.off.includes(date) &&
+      (saturday ||
+        (c.weekdays?.includes(weekday) ?? (weekday >= 1 && weekday <= 5))));
+  const statutory =
+    lunarAndQingming.has(date) ||
+    ["01-01", "05-01", "05-02", "10-01", "10-02", "10-03"].includes(
+      date.slice(5),
+    );
+  const override = c.overrides?.[date];
+  return {
+    known: !!data,
+    statutory,
+    scheduled,
+    work: override ? override === "work" || override === "overtime" : scheduled,
+    paidLeave: override === "paidLeave",
+  };
+}
+export function periodFor(date: string, cutoff = 31) {
+  const offset = date > monthDay(date, 0, cutoff) ? 1 : 0;
+  return {
+    start: plusDays(monthDay(date, offset - 1, cutoff), 1),
+    end: plusDays(monthDay(date, offset, cutoff), 1),
+  };
+}
+export function countWorkdays(
+  { start, end }: { start: string; end: string },
+  c: Calendar = {},
+) {
+  let count = 0;
+  for (let d = start; d < end; d = plusDays(d, 1))
+    if (resolveDay(d, c).work) count++;
+  return count;
+}
+type Move = "before" | "after" | "none";
+export function payDate(
+  nominal: string,
+  move: Move = "before",
+  c: Calendar = {},
+) {
+  let d = day.parse(nominal);
+  if (move === "none") return d;
+  for (let i = 0; i < 366; i++) {
+    if (resolveDay(d, c).scheduled) return d;
+    d = plusDays(d, move === "before" ? -1 : 1);
+  }
+  throw RangeError("无发薪工作日");
+}
+export function nextPay(
+  today: string,
+  anchor: number,
+  move: Move = "before",
+  c: Calendar = {},
+) {
+  for (let offset = -1; offset < 3; offset++) {
+    const nominal = monthDay(today, offset, anchor),
+      date = payDate(nominal, move, c);
+    if (date >= today)
+      return {
+        date,
+        nominal,
+        known: resolveDay(nominal, c).known && resolveDay(date, c).known,
+        days: daysBetween(today, date),
+        workdays: countWorkdays(
+          { start: plusDays(today, 1), end: plusDays(date, 1) },
+          c,
+        ),
+      };
+  }
+  throw RangeError("未找到发薪日");
+}
+export type Shift = [number, number]; // seconds from Shanghai midnight; end < start crosses midnight
+interface Config {
+  net: number;
+  cutoff?: number;
+  shifts: Shift[];
+}
+function segments(date: string, c: Calendar, shifts: Shift[]) {
+  const current = resolveDay(date, c),
+    previous = resolveDay(plusDays(date, -1), c);
+  const result: Shift[] = [];
+  for (const [start, end] of shifts) {
+    if (
+      !Number.isInteger(start) ||
+      !Number.isInteger(end) ||
+      start < 0 ||
+      start >= 86400 ||
+      end < 0 ||
+      end > 86400 ||
+      start === end
+    )
+      throw RangeError("无效班段");
+    if (current.work || current.paidLeave)
+      result.push([start, end < start ? 86400 : end]);
+    if (end < start && end && (previous.work || previous.paidLeave))
+      result.push([0, end]);
+  }
+  result.sort((a, b) => a[0] - b[0]);
+  if (result.some(([s], i) => i && s < result[i - 1][1]))
+    throw RangeError("班段重叠");
+  return result;
+}
+function duration(parts: Shift[], until = 86400) {
+  return parts.reduce(
+    (t, [s, e]) => t + Math.max(0, Math.min(until, e) - s),
+    0,
+  );
+}
+export function computeLiveEarnings(config: Config, c: Calendar, now: number) {
+  if (!Number.isSafeInteger(config.net) || config.net < 0)
+    throw RangeError("无效薪资");
+  const date = shanghaiDate(now),
+    midnight = Date.parse(date + "T00:00:00+08:00");
+  const { start, end } = periodFor(date, config.cutoff);
+  let before = 0,
+    total = 0,
+    known = true;
+  for (let d = start; d < end; d = plusDays(d, 1)) {
+    const seconds = duration(segments(d, c, config.shifts));
+    total += seconds;
+    if (d < date) before += seconds;
+    known &&= resolveDay(d, c).known;
+  }
+  const parts = segments(date, c, config.shifts),
+    elapsed = duration(parts, Math.floor((now - midnight) / 1000));
+  const earned = (seconds: number) =>
+    total ? Number((BigInt(seconds) * BigInt(config.net)) / BigInt(total)) : 0;
+  return {
+    date,
+    midnight,
+    parts,
+    net: config.net,
+    total,
+    known,
+    missing: !total,
+    paidLeave: resolveDay(date, c).paidLeave,
+    // Differences of cumulative amounts preserve residual fen across days.
+    remainder: total
+      ? (BigInt(before) * BigInt(config.net)) % BigInt(total)
+      : 0n,
+    today: earned(before + elapsed) - earned(before),
+    period: earned(before + elapsed),
+    dayLimit: earned(before + duration(parts)) - earned(before),
+  };
+}
+export function computeDailyBreakEven(
+  live: ReturnType<typeof computeLiveEarnings>,
+  cost: number | null,
+) {
+  if (cost === null || live.missing)
+    return { at: null, progress: null, surplus: null };
+  if (!Number.isSafeInteger(cost) || cost < 0) throw RangeError("无效成本");
+  let at: number | null = null;
+  if (cost && cost <= live.dayLimit) {
+    let remaining = Number(
+      (BigInt(cost) * BigInt(live.total) -
+        live.remainder +
+        BigInt(live.net) -
+        1n) /
+        BigInt(live.net),
+    );
+    for (const [s, e] of live.parts) {
+      if (remaining <= e - s) {
+        at = live.midnight + (s + remaining) * 1000;
+        break;
+      }
+      remaining -= e - s;
+    }
+  }
+  return {
+    at,
+    progress: cost ? Math.min(100, (live.today / cost) * 100) : 100,
+    surplus: Math.max(0, live.today - cost),
+    shortfall: Math.max(0, cost - live.today),
+  };
+}

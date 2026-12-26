@@ -1,0 +1,204 @@
+import "fake-indexeddb/auto";
+import { readFileSync } from "node:fs";
+import { bundled } from "../src/domain/holidayData";
+import { monthDay, plusDays } from "../src/domain/civil";
+import { it, expect, vi } from "vitest";
+import {
+  resolveDay,
+  periodFor,
+  payDate,
+  countWorkdays,
+  nextPay,
+  computeLiveEarnings,
+  computeDailyBreakEven,
+} from "../src/domain/cnCalendar";
+import { syncHolidays, readCalendar } from "../src/services/cnHolidaySync";
+import { Library } from "../src/data/library";
+it("distinguishes statutory holidays, make-up weekends and personal overrides", () => {
+  for (const d of ["2025-01-26", "2026-01-04", "2027-02-14"])
+    expect(resolveDay(d).work).toBe(true);
+  expect(resolveDay("2026-01-02")).toMatchObject({
+    work: false,
+    statutory: false,
+  });
+  expect(
+    resolveDay("2026-01-01", { overrides: { "2026-01-01": "overtime" } }),
+  ).toMatchObject({ work: true, statutory: true });
+  expect(resolveDay("2028-01-08", { longWeek: "2027-12-20" })).toMatchObject({
+    known: false,
+    work: true,
+  });
+  expect(resolveDay("2028-01-01", { longWeek: "2027-12-20" }).work).toBe(false);
+  const period = periodFor("2026-01-04", 25);
+  expect(period).toEqual({ start: "2025-12-26", end: "2026-01-26" });
+  expect(countWorkdays(period)).toBe(20);
+  expect(payDate("2026-01-03")).toBe("2025-12-31");
+  expect(
+    payDate("2026-01-03", "after", { overrides: { "2026-01-04": "leave" } }),
+  ).toBe("2026-01-04");
+  expect(payDate("2026-10-05")).toBe("2026-09-30");
+  expect(payDate("2026-02-18", "after")).toBe("2026-02-24");
+  expect(nextPay("2025-12-30", 3)).toMatchObject({
+    date: "2025-12-31",
+    days: 1,
+    workdays: 1,
+  });
+  expect(nextPay("2024-02-01", 31, "none")).toMatchObject({
+    date: "2024-02-29",
+    known: false,
+  });
+});
+const at = (t: string) => Date.parse("2026-01-04T" + t + "+08:00");
+const shifts: [number, number][] = [
+  [32400, 43200],
+  [48600, 64800],
+];
+it("calculates earned seconds, lunch plateau, and exact crossing from absolute time", () => {
+  const net = countWorkdays(periodFor("2026-01-04", 31)) * 75000;
+  const live = (t: string) => computeLiveEarnings({ net, shifts }, {}, at(t));
+  expect(
+    ["08:59:59", "12:00:00", "13:29:59", "18:00:00"].map((t) => live(t).today),
+  ).toEqual([0, 30000, 30000, 75000]);
+  expect(live("13:30:01").today).toBe(30002);
+  expect(live("18:00:00").period).toBe(75000);
+  expect(computeDailyBreakEven(live("15:00:00"), 40000)).toMatchObject({
+    at: at("14:30:00"),
+    surplus: 5000,
+  });
+  expect(computeDailyBreakEven(live("15:00:00"), 30000).at).toBe(
+    at("12:00:00"),
+  );
+  for (const cost of [null, 0, 80000])
+    expect(computeDailyBreakEven(live("15:00:00"), cost).at).toBeNull();
+  expect(() =>
+    computeLiveEarnings(
+      {
+        net,
+        shifts: [
+          [1, 5],
+          [4, 6],
+        ],
+      },
+      {},
+      at("12:00:00"),
+    ),
+  ).toThrow();
+  expect(
+    computeLiveEarnings({ net, shifts: [] }, {}, at("12:00:00")).missing,
+  ).toBe(true);
+  expect(
+    computeLiveEarnings({ net, shifts: [[79200, 7200]] }, {}, at("23:00:00"))
+      .today,
+  ).toBeGreaterThan(0);
+});
+it("never fetches without consent and preserves previous cache on bad data", async () => {
+  const db = new Library("sync");
+  const request = vi.fn(async () => new Response("{}"));
+  expect(await syncHolidays(db, 2026, false, request)).toBe("offline");
+  expect(request).not.toHaveBeenCalled();
+  expect(await syncHolidays(db, 2026, true, request)).toBe("failed");
+  expect(await syncHolidays(db, 2026, true, request)).toBe("cached");
+  expect((await readCalendar(db)).years).toEqual({});
+  expect(request).toHaveBeenCalledTimes(1);
+  await db.delete();
+});
+it("accepts the pinned upstream bytes and rejects bad or stale updates", async () => {
+  const db = new Library("verified");
+  const bytes = readFileSync("tests/fixtures/holiday-2026.json", "utf8");
+  const request = vi.fn(async () => new Response(bytes));
+  expect(await syncHolidays(db, 2026, true, request, 1)).toBe("updated");
+  expect(request).toHaveBeenCalledWith(
+    expect.stringMatching(/\/2026.json$/),
+    expect.objectContaining({
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+    }),
+  );
+  expect(await syncHolidays(db, 2026, true, request, 2)).toBe("cached");
+  const week = 604800000;
+  expect(await syncHolidays(db, 2026, true, request, week + 1)).toBe("updated");
+  const saved = await db.holidays.get(2026);
+  expect(saved?.previous).toEqual(saved?.data);
+  expect((await readCalendar(db)).years[2026].work).toEqual(bundled[2026].work);
+  const first = { date: "2026-01-01", isOffDay: true };
+  let attempt = 1;
+  for (const bad of [
+    new Response(null, { status: 404 }),
+    new Response("x".repeat(65537)),
+    new Response(null, { headers: { "content-length": "70000" } }),
+    Response.json({ year: 2026, days: [first, first] }),
+    Response.json({ year: 2026, days: [{ ...first, date: "2025-01-01" }] }),
+    Response.json({ year: 2026, days: [first] }),
+    new Response("invalid"),
+  ]) {
+    expect(
+      await syncHolidays(db, 2026, true, async () => bad, ++attempt * week + 1),
+    ).toBe("failed");
+    expect(await db.holidays.get(2026)).toEqual(saved);
+  }
+  await db.delete();
+});
+it("rejects invalid anchors, impossible schedules, bad shifts and unsafe amounts", () => {
+  expect(() => monthDay("2026-01-01", 0, 32)).toThrow();
+  const closed = {
+    years: {
+      2026: {
+        work: [],
+        off: Array.from({ length: 365 }, (_, i) => plusDays("2026-01-01", i)),
+      },
+    },
+  };
+  expect(() =>
+    payDate("2026-12-31", "before", {
+      years: { ...closed.years, 2025: { off: ["2025-12-31"], work: [] } },
+    }),
+  ).toThrow();
+  expect(() => nextPay("2026-02-01", 1, "before", closed)).toThrow();
+  for (const config of [
+    { shifts, net: -1 },
+    { net: 1, shifts: [[0, 0] as [number, number]] },
+  ])
+    expect(() => computeLiveEarnings(config, {}, at("12:00:00"))).toThrow();
+  expect(() =>
+    computeDailyBreakEven(
+      computeLiveEarnings({ net: 1, shifts }, {}, at("12:00:00")),
+      -1,
+    ),
+  ).toThrow();
+  expect(
+    resolveDay("2026-01-04", { overrides: { "2026-01-04": "leave" } }).work,
+  ).toBe(false);
+});
+it("rolls forward after cutoff and ignores obsolete cache and a trailing response", async () => {
+  expect(periodFor("2026-01-26", 25)).toEqual({
+    start: "2026-01-26",
+    end: "2026-02-26",
+  });
+  const db = new Library("race-calendar");
+  const data = { off: [], work: [] };
+  await db.holidays.add({ year: 2026, checked: 0, digest: "obsolete", data });
+  expect((await readCalendar(db)).years).toEqual({});
+  const bytes = readFileSync("tests/fixtures/holiday-2026.json", "utf8");
+  const request = async () => {
+    await db.holidays.put({
+      year: 2026,
+      checked: 900000000,
+      digest: bundled[2026].digest,
+      data,
+    });
+    return new Response(bytes);
+  };
+  expect(await syncHolidays(db, 2026, true, request, 700000000)).toBe("stale");
+  expect((await db.holidays.get(2026))?.checked).toBe(900000000);
+  await db.delete();
+});
+it("conserves residual fen over the entire month and crosses on the final second", () => {
+  const config = { net: 1, shifts };
+  const days = Array.from({ length: 31 }, (_, i) =>
+    computeLiveEarnings(config, {}, at("18:00:00") + (i - 3) * 86400000),
+  );
+  expect(days.reduce((s, d) => s + d.today, 0)).toBe(1);
+  expect(computeDailyBreakEven(days[29], 1).at).toBe(
+    at("18:00:00") + 26 * 86400000,
+  );
+});

@@ -1,4 +1,5 @@
 import "fake-indexeddb/auto";
+import { prepareBackup } from "../src/services/backup";
 import { test, expect } from "vitest";
 import { Library } from "../src/data/library";
 import { describeFile } from "../src/services/backup";
@@ -16,6 +17,7 @@ test("Preview uses the validated original, never the file modification time", as
     holdings,
     netWorthSnapshots,
     fxCache,
+    engine,
     ...v1
   } = JSON.parse(raw);
   const filename = "WorthIt-20220102T030405Z.json";
@@ -60,5 +62,24 @@ test("restore requests durable IndexedDB commits before reporting success", asyn
   ];
   await db.importBackup(JSON.stringify(snapshot));
   expect(durability).toBe("strict");
+  await db.delete();
+});
+
+test("requires explicit consent before exporting unmasked pay and cancels without creating a file", async () => {
+  const db = new Library("sensitive");
+  await db.initialize();
+  await db.payRuns.add({
+    id: "confidential",
+    date: "2026-02-01",
+    net: 1000,
+    confirmed: true,
+  });
+  const ask =
+    (...answers: boolean[]) =>
+    () =>
+      answers.shift()!;
+  expect(await prepareBackup(db, ask(true))).not.toContain("confidential");
+  expect(await prepareBackup(db, ask(false, false))).toBeNull();
+  expect(await prepareBackup(db, ask(false, true))).toContain("confidential");
   await db.delete();
 });

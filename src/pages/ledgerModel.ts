@@ -1,5 +1,9 @@
-import { cashFlowSummary, type CashFlowRecord } from "../domain/cashflow";
-import { purchase, convert } from "../domain/currency";
+import {
+  flowAmount,
+  cashFlowSummary,
+  type CashFlowRecord,
+} from "../domain/cashflow";
+import { purchase } from "../domain/currency";
 import type { ItemRecord } from "../domain/model";
 import { flowNames } from "./flowDraft";
 
@@ -16,7 +20,7 @@ export function entryInfo(row: Entry) {
       title: flowNames[row.category],
       type: row.category,
       direction: row.direction,
-      base: convert(row.amountCents, row),
+      base: flowAmount(row),
       original: row.amountCents,
     };
   return {

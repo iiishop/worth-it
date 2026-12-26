@@ -6,8 +6,27 @@ const documents = registerPlugin<{
   save(options: { name: string; json: string }): Promise<{ saved: boolean }>;
 }>("BackupFile");
 
+export async function prepareBackup(
+  db: typeof library,
+  ask: (message: string) => boolean,
+) {
+  const masked = await db.exportBackup();
+  if (
+    !JSON.parse(masked).engine.redacted ||
+    ask(
+      "导出脱敏备份？将排除薪资、奖金、相关流水和净资产快照，恢复后余额可能变化。取消可选择完整备份。",
+    )
+  )
+    return masked;
+  if (!ask("确认导出完整明文备份？文件包含薪资和财务数据，请妥善保管。"))
+    return null;
+  return db.exportBackup(true);
+}
 export async function saveFile() {
-  const json = await library.exportBackup();
+  const json = await prepareBackup(library, (message) =>
+    window.confirm(message),
+  );
+  if (!json) return "已取消保存";
   const stamp = JSON.parse(json).exportedAt.replace(/[-:]|\.\d+/g, "");
   const name = "WorthIt-" + stamp + ".json";
   if (Capacitor.getPlatform() === "android") {
@@ -55,6 +74,11 @@ export function describeFile(name: string, json: string) {
     version,
     settings,
     kinds:
+      (meta.containsSalary
+        ? "含明文薪资 · "
+        : meta.redacted
+          ? "已脱敏，恢复会清除本机薪资与快照 · "
+          : "") +
       "好物 " +
       items.filter((i) => !i.itemKind || i.itemKind === "durable").length +
       " · 消耗 " +

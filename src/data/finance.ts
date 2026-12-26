@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { engineSchema } from "../domain/recurring";
 import { cashFlowSchema, sale, type CashFlowRecord } from "../domain/cashflow";
 import { fxSchema, type Currency } from "../domain/currency";
 import { holdingSchema, snapshotSchema } from "../domain/holdings";
@@ -63,4 +64,70 @@ export function consistent(
     unique(netWorthSnapshots.map((s) => s.date)) &&
     unique(fxCache.map((r) => r.currency + r.baseCurrency))
   );
+}
+
+export function salaryFlow(f: CashFlowRecord) {
+  return f.category === "salary" || f.category === "bonus";
+}
+// A receipt and its ledger entry must survive replacement together. Skips
+// and restricted housing funds intentionally have no cash counterpart.
+export function consistentEngine(
+  data: Finance & { engine?: z.infer<typeof engineSchema> },
+) {
+  const { engine, cashFlows } = data;
+  const auto = cashFlows.filter((f) => f.periodKey);
+  if (!engine) return !auto.length;
+  if (
+    engine.containsSalary !==
+    (!!engine.profiles.length ||
+      !!engine.payRuns.length ||
+      cashFlows.some(salaryFlow))
+  )
+    return false;
+  const flows = new Map(auto.map((f) => [f.periodKey, f]));
+  if (flows.size !== auto.length) return false;
+  const runs = new Map(engine.payRuns.map((r) => [r.id, r]));
+  for (const p of engine.postings) {
+    if (p.kind !== "charge") {
+      const run = runs.get(p.sourceId);
+      if (
+        !run?.confirmed ||
+        run.date !== p.date ||
+        p.amount !== (p.kind === "salary" ? run.net : run.fund)
+      )
+        return false;
+      if (p.kind === "fund") continue;
+    } else if (p.skipped) continue;
+    const f = flows.get(p.periodKey);
+    if (
+      !f ||
+      f.id !== "auto:" + p.periodKey ||
+      f.date !== p.date ||
+      f.linkedItemId
+    )
+      return false;
+    if (p.kind === "charge") {
+      if (
+        f.direction !== "living" ||
+        p.amountMinor !== f.amountCents ||
+        f.currency !== p.currency ||
+        f.shareBps !== p.shareBps ||
+        !p.fx
+      )
+        return false;
+      const originalRate =
+        f.baseCurrency === p.fx.baseCurrency
+          ? f.fxRateToBase
+          : f.priorRates?.[p.fx.baseCurrency];
+      if (originalRate !== p.fx.fxRateToBase) return false;
+    } else if (
+      f.category !== "salary" ||
+      f.currency !== "CNY" ||
+      f.amountCents !== p.amount ||
+      f.ownerId !== "self"
+    )
+      return false;
+    flows.delete(p.periodKey);
+  }
+  return !flows.size;
 }

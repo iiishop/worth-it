@@ -82,7 +82,7 @@ export async function insights(browser, url, width = 390, height = 844) {
   await click("设置");
   await capture("categories");
   const snap = await exportFile();
-  assert.equal(snap.version, 5);
+  assert.equal(snap.version, 6);
   assert.deepEqual(snap.settings, {
     baseCurrency: "CNY",
     investmentsEnabled: true,
@@ -239,7 +239,13 @@ export async function insights(browser, url, width = 390, height = 844) {
   delete snap.owners;
   delete snap.categoryAffinity;
   delete snap.tagAffinity;
-  for (const key of ["cashFlows", "holdings", "netWorthSnapshots", "fxCache"])
+  for (const key of [
+    "engine",
+    "cashFlows",
+    "holdings",
+    "netWorthSnapshots",
+    "fxCache",
+  ])
     delete snap[key];
   delete row.itemKind;
   delete row.tags;
