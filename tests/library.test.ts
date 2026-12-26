@@ -26,6 +26,7 @@ it("seeds once, persists edits and protects category references across connectio
   expect(await db.preferences()).toEqual({
     currencySymbol: "¥",
     hapticsEnabled: true,
+    downloadLanes: 16,
   });
   await db.saveCategory(custom);
   await db.saveCategory({ ...custom, name: "旅途" });
@@ -242,4 +243,45 @@ it("requires a full permutation of current custom ids and persists order", async
     { ...second, order: 7 },
     { ...custom, order: 8 },
   ]);
+});
+
+it("upgrades legacy preferences and both backup formats without losing updater choices", async () => {
+  await db.initialize();
+  const legacy = { currencySymbol: "$", hapticsEnabled: false };
+  await db.settings.put(legacy, "app");
+  expect(await db.preferences()).toEqual({ ...legacy, downloadLanes: 16 });
+  const snapshot = JSON.parse(await db.exportBackup());
+  snapshot.settings = legacy;
+  for (const version of [2, 1]) {
+    if (version === 1) delete snapshot.exportedAt;
+    await db.importBackup(JSON.stringify({ ...snapshot, version }));
+    expect((await db.preferences()).downloadLanes).toBe(16);
+  }
+  const updated = {
+    ...legacy,
+    downloadLanes: 4 as const,
+    ignoredUpdateVersion: "1.2.0",
+    lastUpdateCheckAt: 123,
+  };
+  await db.saveSettings(updated);
+  const saved = await db.exportBackup();
+  await db.saveSettings(legacy);
+  await db.importBackup(saved);
+  expect(await db.preferences()).toEqual(updated);
+  for (const invalid of [
+    { downloadLanes: 3 },
+    { lastUpdateCheckAt: -1 },
+    { ignoredUpdateVersion: "foo" },
+  ]) {
+    await expect(
+      db.importBackup(
+        JSON.stringify({
+          ...snapshot,
+          version: 1,
+          settings: { ...legacy, ...invalid },
+        }),
+      ),
+    ).rejects.toThrow();
+    expect(await db.preferences()).toEqual(updated);
+  }
 });

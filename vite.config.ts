@@ -11,6 +11,8 @@ export default defineConfig({
       provider: "v8",
       include: [
         "src/domain/cost.ts",
+        "src/services/appUpdater.ts",
+        "src/services/releaseHttp.ts",
         "src/services/orderScreenshotParser.ts",
         "src/services/orderScreenshotPrivacy.ts",
       ],

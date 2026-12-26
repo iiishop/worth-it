@@ -83,6 +83,7 @@ export async function insights(browser, url, width = 390, height = 844) {
   assert.equal(snap.version, 2);
   assert.deepEqual(snap.settings, {
     hapticsEnabled: false,
+    downloadLanes: 16,
     currencySymbol: "$",
   });
   const travel = snap.categories.find((c) => c.name === "旅行");

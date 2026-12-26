@@ -6,10 +6,12 @@ import {
   categorySchema,
   type ItemRecord,
   type CategoryRecord,
-  type AppSettings,
 } from "../domain/model";
 
-const defaults: AppSettings = { currencySymbol: "¥", hapticsEnabled: true };
+const defaults: z.input<typeof settingsSchema> = {
+  currencySymbol: "¥",
+  hapticsEnabled: true,
+};
 const builtins: CategoryRecord[] = [
   ["digital", "数码", "phone", "sky"],
   ["clothes", "服饰", "shirt", "violet"],
@@ -60,7 +62,7 @@ function parseBackup(json: string) {
 export class Library extends Dexie {
   declare items: Table<ItemRecord, string>;
   declare categories: Table<CategoryRecord, string>;
-  declare settings: Table<AppSettings, string>;
+  declare settings: Table<z.input<typeof settingsSchema>, string>;
   constructor(name = "WorthIt") {
     // Wait for durable commits before acknowledging writes in Android WebView.
     super(name, { chromeTransactionDurability: "strict" });
@@ -83,7 +85,7 @@ export class Library extends Dexie {
   async preferences() {
     return settingsSchema.parse(await this.settings.get("app"));
   }
-  async saveSettings(value: AppSettings) {
+  async saveSettings(value: z.input<typeof settingsSchema>) {
     await this.settings.put(settingsSchema.parse(value), "app");
   }
   async saveCategory(value: CategoryRecord) {

@@ -61,9 +61,15 @@ export const categorySchema = z.strictObject({
   order: z.int(),
   builtin: z.boolean(),
 });
+export const downloadLanes = [1, 4, 8, 16] as const;
+export const stableVersion =
+  /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 export const settingsSchema = z.strictObject({
   hapticsEnabled: z.boolean(),
   currencySymbol: text,
+  downloadLanes: z.literal(downloadLanes).default(16),
+  ignoredUpdateVersion: z.string().regex(stableVersion).optional(),
+  lastUpdateCheckAt: z.int().nonnegative().optional(),
 });
 export type ItemRecord = z.infer<typeof itemSchema>;
 export type CategoryRecord = z.infer<typeof categorySchema>;
