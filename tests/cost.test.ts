@@ -79,3 +79,60 @@ it("balances shares and sorts periods and both rankings", () => {
     summary([item, { ...item, purchasePrice: Number.MAX_SAFE_INTEGER }], today),
   ).toThrow();
 });
+
+it("intersects owner and tag across totals, periods, shares and net cost", () => {
+  const rows = [
+    { ...item, tags: ["拍照", "出行"] },
+    {
+      ...item,
+      id: "b",
+      ownerId: "partner",
+      tags: ["拍照"],
+      purchaseDate: today,
+      status: "sold" as const,
+      soldDate: today,
+      resalePrice: 50,
+    },
+    { ...item, id: "c", ownerId: "partner", tags: [] },
+  ];
+  const all = summary(rows, today);
+  expect(all.ownerBreakdown).toEqual([
+    {
+      ownerId: "partner",
+      count: 2,
+      investment: 202,
+      net: 152,
+      basisPoints: 6667,
+    },
+    { ownerId: "self", count: 1, investment: 101, net: 101, basisPoints: 3333 },
+  ]);
+  expect(all.tagBreakdown[0]).toEqual({
+    tag: "拍照",
+    count: 2,
+    investment: 202,
+    net: 152,
+  });
+  expect(
+    summary(rows, today, { ownerId: "partner", tag: "拍照" }),
+  ).toMatchObject({
+    investment: 101,
+    months: [{ month: today.slice(0, 7), amount: 101 }],
+    expensive: ["b"],
+  });
+});
+it("breaks equal spending and frequency ties by stable identifiers", () => {
+  const report = summary(
+    [
+      { ...item, tags: ["b", "a"] },
+      { ...item, id: "b", ownerId: "other", tags: ["c"], purchasePrice: 50 },
+      { ...item, id: "c", ownerId: "third" },
+    ],
+    today,
+  );
+  expect(report.tagBreakdown.map((r) => r.tag)).toEqual(["a", "b", "c"]);
+  expect(report.ownerBreakdown.map((r) => r.ownerId)).toEqual([
+    "self",
+    "third",
+    "other",
+  ]);
+});

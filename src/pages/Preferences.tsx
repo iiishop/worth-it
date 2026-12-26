@@ -630,8 +630,7 @@ export function Preferences({
                       async () => {
                         await library.transaction(
                           "rw",
-                          library.categories,
-                          library.items,
+                          library.itemWriteTables,
                           async () => {
                             const current = await library.categories.get(
                               target.id,

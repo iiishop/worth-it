@@ -184,6 +184,10 @@ export function validate(draft: Draft, today: string) {
   const now = Math.max(Date.now(), (d.base?.updatedAt ?? 0) + 1);
   const item: ItemRecord = {
     id: d.id,
+    ownerId: d.base?.ownerId ?? "self",
+    tags: d.base?.tags ?? [],
+    storeName: d.base?.storeName,
+    skuSpec: d.base?.skuSpec,
     name: d.name.trim(),
     categoryId: d.category,
     channel: d.channel,
@@ -225,7 +229,7 @@ export function commit(
   before: ItemRecord | undefined,
   after: ItemRecord | undefined,
 ) {
-  return db.transaction("rw", db.categories, db.items, async () => {
+  return db.transaction("rw", db.itemWriteTables, async () => {
     const id = (before ?? after)!.id;
     const stored = await db.items.get(id);
     if (!sameItem(stored, before)) throw new Conflict();
@@ -235,7 +239,9 @@ export function commit(
 }
 function sameItem(a?: ItemRecord, b?: ItemRecord) {
   if (!a || !b) return a === b;
-  return Object.keys({ ...a, ...b }).every(
-    (key) => Reflect.get(a, key) === Reflect.get(b, key),
+  return Object.keys({ ...a, ...b }).every((key) =>
+    key === "tags"
+      ? JSON.stringify(a.tags) === JSON.stringify(b.tags)
+      : Reflect.get(a, key) === Reflect.get(b, key),
   );
 }
