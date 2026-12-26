@@ -1,0 +1,603 @@
+import "fake-indexeddb/auto";
+import Dexie from "dexie";
+import { beforeEach, afterEach, it, expect, vi } from "vitest";
+import { Library } from "../src/data/library";
+import { item } from "./item";
+import {
+  spendingSummary,
+  computeDailyLivingCost,
+  summary,
+} from "../src/domain/cost";
+import {
+  computeItemValuation,
+  computePortfolioValuation,
+} from "../src/domain/valuation";
+import { cashFlowSummary } from "../src/domain/cashflow";
+import { convert, formatCurrency, product } from "../src/domain/currency";
+import { holdingValue, snapshot } from "../src/domain/holdings";
+import {
+  lastClose,
+  refreshClose,
+  manualClose,
+} from "../src/services/eodQuotes";
+import { refreshRate } from "../src/services/fxRates";
+const date = "2026-12-25";
+const usd = {
+  ...item,
+  currency: "USD" as const,
+  fxRateToBase: "7.5",
+  purchaseDate: date,
+  currentPrice: 200,
+};
+const sold = {
+  ...usd,
+  status: "sold" as const,
+  soldDate: date,
+  resalePrice: 50,
+};
+const fund = {
+  id: "f",
+  market: "CN_FUND" as const,
+  symbol: "110011",
+  name: "样例",
+  shares: "1000.25",
+  avgCostCents: 400,
+  currency: "CNY" as const,
+  updatedAt: 1,
+};
+let db: Library;
+beforeEach(async () => {
+  db = new Library("finance");
+  await db.initialize();
+});
+afterEach(() => db.delete());
+it("keeps the locked purchase rate for all living costs", () => {
+  const rows = [
+    usd,
+    { ...usd, id: "b", itemKind: "instant" as const },
+    { ...usd, id: "c", itemKind: "consumable" as const },
+  ];
+  expect(spendingSummary(rows, date).totalCents).toBe(2274);
+  expect(computeDailyLivingCost(rows, 1, date).totalDailyLivingCents).toBe(
+    2274,
+  );
+  expect(summary([sold], date)).toMatchObject({
+    investment: 758,
+    resale: 375,
+    net: 383,
+  });
+});
+it("materializes exactly one sale, including retry, correction and undo", async () => {
+  await Promise.all([db.saveItem(sold), db.saveItem(sold)]);
+  expect(await db.cashFlows.toArray()).toMatchObject([
+    { linkedItemId: item.id, amountCents: 50 },
+  ]);
+  await db.saveItem({ ...sold, resalePrice: 33 });
+  expect(await db.cashFlows.toArray()).toMatchObject([{ amountCents: 33 }]);
+  await db.saveItem(usd);
+  expect(await db.cashFlows.count()).toBe(0);
+  await db.saveItem(sold);
+  await db.removeItem(item.id);
+  expect(await db.cashFlows.count()).toBe(0);
+});
+const income = {
+  id: "i",
+  direction: "income" as const,
+  category: "salary" as const,
+  amountCents: 1000,
+  date,
+  currency: "JPY" as const,
+  baseCurrency: "CNY" as const,
+  fxRateToBase: "0.045",
+  tags: [],
+  ownerId: "partner",
+};
+it("converts yen and rounds once", () => {
+  expect(formatCurrency(120, "JPY")).toBe("120");
+  expect(formatCurrency(-1, "USD")).toBe("-0.01");
+  expect(formatCurrency(1, "GBP")).toBe("0.01");
+  expect(convert(1000, income)).toBe(4500);
+  expect(
+    convert(-1, { ...usd, baseCurrency: "JPY", fxRateToBase: "150" }),
+  ).toBe(-2);
+  expect(() => product(["9999999999999999"])).toThrow();
+});
+it("separates income and investment losses from living spending", async () => {
+  await db.saveItem(sold);
+  await db.saveCashFlow(income);
+  await db.saveCashFlow({
+    ...income,
+    id: "o",
+    direction: "non_living_outflow",
+    category: "investment_loss",
+    amountCents: 100,
+  });
+  const items = await db.items.toArray(),
+    flows = await db.cashFlows.toArray();
+  expect(cashFlowSummary(items, flows, date, date)).toEqual({
+    incomeCents: 4875,
+    livingCents: 758,
+    nonLivingCents: 450,
+    netCents: 3667,
+  });
+  expect(
+    cashFlowSummary(items, flows, "2025-01-01", "2025-12-31").netCents,
+  ).toBe(0);
+  expect(() => cashFlowSummary([], [], date, "2025-01-01")).toThrow();
+  expect(computeDailyLivingCost(items, 1, date).totalDailyLivingCents).toBe(0);
+  await db.moveToSelfAndRemoveOwner("partner");
+  expect((await db.cashFlows.get("i"))?.ownerId).toBe("self");
+  await expect(db.saveCashFlow(income)).rejects.toThrow();
+});
+it("prices fractional holdings before rounding and stores a daily snapshot", async () => {
+  await db.saveHolding(fund);
+  const h = await manualClose(db, "f", date, "4.1736", "4.1562");
+  expect(holdingValue(h)).toEqual({ marketCents: 417464, changeCents: 1740 });
+  const rates = { USD: "8" };
+  expect(
+    computePortfolioValuation([usd], date, "retention", rates),
+  ).toMatchObject({ totalOriginalCents: 758, totalCurrentMarketCents: 1600 });
+  const row = snapshot(date, -758, [usd, sold], [h], rates);
+  expect(row).toEqual({
+    date,
+    cashFlowNetCents: -758,
+    durableMarketCents: 1600,
+    holdingsMarketCents: 417464,
+    totalNetWorthCents: 418306,
+  });
+  await db.saveSnapshot(row);
+  await db.saveSnapshot(row);
+  expect(await db.netWorthSnapshots.count()).toBe(1);
+});
+const now = new Date("2026-12-25T12:00:00Z");
+const quote = {
+  status: "ok" as const,
+  market: fund.market,
+  symbol: fund.symbol,
+  tradeDate: date,
+  close: "4.1736",
+  currency: fund.currency,
+  source: "Eastmoney" as const,
+};
+it.each([
+  ["US", "2026-07-06T19:59Z", "2026-07-02"],
+  ["US", "2026-07-06T20:00Z", "2026-07-06"],
+  ["US", "2026-12-25T17:00Z", "2026-12-24"],
+  ["US", "2026-11-27T18:00Z", "2026-11-27"],
+  ["CN_A", "2026-10-05T10:00Z", "2026-09-30"],
+  ["HK", "2026-12-24T05:00Z", "2026-12-24"],
+  ["CN_FUND", "2026-12-26T05:00Z", date],
+  ["CN_A", "2026-12-28T06:59Z", date],
+] as const)("selects completed %s session at %s", (m, t, d) =>
+  expect(lastClose(m, new Date(t))).toBe(d),
+);
+it("reuses settled quotes, rejects mismatched or stale results and preserves manual changes", async () => {
+  await db.saveHolding(fund);
+  const fetch = vi.fn(async () => quote);
+  const run = (force = false) => refreshClose(db, "f", { now, force, fetch });
+  expect((await run()).status).toBe("ok");
+  await run();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  for (const patch of [
+    { currency: "USD" },
+    { tradeDate: "2026-12-24" },
+    { symbol: "999999" },
+    { close: "0" },
+    { status: "partial", reason: "timeout" },
+  ]) {
+    fetch.mockResolvedValueOnce({ ...quote, ...patch } as typeof quote);
+    expect((await run(true)).status).toBe("partial");
+    expect((await db.holdings.get("f"))?.latestClose).toBe("4.1736");
+  }
+  fetch.mockImplementationOnce(async () => {
+    await manualClose(db, "f", date, "5");
+    return quote;
+  });
+  expect((await run(true)).status).toBe("partial");
+  expect((await db.holdings.get("f"))?.latestClose).toBe("5");
+});
+it("caches actual FX dates and rejects stale or inverted responses", async () => {
+  const pair = { currency: "USD" as const, baseCurrency: "CNY" as const };
+  const value = {
+    ...pair,
+    status: "ok" as const,
+    date: "2026-12-24",
+    source: "Frankfurter/ECB" as const,
+    rateToBase: "6.6791",
+  };
+  const fetch = vi.fn(async () => value);
+  const run = (force = false) =>
+    refreshRate(db, pair, { today: date, fetch, force });
+  expect((await run()).rateToBase).toBe("6.6791");
+  await run();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  for (const patch of [
+    { date: "2026-12-23" },
+    { currency: "EUR" },
+    { baseCurrency: "USD" },
+    { status: "partial", reason: "network" },
+  ]) {
+    fetch.mockResolvedValueOnce({
+      ...value,
+      rateToBase: "8",
+      ...patch,
+    } as typeof value);
+    expect(await run(true)).toMatchObject({
+      status: "partial",
+      rateToBase: "6.6791",
+    });
+  }
+});
+it("round trips v5 and rejects orphan, duplicate, altered or absent sales atomically", async () => {
+  await db.saveSettings({
+    ...(await db.preferences()),
+    investmentsEnabled: false,
+  });
+  await db.saveItem(sold);
+  await db.saveCashFlow(income);
+  await db.saveHolding(fund);
+  const h = await manualClose(db, "f", date, "4.1736");
+  await db.saveSnapshot(snapshot(date, 5, [], [h], {}));
+  await db.fxCache.put({
+    currency: "USD",
+    baseCurrency: "CNY",
+    rateToBase: "8",
+    date,
+    checkedOn: date,
+  });
+  const json = await db.exportBackup(),
+    data = JSON.parse(json);
+  const linked = data.cashFlows.find(
+    (f: { linkedItemId?: string }) => f.linkedItemId,
+  );
+  const { cashFlows, holdings, netWorthSnapshots, fxCache, ...old } = data;
+  const { currency, baseCurrency, fxRateToBase, ...legacy } = sold;
+  const { baseCurrency: base, investmentsEnabled, ...settings } = data.settings;
+  await db.importBackup(
+    JSON.stringify({ ...old, version: 4, settings, items: [legacy] }),
+  );
+  expect(await db.cashFlows.toArray()).toMatchObject([
+    { category: "resale", currency: "CNY", fxRateToBase: "1" },
+  ]);
+  expect(await db.holdings.count()).toBe(0);
+  expect(await db.fxCache.count()).toBe(0);
+  expect(await db.netWorthSnapshots.count()).toBe(0);
+  await db.importBackup(json);
+  const current = async () => ({
+    ...JSON.parse(await db.exportBackup()),
+    exportedAt: null,
+  });
+  expect(await current()).toEqual({ ...data, exportedAt: null });
+  for (const patch of [
+    { cashFlows: [] },
+    { cashFlows: [linked, linked] },
+    { cashFlows: [{ ...linked, amountCents: 123 }] },
+    { cashFlows: [{ ...linked, ownerId: "missing" }] },
+    { cashFlows: [linked, { ...income, category: "investment_loss" }] },
+    { cashFlows: [linked, { ...income, linkedItemId: "missing" }] },
+    { holdings: [h, h] },
+    { holdings: [{ ...h, latestCloseCents: 3 }] },
+    { fxCache: [...fxCache, ...fxCache] },
+    { netWorthSnapshots: [...netWorthSnapshots, ...netWorthSnapshots] },
+    { settings: { ...data.settings, baseCurrency: "EUR" } },
+  ]) {
+    await expect(
+      db.importBackup(JSON.stringify({ ...data, ...patch })),
+    ).rejects.toThrow();
+    expect(await current()).toEqual({ ...data, exportedAt: null });
+  }
+  await expect(db.saveCashFlow(linked)).rejects.toThrow();
+});
+it("defaults new local purchases to the configured base without relabelling history", async () => {
+  await db.saveSettings({ ...(await db.preferences()), baseCurrency: "GBP" });
+  const { currency, baseCurrency, fxRateToBase, ...local } = item;
+  await db.saveItem(local);
+  expect(await db.items.get(item.id)).toMatchObject({
+    currency: "GBP",
+    baseCurrency: "GBP",
+    fxRateToBase: "1",
+  });
+  await expect(
+    db.saveSettings({ ...(await db.preferences()), baseCurrency: "USD" }),
+  ).rejects.toThrow();
+});
+it("deduplicates concurrent misses, remembers a lagging NAV and allows forced catch-up", async () => {
+  await db.saveHolding(fund);
+  const fetch = vi.fn(async () => ({ ...quote, tradeDate: "2026-12-24" }));
+  const run = () => refreshClose(db, "f", { now, fetch });
+  await Promise.all([run(), run()]);
+  expect(await run()).toMatchObject({ status: "partial", reason: "pending" });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(
+    await refreshClose(db, "f", { now, force: true, fetch: async () => quote }),
+  ).toMatchObject({ status: "ok" });
+  await expect(manualClose(db, "f", "2026-12-24", "2")).rejects.toThrow();
+});
+it("uses offline seed or identity without fabricating a market date", async () => {
+  const fetch = vi.fn(async () => ({
+    status: "partial" as const,
+    reason: "timeout" as const,
+  }));
+  const pair = { currency: "GBP" as const, baseCurrency: "EUR" as const };
+  const run = () => refreshRate(db, pair, { fetch, today: date });
+  const [r] = await Promise.all([run(), run()]);
+  expect(r.status).toBe("partial");
+  expect(Number(r.rateToBase)).toBeCloseTo(8.5 / 7.1);
+  expect(
+    await refreshRate(db, { ...pair, currency: "EUR" }, { fetch }),
+  ).toEqual({ status: "ok", rateToBase: "1" });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(await db.fxCache.count()).toBe(0);
+});
+it("takes a single consistent net worth reading from both ledgers and the latest FX cache", async () => {
+  await db.saveItem(usd);
+  await db.saveHolding(fund);
+  await manualClose(db, "f", date, "4.1736");
+  await db.fxCache.put({
+    currency: "USD",
+    baseCurrency: "CNY",
+    rateToBase: "8",
+    date,
+    checkedOn: date,
+  });
+  expect(await db.captureNetWorth(date)).toMatchObject({
+    cashFlowNetCents: -758,
+    durableMarketCents: 1600,
+    holdingsMarketCents: 417464,
+    totalNetWorthCents: 418306,
+  });
+});
+it("supports closed and short sessions over the year boundary", () => {
+  expect(lastClose("CN_A", new Date("2027-01-01T10:00Z"))).toBe("2026-12-31");
+  expect(lastClose("HK", new Date("2027-02-09T05:00Z"))).toBe("2027-02-05");
+  expect(lastClose("US", new Date("2027-11-26T18:00Z"))).toBe("2027-11-26");
+});
+it("does not fabricate a zero price or currency when a valuation is unavailable", async () => {
+  expect(holdingValue(fund)).toBeNull();
+  expect(snapshot(date, 0, [], [fund], {}).holdingsMarketCents).toBe(0);
+  await db.saveHolding({ ...fund, currency: "USD" });
+  const h = await manualClose(db, "f", date, "1");
+  expect(() => snapshot(date, 0, [], [h], {})).toThrow();
+  expect(snapshot(date, 0, [], [h], { USD: "7" }).holdingsMarketCents).toBe(
+    700175,
+  );
+  expect(holdingValue(h)?.changeCents).toBeNull();
+  await db.saveItem(usd);
+  expect(JSON.parse(await db.exportBackup()).cashFlows).toEqual([]);
+});
+it("retains a manual price if the feed still reports the previous session", async () => {
+  expect((await refreshClose(db, "f")).status).toBe("partial");
+  await db.saveHolding(fund);
+  await manualClose(db, "f", "2026-12-24", "3");
+  const r = await refreshClose(db, "f", {
+    now,
+    fetch: async () => ({ ...quote, tradeDate: "2026-12-24" }),
+  });
+  expect(r).toMatchObject({ status: "partial", holding: { latestClose: "3" } });
+});
+it("discards a superseded response when two refreshes overlap", async () => {
+  await db.saveHolding(fund);
+  const fetch = async () => {
+    await refreshClose(db, "f", {
+      now,
+      force: true,
+      fetch: async () => ({ ...quote, close: "5" }),
+    });
+    return quote;
+  };
+  expect((await refreshClose(db, "f", { now, fetch })).status).toBe("partial");
+  expect((await db.holdings.get("f"))?.latestClose).toBe("5");
+  const pair = { currency: "EUR" as const, baseCurrency: "CNY" as const };
+  const value = {
+    ...pair,
+    date,
+    rateToBase: "7",
+    source: "Frankfurter/ECB" as const,
+    status: "ok" as const,
+  };
+  const newer = async () => {
+    await refreshRate(db, pair, {
+      today: date,
+      force: true,
+      fetch: async () => value,
+    });
+    return { ...value, rateToBase: "1" };
+  };
+  expect(
+    await refreshRate(db, pair, { today: date, fetch: newer }),
+  ).toMatchObject({ status: "partial", rateToBase: "7" });
+  expect(
+    await refreshRate(db, pair, {
+      today: date,
+      force: true,
+      fetch: async () => ({ ...value, date: "2026-12-26" }),
+    }),
+  ).toMatchObject({ status: "partial", rateToBase: "7" });
+});
+it("rolls back linked writes when the ledger fails", async () => {
+  const fail = () => {
+    throw Error("full");
+  };
+  db.cashFlows.hook("creating", fail);
+  await expect(db.saveItem(sold)).rejects.toThrow("full");
+  db.cashFlows.hook("creating").unsubscribe(fail);
+  expect(await db.items.count()).toBe(0);
+});
+it("merges parallel preference patches without nesting incompatible table scopes", async () => {
+  await Promise.all([
+    db.saveSettings({ hapticsEnabled: false }),
+    db.saveSettings({ investmentsEnabled: false }),
+  ]);
+  expect(await db.preferences()).toMatchObject({
+    hapticsEnabled: false,
+    investmentsEnabled: false,
+  });
+});
+it("suppresses repeated offline FX attempts across connections and permits explicit retry", async () => {
+  const pair = { currency: "JPY" as const, baseCurrency: "HKD" as const };
+  const fetch = vi.fn(async () => ({
+    status: "partial" as const,
+    reason: "network" as const,
+  }));
+  const other = new Library(db.name);
+  try {
+    await refreshRate(db, pair, { fetch, today: date });
+    expect(
+      (await refreshRate(other, pair, { fetch, today: date })).status,
+    ).toBe("partial");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await refreshRate(other, pair, { fetch, today: date, force: true });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } finally {
+    other.close();
+  }
+});
+it("keeps restored empty caches empty when a pre-restore response arrives", async () => {
+  const json = await db.exportBackup();
+  const pair = { currency: "EUR" as const, baseCurrency: "USD" as const };
+  const fetch = async () => {
+    await db.importBackup(json);
+    return {
+      ...pair,
+      date,
+      rateToBase: "1.2",
+      source: "Frankfurter/ECB" as const,
+      status: "ok" as const,
+    };
+  };
+  expect((await refreshRate(db, pair, { fetch, today: date })).status).toBe(
+    "partial",
+  );
+  expect(await db.fxCache.count()).toBe(0);
+});
+it("recovers an abandoned FX request after its bounded lease", async () => {
+  const pair = { currency: "GBP" as const, baseCurrency: "USD" as const };
+  const fetch = vi.fn(async () => ({
+    status: "partial" as const,
+    reason: "timeout" as const,
+  }));
+  const receipt = {
+    key: "fx:GBPUSD",
+    day: date,
+    token: "prior",
+    startedAt: Date.now(),
+  };
+  await db.marketChecks.put(receipt);
+  expect(await refreshRate(db, pair, { today: date, fetch })).toMatchObject({
+    reason: "pending",
+  });
+  expect(fetch).not.toHaveBeenCalled();
+  await db.marketChecks.put({ ...receipt, startedAt: 1 });
+  await refreshRate(db, pair, { today: date, fetch });
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+it("upgrades the v3 IndexedDB schema and backfills only known sales once", async () => {
+  const name = crypto.randomUUID();
+  const old = new Dexie(name);
+  old.version(3).stores({
+    items:
+      "id,categoryId,purchaseDate,status,updatedAt,ownerId,*tags,itemKind,&reorderedFrom",
+    categories: "id,&name,order",
+    owners: "id,&name,order",
+    settings: "",
+    tagAffinity: "[key+tag],key",
+  });
+  const { currency, baseCurrency, fxRateToBase, ...legacy } = sold;
+  await old
+    .table("items")
+    .bulkAdd([legacy, { ...legacy, id: "unknown", resalePrice: undefined }]);
+  await old
+    .table("settings")
+    .put({ currencySymbol: "$", hapticsEnabled: false }, "app");
+  old.close();
+  const upgraded = new Library(name);
+  try {
+    await upgraded.open();
+    upgraded.close();
+    await upgraded.open();
+    expect(await upgraded.preferences()).toEqual({
+      currencySymbol: "$",
+      hapticsEnabled: false,
+      baseCurrency: "CNY",
+      investmentsEnabled: true,
+    });
+    expect(await upgraded.cashFlows.toArray()).toMatchObject([
+      {
+        linkedItemId: sold.id,
+        amountCents: 50,
+        fxRateToBase: "1",
+        currency: "CNY",
+      },
+    ]);
+  } finally {
+    await upgraded.delete();
+  }
+});
+it("locks a separate sale-day FX rate without repricing the original purchase", async () => {
+  const later = { ...sold, resaleFxRateToBase: "8", soldDate: "2026-12-26" };
+  await db.saveItem(later);
+  expect(summary([later], later.soldDate)).toMatchObject({
+    investment: 758,
+    resale: 400,
+  });
+  expect(
+    cashFlowSummary(
+      [later],
+      await db.cashFlows.toArray(),
+      later.soldDate,
+      later.soldDate,
+    ).netCents,
+  ).toBe(400);
+});
+it("shares a quote request across connections and ignores its receipt after restore", async () => {
+  await db.saveHolding(fund);
+  const other = new Library(db.name);
+  const json = await db.exportBackup();
+  const fetch = async () => {
+    const second = vi.fn(async () => quote);
+    expect(
+      await refreshClose(other, "f", { now, fetch: second }),
+    ).toMatchObject({ reason: "pending" });
+    expect(second).not.toHaveBeenCalled();
+    await other.importBackup(json);
+    return quote;
+  };
+  try {
+    expect(await refreshClose(db, "f", { now, fetch })).toMatchObject({
+      reason: "superseded",
+    });
+    expect(await db.holdings.get("f")).toEqual(fund);
+  } finally {
+    other.close();
+  }
+});
+it("keeps valuation ties deterministic and future purchases out of daily cost", () => {
+  expect(
+    computeItemValuation(usd, "2026-01-01")?.estimatedDailyCostCents,
+  ).toBeNull();
+  expect(
+    computePortfolioValuation(
+      [{ ...usd, id: "z" }, usd],
+      date,
+    ).mostValueRetainingTop.map((row) => row.id),
+  ).toEqual(["a", "z"]);
+});
+it("rejects missing foreign rates instead of silently locking parity", async () => {
+  const { fxRateToBase, ...foreign } = usd;
+  await expect(db.saveItem(foreign as typeof usd)).rejects.toThrow();
+  expect(await db.items.count()).toBe(0);
+});
+it("locks the latest available cached rate when reordering a foreign batch", async () => {
+  const batch = { ...usd, itemKind: "consumable" as const };
+  await db.saveItem(batch);
+  await db.fxCache.put({
+    currency: "USD",
+    baseCurrency: "CNY",
+    rateToBase: "8",
+    date: "2024-02-23",
+    checkedOn: "2024-02-23",
+  });
+  const next = await db.reorderConsumable(batch.id);
+  expect(next.fxRateToBase).toBe("8");
+  expect((await db.items.get(batch.id))?.fxRateToBase).toBe("7.5");
+});

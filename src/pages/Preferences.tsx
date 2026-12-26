@@ -323,9 +323,7 @@ export function Preferences({
     void run(
       "正在保存",
       async () => {
-        await library.transaction("rw", library.settings, async () =>
-          library.saveSettings({ ...(await library.preferences()), ...change }),
-        );
+        await library.saveSettings(change);
         if (change.hapticsEnabled !== undefined)
           setHaptics(change.hapticsEnabled);
         return "偏好已保存";

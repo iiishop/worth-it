@@ -24,6 +24,8 @@ it("seeds once, persists edits and protects category references across connectio
   await Promise.all([db.initialize(), db.initialize()]);
   expect(await db.categories.count()).toBe(7);
   expect(await db.preferences()).toEqual({
+    baseCurrency: "CNY",
+    investmentsEnabled: true,
     currencySymbol: "¥",
     hapticsEnabled: true,
   });
@@ -55,7 +57,7 @@ it("restores a complete snapshot and rejects damaged or inconsistent input", asy
   for (const bad of [
     "{",
     null,
-    { version: 5 },
+    { version: 6 },
     { version: 1 },
     { exportedAt: undefined },
     { exportedAt: "2026-02-30T00:00:00Z" },
@@ -134,13 +136,22 @@ it("rejects malformed image payloads and duplicate category names", async () => 
     db.saveItem({ ...item, imageDataUrl: "data:image/png;base64,a===" }),
   ).rejects.toThrow();
 });
-it("previews v4 and legacy v1/v2 without writing, then restores each", async () => {
+it("previews v5 and legacy v1/v2 without writing, then restores each", async () => {
   await db.initialize();
   await db.saveCategory(custom);
   await db.saveItem({ ...item, categoryId: custom.id });
   const current = await db.exportBackup();
-  const { exportedAt, owners, tagAffinity, ...snapshot } = JSON.parse(current);
-  expect(snapshot.version).toBe(4);
+  const {
+    exportedAt,
+    owners,
+    tagAffinity,
+    cashFlows,
+    holdings,
+    netWorthSnapshots,
+    fxCache,
+    ...snapshot
+  } = JSON.parse(current);
+  expect(snapshot.version).toBe(5);
   expect(exportedAt).toBe("2026-12-26T20:00:00.000Z");
   const { itemKind, tags, ownerId, ...oldItem } = snapshot.items[0];
   snapshot.items = [oldItem];

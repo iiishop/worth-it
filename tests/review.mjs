@@ -18,6 +18,10 @@ export async function review(browser, url) {
     const tx = db.transaction("items", "readwrite");
     for (let n = 0; n < 12; n++)
       tx.objectStore("items").add({
+        itemKind: "durable",
+        currency: "CNY",
+        baseCurrency: "CNY",
+        fxRateToBase: "1",
         id: String(n).padStart(2, "0"),
         name: "样品" + n,
         categoryId: n === 11 ? "home" : "digital",
@@ -375,7 +379,9 @@ export async function sourceEdits(browser, url) {
   assert.ok(filled[2] > accepted[2]);
   assert.deepEqual(filled, [source, 76500, filled[2], image, 2500]);
   await share.fill("https://item.jd.com/blocked-change");
-  await page.getByText(/新链接未读取到价格和图片，采用后会移除旧来源/).waitFor();
+  await page
+    .getByText(/新链接未读取到价格和图片，采用后会移除旧来源/)
+    .waitFor();
   assert.equal(await field("current").inputValue(), "765.00");
   await field("url").fill("");
   assert.deepEqual(await saveAndRead(), [

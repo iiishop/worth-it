@@ -51,7 +51,9 @@ it("upgrades v2 records without changing owner and tags", async () => {
 });
 it("imports v3 and rejects corrupt v4 without changing stored rows", async () => {
   await db.initialize();
-  const snapshot = JSON.parse(await db.exportBackup());
+  const { cashFlows, holdings, netWorthSnapshots, fxCache, ...snapshot } =
+    JSON.parse(await db.exportBackup());
+  snapshot.version = 4;
   const { itemKind, ...legacy } = item;
   await db.importBackup(
     JSON.stringify({ ...snapshot, version: 3, items: [legacy] }),
@@ -103,7 +105,7 @@ it("freezes once and serializes competing reorders across connections", async ()
     expect(await db.items.count()).toBe(2);
     await db.saveItem(meal);
     const json = await db.exportBackup();
-    expect(JSON.parse(json).version).toBe(4);
+    expect(JSON.parse(json).version).toBe(5);
     await db.removeItem(meal.id);
     await db.importBackup(json);
     expect(await db.items.get(meal.id)).toEqual(meal);

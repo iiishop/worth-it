@@ -80,8 +80,10 @@ export async function insights(browser, url, width = 390, height = 844) {
   await click("设置");
   await capture("categories");
   const snap = await exportFile();
-  assert.equal(snap.version, 4);
+  assert.equal(snap.version, 5);
   assert.deepEqual(snap.settings, {
+    baseCurrency: "CNY",
+    investmentsEnabled: true,
     hapticsEnabled: false,
     currencySymbol: "$",
   });
@@ -90,6 +92,9 @@ export async function insights(browser, url, width = 390, height = 844) {
   assert.equal(travel.icon, "hobby");
   const year = new Date().getFullYear();
   const row = {
+    currency: "CNY",
+    fxRateToBase: "1",
+    baseCurrency: "CNY",
     itemKind: "durable",
     name: "耳机",
     ownerId: "self",
@@ -138,6 +143,21 @@ export async function insights(browser, url, width = 390, height = 844) {
   await page.getByText(/无法恢复/).waitFor();
   await load("{");
   await page.getByText(/无法恢复/).waitFor();
+  snap.cashFlows = [
+    {
+      id: "resale:c",
+      linkedItemId: "c",
+      currency: "CNY",
+      baseCurrency: "CNY",
+      fxRateToBase: "1",
+      ownerId: "self",
+      tags: [],
+      amountCents: 62000,
+      direction: "income",
+      category: "resale",
+      date: row.purchaseDate,
+    },
+  ];
   await load(JSON.stringify(snap));
   await page.getByText(/same.json/).waitFor();
   await capture("preview");
@@ -211,6 +231,8 @@ export async function insights(browser, url, width = 390, height = 844) {
   delete snap.exportedAt;
   delete snap.owners;
   delete snap.tagAffinity;
+  for (const key of ["cashFlows", "holdings", "netWorthSnapshots", "fxCache"])
+    delete snap[key];
   delete row.itemKind;
   delete row.tags;
   delete row.ownerId;

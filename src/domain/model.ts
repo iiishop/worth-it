@@ -1,3 +1,4 @@
+import { decimal, lockedFields, validLock, currency } from "./currency";
 import { z } from "zod";
 const text = z.string().refine((value) => value.trim().length > 0);
 const money = z.int().nonnegative();
@@ -39,6 +40,7 @@ const preset = z.enum([
 ]);
 export type QuickPreset = z.infer<typeof preset>;
 const common = {
+  ...lockedFields,
   itemKind: z.enum(["durable", "consumable", "instant"]).default("durable"),
   quantity: text.optional(),
   reorderedFrom: text.optional(),
@@ -88,6 +90,7 @@ export const itemSchema = z
       status: z.literal("sold"),
       soldDate: day,
       resalePrice: money.optional(),
+      resaleFxRateToBase: decimal.optional(),
     }),
     z.strictObject({
       ...common,
@@ -97,6 +100,11 @@ export const itemSchema = z
   ])
   .refine(
     (i) =>
+      validLock(i) &&
+      (i.status !== "sold" ||
+        i.resaleFxRateToBase === undefined ||
+        (i.resalePrice !== undefined &&
+          validLock({ ...i, fxRateToBase: i.resaleFxRateToBase }))) &&
       i.updatedAt >= i.createdAt &&
       (i.itemKind === "durable" ||
         i.status === "active" ||
@@ -121,6 +129,8 @@ export const categorySchema = z.strictObject({
   builtin: z.boolean(),
 });
 export const settingsSchema = z.strictObject({
+  baseCurrency: currency.default("CNY"),
+  investmentsEnabled: z.boolean().default(true),
   hapticsEnabled: z.boolean(),
   currencySymbol: text,
 });
