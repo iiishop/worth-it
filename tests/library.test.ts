@@ -1,12 +1,15 @@
 import "fake-indexeddb/auto";
-import { it, expect, beforeEach, afterEach } from "vitest";
+import { vi, it, expect, beforeEach, afterEach } from "vitest";
 import { Library } from "../src/data/library";
 import { item } from "./item";
 let db: Library;
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-26T20:00:00.000Z"));
   db = new Library("test");
 });
 afterEach(async () => {
+  vi.useRealTimers();
   await db.delete();
 });
 const custom = {
@@ -52,7 +55,11 @@ it("restores a complete snapshot and rejects damaged or inconsistent input", asy
   for (const bad of [
     "{",
     null,
-    { version: 2 },
+    { version: 3 },
+    { version: 1 },
+    { exportedAt: undefined },
+    { exportedAt: "2026-02-30T00:00:00Z" },
+    { unexpected: true },
     { settings: {} },
     { categories: [] },
     { items: [item, item] },
@@ -63,19 +70,19 @@ it("restores a complete snapshot and rejects damaged or inconsistent input", asy
       { resalePrice: 1 },
       { purchasePrice: 0.01 },
       { categoryId: "missing" },
+      { imageDataUrl: "data:image/png;base64,a===" },
       { sourceUrl: "javascript:alert(1)" },
       { currentPrice: -1 },
     ].map((change) => ({ items: [{ ...item, ...change }] })),
   ]) {
-    await expect(
-      db.importBackup(
-        typeof bad === "string"
-          ? bad
-          : bad === null
-            ? "null"
-            : JSON.stringify({ ...b, ...bad }),
-      ),
-    ).rejects.toThrow();
+    const input =
+      typeof bad === "string"
+        ? bad
+        : bad === null
+          ? "null"
+          : JSON.stringify({ ...b, ...bad });
+    expect(() => db.previewBackup(input)).toThrow();
+    await expect(db.importBackup(input)).rejects.toThrow();
     expect(await db.exportBackup()).toEqual(json);
   }
 });
@@ -126,4 +133,113 @@ it("rejects malformed image payloads and duplicate category names", async () => 
   await expect(
     db.saveItem({ ...item, imageDataUrl: "data:image/png;base64,a===" }),
   ).rejects.toThrow();
+});
+it("previews v2 and legacy v1 without writing, then restores either", async () => {
+  await db.initialize();
+  await db.saveCategory(custom);
+  await db.saveItem({ ...item, categoryId: custom.id });
+  const current = await db.exportBackup();
+  const { exportedAt, ...snapshot } = JSON.parse(current);
+  expect(snapshot.version).toBe(2);
+  expect(exportedAt).toBe("2026-12-26T20:00:00.000Z");
+  const legacy = JSON.stringify({ ...snapshot, version: 1 });
+  for (const json of [current, legacy]) {
+    await db.removeItem(item.id);
+    await db.removeCategory(custom.id);
+    const before = await db.exportBackup();
+    expect(db.previewBackup(json)).toEqual({
+      exportedAt: json === legacy ? null : exportedAt,
+      itemCount: 1,
+      categoryCount: 8,
+    });
+    expect(await db.exportBackup()).toBe(before);
+    await db.importBackup(json);
+    expect(await db.exportBackup()).toBe(current);
+  }
+});
+
+it("moves only matching items intact and protects builtins", async () => {
+  await db.initialize();
+  await db.saveCategory(custom);
+  await db.saveItem(item);
+  const photo = {
+    ...item,
+    id: "b",
+    categoryId: "x",
+    imageDataUrl: "data:image/png;base64,YQ==",
+    note: "保留",
+  };
+  await db.saveItem(photo);
+  await db.saveItem({ ...photo, id: "c" });
+  await expect(db.moveToOtherAndRemove("digital")).rejects.toThrow();
+  await db.moveToOtherAndRemove("x");
+  expect(await db.categories.get("x")).toBeUndefined();
+  expect(await db.items.toArray()).toEqual([
+    item,
+    { ...photo, categoryId: "other" },
+    { ...photo, id: "c", categoryId: "other" },
+  ]);
+});
+
+it("rolls back reassignment if deleting the source fails", async () => {
+  await db.initialize();
+  await db.saveCategory(custom);
+  await db.saveItem({ ...item, categoryId: "x" });
+  const before = await db.exportBackup();
+  db.categories.hook("deleting", () => {
+    throw new Error("delete failed");
+  });
+  await expect(db.moveToOtherAndRemove("x")).rejects.toThrow("delete failed");
+  expect(await db.exportBackup()).toBe(before);
+});
+
+it("serializes migration with an assignment from another connection", async () => {
+  await db.initialize();
+  await db.saveCategory(custom);
+  const other = new Library("test");
+  try {
+    await other.open();
+    const [save, move] = await Promise.allSettled([
+      other.saveItem({ ...item, categoryId: "x" }),
+      db.moveToOtherAndRemove("x"),
+    ]);
+    expect(move.status).toBe("fulfilled");
+    expect(await db.categories.get("x")).toBeUndefined();
+    if (save.status === "rejected")
+      expect(save.reason.message).toBe("分类不存在");
+    expect(await db.items.get(item.id)).toEqual(
+      save.status === "fulfilled"
+        ? { ...item, categoryId: "other" }
+        : undefined,
+    );
+  } finally {
+    other.close();
+  }
+});
+
+it("requires a full permutation of current custom ids and persists order", async () => {
+  await db.initialize();
+  const builtins = await db.categories.orderBy("order").toArray();
+  const second = { ...custom, id: "y", name: "旅途", order: 9 };
+  await db.saveCategory(custom);
+  await db.saveCategory(second);
+  const before = await db.exportBackup();
+  for (const ids of [
+    ["y"],
+    ["y", "y"],
+    ["y", "other"],
+    ["x", "gone"],
+    ["x", "y", "z"],
+  ]) {
+    await expect(db.reorderCategories(ids)).rejects.toThrow();
+    expect(await db.exportBackup()).toBe(before);
+  }
+  await db.reorderCategories(["y", "x"]);
+  db.close();
+  await db.open();
+  expect(await db.categories.orderBy("order").toArray()).toEqual([
+    ...builtins,
+    { ...second, order: 7 },
+    { ...custom, order: 8 },
+  ]);
 });
