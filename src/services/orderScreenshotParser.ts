@@ -174,6 +174,45 @@ function inferBox(
   return anchor ? { x: 0.03, y, width, height } : null;
 }
 
+function itemSupport(text: string) {
+  return (
+    paid.test(text) ||
+    amount.test(text) ||
+    skuPrefix.test(text) ||
+    /颜色|色|尺码|容量/.test(text)
+  );
+}
+
+// A merchant heading needs a separate title and price/specification.
+// Do not decide that an identifier fragment is a title from its brand alone.
+function cardStart(rows: OcrLine[], i: number, blocked: Set<OcrLine>) {
+  const { text } = rows[i];
+  if (/^(商品信息|订单详情|订单信息)$/.test(text)) return true;
+  const next = rows[i + 1];
+  if (!next || blocked.has(next)) return false;
+  if (/^(京东自营|京东超市)$|(?:官方旗舰店|官方专卖店)$/.test(text)) {
+    const support = rows[i + 2];
+    return (
+      !store.test(next.text) &&
+      !paid.test(next.text) &&
+      !!support &&
+      !blocked.has(support) &&
+      itemSupport(support.text)
+    );
+  }
+  if (/^(闲鱼|京东|淘宝|天猫|拼多多)$/.test(text))
+    return (
+      categories.some(([, pattern]) => pattern.test(next.text)) &&
+      !store.test(next.text)
+    );
+  return (
+    !store.test(text) &&
+    /\p{Script=Han}/u.test(text) &&
+    categories.some(([, pattern]) => pattern.test(text)) &&
+    itemSupport(next.text)
+  );
+}
+
 function orderLines(input: OcrResult) {
   const ordered = input.lines
     .map(({ text, box }) => ({
@@ -186,12 +225,9 @@ function orderLines(input: OcrResult) {
       box,
     }))
     .sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x);
-  const lines: OcrLine[] = [];
-  let channel: string | null = null;
-  // Contact labels, names and numbers may be separate OCR lines.
+  // Classify the original text before looking for products. Every private
+  // row starts a protected span, even if an identifier already has a value.
   const blocked = new Set<OcrLine>();
-  let inDelivery = false;
-  let inIdentifier = false;
   for (const [i, line] of ordered.entries()) {
     const phone = ordered
       .slice(i, i + 3)
@@ -199,75 +235,59 @@ function orderLines(input: OcrResult) {
       .join("")
       .replace(/[ -]/g, "");
     const phoneStart = /^1[\d*×]{10}/.test(phone);
-    const compact = line.text.replace(/[\s\p{Cf}]/gu, "");
-    const next = ordered[i + 1];
-    const product =
-      categories.some(([, pattern]) => pattern.test(line.text)) &&
-      !store.test(line.text) &&
-      next &&
-      (paid.test(next.text) ||
-        amount.test(next.text) ||
-        skuPrefix.test(next.text) ||
-        /颜色|色|尺码|容量/.test(next.text));
-    // Ignore model numbering only for a supported item row. All other
-    // privacy checks, including street and building markers, still apply.
-    const privateText = isPrivateOrderText(
-      product
-        ? line.text.replace(/(?<!\d)\d{1,3}号(?=\p{Script=Han})/gu, "")
-        : line.text,
-    );
-    // Stay inside a delivery block across unlabeled fragments. A suffix
-    // like 店 alone is not proof that a new merchant card has started.
-    if (
-      phoneStart ||
-      /收货|收件|寄件|送至|配送至|地址|住址|联系人|姓名|手机号|电话/.test(
-        compact,
-      )
-    ) {
-      inDelivery = true;
-    } else if (inDelivery && !privateText) {
-      if (
-        product ||
-        /^(商品信息|订单详情|订单信息|闲鱼|京东|淘宝|天猫|拼多多)$/.test(
-          compact,
-        ) ||
-        paid.test(compact) ||
-        date.test(compact)
-      )
-        inDelivery = false;
-    }
-    if (/(?:交易号|订单编号|订单号)[:：]?$/.test(compact)) inIdentifier = true;
-    else if (!/^[A-Za-z0-9_-]+$/.test(compact)) inIdentifier = false;
-    if (!inDelivery && !inIdentifier && !privateText) continue;
-    blocked.add(line);
-    const before = ordered[i - 1],
-      after = ordered[i + 1];
-    const shortName = /^[\p{Script=Han}·]{2,4}$|^[a-zA-Z ]{2,32}$/u;
-    if (
-      /(?:昵称|交易号|订单编号|订单号|尾号|银行卡号)[:\s]*$/.test(line.text) &&
-      after
-    )
-      blocked.add(after);
+    if (phoneStart || isPrivateOrderText(line.text)) blocked.add(line);
+    const before = ordered[i - 1];
     if (
       phoneStart &&
       before &&
-      shortName.test(before.text) &&
+      /^[\p{Script=Han}·]{2,4}$|^[a-zA-Z ]{2,32}$/u.test(before.text) &&
       !store.test(before.text)
     )
       blocked.add(before);
   }
-  for (const line of ordered) {
+
+  const lines: OcrLine[] = [];
+  const factLines: OcrLine[] = [];
+  let channel: string | null = null;
+  let protectedSpan = false;
+  for (const [i, line] of ordered.entries()) {
     const { text } = line;
-    if (!blocked.has(line) || /^(支付宝交易号|卖家昵称|来拼小圈)/.test(text))
-      channel ??=
-        channels.find(([, pattern]) => pattern.test(text))?.[0] ?? null;
     if (feed.test(text)) {
+      if (/来拼小圈/.test(text)) channel ??= "拼多多";
       blocked.add(line);
       break;
     }
-    if (text && !blocked.has(line)) lines.push(line);
+    if (blocked.has(line)) {
+      // Only a known label may convey a platform, never its private value.
+      if (/^支付宝交易号/.test(text)) channel ??= "淘宝";
+      if (/^卖家昵称/.test(text)) channel ??= "闲鱼";
+      protectedSpan = true;
+      continue;
+    }
+    if (protectedSpan) {
+      if (cardStart(ordered, i, blocked)) protectedSpan = false;
+      else {
+        // A total is useful even if no title can be trusted. It does not
+        // terminate the span or make later fragments eligible as card data.
+        if (
+          paid.test(text) ||
+          date.test(text) ||
+          amount.test(text) ||
+          (wrappedLabel.test(ordered[i - 1].text) &&
+            /^\d+(?:\.\d{1,2})?$/.test(text))
+        )
+          factLines.push(line);
+        blocked.add(line);
+        continue;
+      }
+    }
+    channel ??= channels.find(([, pattern]) => pattern.test(text))?.[0] ?? null;
+    if (text) {
+      lines.push(line);
+      factLines.push(line);
+    }
   }
-  return { lines, channel, blocked };
+  return { lines, factLines, channel, blocked };
 }
 
 function summarizeLabels(input: OcrResult) {
@@ -290,9 +310,9 @@ function summarizeLabels(input: OcrResult) {
 export function parseOrderScreenshot(
   input: OcrResult,
 ): OrderScreenshotParseResult {
-  const { lines, channel, blocked } = orderLines(input);
+  const { lines, factLines, channel, blocked } = orderLines(input);
   const { imageLabels, visual } = summarizeLabels(input);
-  const { purchaseDate, purchasePriceCents } = facts(lines, channel);
+  const { purchaseDate, purchasePriceCents } = facts(factLines, channel);
   const merchantIndex = lines.findIndex(({ text }) => store.test(text));
   const merchant = lines[merchantIndex];
   const candidates = lines.filter(({ text }, i) => {
