@@ -56,7 +56,7 @@ it("restores a complete snapshot and rejects damaged or inconsistent input", asy
   for (const bad of [
     "{",
     null,
-    { version: 3 },
+    { version: 4 },
     { version: 1 },
     { exportedAt: undefined },
     { exportedAt: "2026-02-30T00:00:00Z" },
@@ -135,16 +135,19 @@ it("rejects malformed image payloads and duplicate category names", async () => 
     db.saveItem({ ...item, imageDataUrl: "data:image/png;base64,a===" }),
   ).rejects.toThrow();
 });
-it("previews v2 and legacy v1 without writing, then restores either", async () => {
+it("previews v3 and legacy v1/v2 without writing, then restores each", async () => {
   await db.initialize();
   await db.saveCategory(custom);
   await db.saveItem({ ...item, categoryId: custom.id });
   const current = await db.exportBackup();
-  const { exportedAt, ...snapshot } = JSON.parse(current);
-  expect(snapshot.version).toBe(2);
+  const { exportedAt, owners, tagAffinity, ...snapshot } = JSON.parse(current);
+  expect(snapshot.version).toBe(3);
   expect(exportedAt).toBe("2026-12-26T20:00:00.000Z");
+  const { tags, ownerId, ...oldItem } = snapshot.items[0];
+  snapshot.items = [oldItem];
+  const v2 = JSON.stringify({ ...snapshot, version: 2, exportedAt });
   const legacy = JSON.stringify({ ...snapshot, version: 1 });
-  for (const json of [current, legacy]) {
+  for (const json of [current, legacy, v2]) {
     await db.removeItem(item.id);
     await db.removeCategory(custom.id);
     const before = await db.exportBackup();
@@ -152,6 +155,8 @@ it("previews v2 and legacy v1 without writing, then restores either", async () =
       exportedAt: json === legacy ? null : exportedAt,
       itemCount: 1,
       categoryCount: 8,
+      ownerCount: 2,
+      tagCount: 0,
     });
     expect(await db.exportBackup()).toBe(before);
     await db.importBackup(json);
@@ -245,14 +250,18 @@ it("requires a full permutation of current custom ids and persists order", async
   ]);
 });
 
-it("upgrades legacy preferences and both backup formats without losing updater choices", async () => {
+it("upgrades legacy preferences and all three backup formats without losing updater choices", async () => {
   await db.initialize();
   const legacy = { currencySymbol: "$", hapticsEnabled: false };
   await db.settings.put(legacy, "app");
   expect(await db.preferences()).toEqual({ ...legacy, downloadLanes: 16 });
   const snapshot = JSON.parse(await db.exportBackup());
   snapshot.settings = legacy;
-  for (const version of [2, 1]) {
+  for (const version of [3, 2, 1]) {
+    if (version === 2) {
+      delete snapshot.owners;
+      delete snapshot.tagAffinity;
+    }
     if (version === 1) delete snapshot.exportedAt;
     await db.importBackup(JSON.stringify({ ...snapshot, version }));
     expect((await db.preferences()).downloadLanes).toBe(16);

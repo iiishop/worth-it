@@ -35,7 +35,7 @@ export function cost(item: ItemRecord, today: string) {
     : 0;
   return { days, net, daily: daily || 0 };
 }
-function add(a: number, b: number) {
+export function add(a: number, b: number) {
   if (!Number.isSafeInteger(a + b))
     throw new RangeError("金额合计超出安全范围");
   return a + b;
@@ -67,7 +67,26 @@ function shares(group: Map<string, number>, total: number) {
     basisPoints: basisPoints + Number(i < left),
   }));
 }
-export function summary(items: readonly ItemRecord[], today: string) {
+type Totals = { count: number; investment: number; net: number };
+function record(
+  map: Map<string, Totals>,
+  key: string,
+  price: number,
+  net: number,
+) {
+  const totals = map.get(key) ?? { count: 0, investment: 0, net: 0 };
+  totals.count++;
+  totals.investment = add(totals.investment, price);
+  totals.net = add(totals.net, net);
+  map.set(key, totals);
+}
+export function summary(
+  items: readonly ItemRecord[],
+  today: string,
+  filter: { ownerId?: string; tag?: string } = {},
+) {
+  const owners = new Map<string, Totals>(),
+    tags = new Map<string, Totals>();
   let investment = 0,
     resale = 0,
     active = 0,
@@ -76,8 +95,15 @@ export function summary(items: readonly ItemRecord[], today: string) {
     periods = new Map<string, number>();
   const entries = [];
   for (const item of items) {
+    if (
+      (filter.ownerId !== undefined && filter.ownerId !== item.ownerId) ||
+      (filter.tag !== undefined && !item.tags.includes(filter.tag))
+    )
+      continue;
     const c = cost(item, today);
     if (!c.days) continue;
+    record(owners, item.ownerId, item.purchasePrice, c.net);
+    for (const tag of item.tags) record(tags, tag, item.purchasePrice, c.net);
     investment = add(investment, item.purchasePrice);
     resale = add(resale, item.purchasePrice - c.net);
     active += Number(item.status === "active");
@@ -92,6 +118,27 @@ export function summary(items: readonly ItemRecord[], today: string) {
     net: investment - resale,
     active,
     daily,
+    ownerBreakdown: shares(
+      new Map([...owners].map(([id, t]) => [id, t.investment])),
+      investment,
+    )
+      .map(({ categoryId: ownerId, basisPoints }) => ({
+        ownerId,
+        basisPoints,
+        ...owners.get(ownerId)!,
+      }))
+      .sort(
+        (a, b) =>
+          b.investment - a.investment || a.ownerId.localeCompare(b.ownerId),
+      ),
+    tagBreakdown: [...tags]
+      .map(([tag, t]) => ({ tag, ...t }))
+      .sort(
+        (a, b) =>
+          b.count - a.count ||
+          b.investment - a.investment ||
+          a.tag.localeCompare(b.tag),
+      ),
     categories: shares(groups, investment),
     months: [...periods]
       .sort(([a], [b]) => a.localeCompare(b))

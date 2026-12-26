@@ -25,6 +25,8 @@ export async function review(browser, url) {
         purchaseDate: new Date().toLocaleDateString("sv-SE"),
         channel: "京东",
         status: "active",
+        ownerId: "self",
+        tags: [],
         createdAt: 1,
         updatedAt: 1,
       });

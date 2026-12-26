@@ -2,11 +2,40 @@ import Dexie, { type Table } from "dexie";
 import { z } from "zod";
 import {
   itemSchema,
+  ownerSchema,
+  type OwnerRecord,
   settingsSchema,
   categorySchema,
   type ItemRecord,
   type CategoryRecord,
 } from "../domain/model";
+
+import {
+  affinitySchema,
+  historyStats,
+  updateAffinity,
+  type AffinityTable,
+} from "./tagStats";
+
+const defaultOwners: OwnerRecord[] = [
+  {
+    id: "self",
+    name: "我的",
+    icon: "user",
+    colorToken: "warm",
+    isBuiltIn: true,
+    order: 0,
+  },
+  {
+    id: "partner",
+    name: "送女朋友",
+    icon: "gift",
+    colorToken: "rose",
+    isBuiltIn: false,
+    isPreset: true,
+    order: 1,
+  },
+];
 
 const defaults: z.input<typeof settingsSchema> = {
   currencySymbol: "¥",
@@ -30,7 +59,12 @@ const builtins: CategoryRecord[] = [
 }));
 
 const snapshotFields = {
-  items: z.array(itemSchema),
+  items: z.array(
+    z.preprocess(
+      (value) => ({ ...(value as object), ownerId: "self", tags: [] }),
+      itemSchema,
+    ),
+  ),
   categories: z.array(categorySchema),
   settings: settingsSchema,
 };
@@ -42,8 +76,29 @@ const backup = z
       exportedAt: z.iso.datetime(),
       ...snapshotFields,
     }),
+    z.strictObject({
+      version: z.literal(3),
+      exportedAt: z.iso.datetime(),
+      ...snapshotFields,
+      items: z.array(itemSchema),
+      owners: z.array(ownerSchema),
+      tagAffinity: z.array(affinitySchema).optional(),
+    }),
   ])
-  .refine(({ items, categories }) => {
+  .transform((snapshot) =>
+    snapshot.version === 3 ? snapshot : { ...snapshot, owners: defaultOwners },
+  )
+  .refine(({ items, categories, owners }) => {
+    const ownerIds = new Set(owners.map((o) => o.id));
+    const self = owners.find((o) => o.id === "self");
+    if (
+      !self ||
+      JSON.stringify(self) !== JSON.stringify(defaultOwners[0]) ||
+      ownerIds.size !== owners.length ||
+      new Set(owners.map((o) => o.name)).size !== owners.length ||
+      items.some((i) => !ownerIds.has(i.ownerId))
+    )
+      return false;
     const ids = new Map(categories.map((c) => [c.id, c]));
     return (
       ids.size === categories.length &&
@@ -53,13 +108,18 @@ const backup = z
       categories.filter((c) => c.builtin).length === builtins.length &&
       builtins.every((c) => JSON.stringify(ids.get(c.id)) === JSON.stringify(c))
     );
-  }, "重复记录、分类引用无效或内置分类已改变");
+  }, "重复记录、分类或归属引用无效或内置记录已改变");
 
 function parseBackup(json: string) {
   return backup.parse(JSON.parse(json));
 }
 
 export class Library extends Dexie {
+  declare owners: Table<OwnerRecord, string>;
+  declare tagAffinity: AffinityTable;
+  get itemWriteTables() {
+    return [this.items, this.owners, this.categories, this.tagAffinity];
+  }
   declare items: Table<ItemRecord, string>;
   declare categories: Table<CategoryRecord, string>;
   declare settings: Table<z.input<typeof settingsSchema>, string>;
@@ -71,6 +131,55 @@ export class Library extends Dexie {
       categories: "id,&name,order",
       settings: "",
     });
+    this.version(2)
+      .stores({
+        items: "id,categoryId,purchaseDate,status,updatedAt,ownerId,*tags",
+        owners: "id,&name,order",
+        tagAffinity: "[key+tag],key",
+      })
+      .upgrade(async (tx) => {
+        await tx.table("owners").bulkAdd(defaultOwners);
+        await tx
+          .table("items")
+          .toCollection()
+          .modify({ ownerId: "self", tags: [] });
+      });
+    this.on("populate", (tx) => tx.table("owners").bulkAdd(defaultOwners));
+  }
+  listOwners() {
+    return this.owners.orderBy("order").toArray();
+  }
+  async upsertOwner(value: OwnerRecord) {
+    const owner = ownerSchema.parse(value);
+    if (owner.isBuiltIn) throw Error("不可覆盖默认归属");
+    await this.owners.put(owner);
+  }
+  async reorderOwners(ids: readonly string[]) {
+    await this.transaction("rw", this.owners, async () => {
+      const rows = await this.listOwners();
+      const order = new Map(ids.map((id, index) => [id, index]));
+      if (
+        ids[0] !== "self" ||
+        order.size !== ids.length ||
+        rows.length !== ids.length ||
+        rows.some((o) => !order.has(o.id))
+      )
+        throw Error("归属列表无效或已改变");
+      await this.owners.bulkPut(
+        rows.map((o) => ({ ...o, order: order.get(o.id)! })),
+      );
+    });
+  }
+  async moveToSelfAndRemoveOwner(id: string) {
+    await this.transaction("rw", this.owners, this.items, async () => {
+      if (id === "self" || !(await this.owners.get("self")))
+        throw Error("不可删除默认归属");
+      await this.items.where("ownerId").equals(id).modify({ ownerId: "self" });
+      await this.owners.delete(id);
+    });
+  }
+  historyStats(input: Parameters<typeof historyStats>[1]) {
+    return historyStats(this.tagAffinity, input);
   }
   async initialize() {
     await this.transaction("rw", this.categories, this.settings, async () => {
@@ -101,13 +210,19 @@ export class Library extends Dexie {
     return this.deleteCategory(id, true);
   }
   private async deleteCategory(id: string, moveItems: boolean) {
-    await this.transaction("rw", this.categories, this.items, async () => {
+    await this.transaction("rw", this.itemWriteTables, async () => {
       if ((await this.categories.get(id))?.builtin)
         throw new Error("不可删除内置分类");
       const items = this.items.where("categoryId").equals(id);
       if (moveItems) {
         if (!(await this.categories.get("other"))?.builtin)
           throw new Error("缺少其他分类");
+        const before = await items.toArray();
+        await updateAffinity(
+          this.tagAffinity,
+          before,
+          before.map((i) => ({ ...i, categoryId: "other" })),
+        );
         await items.modify({ categoryId: "other" });
       } else if (await items.first()) {
         throw new Error("分类仍有物品");
@@ -133,20 +248,30 @@ export class Library extends Dexie {
   }
   async saveItem(value: ItemRecord) {
     const row = itemSchema.parse(value);
-    await this.transaction("rw", this.categories, this.items, async () => {
+    await this.transaction("rw", this.itemWriteTables, async () => {
       if (!(await this.categories.get(row.categoryId)))
         throw new Error("分类不存在");
+      if (!(await this.owners.get(row.ownerId))) throw Error("归属不存在");
+      const old = await this.items.get(row.id);
+      await updateAffinity(this.tagAffinity, old ? [old] : [], [row]);
       await this.items.put(row);
     });
   }
   removeItem(id: string) {
-    return this.items.delete(id);
+    return this.transaction("rw", this.items, this.tagAffinity, async () => {
+      const old = await this.items.get(id);
+      if (!old) return;
+      await updateAffinity(this.tagAffinity, [old], []);
+      await this.items.delete(id);
+    });
   }
   exportBackup() {
     return this.transaction("r", this.tables, async () =>
       JSON.stringify(
         backup.parse({
-          version: 2,
+          version: 3,
+          owners: await this.listOwners(),
+          tagAffinity: await this.tagAffinity.toArray(),
           exportedAt: new Date().toISOString(),
           items: await this.items.toArray(),
           categories: await this.categories.toArray(),
@@ -158,8 +283,10 @@ export class Library extends Dexie {
   previewBackup(json: string) {
     const snapshot = parseBackup(json);
     return {
-      exportedAt: snapshot.version === 2 ? snapshot.exportedAt : null,
+      exportedAt: snapshot.version === 1 ? null : snapshot.exportedAt,
       itemCount: snapshot.items.length,
+      ownerCount: snapshot.owners.length,
+      tagCount: new Set(snapshot.items.flatMap((i) => i.tags)).size,
       categoryCount: snapshot.categories.length,
     };
   }
@@ -167,12 +294,17 @@ export class Library extends Dexie {
     const snapshot = parseBackup(json);
     // Let any write error escape the transaction so IndexedDB aborts all clears.
     await this.transaction("rw", this.tables, async () => {
+      await this.tagAffinity.clear();
+      await this.owners.clear();
+      await this.owners.bulkAdd(snapshot.owners);
       await this.items.clear();
       await this.categories.clear();
       await this.settings.clear();
       await this.categories.bulkAdd(snapshot.categories);
       await this.items.bulkAdd(snapshot.items);
       await this.settings.add(snapshot.settings, "app");
+      // Recompute derived counts even if the optional exported cache is stale.
+      await updateAffinity(this.tagAffinity, [], snapshot.items);
     });
   }
 }
