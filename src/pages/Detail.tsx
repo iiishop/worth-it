@@ -208,7 +208,13 @@ export function Detail({
       >
         {item.name}
       </motion.h1>
-      <section className="stack">
+      <motion.section
+        className="stack"
+        initial={quiet ? false : { opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={quiet ? { duration: 0 } : { delay: 0.17, duration: 0.12 }}
+        exit={{ opacity: 0, transition: { duration: 0.06 } }}
+      >
         <div className="row wrap">
           <Mark id={item.categoryId} />
           {category} · {statuses[item.status]}
@@ -355,7 +361,7 @@ export function Detail({
           <button onClick={editor}>编辑补充链接</button>
         )}
         {item.note && <p className="note">{item.note}</p>}
-      </section>
+      </motion.section>
     </Layer>
   );
 }

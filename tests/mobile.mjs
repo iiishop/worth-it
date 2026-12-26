@@ -1,3 +1,4 @@
+import { review, sources } from "./review.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { preview } from "vite";
@@ -243,6 +244,8 @@ async function scenario(width, height, quiet) {
   await page.close();
 }
 try {
+  await sources(browser, server.resolvedUrls.local[0]);
+  await review(browser, server.resolvedUrls.local[0]);
   for (const [w, h] of [
     [360, 780],
     [390, 844],

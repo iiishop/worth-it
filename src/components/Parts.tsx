@@ -157,6 +157,39 @@ function Wheel({ value, text }: { value: number; text: string }) {
   const ref = useRef<HTMLSpanElement>(null),
     visible = useInView(ref),
     quiet = useQuiet();
+  return (
+    <span ref={ref} className="wheel">
+      <span className="sr-only">{text}</span>
+      <span aria-hidden>
+        {visible && !quiet && text.length <= 10 ? (
+          <RollingDigits value={value} text={text} />
+        ) : (
+          groups(text, (part) => part)
+        )}
+      </span>
+    </span>
+  );
+}
+// Keep the currency with the first group and the decimal with the last.
+function groups(
+  text: string,
+  render: (part: string, start: number) => ReactNode,
+) {
+  let start = 0;
+  const parts = text.split(",");
+  return parts.map((part, i) => {
+    const segment = part + (i < parts.length - 1 ? "," : "");
+    const offset = start;
+    start += segment.length;
+    return (
+      <span className="wheelGroup" key={parts.length - i}>
+        {render(segment, offset)}
+      </span>
+    );
+  });
+}
+// Mount from the current value on every viewport entry, never from a stale pair.
+function RollingDigits({ value, text }: { value: number; text: string }) {
   const [pair, setPair] = useState({
     old: { value, text },
     current: { value, text },
@@ -165,55 +198,37 @@ function Wheel({ value, text }: { value: number; text: string }) {
     setPair({ old: pair.current, current: { value, text } });
   const old = pair.old;
   const direction = value >= old.value ? 1 : -1;
-  return (
-    <span ref={ref} className="wheel">
-      <span className="sr-only">{text}</span>
-      <span aria-hidden>
-        {quiet || !visible || text.length > 10
-          ? text.split(",").map((part, i) => (
-              <span key={i}>
-                {i > 0 && (
-                  <>
-                    ,<wbr />
-                  </>
-                )}
-                {part}
+
+  return groups(text, (part, start) =>
+    Array.from(part, (char, i) => {
+      const place = text.length - start - i;
+      const prior = old.text.at(-place);
+      if (!/\d/.test(char)) return char;
+      const roll = prior !== char && prior && /\d/.test(prior);
+      return (
+        <span className="slot" key={place}>
+          <motion.span
+            key={char}
+            initial={
+              roll
+                ? { y: direction * 100 + "%" }
+                : prior
+                  ? false
+                  : { opacity: 0 }
+            }
+            animate={{ y: "0%", opacity: 1 }}
+            transition={digitRoll}
+          >
+            {roll && (
+              <span className="past" style={{ top: -direction * 100 + "%" }}>
+                {prior}
               </span>
-            ))
-          : Array.from(text, (char, i) => {
-              const place = text.length - i;
-              const prior = old.text.at(-place);
-              if (!/\d/.test(char)) return char;
-              const roll = prior !== char && prior && /\d/.test(prior);
-              return (
-                <span className="slot" key={place}>
-                  <motion.span
-                    key={char}
-                    initial={
-                      roll
-                        ? { y: direction * 100 + "%" }
-                        : prior
-                          ? false
-                          : { opacity: 0 }
-                    }
-                    animate={{ y: "0%", opacity: 1 }}
-                    transition={digitRoll}
-                  >
-                    {roll && (
-                      <span
-                        className="past"
-                        style={{ top: -direction * 100 + "%" }}
-                      >
-                        {prior}
-                      </span>
-                    )}
-                    {char}
-                  </motion.span>
-                </span>
-              );
-            })}
-      </span>
-    </span>
+            )}
+            {char}
+          </motion.span>
+        </span>
+      );
+    }),
   );
 }
 export function Count({ n }: { n: number }) {

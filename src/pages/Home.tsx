@@ -127,6 +127,7 @@ export function Home() {
   const today = useDay(),
     quiet = useQuiet();
   const item = data?.items.find((i) => i.id === id);
+  const [restored, focusRestored] = useState<string>();
   const modal = !!draft || !!item;
   useLayoutEffect(() => {
     if (!modal) return;
@@ -139,6 +140,22 @@ export function Home() {
   useEffect(() => {
     if (id && !item && !busy && !draft) select(undefined);
   }, [id, item, busy, draft]);
+  useLayoutEffect(() => {
+    if (
+      !restored ||
+      modal ||
+      busy ||
+      !data?.items.some((row) => row.id === restored)
+    )
+      return;
+    const card = document.querySelector<HTMLButtonElement>(
+      '[data-item-id="' + CSS.escape(restored) + '"]',
+    );
+    const target = card ?? document.querySelector<HTMLElement>("main h1");
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "nearest" });
+    focusRestored(undefined);
+  }, [restored, modal, busy, data]);
   function notify(receipt: Omit<Receipt, "key">) {
     const r = { ...receipt, key: ++serial.current };
     queue((old) => {
@@ -398,7 +415,10 @@ export function Home() {
           undo={(row) =>
             transact(
               () => commit(library, undefined, row),
-              () => notify({ message: "已恢复", view: row.id }),
+              () => {
+                focusRestored(row.id);
+                notify({ message: "已恢复", view: row.id });
+              },
             )
           }
         />

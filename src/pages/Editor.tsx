@@ -11,7 +11,15 @@ import { compress } from "../services/photo";
 import { useQuiet } from "../theme/motion";
 import { Choice, Cover, Mark, Money, Original } from "../components/Parts";
 import { Layer } from "../components/Layer";
-import { edit, recognize, statuses, validate, type Draft } from "./workflow";
+import {
+  adoptSource,
+  needsSourceChoice,
+  edit,
+  recognize,
+  statuses,
+  validate,
+  type Draft,
+} from "./workflow";
 
 type Change = (patch: Partial<Draft>) => void;
 type Fields = {
@@ -271,10 +279,14 @@ export function Editor({
         <>
           <motion.div layoutScroll inert={busy} className="stack body">
             <section className="paste">
+              <label className="pasteLabel" htmlFor={"share-" + d.id}>
+                粘贴链接或分享口令自动识别
+              </label>
               <div className="row">
                 <textarea
                   ref={shareBox}
                   rows={2}
+                  id={"share-" + d.id}
                   placeholder="粘贴链接或分享口令自动识别"
                   aria-label="粘贴链接或分享口令自动识别"
                   value={d.share}
@@ -347,12 +359,29 @@ export function Editor({
                   </button>
                 </div>
               )}
-              {Object.entries(suggestions).map(([k, v]) =>
-                v && v !== d[k as keyof Draft] ? (
-                  <button key={k} onClick={() => change({ [k]: v })}>
-                    采用识别值 · {k === "image" ? "封面" : v}
+              {needsSourceChoice(d) && d.hints?.sourceUrl ? (
+                <div>
+                  <p>
+                    识别链接不同，采用后将更换来源并更新关联的参考价和网络封面。
+                  </p>
+                  <button
+                    className="soft"
+                    onClick={() => {
+                      set(adoptSource);
+                      pulse();
+                    }}
+                  >
+                    采用新链接 · {d.hints.sourceUrl}
                   </button>
-                ) : null,
+                </div>
+              ) : (
+                Object.entries(suggestions).map(([k, v]) =>
+                  v && v !== d[k as keyof Draft] ? (
+                    <button key={k} onClick={() => change({ [k]: v })}>
+                      采用识别值 · {k === "image" ? "封面" : v}
+                    </button>
+                  ) : null,
+                )
               )}
               {(
                 [

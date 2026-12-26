@@ -51,8 +51,16 @@ export function startDraft(
 }
 export type Draft = ReturnType<typeof startDraft>;
 export function edit(d: Draft, patch: Partial<Draft>): Draft {
+  const changed =
+    patch.url !== undefined && d.url !== patch.url && (!!d.url || !!d.base);
   return {
     ...d,
+    ...(changed && !d.manual.has("current")
+      ? { current: "", stamp: undefined }
+      : {}),
+    ...(changed && !d.manual.has("image") && !d.image.startsWith("data:")
+      ? { image: "" }
+      : {}),
     ...patch,
     manual: new Set([...d.manual, ...Object.keys(patch)]),
   };
@@ -64,35 +72,70 @@ export function recognize(
   result?: LinkResult,
 ): Draft {
   if (result && request !== d.request) return d;
-  const hints = result ?? extractShare(share);
-  const value = result?.currentPrice;
+  const local = extractShare(share);
+  const source = local.sourceUrl ?? "";
+  const retry = !!source && source === d.hints?.sourceUrl;
+  const hints = result ?? local;
   const next = { ...d, share, request, hints: share ? hints : undefined };
+  // An edit can preview another product, but no field may cross sources.
+  if (needsSourceChoice(next)) return next;
+  if (!result && retry) return next;
   const auto = {
     name: hints.title ?? "",
     channel: hints.channel,
-    url: hints.sourceUrl ?? "",
+    url: source,
     image: result?.imageUrl ?? "",
-    current: amount(value),
+    current: amount(result?.currentPrice),
   };
   for (const key of Object.keys(auto) as (keyof typeof auto)[]) {
-    if (
-      d.manual.has(key) ||
-      (d.base &&
-        {
-          name: d.base.name,
-          channel: d.base.channel,
-          url: d.base.sourceUrl,
-          image: d.base.imageDataUrl,
-          current: amount(d.base.currentPrice),
-        }[key])
-    )
-      continue;
-    if (result && !auto[key]) continue;
+    if (d.manual.has(key)) continue;
+    if (d.base) {
+      if (key === "name" || key === "channel") continue;
+      if (
+        key === "current" &&
+        d.base.currentPrice !== undefined &&
+        source === d.base.sourceUrl
+      )
+        continue;
+      if (
+        key === "image" &&
+        d.base.imageDataUrl &&
+        (source === d.base.sourceUrl || d.image.startsWith("data:"))
+      )
+        continue;
+    }
+    if ((result || retry) && !auto[key]) continue;
+    if (retry && result?.status !== "success" && d[key]) continue;
     next[key] = auto[key];
-    if (key === "current")
-      next.stamp = value === undefined ? undefined : Date.now();
+    if (key === "current") next.stamp = auto.current ? Date.now() : undefined;
   }
   return next;
+}
+
+export function needsSourceChoice(d: Draft) {
+  const candidate = d.hints?.sourceUrl ?? "";
+  return (
+    candidate !== d.url &&
+    (d.manual.has("url") ||
+      !!d.base?.sourceUrl ||
+      !!(
+        d.base &&
+        !d.base.sourceUrl &&
+        (d.base.currentPrice !== undefined || d.base.imageDataUrl)
+      ))
+  );
+}
+
+export function adoptSource(d: Draft) {
+  const hints = d.hints;
+  if (!hints?.sourceUrl) return d;
+  const linked = edit(d, { url: hints.sourceUrl });
+  return recognize(
+    linked,
+    d.request,
+    d.share,
+    "status" in hints ? hints : undefined,
+  );
 }
 export function validate(d: Draft, today: string) {
   const errors: Record<string, string> = {};

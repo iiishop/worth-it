@@ -828,3 +828,34 @@ em {
 .detail[data-scrolled] > .cover {
   touch-action: pan-y pinch-zoom;
 }
+
+.cardPosition {
+  display: flex;
+  min-width: 0;
+}
+.cardPosition .card {
+  width: 100%;
+  overflow: hidden;
+}
+.pasteLabel {
+  display: none;
+}
+@container (max-width:19rem) {
+  .pasteLabel {
+    display: block;
+  }
+  .paste .row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .paste textarea::placeholder {
+    color: transparent;
+  }
+  .paste textarea {
+    background: var(--card);
+  }
+}
+.wheelGroup {
+  display: inline-block;
+  white-space: nowrap;
+}

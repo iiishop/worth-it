@@ -44,41 +44,47 @@ function Card({
     ref = useRef<HTMLButtonElement>(null),
     visible = useInView(ref);
   return (
-    <motion.button
-      ref={ref}
+    <motion.div
+      className="cardPosition"
       layout={!quiet && visible ? "position" : false}
-      layoutId={quiet || !visible ? undefined : shared(item.id)}
       transition={controlSpring}
-      className="paper card"
-      style={{ borderRadius: 20 }}
-      onClick={() => open(item.id)}
     >
-      <Cover
-        id={visible ? item.id : undefined}
-        category={item.categoryId}
-        image={item.imageDataUrl}
-      />
-      <span className="info">
-        <motion.span
-          layout="position"
-          layoutId={!quiet && visible ? shared(item.id, "title") : undefined}
-          transition={cardExpandSpring}
-          className="title"
-        >
-          {item.name}
-        </motion.span>
-        <small className="meta">
-          <Mark id={item.categoryId} />
-          {item.channel}
-          <span>{c.days ? "陪伴 " + c.days + " 天" : "待生效 · 0 天"}</span>
-        </small>
-        {item.status !== "active" && <small>{statuses[item.status]}</small>}
-        <span className="rate">
-          {c.days ? <Money daily value={c.daily} /> : <>—</>}
+      <motion.button
+        ref={ref}
+        data-item-id={item.id}
+        layoutId={quiet ? undefined : shared(item.id)}
+        transition={cardExpandSpring}
+        className="paper card"
+        style={{ borderRadius: 20 }}
+        onClick={() => open(item.id)}
+      >
+        <Cover
+          id={item.id}
+          category={item.categoryId}
+          image={item.imageDataUrl}
+        />
+        <span className="info">
+          <motion.span
+            layout="position"
+            layoutId={!quiet ? shared(item.id, "title") : undefined}
+            transition={cardExpandSpring}
+            className="title"
+          >
+            {item.name}
+          </motion.span>
+          <small className="meta">
+            <Mark id={item.categoryId} />
+            {item.channel}
+            <span>{c.days ? "陪伴 " + c.days + " 天" : "待生效 · 0 天"}</span>
+          </small>
+          {item.status !== "active" && <small>{statuses[item.status]}</small>}
+          <span className="rate">
+            {c.days ? <Money daily value={c.daily} /> : <>—</>}
+          </span>
+          <Badge {...c} />
         </span>
-        <Badge {...c} />
-      </span>
-    </motion.button>
+      </motion.button>
+    </motion.div>
   );
 }
 
