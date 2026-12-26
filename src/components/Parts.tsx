@@ -1,0 +1,297 @@
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { LayoutGroup, motion, useInView } from "motion/react";
+import {
+  Headphones,
+  LampDesk,
+  Keyboard,
+  Disc3,
+  Package,
+  Shirt,
+  SprayCan,
+  ExternalLink,
+  type LucideIcon,
+} from "lucide-react";
+import {
+  controlSpring,
+  digitRoll,
+  cardExpandSpring,
+  mediaSpring,
+  fade,
+  useQuiet,
+} from "../theme/motion";
+import { formatMoney } from "../domain/cost";
+import { pulse } from "../services/haptics";
+const icons = new Map<string, [LucideIcon, string]>([
+  ["digital", [Headphones, "#356688"]],
+  ["clothes", [Shirt, "#904E61"]],
+  ["home", [LampDesk, "#8B5B29"]],
+  ["peripheral", [Keyboard, "#67558A"]],
+  ["daily", [SprayCan, "#247060"]],
+  ["hobby", [Disc3, "#984424"]],
+  ["other", [Package, "#64645D"]],
+]);
+const icon = (id: string) => icons.get(id) ?? icons.get("other")!;
+export function Mark({ id, size = 16 }: { id: string; size?: number }) {
+  const [Icon, color] = icon(id);
+  return <Icon aria-hidden color={color} size={size} />;
+}
+export function shared(id?: string, part = "surface") {
+  return id ? "library/grid/" + id + "/" + part : undefined;
+}
+export function Cover({
+  id,
+  category,
+  image,
+  preview = false,
+}: {
+  id?: string;
+  category: string;
+  image?: string;
+  preview?: boolean;
+}) {
+  const quiet = useQuiet();
+  const [failed, setFailed] = useState("");
+  const [loaded, setLoaded] = useState("");
+  const has = image && image !== failed;
+  return (
+    <motion.span
+      className="cover"
+      layoutId={quiet ? undefined : shared(id, "photo")}
+      transition={cardExpandSpring}
+      style={{
+        background: has ? "#eeeae0" : icon(category)[1] + "14",
+        borderRadius: 12,
+      }}
+    >
+      {has ? (
+        <motion.img
+          key={image}
+          alt=""
+          src={image}
+          decoding="async"
+          draggable={false}
+          referrerPolicy="no-referrer"
+          onLoad={() => {
+            if (preview) setLoaded(image);
+          }}
+          onError={() => setFailed(image)}
+          initial={
+            preview && !quiet ? { y: 12, scale: 0.94, opacity: 0 } : false
+          }
+          animate={
+            preview && !quiet && loaded !== image
+              ? { y: 12, scale: 0.94, opacity: 0 }
+              : { y: 0, scale: 1, opacity: 1 }
+          }
+          transition={quiet ? fade : mediaSpring}
+        />
+      ) : (
+        <Mark id={category} size={40} />
+      )}
+      {preview && image && !has && <small>图片不可用</small>}
+    </motion.span>
+  );
+}
+export function Choice({
+  options,
+  value,
+  select,
+  style = "strip",
+  label,
+}: {
+  options: [string, ReactNode, string?][];
+  value: string;
+  select: (id: string) => void;
+  style?: string;
+  label: string;
+}) {
+  const group = useId(),
+    quiet = useQuiet();
+  return (
+    <LayoutGroup id={group}>
+      <motion.div
+        layoutScroll
+        role="group"
+        aria-label={label}
+        className={style}
+      >
+        {options.map(([id, content, title]) => (
+          <button
+            type="button"
+            key={id}
+            aria-label={title}
+            aria-pressed={id === value}
+            onClick={(e) => {
+              if (value !== id) pulse("Light", label);
+              select(id);
+              const button = e.currentTarget,
+                parent = button.parentElement!;
+              if (parent.scrollWidth > parent.clientWidth)
+                parent.scrollLeft =
+                  button.offsetLeft -
+                  (parent.clientWidth - button.offsetWidth) / 2;
+            }}
+          >
+            {id === value && (
+              <motion.span
+                className="pill"
+                layoutId={quiet ? undefined : "pill"}
+                transition={controlSpring}
+                style={{ borderRadius: 32 }}
+              />
+            )}
+            {content}
+          </button>
+        ))}
+      </motion.div>
+    </LayoutGroup>
+  );
+}
+function Wheel({ value, text }: { value: number; text: string }) {
+  const ref = useRef<HTMLSpanElement>(null),
+    visible = useInView(ref),
+    quiet = useQuiet();
+  const [pair, setPair] = useState({
+    old: { value, text },
+    current: { value, text },
+  });
+  if (pair.current.value !== value)
+    setPair({ old: pair.current, current: { value, text } });
+  const old = pair.old;
+  const direction = value >= old.value ? 1 : -1;
+  return (
+    <span ref={ref} className="wheel">
+      <span className="sr-only">{text}</span>
+      <span aria-hidden>
+        {quiet || !visible || text.length > 10
+          ? text.split(",").map((part, i) => (
+              <span key={i}>
+                {i > 0 && (
+                  <>
+                    ,<wbr />
+                  </>
+                )}
+                {part}
+              </span>
+            ))
+          : Array.from(text, (char, i) => {
+              const place = text.length - i;
+              const prior = old.text.at(-place);
+              if (!/\d/.test(char)) return char;
+              const roll = prior !== char && prior && /\d/.test(prior);
+              return (
+                <span className="slot" key={place}>
+                  <motion.span
+                    key={char}
+                    initial={
+                      roll
+                        ? { y: direction * 100 + "%" }
+                        : prior
+                          ? false
+                          : { opacity: 0 }
+                    }
+                    animate={{ y: "0%", opacity: 1 }}
+                    transition={digitRoll}
+                  >
+                    {roll && (
+                      <span
+                        className="past"
+                        style={{ top: -direction * 100 + "%" }}
+                      >
+                        {prior}
+                      </span>
+                    )}
+                    {char}
+                  </motion.span>
+                </span>
+              );
+            })}
+      </span>
+    </span>
+  );
+}
+export function Count({ n }: { n: number }) {
+  return <Wheel value={n} text={String(n)} />;
+}
+export function Money({
+  value,
+  daily = false,
+}: {
+  value?: number;
+  daily?: boolean;
+}) {
+  if (value === undefined) return <>—</>;
+  const text =
+    (value < 0 ? "−" : "") +
+    "¥" +
+    formatMoney(Math.abs(value)).replace(/\B(?=(\d{3})+\.)/g, ",");
+  return (
+    <strong className="money">
+      <Wheel value={value} text={text} />
+      {daily && <small>/天</small>}
+    </strong>
+  );
+}
+export function Badge({
+  days,
+  net,
+  daily,
+}: {
+  days: number;
+  net: number;
+  daily: number;
+}) {
+  const label = !days
+    ? ""
+    : net < 0
+      ? "已赚回"
+      : !net
+        ? "零成本"
+        : !daily
+          ? "不足 ¥0.01/天"
+          : daily < 100
+            ? "日均低于 ¥1"
+            : "";
+  const old = useRef(daily),
+    quiet = useQuiet();
+  const shine = old.current >= 100 && daily < 100 && !quiet;
+  useLayoutEffect(() => {
+    old.current = daily;
+  }, [daily]);
+  return label ? (
+    <motion.span
+      className="badge"
+      initial={shine ? { scale: 0.94 } : false}
+      animate={{ scale: 1 }}
+      transition={mediaSpring}
+    >
+      {label}
+      {shine && <i className="shine" />}
+    </motion.span>
+  ) : null;
+}
+export function Original({
+  url,
+  label = "打开原链接",
+}: {
+  url: string;
+  label?: string;
+}) {
+  return (
+    <a
+      href={url}
+      rel="noopener noreferrer"
+      target="_blank"
+      onClick={() => pulse()}
+    >
+      {label}
+      <ExternalLink size={16} />
+    </a>
+  );
+}
