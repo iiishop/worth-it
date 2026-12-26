@@ -20,6 +20,15 @@ import type { ItemRecord } from "../domain/model";
 
 type PaymentItem = ItemRecord & { isReceivedGift?: boolean };
 
+function receipt(item: ItemRecord) {
+  if (item.status !== "sold" || !item.resalePotId) return;
+  return {
+    potId: item.resalePotId,
+    currency: item.resaleCurrency ?? item.currency ?? "CNY",
+    amount: item.resalePrice ?? 0,
+  };
+}
+
 export const walletFields = {
   accounts: z.array(accountSchema),
   pots: z.array(potSchema),
@@ -34,6 +43,9 @@ export function validateWallet(data: WalletSnapshot, items: ItemRecord[]) {
   const cards = new Map(accounts.map((a) => [a.id, a]));
   const groups = new Map(pots.map((p) => [p.id, p]));
   const slots = new Map(potBalances.map((b) => [b.id, b]));
+  const currencies = new Set(
+    potBalances.map((b) => JSON.stringify([b.potId, b.currency])),
+  );
   const primary = pots.filter((p) => p.isPrimary);
   if (
     cards.size !== accounts.length ||
@@ -46,11 +58,18 @@ export function validateWallet(data: WalletSnapshot, items: ItemRecord[]) {
     new Set(primary.map((p) => p.accountId)).size !== accounts.length ||
     pots.some((p) => !cards.has(p.accountId)) ||
     new Set(potBalances.map((b) => b.potId)).size !== pots.length ||
-    new Set(potBalances.map((b) => JSON.stringify([b.potId, b.currency])))
-      .size !== slots.size ||
-    items.some(
-      (i) => i.potBalanceId && slots.get(i.potBalanceId)?.currency !== "CNY",
-    ) ||
+    currencies.size !== slots.size ||
+    items.some((i) => {
+      if (
+        i.potBalanceId &&
+        slots.get(i.potBalanceId)?.currency !== (i.currency ?? "CNY")
+      )
+        return true;
+      const sale = receipt(i);
+      return (
+        sale && !currencies.has(JSON.stringify([sale.potId, sale.currency]))
+      );
+    }) ||
     adjustments.some((a) => !slots.has(a.potBalanceId))
   )
     throw Error("账户、口袋或余额引用无效");
@@ -195,27 +214,40 @@ export class Wallet extends Dexie {
     if (!row || !card || card.archived) throw Error("账户已归档或余额槽不存在");
     return { row, card };
   }
-  private async move(id: string, delta: number, currency?: Currency) {
+  private async move(id: string, delta: number) {
     const { row, card } = await this.slot(id);
-    if (currency && row.currency !== currency) throw Error("账户币种不一致");
     const balanceCents = row.balanceCents + z.int().parse(delta);
     if (!validBalance(card, balanceCents)) throw Error("余额不足或超出范围");
     await this.potBalances.update(id, { balanceCents, updatedAt: Date.now() });
   }
   // Caller owns the ledger write in this same Dexie transaction.
   protected async applyPayment(previous?: PaymentItem, current?: PaymentItem) {
-    // A gift has no payment leg, even if an old slot or reference price remains.
-    const old = previous?.isReceivedGift ? undefined : previous;
-    const next = current?.isReceivedGift ? undefined : current;
-    const before = old?.potBalanceId,
-      after = next?.potBalanceId;
-    if (before && before === after) {
-      const delta = old.purchasePrice - next!.purchasePrice;
-      if (delta) await this.move(before, delta, "CNY");
-      return;
+    // Reverse the stored legs and apply the replacement in original minor units.
+    // Net per slot before enforcing balance limits, including when both legs coincide.
+    const changes = new Map<string, bigint>();
+    function add(id: string, delta: bigint) {
+      changes.set(id, (changes.get(id) ?? 0n) + delta);
     }
-    if (before) await this.move(before, old.purchasePrice, "CNY");
-    if (after) await this.move(after, -next.purchasePrice, "CNY");
+    const collect = async (item: PaymentItem, sign: bigint) => {
+      if (!item.isReceivedGift && item.potBalanceId) {
+        const slot = await this.potBalances.get(item.potBalanceId);
+        if (!slot || slot.currency !== (item.currency ?? "CNY"))
+          throw Error("付款槽不存在或币种不一致");
+        add(slot.id, -sign * BigInt(item.purchasePrice));
+      }
+      const sale = receipt(item);
+      if (!sale) return;
+      const slot = await this.potBalances.get({
+        potId: sale.potId,
+        currency: sale.currency,
+      });
+      if (!slot) throw Error("收款口袋缺少对应币种余额槽");
+      add(slot.id, sign * BigInt(sale.amount));
+    };
+    if (previous) await collect(previous, -1n);
+    if (current) await collect(current, 1n);
+    for (const [id, delta] of changes)
+      if (delta) await this.move(id, Number(delta));
   }
   transfer(value: z.input<typeof transferInput>) {
     return this.transaction("rw", this.movementTables, async () => {
