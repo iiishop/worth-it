@@ -1,4 +1,27 @@
+import { Component, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { Health } from "./pages/Health";
+import { Home } from "./pages/Home";
+import { installBack } from "./components/Layer";
 import "./theme/base.css";
-createRoot(document.getElementById("root")!).render(<Health />);
+class Boundary extends Component<{ children: ReactNode }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? (
+      <main>
+        <h1>显示异常</h1>
+        <button onClick={() => location.reload()}>重新读取</button>
+      </main>
+    ) : (
+      this.props.children
+    );
+  }
+}
+installBack();
+createRoot(document.getElementById("root")!).render(
+  <Boundary>
+    <Home />
+  </Boundary>,
+);

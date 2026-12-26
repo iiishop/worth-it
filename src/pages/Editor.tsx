@@ -1,0 +1,595 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import { Clipboard } from "@capacitor/clipboard";
+import { Capacitor } from "@capacitor/core";
+import { Check, ClipboardPaste, ImagePlus, Store, X } from "lucide-react";
+import { motion } from "motion/react";
+import { type CategoryRecord, type ItemRecord } from "../domain/model";
+import { cost, formatMoney } from "../domain/cost";
+import { parseLink, extractShare } from "../services/linkParser";
+import { pulse } from "../services/haptics";
+import { compress } from "../services/photo";
+import { useQuiet } from "../theme/motion";
+import { Choice, Cover, Mark, Money, Original } from "../components/Parts";
+import { Layer } from "../components/Layer";
+import {
+  adoptSource,
+  previewShare,
+  changesSource,
+  needsSourceChoice,
+  edit,
+  recognize,
+  statuses,
+  validate,
+  type Draft,
+} from "./workflow";
+
+type Change = (patch: Partial<Draft>) => void;
+type Fields = {
+  d: Draft;
+  change: Change;
+  today: string;
+  errors: Record<string, string>;
+};
+export function Settlement({ d, change, today, errors }: Fields) {
+  if (d.status === "active")
+    return d.base && d.base.status !== "active" ? (
+      <p className="hint">恢复服役将清除结算日期与回血价，重新按今天计算。</p>
+    ) : null;
+  return (
+    <>
+      {d.status === "sold" && (
+        <>
+          {!d.unknown && (
+            <label>
+              回血价
+              <input
+                name="refund"
+                inputMode="decimal"
+                value={d.refund}
+                placeholder="¥ 0.00"
+                onChange={(e) => change({ refund: e.target.value })}
+              />
+              <em>{errors.refund}</em>
+            </label>
+          )}
+          <label className="row">
+            <input
+              type="checkbox"
+              checked={d.unknown}
+              onChange={(e) => change({ unknown: e.target.checked })}
+            />
+            未记录回血价，暂按 0 计算
+          </label>
+        </>
+      )}
+      <label>
+        {d.status === "sold" ? "售出日" : "退役日"}
+        <input
+          name="end"
+          type="date"
+          value={d.end}
+          min={d.date}
+          max={today}
+          onChange={(e) => change({ end: e.target.value })}
+        />
+        <em>{errors.end}</em>
+      </label>
+    </>
+  );
+}
+type Props = {
+  draft: Draft;
+  categories: CategoryRecord[];
+  today: string;
+  close: (draft?: Draft) => void;
+  save: (item: ItemRecord) => Promise<boolean>;
+  busy: boolean;
+  error: string;
+};
+export function Editor({
+  draft,
+  categories,
+  today,
+  close,
+  save,
+  busy,
+  error,
+}: Props) {
+  const [d, set] = useState(draft),
+    [submitted, submit] = useState(false),
+    [discard, confirm] = useState(false);
+  const [photo, setPhoto] = useState(""),
+    [pending, loading] = useState(false),
+    [message, report] = useState(
+      draft.share ? "已保留识别内容，可重新读取" : "",
+    );
+  const typing = useRef<number>(0);
+  const link = useRef<AbortController | null>(null),
+    sequence = useRef(draft.request),
+    picture = useRef(0);
+  const shareBox = useRef<HTMLTextAreaElement>(null),
+    quiet = useQuiet();
+  const { item, errors: all, preview } = validate(d, today);
+  const errors = submitted ? all : {};
+  const change: Change = (patch) => set((old) => edit(old, patch));
+  function stop() {
+    clearTimeout(typing.current);
+    sequence.current++;
+    link.current?.abort();
+    link.current = null;
+  }
+  function cancel() {
+    stop();
+    picture.current++;
+  }
+  useLayoutEffect(() => cancel, []);
+  function leave() {
+    if (busy) return;
+    if (discard) {
+      confirm(false);
+      return;
+    }
+    cancel();
+    close(d.manual.size || d.share ? d : undefined);
+  }
+  async function identify(text: string, typed = false) {
+    stop();
+    const n = sequence.current;
+    const hints = extractShare(text);
+    set((old) =>
+      typed ? previewShare(old, n, text) : recognize(old, n, text),
+    );
+    report("");
+    loading(!!hints.sourceUrl);
+    if (typed) {
+      loading(false);
+      typing.current = window.setTimeout(() => identify(text), 350);
+      return;
+    }
+    if (text.trim()) pulse("Light", "paste");
+    if (!hints.sourceUrl) {
+      if (text) report("未找到可打开的链接，可以继续填写");
+      return;
+    }
+    const task = new AbortController();
+    link.current = task;
+    const result = await parseLink(text, task.signal);
+    if (task.signal.aborted || n !== sequence.current) return;
+    set((old) => recognize(old, n, text, result));
+    loading(false);
+    if (result.status === "success") {
+      report(result.imageUrl ? "已读取公开信息" : "已读取公开信息，没找到封面");
+      pulse("Success", "parse");
+    } else {
+      report(
+        {
+          blocked: "平台需要登录或验证，已保留识别内容。",
+          network: navigator.onLine
+            ? "暂时无法读取页面，可手动填写"
+            : "当前离线，可手动填写",
+          timeout: "读取超时",
+          no_metadata: "没找到封面和公开信息",
+          no_url: "未找到可打开的链接",
+          cancelled: "已停止读取",
+        }[result.reason],
+      );
+      pulse("Warning", "parse");
+    }
+  }
+  async function paste() {
+    stop();
+    loading(false);
+    const ticket = sequence.current;
+    try {
+      const text = Capacitor.isNativePlatform()
+        ? (await Clipboard.read()).value
+        : await navigator.clipboard.readText();
+      if (ticket === sequence.current && text) return identify(text);
+    } catch {
+      /* Manual paste remains available. */
+    }
+    if (ticket === sequence.current) {
+      report("请长按输入框粘贴");
+      shareBox.current?.focus();
+    }
+  }
+  async function pick(file: File) {
+    const ticket = ++picture.current;
+    setPhoto("正在压缩…");
+    try {
+      const image = await compress(file);
+      if (ticket === picture.current) {
+        change({ image });
+        setPhoto("");
+        pulse();
+      }
+    } catch {
+      if (ticket === picture.current) setPhoto("选图失败，请重新选择");
+    }
+  }
+  function persist() {
+    if (busy) return;
+    submit(true);
+    const first = Object.keys(all)[0];
+    if (first) {
+      const input = shareBox.current
+        ?.closest(".body")
+        ?.querySelector<HTMLElement>('[name="' + first + '"]');
+      input?.focus();
+      input?.scrollIntoView({ block: "center" });
+      return;
+    }
+    cancel();
+    loading(false);
+    setPhoto("");
+    void save(item);
+  }
+  const result = d.hints && "status" in d.hints ? d.hints : undefined;
+  const suggestions = {
+    name: d.hints?.title,
+    channel: d.hints?.channel,
+    image: result?.imageUrl,
+    current:
+      result?.currentPrice === undefined
+        ? undefined
+        : formatMoney(result.currentPrice),
+  };
+  const channels = [
+    ...new Set([
+      "淘宝",
+      "京东",
+      "拼多多",
+      "闲鱼",
+      "官网",
+      "线下",
+      "其他",
+      d.channel,
+    ]),
+  ];
+  const blocked = result?.status === "partial_blocked";
+  const fields = { d, change, today, errors };
+  const dirty = d.manual.size > 0 || !!d.share;
+  const computed = preview ? cost(item, today) : undefined;
+  return (
+    <Layer label={d.base ? "编辑物品" : "记一物"} close={leave}>
+      <div className="handle" />
+      <header>
+        <h2>{d.base ? "编辑物品" : "记一物"}</h2>
+        {dirty && (
+          <button disabled={busy} onClick={() => confirm(!discard)}>
+            放弃草稿
+          </button>
+        )}
+        <button aria-label="关闭" disabled={busy} onClick={leave}>
+          <X />
+        </button>
+      </header>
+      {discard ? (
+        <section className="stack">
+          <p>放弃会清空这份未保存的内容。</p>
+          <button onClick={() => confirm(false)}>继续填写</button>
+          <button
+            className="danger"
+            onClick={() => {
+              cancel();
+              close();
+            }}
+          >
+            确认放弃
+          </button>
+        </section>
+      ) : (
+        <>
+          <motion.div layoutScroll inert={busy} className="stack body">
+            <section className="paste">
+              <label className="pasteLabel" htmlFor={"share-" + d.id}>
+                粘贴链接或分享口令自动识别
+              </label>
+              <div className="row">
+                <textarea
+                  ref={shareBox}
+                  rows={2}
+                  id={"share-" + d.id}
+                  placeholder="粘贴链接或分享口令自动识别"
+                  aria-label="粘贴链接或分享口令自动识别"
+                  value={d.share}
+                  onPaste={(e) => {
+                    e.preventDefault();
+                    void identify(e.clipboardData.getData("text/plain"));
+                  }}
+                  onChange={(e) => void identify(e.target.value, true)}
+                />
+                <button className="soft" onClick={paste}>
+                  <ClipboardPaste size={18} />
+                  粘贴
+                </button>
+              </div>
+              {d.share && !quiet && message !== "已停止读取" && (
+                <i key={d.request} className="shine" />
+              )}
+            </section>
+            <section
+              className={blocked ? "hint" : "progress"}
+              aria-live="polite"
+            >
+              {!d.share && !message && <small>粘贴后会读取商品公开信息</small>}
+              {d.hints && (
+                <small>
+                  已识别{d.hints.channel} {d.hints.title}
+                </small>
+              )}
+              {pending ? (
+                <div className="between">
+                  正在读取公开信息
+                  <button
+                    onClick={() => {
+                      stop();
+                      loading(false);
+                      report("已停止读取");
+                    }}
+                  >
+                    停止
+                  </button>
+                </div>
+              ) : (
+                message && (
+                  <motion.div
+                    key={message}
+                    initial={quiet ? false : { opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.16 }}
+                  >
+                    {result?.status === "success" && <Check size={16} />}
+                    {message}
+                  </motion.div>
+                )
+              )}
+              {d.hints?.sourceUrl && (
+                <div className="row wrap">
+                  <Original label="打开原页" url={d.hints.sourceUrl} />
+                  {!pending && (
+                    <button onClick={() => identify(d.share)}>重试</button>
+                  )}
+                  <button
+                    onClick={() =>
+                      shareBox.current
+                        ?.closest(".body")
+                        ?.querySelector<HTMLInputElement>("input[name=paid]")
+                        ?.focus()
+                    }
+                  >
+                    手动填价
+                  </button>
+                </div>
+              )}
+              {needsSourceChoice(d) && d.hints?.sourceUrl ? (
+                <div>
+                  <p>
+                    识别链接不同，采用后将更换来源并更新关联的参考价和网络封面。
+                  </p>
+                  <button
+                    className="soft"
+                    onClick={() => {
+                      set(adoptSource);
+                      pulse();
+                    }}
+                  >
+                    采用新链接 · {d.hints.sourceUrl}
+                  </button>
+                </div>
+              ) : (
+                Object.entries(suggestions).map(([k, v]) =>
+                  v && v !== d[k as keyof Draft] ? (
+                    <button key={k} onClick={() => change({ [k]: v })}>
+                      采用识别值 · {k === "image" ? "封面" : v}
+                    </button>
+                  ) : null,
+                )
+              )}
+              {(
+                [
+                  ["文案价", d.hints?.priceHint],
+                  ["参考现价", result?.currentPrice],
+                ] as const
+              ).map(
+                ([label, value]) =>
+                  value !== undefined && (
+                    <div className="between" key={label}>
+                      <span>
+                        {label} <Money value={value} />
+                      </span>
+                      <button
+                        onClick={() => {
+                          change({ paid: formatMoney(value) });
+                          pulse();
+                        }}
+                      >
+                        填入购入价
+                      </button>
+                    </div>
+                  ),
+              )}
+            </section>
+            <div className="row wrap">
+              <div className="preview">
+                <Cover category={d.category} image={d.image} preview />
+              </div>
+              <label className="grow">
+                物品名称
+                <input
+                  name="name"
+                  value={d.name}
+                  placeholder="这件物品叫什么？"
+                  onChange={(e) => change({ name: e.target.value })}
+                />
+                <em>{errors.name}</em>
+              </label>
+            </div>
+            <div className="row wrap">
+              <label className="upload">
+                <ImagePlus size={18} />
+                从相册选图
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (file) void pick(file);
+                  }}
+                />
+              </label>
+              {d.image && (
+                <button
+                  onClick={() => {
+                    picture.current++;
+                    change({ image: "" });
+                    setPhoto("");
+                  }}
+                >
+                  移除封面
+                </button>
+              )}
+              <small>{photo}</small>
+            </div>
+            <div className="pair">
+              <label>
+                购入价格
+                <input
+                  name="paid"
+                  inputMode="decimal"
+                  placeholder="¥ 0.00"
+                  value={d.paid}
+                  onChange={(e) => change({ paid: e.target.value })}
+                />
+                <em>{errors.paid}</em>
+              </label>
+              <label>
+                购买日期
+                <input
+                  name="date"
+                  type="date"
+                  value={d.date}
+                  onChange={(e) => change({ date: e.target.value })}
+                />
+                <em>{errors.date}</em>
+              </label>
+            </div>
+            <div>
+              分类
+              <Choice
+                label="分类"
+                style="chips"
+                options={categories.map((c) => [
+                  c.id,
+                  <>
+                    <Mark id={c.id} />
+                    {c.name}
+                  </>,
+                ])}
+                value={d.category}
+                select={(category) => change({ category })}
+              />
+            </div>
+            <div>
+              购买渠道
+              <Choice
+                label="渠道"
+                style="chips"
+                options={channels.map((c) => [
+                  c,
+                  <>
+                    <Store size={16} />
+                    {c}
+                  </>,
+                ])}
+                value={d.channel}
+                select={(channel) => change({ channel })}
+              />
+            </div>
+            <div>
+              状态
+              <Choice
+                label="状态"
+                style="chips"
+                options={Object.entries(statuses)}
+                value={d.status}
+                select={(status) =>
+                  change({ status: status as Draft["status"] })
+                }
+              />
+            </div>
+            <Settlement {...fields} />
+            <label>
+              参考现价
+              <input
+                name="current"
+                inputMode="decimal"
+                placeholder="可选"
+                value={d.current}
+                onChange={(e) =>
+                  change({ current: e.target.value, stamp: undefined })
+                }
+              />
+              <em>{errors.current}</em>
+              {d.stamp !== undefined && (
+                <small>采集于 {new Date(d.stamp).toLocaleString()}</small>
+              )}
+            </label>
+            <label>
+              商品链接
+              <input
+                name="url"
+                type="url"
+                placeholder="https://"
+                value={d.url}
+                onChange={(e) => {
+                  stop();
+                  loading(false);
+                  report("");
+                  change({ url: e.target.value });
+                }}
+              />
+              <em>{errors.url}</em>
+              {changesSource(d) && (
+                <small>
+                  保存后会移除旧来源的参考价和网络封面，保留本次手填内容和本地照片。
+                </small>
+              )}
+            </label>
+            <label>
+              备注
+              <textarea
+                value={d.note}
+                placeholder="可选"
+                onChange={(e) => change({ note: e.target.value })}
+              />
+            </label>
+          </motion.div>
+          <footer>
+            {error && <em role="alert">{error}</em>}
+            <div className="between">
+              <div>
+                <small>预计日均</small>
+                <div>
+                  {computed?.days === 0 ? (
+                    "待生效 · 0 天"
+                  ) : (
+                    <Money daily value={computed?.daily} />
+                  )}
+                </div>
+              </div>
+              <button
+                className="primary"
+                disabled={busy || photo === "正在压缩…"}
+                onClick={persist}
+              >
+                {busy ? "保存中…" : "保存"}
+              </button>
+            </div>
+          </footer>
+        </>
+      )}
+    </Layer>
+  );
+}

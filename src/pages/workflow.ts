@@ -1,0 +1,241 @@
+import type { Library } from "../data/library";
+import { day, type ItemRecord } from "../domain/model";
+import { formatMoney } from "../domain/cost";
+import {
+  extractShare,
+  type LinkResult,
+  type ShareHints,
+} from "../services/linkParser";
+import { publicUrl, toFen } from "../services/shareText";
+
+export const statuses = {
+  active: "服役中",
+  sold: "已出闲置",
+  retired: "已退役",
+};
+export function endDate(item: ItemRecord) {
+  return item.status === "active"
+    ? undefined
+    : item.status === "sold"
+      ? item.soldDate
+      : item.retiredDate;
+}
+const amount = (n?: number) => (n === undefined ? "" : formatMoney(n));
+export function startDraft(
+  today: string,
+  base?: ItemRecord,
+  category = "other",
+) {
+  return {
+    base,
+    id: base?.id ?? crypto.randomUUID(),
+    name: base?.name ?? "",
+    category: base?.categoryId ?? category,
+    channel: base?.channel ?? "其他",
+    paid: amount(base?.purchasePrice),
+    date: base?.purchaseDate ?? today,
+    current: amount(base?.currentPrice),
+    stamp: base?.currentPriceUpdatedAt,
+    url: base?.sourceUrl ?? "",
+    // The input can be incomplete. Only this source owns the current metadata.
+    source: {
+      url: base?.sourceUrl ?? "",
+      confirmed: !!(
+        base?.sourceUrl ||
+        base?.currentPrice != null ||
+        base?.imageDataUrl
+      ),
+    },
+    image: base?.imageDataUrl ?? "",
+    note: base?.note ?? "",
+    status: base?.status ?? "active",
+    end: (base && endDate(base)) || today,
+    refund: amount(base?.status === "sold" ? base.resalePrice : undefined),
+    unknown: base?.status === "sold" && base.resalePrice === undefined,
+    manual: new Set<string>(),
+    share: "",
+    request: 0,
+    hints: undefined as ShareHints | LinkResult | undefined,
+  };
+}
+export type Draft = ReturnType<typeof startDraft>;
+export function edit(d: Draft, patch: Partial<Draft>): Draft {
+  return {
+    ...d,
+    ...(patch.current !== undefined ? { stamp: undefined } : {}),
+    ...(patch.url !== undefined ? { share: "", hints: undefined } : {}),
+    ...patch,
+    manual: new Set([...d.manual, ...Object.keys(patch)]),
+  };
+}
+
+// Intermediate typing never switches the source or makes a pending result valid.
+export function previewShare(d: Draft, request: number, share: string): Draft {
+  return {
+    ...d,
+    request,
+    share,
+    hints: share ? extractShare(share) : undefined,
+  };
+}
+
+export function needsSourceChoice(d: Draft) {
+  const candidate = d.hints?.sourceUrl;
+  return (
+    !!candidate &&
+    (candidate !== d.source.url || d.url !== d.source.url) &&
+    (d.source.confirmed || d.manual.has("url"))
+  );
+}
+
+// Called only on adoption, automatic replacement of an unconfirmed suggestion,
+// or projection of a valid final URL for submission. Never mutates the input.
+function switchSource(
+  d: Draft,
+  url: string,
+  mode: "auto" | "adopt" | "submit",
+): Draft {
+  const confirmed = mode !== "auto";
+  if (url === d.source.url) return { ...d, url, source: { url, confirmed } };
+  const next = { ...d, url, source: { url, confirmed } };
+  if (!d.manual.has("current")) {
+    next.current = "";
+    next.stamp = undefined;
+  }
+  if (!d.manual.has("image") && !d.image.startsWith("data:")) next.image = "";
+  if (mode !== "submit" && !d.base && !d.manual.has("name")) next.name = "";
+  if (mode !== "submit" && !d.base && !d.manual.has("channel"))
+    next.channel = "其他";
+  return next;
+}
+
+function fillEmpty(d: Draft): Draft {
+  const hints = d.hints;
+  if (!hints?.sourceUrl || hints.sourceUrl !== d.source.url) return d;
+  const next = { ...d };
+  if (!d.manual.has("name") && !d.name) next.name = hints.title ?? "";
+  if (!d.manual.has("channel") && !d.base && d.channel === "其他")
+    next.channel = hints.channel;
+  if ("status" in hints && hints.status === "success") {
+    if (
+      !d.manual.has("current") &&
+      !d.current &&
+      hints.currentPrice !== undefined
+    ) {
+      next.current = amount(hints.currentPrice);
+      next.stamp = Date.now();
+    }
+    if (!d.manual.has("image") && !d.image && hints.imageUrl)
+      next.image = hints.imageUrl;
+  }
+  return next;
+}
+
+export function recognize(
+  d: Draft,
+  request: number,
+  share: string,
+  result?: LinkResult,
+): Draft {
+  if (result && (request !== d.request || share !== d.share)) return d;
+  const preview = previewShare(d, request, share);
+  const url = preview.hints?.sourceUrl;
+  if (!url) return preview;
+  if (result?.sourceUrl && result.sourceUrl !== url) return d;
+  const next = result
+    ? { ...preview, hints: { ...result, sourceUrl: url } }
+    : preview;
+  if (needsSourceChoice(next)) return next;
+  return fillEmpty(
+    url === d.source.url ? next : switchSource(next, url, "auto"),
+  );
+}
+
+export function adoptSource(d: Draft) {
+  const url = d.hints?.sourceUrl;
+  if (!url) return d;
+  return fillEmpty(switchSource(d, url, "adopt"));
+}
+
+export function changesSource(d: Draft) {
+  return d.url !== d.source.url && (!d.url || !!publicUrl(d.url));
+}
+
+export function validate(draft: Draft, today: string) {
+  const d = changesSource(draft)
+    ? switchSource(draft, draft.url, "submit")
+    : draft;
+  const errors: Record<string, string> = {};
+  const moneyError = "请填写非负金额，最多两位小数且不超出范围";
+  const price = toFen(d.paid),
+    current = toFen(d.current),
+    refund = toFen(d.refund);
+  if (!d.name.trim()) errors.name = "请填写物品名称";
+  if (price === undefined) errors.paid = moneyError;
+  if (!day.safeParse(d.date).success) errors.date = "请填写有效购买日期";
+  if (d.status !== "active") {
+    if (d.status === "sold" && !d.unknown && refund === undefined)
+      errors.refund = moneyError;
+    if (!day.safeParse(d.end).success || d.end < d.date || d.end > today)
+      errors.end = "结束日须在购入日至今天之间";
+  }
+  if (d.current && current === undefined) errors.current = moneyError;
+  if (d.url && !publicUrl(d.url)) errors.url = "请填写有效的公开商品链接";
+  const now = Math.max(Date.now(), (d.base?.updatedAt ?? 0) + 1);
+  const item: ItemRecord = {
+    id: d.id,
+    name: d.name.trim(),
+    categoryId: d.category,
+    channel: d.channel,
+    purchaseDate: d.date,
+    purchasePrice: price ?? 0,
+    sourceUrl: d.url || undefined,
+    imageDataUrl: d.image || undefined,
+    note: d.note || undefined,
+    currentPrice: current,
+    currentPriceUpdatedAt:
+      current === undefined
+        ? undefined
+        : d.manual.has("current")
+          ? now
+          : d.stamp,
+    createdAt: d.base?.createdAt ?? now,
+    updatedAt: now,
+    ...(d.status === "sold"
+      ? {
+          status: "sold",
+          soldDate: d.end,
+          resalePrice: d.unknown ? undefined : refund,
+        }
+      : d.status === "retired"
+        ? { status: "retired", retiredDate: d.end }
+        : { status: "active" }),
+  };
+  return {
+    item,
+    errors,
+    preview: !errors.paid && !errors.date && !errors.end && !errors.refund,
+  };
+}
+
+export class Conflict extends Error {}
+// Compare inside the write transaction so a delayed refresh or stale editor cannot resurrect a row.
+export function commit(
+  db: Library,
+  before: ItemRecord | undefined,
+  after: ItemRecord | undefined,
+) {
+  return db.transaction("rw", db.categories, db.items, async () => {
+    const id = (before ?? after)!.id;
+    const stored = await db.items.get(id);
+    if (!sameItem(stored, before)) throw new Conflict();
+    if (after) await db.saveItem(after);
+    else await db.removeItem(id);
+  });
+}
+function sameItem(a?: ItemRecord, b?: ItemRecord) {
+  if (!a || !b) return a === b;
+  return Object.keys({ ...a, ...b }).every(
+    (key) => Reflect.get(a, key) === Reflect.get(b, key),
+  );
+}
