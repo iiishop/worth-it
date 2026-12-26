@@ -372,3 +372,88 @@ it("keeps independent positive evidence adjacent to exclusions", () => {
     );
   }
 });
+
+it.each(exclusions)(
+  "keeps explicit exclusions in %j stronger than history",
+  (input, excluded) => {
+    const history = new Map([...excluded, "日常"].map((tag) => [tag, 6]));
+    const result = recommendTags(input, history).map((r) => r.tag);
+    expect(result).toContain("日常");
+    for (const tag of excluded.filter((t) => t !== "数码配件"))
+      expect(result).not.toContain(tag);
+  },
+);
+it.each([
+  "不含120W快充充电器",
+  "不含 120 W 快充 充电器",
+  "不含快充充电器",
+  "不含 120W 2C1A 氮化镓快充充电头",
+  "without 120W fast charging charger",
+])("removes the entire excluded accessory %s", (phrase) => {
+  const input = { name: "台灯 " + phrase };
+  expect(affinityKeys(input)).toEqual(affinityKeys({ name: "台灯" }));
+  expect(tags(input)).toEqual(["灯具"]);
+  expect(
+    recommendTags(
+      input,
+      new Map([
+        ["快充", 50],
+        ["充电器", 50],
+      ]),
+    ).map((r) => r.tag),
+  ).toEqual(["灯具"]);
+});
+it("distinguishes direct evidence from related suggestions and keeps adjacent positives", () => {
+  const history = new Map([
+    ["充电器", 6],
+    ["预售", 6],
+  ]);
+  const input = { name: "不含快充充电器，含数据线", note: "现货非预售" };
+  expect(recommendTags(input, history).map((r) => r.tag)).toEqual([
+    "线材",
+    "数码配件",
+  ]);
+  expect(affinityKeys(input)).toContain("root:线材");
+  expect(tags({ name: "支持快充，不含充电器" })).toEqual(["快充", "数码配件"]);
+  expect(tags({ name: "非预售", orderFlags: ["预售"] })).toContain("预售");
+  expect(tags({ name: "不含充电器", skuSpec: "附赠充电器" })).toContain(
+    "充电器",
+  );
+  expect(tags({ name: "非", skuSpec: "预售" })).toContain("预售");
+});
+it("keeps independent flags and excludes negated aliases across input fields", () => {
+  const input = {
+    name: "非预定款",
+    storeName: "非京东自营",
+    skuSpec: "不含充电头",
+    modelHints: ["不含耳机"],
+    orderFlags: ["无优惠"],
+    note: "非官旗",
+  };
+  const history = new Map(
+    ["预售", "自营", "充电器", "耳机", "好价", "官旗"].map((t) => [t, 100]),
+  );
+  expect(recommendTags(input, history)).toEqual([]);
+  expect(
+    recommendTags({ ...input, discountCents: 10 }, history).map((r) => r.tag),
+  ).toEqual(["好价"]);
+});
+
+it.each([
+  ["不含无线充电器", ["无线充电", "充电器"]],
+  ["不含蓝牙耳机", ["蓝牙", "耳机"]],
+  ["非京东自营官方旗舰店", ["自营", "官旗"]],
+  ["不含数据线", ["线材"]],
+  ["不含手机壳", ["手机壳"]],
+] as [string, string[]][])(
+  "consumes compound aliases in %s without swallowing the next field",
+  (name, denied) => {
+    const input = { name, skuSpec: "台灯" };
+    expect(affinityKeys(input)).toEqual(affinityKeys({ name: "台灯" }));
+    expect(
+      recommendTags(input, new Map(denied.map((tag) => [tag, 20]))).map(
+        (r) => r.tag,
+      ),
+    ).toEqual(["灯具"]);
+  },
+);

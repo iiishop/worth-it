@@ -318,3 +318,39 @@ it("does not learn charger associations from lamp wattage or excluded accessorie
   await db.removeItem(item.id);
   expect(await db.tagAffinity.count()).toBe(0);
 });
+
+it("keeps manual selections intact but prevents historical presale and excluded charger roots leaking between products", async () => {
+  await db.initialize();
+  const query = {
+    name: "现货非预售",
+    storeName: "样品店",
+    categoryId: "digital",
+    channel: "京东",
+  };
+  for (const id of ["a", "b"])
+    await db.saveItem({
+      ...item,
+      ...query,
+      id,
+      name: "预售手机",
+      tags: ["预售", "常用"],
+    });
+  const history = await db.historyStats(query);
+  expect(history.get("预售")).toBe(6);
+  expect(recommendTags(query, history).map((r) => r.tag)).toEqual(["常用"]);
+  for (const id of ["a", "b"]) await db.removeItem(id);
+  expect(await db.historyStats(query)).toEqual(new Map());
+  for (const name of [
+    "台灯 不含120W快充充电器",
+    "台灯 不含 120W 快充 充电器",
+  ]) {
+    const row = { ...item, name, tags: ["床头", "充电器"] };
+    await db.saveItem(row);
+    expect((await db.items.get(item.id))?.tags).toEqual(row.tags);
+    expect(await db.historyStats({ name: "充电器" })).toEqual(new Map());
+    expect(await db.historyStats({ name: "120W 快充" })).toEqual(new Map());
+    expect((await db.historyStats({ name: "台灯" })).has("床头")).toBe(true);
+    await db.removeItem(item.id);
+    expect(await db.tagAffinity.count()).toBe(0);
+  }
+});

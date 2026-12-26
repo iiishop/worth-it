@@ -37,13 +37,84 @@ function normalize(value?: string | null) {
   );
 }
 
-// Strip only an explicitly excluded badge or accessory, within its own field.
-// Keep the original store identity for history lookups.
-const excludedClue =
-  /(?:非|不是|并非|无|没有|未享受|不参加|不支持|不含|不包含|不带|不送|不配|不提供|不享受|不赠送|不包|不适用|不享)\s*(?:(?:京东|平台|百亿|官方)\s*)?(?:预售|预定款|自营|官方旗舰|官旗|二手|补贴|优惠|立减|共减|折扣|满减|特价|好价|(?:\d+(?:\.\d+)?\s*w\s*)?(?:快充|闪充|充电器|充电头|电源适配器|数据线|充电线|耳机)|pre-?order|charger)|\b(?:no|without|not|non)[ -]+(?:pre-?order|charger|fast charging|discount|subsidy|self-operated)\b/g;
+// Match within one field only. Consume the whole accessory (including its
+// optional specifications) before trying shorter, standalone clues.
+const negativePrefix =
+  /(?:并非|非|不是|无|没有|未享受|不参加|不支持|不含|不包含|不带|不送|不配|不提供|不享受|不赠送|不包|不适用|不享)\s*|\b(?:no|without|not|non)[ -]+/g;
+const excludedPhrases: [RegExp, ...BuiltInTag[]][] = [
+  [/^(?:预售|预定款|pre-?order\b)/, "预售"],
+  [/^(?:京东\s*)?自营\s*(?:官方旗舰|官旗)店?/, "自营", "官旗"],
+  [/^(?:京东\s*|平台\s*|官方\s*)?(?:自营店?|self-operated\b)/, "自营"],
+  [/^(?:(?:官方旗舰|官旗)店?|official flagship\b)/, "官旗"],
+  [/^(?:二手|second[- ]hand\b|pre-owned\b)/, "二手"],
+  [/^(?:平台\s*|官方\s*)?(?:百亿\s*)?(?:补贴|subsidy\b)/, "补贴", "好价"],
+  [
+    /^(?:平台\s*|官方\s*)?(?:优惠|立减|共减|折扣|满减|特价|好价|discount\b|bargain\b)/,
+    "好价",
+  ],
+  [/^(?:礼物|礼品|送礼|gift\b)/, "礼物"],
+  [/^(?:限量|限定版|limited edition\b)/, "限量"],
+  [/^(?:联名|collab\b)/, "联名"],
+  [/^(?:无线充电器|磁吸充电器|wireless charger\b)/, "无线充电", "充电器"],
+  [/^(?:无线充电?|磁吸充电?|wireless charging\b)/, "无线充电"],
+  [/^(?:蓝牙耳机|bluetooth headphones?\b)/, "蓝牙", "耳机"],
+  [/^(?:电池|batter(?:y|ies)\b)/, "电池"],
+  [/^(?:手机壳|手机套|phone case\b)/, "手机壳"],
+  [/^(?:保护膜|钢化膜|screen protector\b)/, "保护膜"],
+  [/^(?:支架|phone stand\b)/, "支架"],
+  [/^(?:数码配件|tech accessories\b)/, "数码配件"],
+  [/^(?:耳机|headphones?\b|earbuds?\b)/, "耳机"],
+  [/^(?:充电宝|移动电源|power ?bank\b)/, "充电宝"],
+  [/^(?:线材|数据线|充电线|网线|视频线|cables?\b|usb-c cord\b)/, "线材"],
+  [/^(?:充电器|充电头|电源适配器|charger\b|power adapter\b)/, "充电器"],
+];
 
-function evidence(value?: string | null) {
-  return normalize(value).replace(excludedClue, " ").trim();
+// Specifications and modifiers can be adjacent or separated by spaces.
+const chargerModifier =
+  /^(?:\d+(?:\.\d+)?\s*w|[1-4]c[1-3]a|氮化镓|快充|闪充|fast charg(?:ing|e)\b|gan\b|pd3(?:\.\d)?)\s*/;
+function fieldEvidence(
+  value: string | null | undefined,
+  excluded: Set<BuiltInTag>,
+) {
+  const text = normalize(value);
+  let clean = "",
+    end = 0;
+  for (const prefix of text.matchAll(negativePrefix)) {
+    if (prefix.index < end) continue;
+    const start = prefix.index + prefix[0].length;
+    let rest = text.slice(start);
+    let modified = false;
+    let modifier;
+    while ((modifier = chargerModifier.exec(rest))) {
+      modified = true;
+      rest = rest.slice(modifier[0].length);
+    }
+    const phrase = excludedPhrases.find(([pattern]) => pattern.test(rest));
+    if (!modified && !phrase) continue;
+    if (modified) {
+      excluded.add("快充");
+      // Standalone fast-charge clues normally imply a charger as well.
+      if (!phrase) excluded.add("充电器");
+    }
+    if (phrase) {
+      const [pattern, ...tags] = phrase;
+      for (const tag of tags) excluded.add(tag);
+      rest = rest.replace(pattern, "");
+    }
+    clean += text.slice(end, prefix.index) + " ";
+    end = text.length - rest.length;
+  }
+  return (clean + text.slice(end)).trim();
+}
+
+function evidence(input: TagInput) {
+  const excluded = new Set<BuiltInTag>();
+  const read = (value?: string | null) => fieldEvidence(value, excluded);
+  const product = [input.name, input.skuSpec].map(read).join(" ").trim();
+  const store = read(input.storeName);
+  const extra = [input.note, ...(input.modelHints ?? [])].map(read).join(" ");
+  const flags = input.orderFlags?.map(read).join(" ") ?? "";
+  return { product, store, extra, flags, excluded };
 }
 
 const maxRoots = 12;
@@ -52,9 +123,9 @@ const highConfidenceScore = 75;
 // Persist product roots, never notes, OCR text or photo labels. Cap the
 // per-item fan-out even for unrecognized names or long imported descriptions.
 export function affinityKeys(input: TagInput): string[] {
-  const product = [input.name, input.skuSpec].map(evidence).join(" ").trim();
+  const { product, excluded } = evidence(input);
   const keys = new Set<string>();
-  for (const tag of matchTags(product)) {
+  for (const tag of matchTags(product, excluded)) {
     keys.add("root:" + normalize(tag));
     if (keys.size === maxRoots) break;
   }
@@ -77,14 +148,15 @@ export function affinityKeys(input: TagInput): string[] {
 
 function orderTags(
   input: TagInput,
+  { store, flags }: ReturnType<typeof evidence>,
   add: (tag: BuiltInTag, score: number) => void,
 ) {
   if (normalize(input.channel) === "闲鱼") add("二手", 80);
-  const store = evidence(input.storeName);
+
   if (store.includes("自营")) add("自营", 75);
   if (store.includes("官方旗舰") || store.includes("官旗")) add("官旗", 75);
   const discount = input.discountCents ?? 0;
-  const flags = input.orderFlags?.map(evidence).join(" ") ?? "";
+
   if (/预售|\bpre-?order\b/.test(flags)) add("预售", 75);
   if (flags.includes("补贴")) add("补贴", 65);
   if (
@@ -123,25 +195,22 @@ export function recommendTags(
   }
 
   // Store badges already provide order context. Don't count them twice.
-  const merchant = evidence(input.storeName).replace(
-    /自营|官方旗舰|官旗/g,
-    " ",
-  );
-  const text = [
-    input.name,
-    input.skuSpec,
-    merchant,
-    input.note,
-    ...(input.modelHints ?? []),
-  ]
-    .map(evidence)
-    .join(" ")
-    .trim();
-  for (const tag of matchTags(text)) {
+  const clues = evidence(input);
+  const { product, store, extra, excluded } = clues;
+  const merchant = store.replace(/自营|官方旗舰|官旗/g, " ");
+  const text = [product, merchant, extra].join(" ").trim();
+  const direct = matchTags(text, excluded);
+  for (const tag of direct) {
     add(tag, "keyword", 80);
     for (const related of relatedTags[tag] ?? []) add(related, "keyword", 45);
   }
-  orderTags(input, (tag, score) => add(tag, "context", score));
+  // Only explicit product text or independent order facts override exclusions.
+  // Related tags, image guesses and repeated history cannot do so.
+  for (const tag of direct) excluded.delete(tag);
+  orderTags(input, clues, (tag, score) => {
+    excluded.delete(tag);
+    add(tag, "context", score);
+  });
 
   for (const { label, confidence } of input.imageLabels ?? []) {
     if (!(confidence >= 0.6 && confidence <= 1)) continue;
@@ -164,6 +233,7 @@ export function recommendTags(
       );
   }
 
+  for (const tag of excluded) candidates.delete(tag);
   const ranked = Array.from(candidates, ([tag, votes]) => ({
     tag,
     score: [...votes.values()].reduce((sum, n) => sum + n, 0),

@@ -279,7 +279,10 @@ const chargerContext = new Set<BuiltInTag>([
   "礼物",
   "限量",
 ]);
-export function matchTags(text: string): BuiltInTag[] {
+export function matchTags(
+  text: string,
+  excluded?: ReadonlySet<BuiltInTag>,
+): BuiltInTag[] {
   if (!text) return [];
   const matches: BuiltInTag[] = [];
   for (const { tag, pattern, hints } of patterns) {
@@ -290,8 +293,10 @@ export function matchTags(text: string): BuiltInTag[] {
     portSpec.test(text) ||
     (wattage.test(text) && matches.every((tag) => chargerContext.has(tag)))
   ) {
-    if (!matches.includes("充电器")) matches.unshift("充电器");
-    if (!matches.includes("快充")) matches.unshift("快充");
+    if (!excluded?.has("充电器") && !matches.includes("充电器"))
+      matches.unshift("充电器");
+    if (!excluded?.has("快充") && !matches.includes("快充"))
+      matches.unshift("快充");
   }
   return matches;
 }
