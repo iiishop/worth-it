@@ -17,6 +17,7 @@ import type { CashFlowRecord } from "../domain/cashflow";
 export type Receipt = {
   key: number;
   message: string;
+  investment?: boolean;
   draftKey?: string;
   flow?: CashFlowRecord;
   removed?: ItemRecord;

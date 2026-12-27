@@ -1,0 +1,471 @@
+import { useLayoutEffect, useState, useRef } from "react";
+import { motion, AnimatePresence } from "motion/react";
+import {
+  Plus,
+  ScanLine,
+  RefreshCw,
+  ChevronRight,
+  Wallet,
+  Layers,
+  ChartSpline,
+} from "lucide-react";
+import { Sheet } from "../components/Exchange";
+import { Money } from "../components/Parts";
+import { library } from "../data/library";
+import {
+  holdingValue,
+  holdingProfitCents,
+  type HoldingRecord as Holding,
+  type NetWorthSnapshotRecord as Point,
+} from "../domain/holdings";
+import { cashFlowSummary } from "../domain/cashflow";
+import { formatCurrency } from "../domain/currency";
+import { refreshClose } from "../services/eodQuotes";
+import { pulse } from "../services/haptics";
+import type { Snapshot } from "./Home";
+import { markets, endDate } from "./position";
+import { PositionForm } from "./PositionForm";
+import { Breakdown, WorthTrend } from "./WorthTrend";
+import { useQuiet, cardExpandSpring } from "../theme/motion";
+import { unpriced } from "./useInvestments";
+import "./assets.css";
+
+type Candidate = NonNullable<
+  NonNullable<Parameters<typeof refreshClose>[2]>["confirmManual"]
+>;
+export type AssetProps = {
+  assets: Point[] | undefined | null;
+  active: boolean;
+  tell: (message: string) => void;
+  layer: (open: boolean) => void;
+};
+function profit(h: Holding) {
+  try {
+    const p = holdingProfitCents(h);
+    return p === null
+      ? h.avgCostCents === undefined
+        ? "未填成本"
+        : "盈亏待补"
+      : (p < 0 ? "累计亏损 " : p ? "累计盈利 +" : "持平 ") +
+          h.currency +
+          " " +
+          formatCurrency(Math.abs(p), h.currency);
+  } catch {
+    return "请核对成本与份额";
+  }
+}
+export function Assets({
+  data,
+  today,
+  assets,
+  active,
+  tell,
+  layer,
+}: AssetProps & { data: Snapshot; today: string }) {
+  const quiet = useQuiet();
+  const saving = useRef(false);
+  const [panel, show] = useState<{ title: string; h?: Holding }>();
+  const [busy, setBusy] = useState(false),
+    [checked, time] = useState("");
+  const [proposals, propose] = useState<Candidate[]>([]);
+  const [issues, mark] = useState<string[]>([]);
+  const job = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    layer(!!panel);
+    return () => layer(false);
+  }, [!!panel, layer]);
+  useLayoutEffect(
+    () => () => {
+      job.current?.abort();
+      job.current = null;
+      setBusy(false);
+    },
+    [active],
+  );
+  const base = data.settings.baseCurrency;
+  const list = data.holdings,
+    now = assets?.at(-1);
+  const missing =
+    (now?.missingDurableCount ?? 0) +
+    (now?.missingCloseCount ?? 0) +
+    (now?.missingRateCount ?? 0);
+  const ends = new Map<Holding["market"], string>();
+  const stale = list.filter((h) => {
+    if (!ends.has(h.market)) ends.set(h.market, endDate(h.market));
+    return h.latestCloseDate && h.latestCloseDate < ends.get(h.market)!;
+  });
+  const goods = data.items.filter(
+    (r) =>
+      r.itemKind === "durable" &&
+      r.purchaseDate <= today &&
+      r.status === "active",
+  );
+  const noValues = !!now && unpriced(data, now, today);
+  const fx = (h: Holding) =>
+    data.cache.find(
+      (r) =>
+        r.currency === h.currency && r.baseCurrency === base && r.date <= today,
+    );
+  function value(h: Holding) {
+    const rate = base === h.currency ? "1" : fx(h)?.rateToBase;
+    if (!h.latestCloseDate || h.latestCloseDate > today) return "待补价";
+    if (!rate) return "缺汇率";
+    try {
+      return <Money value={holdingValue(h, rate, base)?.marketCents} />;
+    } catch {
+      return "请核对金额";
+    }
+  }
+  function open(title: string, h?: Holding) {
+    pulse("Medium");
+    show({ title, h });
+  }
+  function close() {
+    if (!saving.current) {
+      pulse();
+      show(undefined);
+    }
+  }
+  async function refresh(targets: Holding[], confirmManual?: Candidate) {
+    if (job.current || !active) return;
+    const controller = new AbortController();
+    job.current = controller;
+    pulse();
+    setBusy(true);
+    const pending: Candidate[] = [],
+      failed: string[] = [];
+    let changed = 0;
+    for (const h of targets) {
+      try {
+        const result = await refreshClose(library, h.id, {
+          force: true,
+          signal: controller.signal,
+          confirmManual,
+        });
+        if (result.status === "partial") {
+          if (result.candidate) {
+            if (result.holding?.latestClose !== result.candidate.latestClose)
+              pending.push(result.candidate);
+          } else failed.push(h.id);
+        } else if (
+          result.holding.latestCloseDate !== h.latestCloseDate ||
+          result.holding.latestClose !== h.latestClose
+        )
+          changed++;
+      } catch {
+        failed.push(h.id);
+      }
+      if (controller.signal.aborted) return;
+    }
+    const ids = new Set(targets.map((h) => h.id));
+    propose((prev) => [...prev.filter((p) => !ids.has(p.id)), ...pending]);
+    mark((prev) => [...prev.filter((id) => !ids.has(id)), ...failed]);
+    time(new Date().toLocaleTimeString());
+    job.current = null;
+    setBusy(false);
+    const msg = [
+      changed ? "已更新 " + changed + " 项收盘价" : "",
+      failed.length ? failed.length + " 项未更新，保留原记录" : "",
+      pending.length ? pending.length + " 项手动价待核对" : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    pulse(failed.length ? "Warning" : "Success");
+    tell(msg || "暂无新收盘价，已保留原记录");
+  }
+  const parts = [
+    {
+      label: "累计现金结余",
+      amount: now?.cashFlowNetCents,
+      Icon: Wallet,
+      count: "",
+    },
+    {
+      label: "在役好物现价",
+      amount: now?.durableMarketCents,
+      Icon: Layers,
+      count:
+        "已填 " +
+        (goods.length - (now?.missingDurableCount ?? 0)) +
+        "/" +
+        goods.length,
+    },
+    {
+      label: "持仓收盘市值",
+      amount: now?.holdingsMarketCents,
+      Icon: ChartSpline,
+      count:
+        "有价 " +
+        (list.length - (now?.missingCloseCount ?? 0)) +
+        "/" +
+        list.length,
+    },
+  ];
+  function card(h: Holding, detail = false) {
+    const source =
+      h.closeSource === "manual" ? "手动" : (h.closeSource ?? "本机");
+    return (
+      <>
+        <span className="between">
+          <motion.b
+            transition={cardExpandSpring}
+            layoutId={quiet ? undefined : "name-" + h.id}
+          >
+            {h.name}
+          </motion.b>
+          <small className="venue">{markets[h.market]}</small>
+        </span>
+        <small>
+          {h.symbol} · {h.currency} · {h.shares} 份
+        </small>
+        <span className="between">
+          <span>
+            {h.market === "CN_FUND" ? "净值" : "收盘"} {h.latestClose ?? "待补"}
+          </span>
+          <motion.b
+            transition={cardExpandSpring}
+            layoutId={quiet ? undefined : "value-" + h.id}
+          >
+            市值 {value(h)}
+          </motion.b>
+        </span>
+        <small>
+          {h.latestCloseDate && source + " · " + h.latestCloseDate}{" "}
+          {stale.includes(h) && " · 旧价"}
+        </small>
+        <span>{profit(h)}</span>
+        {detail && (
+          <>
+            <span>
+              平均成本单价 ·{" "}
+              {h.avgCostCents === undefined
+                ? "未填"
+                : h.currency + " " + formatCurrency(h.avgCostCents, h.currency)}
+            </span>
+            {h.currency !== base && (
+              <small>
+                {fx(h)
+                  ? "1 " +
+                    h.currency +
+                    " = " +
+                    fx(h)!.rateToBase +
+                    " " +
+                    base +
+                    " · " +
+                    fx(h)!.date
+                  : "缺估值汇率，未计入"}
+              </small>
+            )}
+            {h.note && <p>{h.note}</p>}
+          </>
+        )}
+      </>
+    );
+  }
+  const title = panel?.title,
+    h = panel?.h;
+  function body() {
+    switch (title) {
+      case "估算说明":
+        return (
+          <p>
+            按已记流水和估值计算，未记录的余额、负债和买卖资金不会自动补入。持仓不扣现金，浮盈不重复计入。收盘价取自腾讯或东方财富，查询仅发送市场与代码。缺价、缺汇率的持仓不计入，缺现价的好物不计入。
+          </p>
+        );
+      case "累计现金结余": {
+        const cash = cashFlowSummary(
+          data.items,
+          data.flows,
+          "0001-01-01",
+          today,
+        );
+        return (
+          <>
+            入账 <Money value={cash.incomeCents} /> 减生活支出{" "}
+            <Money value={cash.livingCents} /> 减非消费出账{" "}
+            <Money value={cash.nonLivingCents} />
+          </>
+        );
+      }
+      case "在役好物现价":
+        return goods.length
+          ? goods.map((r) => (
+              <p key={r.id}>
+                {r.name} ·{" "}
+                {r.currentPrice === undefined ? (
+                  "缺现价，未计入"
+                ) : (
+                  <Money value={r.currentPrice} currency={r.currency} />
+                )}
+              </p>
+            ))
+          : "暂无在役好物";
+      case "持仓收盘市值":
+        return list.length
+          ? list.map((r) => (
+              <p key={r.id}>
+                {r.name} · {value(r)}
+              </p>
+            ))
+          : "暂无持仓";
+      case "每日明细":
+        return assets
+          ?.slice()
+          .reverse()
+          .map((row) => <Breakdown row={row} key={row.date} />);
+      case "持仓详情":
+        return (
+          <>
+            {card(h!, true)}
+            {["手动改收盘价", "编辑持仓", "删除持仓"].map((t) => (
+              <button key={t} className="soft" onClick={() => open(t, h)}>
+                {t}
+              </button>
+            ))}
+          </>
+        );
+      default:
+        return (
+          <PositionForm
+            saving={saving}
+            key={title}
+            old={h}
+            mode={title!}
+            done={(message) => {
+              show(undefined);
+              tell(message);
+            }}
+          />
+        );
+    }
+  }
+  return (
+    <div className="stack assets">
+      <small>全部记录 · 截至今天 · {base}</small>
+      <section className="paper worthHero">
+        <div className="between">
+          <h2>估算净资产</h2>
+          <button onClick={() => open("估算说明")}>
+            估算说明 <ChevronRight size={16} />
+          </button>
+        </div>
+        <div className="worthAmount">
+          {assets === null ? (
+            "估算失败"
+          ) : !assets ? (
+            "读取中"
+          ) : noValues ? (
+            "待补价"
+          ) : (
+            <Money value={now?.totalNetWorthCents ?? 0} />
+          )}
+        </div>
+        {!!missing && (
+          <p>
+            部分估算 · {missing} 项未计入
+            {now?.missingRateCount
+              ? " · " + now.missingRateCount + " 项缺汇率"
+              : ""}
+          </p>
+        )}
+        {!!stale.length && (
+          <small>
+            含 {stale.length} 项旧价 · 最早{" "}
+            {stale.map((r) => r.latestCloseDate).sort()[0]}
+          </small>
+        )}
+        {parts.map(({ label, amount, Icon, count }) => (
+          <button className="assetPart" key={label} onClick={() => open(label)}>
+            <Icon size={18} />
+            <span>
+              {label}
+              <small>{count}</small>
+            </span>
+            <Money value={amount ?? (assets ? 0 : undefined)} />
+          </button>
+        ))}
+      </section>
+      {assets?.length && !noValues ? (
+        <section className="paper worthChart">
+          <WorthTrend rows={assets} details={() => open("每日明细")} />
+        </section>
+      ) : (
+        <small>有每日记录后显示走势</small>
+      )}
+      <div className="between">
+        <h2>最新收盘</h2>
+        <button
+          className={"soft " + (busy ? "assetScan" : "")}
+          disabled={busy || !list.length}
+          onClick={() => refresh(list)}
+        >
+          <RefreshCw size={17} />
+          {busy ? "检查中" : "刷新收盘价"}
+        </button>
+      </div>
+      {checked && <small>最后检查 · {checked}</small>}
+      <div className="pair">
+        <button className="primary" onClick={() => open("手动填写")}>
+          <Plus size={18} />
+          手动添加
+        </button>
+        <button className="soft" onClick={() => open("截图离线识别")}>
+          <ScanLine size={18} />
+          截图离线识别
+        </button>
+      </div>
+      {!list.length && (
+        <p>还没有持仓。添加代码与份额后，可按交易日查看收盘市值。</p>
+      )}
+      {list.map((r) => {
+        const candidate = proposals.find(
+          (p) => p.id === r.id && p.updatedAt === r.updatedAt,
+        );
+        return (
+          <article className="paper assetRow" key={r.id}>
+            <button className="position" onClick={() => open("持仓详情", r)}>
+              {card(r)}
+            </button>
+            {candidate && (
+              <>
+                <p>
+                  {candidate.latestCloseDate} · {r.currency} {r.latestClose} →{" "}
+                  {candidate.closeSource} {candidate.latestClose}
+                </p>
+                <div className="between">
+                  <button
+                    onClick={() => {
+                      pulse();
+                      propose((ps) => ps.filter((p) => p !== candidate));
+                    }}
+                  >
+                    保留原价
+                  </button>
+                  <button
+                    className="soft"
+                    disabled={busy}
+                    onClick={() => refresh([r], candidate)}
+                  >
+                    确认用公开价
+                  </button>
+                </div>
+              </>
+            )}
+            {issues.includes(r.id) && (
+              <button disabled={busy} onClick={() => refresh([r])}>
+                未更新 · 重试
+              </button>
+            )}
+          </article>
+        );
+      })}
+      <AnimatePresence>
+        {panel && (
+          <Sheet label={panel.title} close={close}>
+            {body()}
+          </Sheet>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}

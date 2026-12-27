@@ -55,12 +55,13 @@ function useTheme(mode?: AppSettings["themeMode"], confirmed = false) {
 }
 type Patch = Partial<AppSettings>;
 // An immediate reload can abort an IndexedDB transaction after the visible
-// switch moved. Journal only the four display/download choices in this tab.
+// switch moved. Journal only display and download choices in this tab.
 const journal = "worthit-pending-preferences";
 const choices = settingsSchema
   .pick({
     themeMode: true,
     hapticsEnabled: true,
+    investmentsEnabled: true,
     currencySymbol: true,
     downloadLanes: true,
   })
@@ -74,8 +75,18 @@ function checkpoint(change?: Patch) {
   }
 }
 function persist(patch: Patch) {
-  return library.transaction("rw", library.settings, async () =>
-    library.saveSettings({ ...(await library.preferences()), ...patch }),
+  return library.transaction(
+    "rw",
+    library.settings,
+    library.marketChecks,
+    async () => {
+      if (patch.investmentsEnabled === false)
+        await library.marketChecks.where("key").startsWith("eod:").delete();
+      await library.saveSettings({
+        ...(await library.preferences()),
+        ...patch,
+      });
+    },
   );
 }
 export async function recoverPreferences() {
@@ -122,7 +133,7 @@ export function usePreferences(stored?: AppSettings) {
     show((old) => ({ ...old, ...change }));
     fail(undefined);
     if (change.hapticsEnabled !== undefined) setHaptics(change.hapticsEnabled);
-    pulse("Light", "preferences");
+    if (change.investmentsEnabled !== false) pulse("Light", "preferences");
     if (writing.current) return;
     writing.current = true;
     while (Object.keys(latest.current).length) {

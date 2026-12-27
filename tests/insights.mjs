@@ -74,8 +74,10 @@ export async function insights(browser, url, width = 390, height = 844) {
   await page.getByLabel("分类名称").fill("旅行");
   await click("保存分类");
   await click("$");
-  await page.getByRole("switch").click();
-  await page.getByRole("switch", { checked: false }).waitFor();
+  await page.getByRole("switch", { name: "触觉反馈" }).click();
+  await page
+    .getByRole("switch", { name: "触觉反馈", checked: false })
+    .waitFor();
   await page.reload();
   await click("设置");
   await capture("categories");

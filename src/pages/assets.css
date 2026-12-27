@@ -1,0 +1,195 @@
+.assets {
+  padding-top: 14px;
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.assets .paper {
+  padding: 16px;
+}
+.assets .worthHero {
+  background:
+    radial-gradient(ellipse at 95% 5%, var(--halo-a), transparent 65%),
+    radial-gradient(ellipse at 0 100%, var(--halo-b), transparent 68%),
+    linear-gradient(148deg, var(--raised), var(--card) 80%);
+  box-shadow:
+    inset 0 1px var(--rim),
+    inset 0 0 0 1px var(--hairline),
+    var(--shadow-card);
+}
+.worthAmount {
+  font-size: clamp(1.65rem, 8.5vw, 2.25rem);
+  font-weight: 700;
+  margin: 2px 0 14px;
+  letter-spacing: -0.03em;
+}
+.worthHero p,
+.assetRow p {
+  font-size: 0.875rem;
+  color: var(--info);
+  margin-block: 8px;
+}
+.worthHero .assetPart {
+  width: 100%;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  border-radius: 0;
+  min-height: 60px;
+  padding: 8px 0;
+  gap: 8px;
+  text-align: left;
+  border-top: 1px solid var(--hairline);
+  color: var(--ink);
+}
+.assetPart svg {
+  color: var(--accent);
+}
+.assetPart:nth-of-type(2) svg {
+  color: var(--info);
+}
+.assetPart small {
+  display: block;
+  font-weight: 400;
+}
+.assetPart strong {
+  margin-left: auto;
+}
+.assets .worthChart {
+  padding: 10px 14px 4px;
+}
+.worthChart > .between .strip {
+  gap: 0;
+}
+.worthChart .strip button {
+  padding-inline: 9px;
+}
+.worthChart > button {
+  width: 100%;
+}
+.assetPlot {
+  display: block;
+  width: 100%;
+  height: 144px;
+  touch-action: pan-y;
+}
+.assetReading {
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--slot);
+}
+.assetReading small {
+  display: block;
+  margin-top: 4px;
+}
+.venue {
+  border-radius: 10px;
+  background: var(--selected);
+  color: var(--accent);
+  padding: 4px 9px;
+}
+.assets .assetRow {
+  padding: 0;
+  overflow: hidden;
+}
+.assetRow p,
+.assetRow > .between {
+  margin: 12px 16px;
+}
+.assetRow .position {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  text-align: left;
+  padding: 16px;
+  width: 100%;
+  border-radius: 20px;
+  gap: 5px;
+  color: var(--ink);
+  font-weight: 400;
+}
+.position b {
+  font-size: 1.1rem;
+}
+.position .between:nth-child(3) {
+  margin-top: 8px;
+}
+.position .between:nth-child(3) b {
+  color: var(--accent);
+}
+.position > span:last-child {
+  color: var(--info);
+}
+.fxBody fieldset {
+  border: 0;
+  padding-block: 12px;
+}
+.fxBody fieldset + fieldset {
+  border-top: 1px solid var(--hairline);
+}
+.fxBody fieldset label:not(.row) {
+  display: grid;
+  gap: 6px;
+}
+.fxBody fieldset label.row {
+  color: var(--accent);
+  min-height: 48px;
+}
+.assetScan {
+  position: relative;
+  overflow: hidden;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .assetScan:after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      110deg,
+      transparent 25%,
+      var(--glint),
+      transparent 75%
+    );
+    animation: assetSweep 0.52s ease-out both;
+  }
+  @keyframes assetSweep {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(100%);
+    }
+  }
+}
+.assetReveal:has(.assetBubble):after {
+  display: none;
+}
+.assetReveal {
+  position: relative;
+  overflow: hidden;
+}
+.assetBubble {
+  position: absolute;
+  pointer-events: none;
+  transform: translateX(-50%);
+  border-radius: 16px;
+  padding: 5px 10px;
+  background: var(--selected);
+  color: var(--accent);
+  font-size: 0.8125rem;
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .assetReveal:after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--card);
+    animation: revealCurve 0.42s ease-out both;
+    pointer-events: none;
+  }
+  @keyframes revealCurve {
+    to {
+      transform: translateX(101%);
+    }
+  }
+}

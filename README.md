@@ -17,7 +17,15 @@
 > 一副 ¥320 的耳机，陪你走过 400 天，最后卖了 ¥120。<br>
 > **这 400 天的音乐，每天花了 ¥0.50。**
 
-## v1.2.0 · 从一副耳机到每天三餐
+## v1.3.0 · 今天的净资产是怎么算的？
+
+在「统计 → 净资产」查看全部记录。累计现金结余加上在役好物参考现价和持仓收盘市值，得到当日估算。缺价或缺汇率时会标明未计入项，缺成本时不推算盈亏。持仓不会自动扣减现金，也不会补入未记录的余额和负债。
+
+- **持仓**　手动填代码和份额，或在 Android 本机离线识别持仓截图，勾选核对后保存。开启时按交易日向腾讯或东方财富查询公开收盘价或基金净值，发送市场和代码，不发送成本、份额或截图。同日替换手改价要先确认。可在设置中关闭，保留本机数据。
+- **多币种**　买入和闲置回血可使用不同币种，汇率来自 Frankfurter / ECB，支持手动核对。已记流水保留原币和锁定汇率。
+- **双向现金流**　入账和非消费出账影响结余，单独列示，不混入生活开支。
+
+## 从一副耳机到每天三餐
 
 **长按 ＋，三秒记一笔。** 点「午餐」，输入 `18 + 5`，按「记一笔」。账本增加 ¥23，耳机仍留在好物展柜。记错了就点浮岛里的「撤销」。点按 ＋ 可以补日期、归属和标签，也能在 Android 上离线识别付款或外卖截图，核对后再保存。
 
@@ -42,14 +50,14 @@
 | 日常记录 | 看懂投入 | 留在自己手里 |
 | --- | --- | --- |
 | **贴链接** · 从淘宝、京东、拼多多等分享文案取线索，公开页面可用时补充标题、封面和参考价。遇到登录或验证即停，实付由你确认。 | **日均成本** · 按本地日历计天，最少一天。未来购买暂不计入。全库日均先按精确分数相加，再统一四舍五入到分。单品正日均不足一分显示「&lt; ¥0.01」。 | **离线物品库** · 无需账号。可自定义分类与配色，删除分类时物品迁往「其他」。 |
-| **KitesMotion + Haptics** · 卡片原位展开、滚轮数字、弹簧分段和可关闭的 Android 触觉反馈，支持减弱动效。 | **回血与趋势** · 购入减回血得到净成本。环图和趋势按购入额统计，按年、月追溯，比较最值与最贵 Top 5。 | **本地备份** · 导出 v4 JSON，兼读 v1–v3。替换前核对日期、数量和偏好。货币符号只改变显示。 |
+| **KitesMotion + Haptics** · 卡片原位展开、滚轮数字、弹簧分段和可关闭的 Android 触觉反馈，支持减弱动效。 | **回血与趋势** · 购入减回血得到净成本。环图和趋势按购入额统计，按年、月追溯，比较最值与最贵 Top 5。 | **本地备份** · 导出 v5 JSON，兼读 v1–v4。替换前核对日期、数量和偏好。货币符号只改变显示。 |
 
 ### 安装与备份
 
 在 [GitHub Releases](https://github.com/iiishop/worth-it/releases) 选择已发布版本，下载 APK 和同版 `SHA256SUMS`。核对 SHA-256 后在 Android 打开 APK，按系统提示安装。建议使用更新的 Android System WebView。换设备、卸载或更换签名证书前，先在「设置 → 本地备份」导出并妥善保存。
 
 - 本机数据库包含记录与本地照片。解析或刷新链接时会请求公开页面，显示网络封面时会联系图片来源。离线时外链可能不可用。
-- 备份为**明文**，含备注、封面、归属、标签、本机推荐历史与设置，外链只保存地址。确认恢复会替换整个本机库，无法撤销。草稿与撤销仅当前会话有效。
+- 备份为**明文**，含持仓、快照、现金流、备注、封面、归属、标签、本机推荐历史与设置，外链只保存地址。确认恢复会替换整个本机库，无法撤销。草稿与撤销仅当前会话有效。
 
 ## 本地构建
 
@@ -89,13 +97,19 @@ cd android
 
 **What did a year of daily use really cost?** WorthIt is a local-first Android inventory built with React, TypeScript, Motion and Capacitor. Track purchases, subtract resale proceeds, and compare daily costs. The library total sums exact daily fractions before rounding once. Tap a spending category or a month to see the actual items behind it.
 
-### New in v1.2.0
+### New in v1.3.0
+
+Statistics → Net worth combines recorded cash flow, active items with a reference price and holdings at their latest close. Missing prices and rates are flagged. Holdings do not create ledger entries. Income and non-living outflows affect the balance separately from spending. Purchases and resales can use different currencies with locked rates from Frankfurter / ECB or manual input.
+
+Enter positions manually or review Android’s offline screenshot suggestions before saving. While enabled, daily close lookups send market and symbol to Tencent or Eastmoney. Quantities, costs and screenshots stay on device. Confirm any replacement of a manual price for the same date. Turning the view off in Settings keeps the data. Plain-text backups include holdings and daily snapshots.
+
+### Everyday spending
 
 **Long-press + for a three-second entry.** Pick lunch, type `18 + 5` and save. Undo just that entry from the receipt. Tap + for the full form or review a payment or delivery screenshot offline on Android.
 
 Keep durable assets, consumable batches and daily expenses separate. Received gifts cost you zero and can still carry a market estimate. Check price history and daily milestones in item details. Finish a batch to freeze its cost, then record a repeat purchase with a fresh start date.
 
-The ledger combines active durable costs, overlapping batch costs and everyday spending per observed day. Select a segment to inspect its sources. Daily and monthly bars show actual outflows. Export v4 backups and restore v1–v4.
+The ledger combines active durable costs, overlapping batch costs and everyday spending per observed day. Select a segment to inspect its sources. Daily and monthly bars show actual outflows. Export v5 backups and restore v1–v5.
 
 ### Local recognition and themes
 
