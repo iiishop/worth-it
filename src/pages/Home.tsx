@@ -1,3 +1,8 @@
+import { Add, Quick, quickDraft, type QuickDraft, type Kind } from "./Quick";
+import type { BatchAction } from "./Journal";
+import { sameItem } from "../domain/model";
+import { cost, formatMoney } from "../domain/cost";
+
 import { recordPrice } from "../services/priceTracker";
 import { Updates } from "./Updates";
 import { SaveGuard } from "../components/SaveGuard";
@@ -15,7 +20,7 @@ import {
 } from "react";
 import { liveQuery } from "dexie";
 import { AnimatePresence, MotionConfig } from "motion/react";
-import { ChartPie, LayoutGrid, Plus, Settings } from "lucide-react";
+import { ChartPie, LayoutGrid, Settings } from "lucide-react";
 import { library } from "../data/library";
 import { localDay } from "../domain/cost";
 import type { CategoryRecord, ItemRecord } from "../domain/model";
@@ -150,6 +155,34 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       owner: "",
       tag: "",
     });
+  const [kind, choose] = useState<Kind>("durable");
+  const filters = useRef(new Map<Kind, import("./Grid").Filter>());
+  const [quick, showQuick] = useState(false),
+    [savedQuick, remember] = useState<QuickDraft>();
+  function startQuick() {
+    report("");
+    remember(savedQuick ?? quickDraft(data!.items));
+    showQuick(true);
+    pulse("Medium");
+  }
+  function changeKind(next: Kind) {
+    if (next === kind) return;
+    filters.current.set(kind, filter);
+    anchors.current.set("grid-" + kind, scrollY);
+    choose(next);
+    update({
+      ...(filters.current.get(next) ?? {
+        category: "",
+        tag: "",
+        status: "",
+        sort: "new",
+      }),
+      owner: filter.owner,
+    });
+  }
+  useLayoutEffect(() => {
+    window.scrollTo(0, anchors.current.get("grid-" + kind) ?? 0);
+  }, [kind]);
   const [session, newSession] = useState(0);
   const [id, select] = useState<string>(),
     [draft, show] = useState<Draft>(),
@@ -159,7 +192,6 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     lock = useRef(false);
   const [receipts, queue] = useState<Receipt[]>([]),
     serial = useRef(0);
-  const [origin, source] = useState("");
   const [slice, drill] = useState<Slice>();
 
   const [visited, visit] = useState(false);
@@ -202,7 +234,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   useEffect(() => {
     celebrate(undefined);
   }, [id, session]);
-  const modal = !!draft || !!item || updating;
+  const modal = quick || !!draft || !!item || updating;
   useLayoutEffect(() => {
     if (!modal) return;
     const saved = document.body.style.overflow;
@@ -233,18 +265,42 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   function notify(receipt: Omit<Receipt, "key">) {
     const r = { ...receipt, key: ++serial.current };
     queue((old) => {
-      const undo = old.filter((t) => t.removed);
+      // A later write supersedes only the receipt for that same item.
+      const changedId = r.removed?.id ?? r.view;
+      const undo = old.filter(
+        (t) =>
+          (t.removed || t.change) &&
+          (!changedId || (t.removed?.id ?? t.change?.after.id) !== changedId),
+      );
       const normal = old.filter(
         (t) =>
           !t.removed &&
+          !t.change &&
+          (!changedId || t.view !== changedId) &&
           t.message !== r.message &&
           (!r.removed || t.view !== r.removed.id),
       );
-      if (r.removed) undo.push(r);
-      else normal.unshift(r);
+      if (r.change) undo.unshift(r);
+      else if (r.removed) {
+        // Keep deletes FIFO, ahead of unrelated creation receipts.
+        const next = undo.findIndex((t) => t.change);
+        undo.splice(next < 0 ? undo.length : next, 0, r);
+      } else normal.unshift(r);
       return [...undo, ...normal.slice(0, Math.max(0, 3 - undo.length))];
     });
   }
+  // Drop obsolete cross-window actions when the live library changes.
+  useLayoutEffect(() => {
+    if (!stored) return;
+    const rows = new Map(stored.items.map((row) => [row.id, row]));
+    queue((old) =>
+      old.filter((r) =>
+        r.change
+          ? sameItem(rows.get(r.change.after.id), r.change.after)
+          : !r.removed || !rows.has(r.removed.id),
+      ),
+    );
+  }, [stored]);
   const remove = useCallback(
     (r: Receipt) => queue((old) => old.filter((t) => t !== r)),
     [],
@@ -253,6 +309,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     action: () => Promise<unknown>,
     success: () => void,
     deleting = false,
+    undoing = false,
   ) {
     if (lock.current) return false;
     lock.current = true;
@@ -266,7 +323,9 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     } catch (e) {
       report(
         e instanceof Conflict
-          ? "记录已改变，请放弃旧草稿并重新打开"
+          ? undoing
+            ? "记录已更新，无法撤销，请查看"
+            : "记录已改变，请放弃旧草稿并重新打开"
           : "未保存，内容已保留，请重试",
       );
       pulse("Warning");
@@ -276,8 +335,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       setBusy(false);
     }
   }
-  function open(id: string, layout = id) {
-    source(layout);
+  function open(id: string) {
     select(id);
     report("");
     pulse("Medium");
@@ -289,7 +347,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     newSession((n) => n + 1);
     show(
       drafts.current.get(key) ??
-        startDraft(today, base, filter.category || "other"),
+        startDraft(today, base, filter.category || "other", kind),
     );
     report("");
     pulse("Medium");
@@ -304,6 +362,72 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     show(undefined);
     report("");
   }
+  const batch: BatchAction = async (row, changes, rect) => {
+    let after: ItemRecord;
+    const finish = row.status === "active";
+    return transact(
+      () =>
+        library.transaction("rw", library.itemWriteTables, async () => {
+          if (!sameItem(await library.items.get(row.id), row))
+            throw new Conflict();
+          if (
+            !finish &&
+            (await library.items.where("reorderedFrom").equals(row.id).first())
+          )
+            throw new Conflict();
+          after = finish
+            ? await library.markConsumableFinished(row.id, localDay(new Date()))
+            : await library.reorderConsumable(
+                row.id,
+                changes && {
+                  ...changes,
+                  quantity: changes.quantity.trim() || undefined,
+                },
+              );
+        }),
+      () => {
+        if (rect) protect(rect);
+        select(undefined);
+        notify({
+          message:
+            (finish ? row.name + "已用完 · " : "已复购" + row.name + " ") +
+            data!.settings.currencySymbol +
+            formatMoney(
+              finish ? cost(after, today).daily : after.purchasePrice,
+            ) +
+            (finish ? "/天" : ""),
+          view: after.id,
+          change: { before: finish ? row : undefined, after },
+        });
+      },
+    );
+  };
+  function saveQuick(row: ItemRecord, rect: DOMRect) {
+    void transact(
+      () => commit(library, undefined, row),
+      () => {
+        protect(rect);
+        showQuick(false);
+        remember(undefined);
+        notify({
+          message:
+            "已记" +
+            row.name +
+            " " +
+            data!.settings.currencySymbol +
+            formatMoney(row.purchasePrice).replace(/\B(?=(\d{3})+\.)/g, ",") +
+            " · " +
+            data!.owners.find((o) => o.id === row.ownerId)?.name +
+            ((filter.owner && filter.owner !== row.ownerId) ||
+            (kind === "instant" && !matches(row, filter))
+              ? " · 不在当前筛选中"
+              : ""),
+          view: row.id,
+          change: { after: row },
+        });
+      },
+    );
+  }
   function save(row: ItemRecord, rect: DOMRect) {
     return transact(
       () => commit(library, draft?.base, row),
@@ -311,11 +435,21 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
         protect(rect);
         dismiss();
         notify({
-          message: matches(row, filter)
-            ? "已保存"
-            : "已保存到「" +
-              data?.owners.find((o) => o.id === row.ownerId)?.name +
-              "」，不在当前筛选中",
+          message:
+            row.itemKind !== kind
+              ? "已保存到" +
+                { instant: "账本", consumable: "消耗", durable: "好物" }[
+                  row.itemKind
+                ]
+              : matches(row, filter)
+                ? "已保存"
+                : "已保存到「" +
+                  data?.owners.find((o) => o.id === row.ownerId)?.name +
+                  "」，不在当前筛选中",
+          change:
+            !draft?.base && row.itemKind === "instant"
+              ? { after: row }
+              : undefined,
           view: row.id,
         });
       },
@@ -407,6 +541,8 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       data &&
       images.length &&
       !draft &&
+      !quick &&
+      !id &&
       !busy &&
       !updating &&
       !managing &&
@@ -414,7 +550,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       !drafts.current.has("")
     )
       useImage();
-  }, [data, images, draft, busy, updating, managing, deferred]);
+  }, [data, images, draft, quick, id, busy, updating, managing, deferred]);
   useLayoutEffect(() => {
     const dock = document.querySelector<HTMLElement>(".dock");
     if (!dock) return;
@@ -479,7 +615,17 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
               remove={remove}
               paused={modal || busy || tab === "设置"}
               view={open}
-              undo={(row) => {
+              undo={(row, change) => {
+                if (change)
+                  return transact(
+                    () => commit(library, change.after, change.before),
+                    () => {
+                      notify({ message: "已撤销" });
+                    },
+                    false,
+                    true,
+                  );
+
                 const missing = !data.categories.some(
                   (c) => c.id === row.categoryId,
                 );
@@ -529,6 +675,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
             </div>
           )}
           <section hidden={tab !== "物品"}>
+            {error && !modal && <em role="alert">{error}</em>}
             {slice ? (
               <>
                 <div className="between">
@@ -564,6 +711,13 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
             ) : (
               <>
                 <Grid
+                  key={kind}
+                  kind={kind}
+                  changeKind={changeKind}
+                  quick={startQuick}
+                  continued={!!savedQuick}
+                  action={batch}
+                  busy={busy}
                   theme={() =>
                     void prefs.save({
                       themeMode:
@@ -607,6 +761,9 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
               openUpdate={() => updates(true)}
               prefs={prefs}
               ownerRemoved={(id) => {
+                remember((q) =>
+                  q?.ownerId === id ? { ...q, ownerId: "self" } : q,
+                );
                 for (const [key, d] of drafts.current) {
                   drafts.current.set(key, {
                     ...d,
@@ -621,8 +778,8 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
               }}
               data={data}
               manage={manage}
-              drafts={drafts.current.size}
-              undo={receipts.some((r) => r.removed)}
+              drafts={drafts.current.size + Number(!!savedQuick)}
+              undo={receipts.some((r) => r.removed || r.change)}
               removed={(id) => {
                 for (const [key, d] of drafts.current) {
                   const base =
@@ -639,6 +796,9 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
               restored={() => {
                 broadcast();
                 drafts.current.clear();
+                remember(undefined);
+                filters.current.clear();
+                choose("durable");
                 queue([]);
                 select(undefined);
                 show(undefined);
@@ -673,13 +833,11 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
               ])}
             />
             {tab === "物品" && !slice && (
-              <button
-                className="primary add"
-                aria-label={drafts.current.has("") ? "继续填写" : "记一物"}
-                onClick={() => editor()}
-              >
-                <Plus size={28} />
-              </button>
+              <Add
+                label={drafts.current.has("") ? "继续填写" : "记一物"}
+                short={() => editor()}
+                long={startQuick}
+              />
             )}
           </div>
         </main>
@@ -691,7 +849,8 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
             {item && (
               <Detail
                 key={item.id}
-                origin={origin}
+                items={data.items}
+                action={batch}
                 item={item}
                 category={
                   data.categories.find((c) => c.id === item.categoryId)?.name ??
@@ -733,13 +892,37 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
             />
           )}
         </AnimatePresence>
+        <AnimatePresence>
+          {quick && savedQuick && (
+            <Quick
+              key={savedQuick.id}
+              initial={savedQuick}
+              today={today}
+              busy={busy}
+              error={error}
+              waiting={!!images.length}
+              close={(d) => {
+                showQuick(false);
+                remember(d);
+                report("");
+                if (images.length) defer(true);
+              }}
+              save={saveQuick}
+            />
+          )}
+        </AnimatePresence>
         <Updates
           show={updating}
           open={() => updates(true)}
           close={() => updates(false)}
           drafts={!!drafts.current.size}
           idle={
-            !modal && !busy && !managing && !receipts.length && tab !== "设置"
+            !modal &&
+            !savedQuick &&
+            !busy &&
+            !managing &&
+            !receipts.length &&
+            tab !== "设置"
           }
         />
         {guard && <SaveGuard rect={guard} clear={clear} />}

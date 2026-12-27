@@ -1,12 +1,10 @@
 import { useContext, useState } from "react";
-import { motion } from "motion/react";
-import { Display, Money, Choice, shared, Cover } from "../components/Parts";
+import { Display, Money, Choice, Cover } from "../components/Parts";
 import { Owner } from "./Labels";
 import { computePortfolioValuation } from "../domain/valuation";
 import type { ItemRecord } from "../domain/model";
 import { summary } from "../domain/cost";
 import { pulse } from "../services/haptics";
-import { useQuiet } from "../theme/motion";
 
 export function Portfolio({
   items,
@@ -15,10 +13,9 @@ export function Portfolio({
 }: {
   items: ItemRecord[];
   today: string;
-  open: (id: string, origin: string) => void;
+  open: (id: string) => void;
 }) {
   const [mode, set] = useState<"premium" | "retention">("retention");
-  const quiet = useQuiet();
   const v = computePortfolioValuation(items, today, mode);
   if (!v.totalActiveCount) return null;
   return (
@@ -68,27 +65,21 @@ export function Portfolio({
               ]}
             />
             {v.mostValueRetainingTop.slice(0, 5).map((row) => {
-              const item = items.find((i) => i.id === row.id)!,
-                origin = "valuation/" + item.id;
+              const item = items.find((i) => i.id === row.id)!;
               return (
-                <motion.button
+                <button
                   key={row.id}
                   className="rankRow"
-                  layoutId={quiet ? undefined : shared(origin)}
-                  onClick={() => open(item.id, origin)}
+                  onClick={() => open(item.id)}
                 >
-                  <Cover
-                    id={origin}
-                    category={item.categoryId}
-                    image={item.imageDataUrl}
-                  />
+                  <Cover category={item.categoryId} image={item.imageDataUrl} />
                   <span className="grow">{item.name}</span>
                   {mode === "premium" ? (
                     <Money value={row.priceDeltaCents} />
                   ) : (
                     row.retentionRate?.toFixed(1) + "%"
                   )}
-                </motion.button>
+                </button>
               );
             })}
             {!v.mostValueRetainingTop.length && (

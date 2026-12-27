@@ -16,8 +16,9 @@ const merchant =
   /^(?:商户全称|商户名称|商家名称|收款商家|收款方|商家|店铺名称|店铺|商户)[:\s]*/;
 const merchantField = new RegExp(merchant.source + "$");
 const business =
-  /(?:公司|商行|商店|店|餐厅|食堂|厨房|餐饮|茶饮|饭馆|咖啡|面馆|超市|便利|商场|出行|打车|地铁|公交|交通|出租车|奶茶|汉堡|快餐|小吃|烘焙)(?:\([^()]+\))?$/;
+  /(?:公司|商行|商店|店|餐厅|食堂|饭堂|厨房|餐饮|茶饮|饭馆|咖啡|面馆|超市|便利|商场|出行|打车|地铁|公交|交通|出租车|奶茶|汉堡|快餐|小吃|烘焙)(?:\([^()]+\))?$/;
 const dish = /^(?:主菜品?|菜品(?:名称)?|商品名称)[:\s]*/;
+const dishField = new RegExp(dish.source + "$");
 const timestamp = /^(?:下单|付款|支付|交易|创建)时间[:\s]*/;
 
 // Resolve the document before selecting an amount or a merchant.
@@ -56,10 +57,15 @@ function receiptPage(
       receiptHeader.test(t),
   );
   if (header && (platformFact(header) || orderHeader.test(header))) return null;
+  // A compressed screenshot can lose the page title. Status labels
+  // identify a bill whether OCR joins their values or wraps them.
+  const timed = fields.some((t) => /^(?:支付|付款|交易)时间/.test(t));
   const billFields = fields.some(
     (t) =>
-      /^(?:当前状态|交易状态|商户全称|商户名称|支付金额|付款金额)/.test(t) ||
-      (method && debit.test(t)),
+      /^(?:(?:当前|交易|支付|付款)状态|商户全称|商户名称|支付金额|付款金额)/.test(
+        t,
+      ) ||
+      ((method || timed) && debit.test(t)),
   );
   // A cropped rejection must not fall through to generic price extraction
   // when the status was the only field on a masked row.
@@ -68,17 +74,64 @@ function receiptPage(
   return { channel: app?.match(wallet)?.[1] ?? method ?? null, takeout: false };
 }
 
-// Status labels can be split from their values. Inspect each status locally
-// so a merchant or a different field cannot complete a status phrase.
-const statusLabel = /^(?:当前|交易|支付|付款|订单)?状态:?/;
+// Refund fields are independent of the payment status and may follow the
+// total. Read masked rows here only for a veto, never for output values.
+const reversal = /退款|退回|退还|已退|部分退|全额退|原路返还/;
+const statusField =
+  /状态|(?:交易|支付|付款|订单|结算)(?:结果|处理中|中|成功|完成|已|未|失败|取消|关闭|撤销)|^(?:款项|资金|钱款|已|未|尚|待|等待|失败|取消|关闭|撤销|超时|不成功)/;
 const unsettled =
-  /^(?:(?:支付|付款|交易|订单|结算)?(?:已|尚)?(?:失败|关闭|取消|撤销|超时|未成功|未完成|未结算|未支付|未付款|不成功)|(?:等待|待|未)(?:支付|付款|结算))/;
+  /处理中|(?:支付|付款|交易|结算)中|失败|关闭|取消|撤销|超时|未成功|未完成|未结算|未支付|未付款|不成功|(?:等待|待)(?:支付|付款|结算)/;
+const guidance =
+  /(?:退款|原路退回)(?:到账时间|金额|去向|申请)?(?:规则|说明|政策|入口|须知|帮助|指南|教程|流程|服务|问题)/g;
+const action =
+  /(?:如何|怎么|(?<!已)申请|查看|点击|发起|支持(?:七天无理由)?|可)(?:原路退回|退款)(?!成功|中|处理中|金额|已|到账|完成|结果|状态|[:¥\d])/g;
+const dishName =
+  /(?:面|饭|粥|汤|粉|饺|堡|套餐|沙拉|奶茶|拿铁|鸡腿|披萨|米线|馄饨)$/;
+
+// A merchant can be the actor of a refund. A wrapped dish label can
+// also be followed by a new field when OCR misses the dish itself.
+const refundField =
+  /^(?:已退|(?:实际|累计|部分|全额|正在|已完成)(?:退款|退回|退还)|(?:退款|退回|退还)(?:金额|去向|状态|结果|成功|完成|中|至|到|已|[:¥\d]|$))/;
+function isRefundField(text: string) {
+  return refundField.test(text.replace(merchant, "").replace(/\s/g, ""));
+}
+
 function vetoed(rows: OcrLine[]) {
-  // A private suffix (e.g. a card number) can share the status row.
-  // Only a negative decision may cross the privacy mask, never a value.
-  return rows.some(({ text }) =>
-    unsettled.test(text.replace(/\s/g, "").replace(statusLabel, "")),
-  );
+  const fields: string[] = [];
+  for (const [i, { text }] of rows.entries()) {
+    const value = text.replace(/[\s\p{Cf}]/gu, "");
+    const previous = rows[i - 1]?.text ?? "";
+    if (
+      business.test(value) ||
+      dishName.test(value.replace(/[×xX*¥].*$/, "")) ||
+      (!isRefundField(value) &&
+        (merchant.test(value) ||
+          dish.test(value) ||
+          (dishField.test(previous) && safeLabel(text))))
+    ) {
+      fields.push("");
+      continue;
+    }
+    // Join OCR fragments within a field, keeping adjacent facts separate
+    // so removing a help link cannot consume a later refund.
+    const last = fields[fields.length - 1] ?? "";
+    if (
+      /(?:状态:?|申请|原|未|待|已|原路|退)$/.test(last) ||
+      (/^(?:退款|原路退回)$/.test(last) && (last + value).match(guidance)) ||
+      (last.endsWith("申请退款") && /^(?:成功|处理中|中)$/.test(value))
+    ) {
+      fields[fields.length - 1] += value;
+    } else {
+      fields.push(value);
+    }
+  }
+  return fields.some((field) => {
+    const evidence = field.replace(guidance, "").replace(action, "");
+    return (
+      reversal.test(evidence) ||
+      (statusField.test(evidence) && unsettled.test(evidence))
+    );
+  });
 }
 
 // Each label is consumed once, including its immediately adjacent value.
@@ -89,32 +142,56 @@ const money = /^[-−]?\s*¥?\s*([\d,.]+)\s*元?$/;
 const debit = /^[-−]\s*¥?\s*([\d,.]+)\s*元?$/;
 const excluded =
   /优惠|折扣|原价|退款|减免|立减|运费|余额|配送费|订单金额|商品金额|小计/;
+// A detail can have trailing annotations. A count like "(2项)" alone
+// does not close the field and its amount may still wrap onto the next row.
+const inlineDetailAmount = /¥\s*[-−]?\s*\d|\d\.\d|\d\s*(?:元|$)/;
 function settledAmount(clean: string[], takeout: boolean) {
-  const final = new Set<number>(),
-    nominal = new Set<number>(),
-    standalone = new Set<number>();
+  const actual = new Set<number>();
+  const nominal = new Set<number>();
+  const debits = new Set<number>();
+  const success = new Set<number>();
   let restricted = false;
-  for (const [i, text] of clean.entries()) {
+  for (let i = 0; i < clean.length; i++) {
+    const text = clean[i];
     if (!text) {
       restricted = true;
       continue;
     }
+
+    // A wrapped amount belongs to its label, even when it has a minus sign.
+    // An inline value closes the field and leaves the next debit independent.
     const label = text.match(totalLabel);
-    if (label) {
-      if (takeout && !label[1] && !label[2]) continue;
-      const raw = text.slice(label[0].length) || clean[i + 1] || "";
-      const cents = toFen(raw.match(money)?.[1]);
-      if (cents !== undefined) {
-        const tier = label[1] ? final : label[2] ? nominal : standalone;
-        tier.add(cents);
-      }
-    } else if (!takeout && !restricted && !excluded.test(clean[i - 1] ?? "")) {
-      const cents = toFen(text.match(debit)?.[1]);
-      if (cents !== undefined) standalone.add(cents);
+    const detail = !label && text.match(excluded);
+    if (detail) {
+      const suffix = text.slice(detail.index! + detail[0].length);
+      if (!inlineDetailAmount.test(suffix) && money.test(clean[i + 1] ?? ""))
+        i++;
+      continue;
     }
+
+    let raw = text;
+    let target = debits;
+    if (label) {
+      raw = text.slice(label[0].length);
+      if (!raw && money.test(clean[i + 1] ?? "")) raw = clean[++i];
+      if (label[1]) target = actual;
+      else if (label[2]) target = nominal;
+      else if (takeout) continue;
+      else if (!debit.test(raw)) target = success;
+    } else if (takeout || restricted || !debit.test(raw)) {
+      continue;
+    }
+    const cents = toFen(raw.match(money)?.[1]);
+    if (cents !== undefined) target.add(cents);
   }
-  const best = final.size ? final : nominal.size ? nominal : standalone;
-  return best.size === 1 ? [...best][0] : null;
+
+  // Actual payment supersedes nominal figures. Independent debits must
+  // agree with each other and with whichever labelled amount applies.
+  const candidates = new Set(
+    actual.size ? actual : nominal.size ? nominal : success,
+  );
+  for (const cents of debits) candidates.add(cents);
+  return candidates.size === 1 ? [...candidates][0] : null;
 }
 
 // Admit only merchant and dish slots. A wallet screenshot never falls back
@@ -219,10 +296,9 @@ export function parsePayment(
         .trim();
       if (
         safeLabel(dishText) &&
+        !isRefundField(dishText) &&
         (dish.test(text) ||
-          (/(?:面|饭|粥|汤|粉|饺|堡|套餐|沙拉|奶茶|拿铁|鸡腿|披萨|米线|馄饨)$/.test(
-            dishText,
-          ) &&
+          (dishName.test(dishText) &&
             (/[×xX*¥]/.test(text) || /^[×xX*¥]\s*\d/.test(next))))
       )
         name = dishText;
@@ -239,7 +315,7 @@ export function parsePayment(
       .length / 4;
   return {
     recognitionMode: "order_screenshot",
-    reviewReason: null,
+    reviewReason: purchasePriceCents === null ? "payment" : null,
     sourceEngine: "ocr",
     itemKind: "instant",
     channel,

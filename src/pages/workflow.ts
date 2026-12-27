@@ -1,3 +1,4 @@
+import { recommendItemKind } from "../domain/itemKind";
 import { objectClass } from "../data/categoryStats";
 import type { Library } from "../data/library";
 import { initializePrice, priceFields } from "../services/priceTracker";
@@ -31,9 +32,23 @@ export function startDraft(
   today: string,
   base?: ItemRecord,
   category = "other",
+  initialKind: ItemRecord["itemKind"] = "durable",
 ) {
   return {
     base,
+    initialKind,
+    kind: base?.itemKind ?? initialKind,
+    gift: base?.isReceivedGift ?? false,
+    from: base?.giftFrom ?? "",
+    quantity: base?.quantity ?? "",
+    scene: base?.quickPreset,
+    time: base?.occurredTime ?? "",
+    settlements: {} as Partial<
+      Record<
+        ItemRecord["itemKind"],
+        { status: ItemRecord["status"]; end: string }
+      >
+    >,
     ownerId: base?.ownerId ?? "self",
     tags: base?.tags ?? [],
     scan: undefined as Scan | undefined,
@@ -77,6 +92,18 @@ export function startDraft(
 }
 export type Draft = ReturnType<typeof startDraft>;
 export function edit(d: Draft, patch: Partial<Draft>): Draft {
+  if (patch.kind && patch.kind !== d.kind) {
+    patch = {
+      status: "active",
+      end: d.initial.date,
+      ...d.settlements[patch.kind],
+      ...patch,
+      settlements: {
+        ...d.settlements,
+        [d.kind]: { status: d.status, end: d.end },
+      },
+    };
+  }
   return {
     ...d,
     ...(patch.current !== undefined ? { stamp: undefined } : {}),
@@ -190,14 +217,20 @@ export function changesSource(d: Draft) {
 }
 
 export function validate(draft: Draft, today: string) {
-  const d = changesSource(draft)
-    ? switchSource(draft, draft.url, "submit")
-    : draft;
+  const durable = draft.kind === "durable",
+    instant = draft.kind === "instant";
+  const d =
+    durable && changesSource(draft)
+      ? switchSource(draft, draft.url, "submit")
+      : draft;
   const errors: Record<string, string> = {};
   const moneyError = "请填写非负金额，最多两位小数且不超出范围";
-  const price = toFen(d.paid),
-    current = toFen(d.current),
+  const price = durable && d.gift ? 0 : toFen(d.paid),
+    current = durable ? toFen(d.current) : undefined,
     refund = toFen(d.refund);
+  if (instant && d.time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(d.time))
+    errors.time = "请填写有效时间";
+  if (instant && d.date > today) errors.date = "不能晚于今天";
   if (!d.name.trim()) errors.name = "请填写物品名称";
   if (price === undefined) errors.paid = moneyError;
   if (!day.safeParse(d.date).success) errors.date = "请填写有效购买日期";
@@ -207,17 +240,20 @@ export function validate(draft: Draft, today: string) {
     if (!day.safeParse(d.end).success || d.end < d.date || d.end > today)
       errors.end = "结束日须在购入日至今天之间";
   }
-  if (d.current && current === undefined) errors.current = moneyError;
-  if (d.url && !publicUrl(d.url)) errors.url = "请填写有效的公开商品链接";
+  if (durable && d.current && current === undefined)
+    errors.current = moneyError;
+  if (durable && d.url && !publicUrl(d.url))
+    errors.url = "请填写有效的公开商品链接";
   const now = Math.max(Date.now(), (d.base?.updatedAt ?? 0) + 1);
   const item: ItemRecord = {
-    itemKind: d.base?.itemKind ?? "durable",
-    isReceivedGift: d.base?.isReceivedGift ?? false,
-    giftFrom: d.base?.giftFrom,
-    quantity: d.base?.quantity,
-    reorderedFrom: d.base?.reorderedFrom,
-    quickPreset: d.base?.quickPreset,
-    occurredTime: d.base?.occurredTime,
+    itemKind: d.kind,
+    isReceivedGift: durable && d.gift,
+    giftFrom: durable && d.gift ? d.from.trim() || undefined : undefined,
+    quantity:
+      d.kind === "consumable" ? d.quantity.trim() || undefined : undefined,
+    reorderedFrom: d.kind === "consumable" ? d.base?.reorderedFrom : undefined,
+    quickPreset: instant ? (d.scene ?? "other") : undefined,
+    occurredTime: instant ? d.time || undefined : undefined,
     id: d.id,
     ownerId: d.ownerId,
     tags: d.tags,
@@ -228,9 +264,9 @@ export function validate(draft: Draft, today: string) {
     categoryId: d.category,
     channel: d.channel,
     purchaseDate: d.date,
-    purchasePrice: d.base?.isReceivedGift ? 0 : (price ?? 0),
-    sourceUrl: d.url || undefined,
-    imageDataUrl: d.image || undefined,
+    purchasePrice: price ?? 0,
+    sourceUrl: durable ? d.url || undefined : undefined,
+    imageDataUrl: instant ? undefined : d.image || undefined,
     note: d.note || undefined,
     currentPrice: current,
     currentPriceUpdatedAt:
@@ -316,6 +352,9 @@ export function commit(
 }
 type ScanKey = "name" | "paid" | "date" | "category" | "channel" | "image";
 type Scan = {
+  orderTotalCents?: number;
+  payment?: boolean;
+  suggestedTags?: string[];
   fields: Partial<Record<ScanKey, string>>;
   applied: ScanKey[];
   storeName?: string;
@@ -330,6 +369,12 @@ export function clearScan(d: Draft): Draft {
   for (const key of d.scan?.applied ?? []) {
     if (!d.manual.has(key) && d[key] === d.scan?.fields[key])
       next[key] = d.initial[key];
+  }
+  if (d.scan && !d.base) {
+    if (!d.manual.has("kind") && d.status === "active" && !d.gift)
+      next.kind = d.initialKind;
+    if (!d.manual.has("time")) next.time = "";
+    if (!d.manual.has("scene")) next.scene = undefined;
   }
   return next;
 }
@@ -364,7 +409,22 @@ export function applyScan(
     next[key] = fields[key]!;
     applied.push(key);
   }
+  if (!next.base) {
+    if (!next.manual.has("kind") && next.status === "active" && !next.gift) {
+      next.kind =
+        result.itemKind ??
+        recommendItemKind({
+          ...result,
+          categoryId: result.suggestedCategoryId,
+        });
+    }
+    if (!next.manual.has("time")) next.time = result.occurredTime ?? "";
+    if (!next.manual.has("scene")) next.scene = result.quickPreset;
+  }
   next.scan = {
+    orderTotalCents: result.orderTotalCents,
+    payment: !!result.itemKind,
+    suggestedTags: result.suggestedTags,
     fields,
     applied,
     storeName: result.storeName ?? undefined,

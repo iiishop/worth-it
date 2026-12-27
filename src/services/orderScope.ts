@@ -56,6 +56,20 @@ function counts(text: string) {
 }
 
 const merged = ["合并支付", "合并付款", "合单", "多件商品", "多笔订单"];
+// Structural evidence can share the thumbnail column. Preserve split
+// count and merged-payment tokens for purchaseRows and mergedPayment.
+export function orderMarker(text: string) {
+  const token = compactToken(text);
+  return (
+    merged.some((word) => word.includes(token) || token.includes(word)) ||
+    /(?:合计|总计|商品总价|实付|付款|运费|支付|时间|订单|数量|^[×xX*]|^共计?$)/.test(
+      token,
+    ) ||
+    counts(text).length > 0 ||
+    token.search(total) >= 0 ||
+    digits.test(token)
+  );
+}
 // An isolated payment qualifier can survive OCR only in part. Known
 // payment methods identify a channel, not the number of purchases.
 const paymentLabel = /^([\p{Script=Han}]{2,})(?:支付|付款)[:：]?$/u;

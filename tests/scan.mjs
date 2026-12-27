@@ -4,7 +4,19 @@ import assert from "node:assert/strict";
 const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const browser = await chromium.launch();
 try {
-  for (const [width, height, swap] of [
+  for (const [width, height, swap, refund] of [
+    [320, 480, "debit"],
+    [360, 780, "debit"],
+    [390, 844, "debit"],
+    [412, 915, "debit"],
+    [360, 780, "uncategorized"],
+    [320, 480, "payment"],
+    [360, 780, "manual-refund", ["当前状态 支付成功（已退款）"]],
+    [390, 844, "refund", ["当前状态 已退至原支付方式"]],
+    [320, 480, "refund", ["当前状态 支付成功", "实际退款 ¥18.50"]],
+    [412, 915, "refund", ["当前状态 支付成功", "已退金额 ¥18.50"]],
+    [390, 844, "payment"],
+    [320, 480, "takeout"],
     [390, 844, "camera"],
     [320, 480, "receipt"],
     [390, 844, "receipt"],
@@ -174,6 +186,291 @@ try {
       page.locator(".layer:not([inert]) input[name=" + n + "]");
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).last().click();
+    if (swap === "debit") {
+      const prices = () =>
+        page.evaluate(
+          () =>
+            new Promise((resolve, reject) => {
+              const open = indexedDB.open("WorthIt");
+              open.onerror = () => reject(open.error);
+              open.onsuccess = () => {
+                const db = open.result;
+                const rows = db
+                  .transaction("items")
+                  .objectStore("items")
+                  .getAll();
+                rows.onsuccess = () =>
+                  resolve(rows.result.map((row) => row.purchasePrice));
+                rows.onerror = () => reject(rows.error);
+                db.close();
+              };
+            }),
+        );
+      async function replace(index, debit, label = "订单金额领") {
+        if (index) {
+          await page.evaluate((n) => window.sendImage("rice" + n), index);
+          await click("用于当前草稿");
+        }
+        await page.waitForFunction((n) => window.jobs.length === n + 1, index);
+        await page.evaluate(
+          ({ index, debit, label }) =>
+            window.jobs[index](false, 1, [
+              label === "订单金额领" ? "支付戍功" : "支付成功",
+              "青竹饭堂",
+              ...debit,
+              "支付时间 2026-02-03 12:30:00",
+              "支付状态 支付成功",
+              label + " ¥25.00",
+              "优惠 ¥7.20",
+            ]),
+          { index, debit, label },
+        );
+        await field("time").waitFor();
+      }
+      for (const label of ["消费金额", "支付金额"]) {
+        await replace(0, ["-¥17.80"], label);
+        assert.equal(await field("paid").inputValue(), "", label);
+        await page.getByText(/付款待核对/).waitFor();
+        assert.doesNotMatch(
+          await page.locator(".scanReceipt").innerText(),
+          /退款|未结算/,
+        );
+        if (process.env.SCREENSHOTS && label === "消费金额") {
+          await page.waitForTimeout(400);
+          await page.screenshot({
+            path: process.env.SCREENSHOTS + "/" + width + "-conflict.png",
+          });
+        }
+        await click("记一笔");
+        await page
+          .getByText(/请填写非负金额/)
+          .first()
+          .waitFor();
+        await page.reload();
+        await click("账本");
+        await page.locator(".journal").waitFor();
+        assert.deepEqual(await prices(), []);
+        assert.equal(await page.locator(".entry").count(), 0);
+        await page.evaluate(() =>
+          sessionStorage.removeItem("coldAcknowledged"),
+        );
+        await page.reload();
+      }
+      await replace(0, ["-¥17.80"], "订单金额");
+      assert.equal(await field("paid").inputValue(), "17.80");
+      await field("name").fill("手填午餐");
+      await replace(1, ["-¥17.80"], "支付金额");
+      await page.getByText(/请确认实付金额/).waitFor();
+      assert.equal(await field("paid").inputValue(), "");
+      await replace(2, []);
+      await page.getByText(/请确认实付金额/).waitFor();
+      assert.equal(await field("paid").inputValue(), "");
+      assert.equal(await field("name").inputValue(), "手填午餐");
+      await click("记一笔");
+      await page
+        .getByText(/请填写非负金额/)
+        .first()
+        .waitFor();
+      await field("paid").fill("17.80");
+      await replace(3, ["-¥19.00"]);
+      await page.getByText(/本地离线 · 付款记录/).waitFor();
+      assert.equal(await field("paid").inputValue(), "17.80");
+      await click("记一笔");
+      await page.locator(".sheet").waitFor({ state: "detached" });
+      await page.reload();
+      await click("账本");
+      const entry = page.locator(".entry");
+      await entry.first().waitFor();
+      assert.equal(await entry.count(), 1);
+      assert.match(await entry.innerText(), /手填午餐/);
+      assert.match(await entry.innerText(), /17[.]80/);
+      assert.deepEqual(errors, []);
+      assert.deepEqual(await prices(), [1780]);
+      console.log(
+        width,
+        "two cold conflicts blocked, zero writes, subtotal and single manual debit passed",
+      );
+      await page.close();
+      continue;
+    }
+
+    if (swap === "uncategorized") {
+      await page.waitForFunction(() => window.jobs?.length === 1);
+      await page.evaluate(() =>
+        window.jobs[0](false, 1, [
+          "账单详情",
+          "当前状态 支付成功",
+          "实付 ¥25",
+          "付款时间 2026-02-03 12:15",
+        ]),
+      );
+      await field("time").waitFor();
+      const receipt = page.locator(".scanReceipt");
+      assert.doesNotMatch(await receipt.innerText(), /null|undefined/);
+      assert.match(await receipt.innerText(), /请补充名称/);
+      assert.equal(await field("paid").inputValue(), "25.00");
+      if (process.env.SCREENSHOTS) {
+        await page.waitForTimeout(400);
+        await page.screenshot({
+          path: process.env.SCREENSHOTS + "/unknown-channel.png",
+        });
+      }
+      await field("name").fill("合成午餐");
+      assert.doesNotMatch(await receipt.innerText(), /请补充名称/);
+      await click("记一笔");
+      await page.locator(".sheet").waitFor({ state: "detached" });
+      await click("账本");
+      assert.match(await page.locator(".entry").innerText(), /25\.00/);
+      assert.deepEqual(errors, []);
+      console.log("unknown channel and missing name passed");
+      await page.close();
+      continue;
+    }
+    if (refund) {
+      async function bill(index, ...status) {
+        if (index) {
+          await page.evaluate((n) => window.sendImage("bill" + n), index);
+          await click("用于当前草稿");
+        }
+        await page.waitForFunction((n) => window.jobs.length === n + 1, index);
+        await page.evaluate(
+          ({ index, status }) =>
+            window.jobs[index](false, 1, [
+              "支付宝",
+              "账单详情",
+              ...status,
+              "实付 ¥18.50",
+              "商户全称",
+              "示例咖啡店",
+              "付款时间 2026-02-03 09:05",
+            ]),
+          { index, status },
+        );
+        await page
+          .getByText(index ? /请确认实付金额/ : /本地离线 · 支付宝/)
+          .waitFor();
+      }
+      await bill(0, "支付成功");
+      assert.equal(await field("paid").inputValue(), "18.50");
+      await bill(1, ...refund);
+      assert.equal(await field("paid").inputValue(), "");
+      assert.equal(await field("name").inputValue(), "示例咖啡店");
+      assert.equal(await field("date").inputValue(), "2026-02-03");
+      if (process.env.SCREENSHOTS) {
+        await page.waitForTimeout(400);
+        await page.screenshot({
+          path: process.env.SCREENSHOTS + "/" + width + "-refund-review.png",
+        });
+      }
+      await click("记一笔");
+      await page
+        .getByText(/请填写非负金额/)
+        .first()
+        .waitFor();
+      assert.equal(await page.locator(".entry").count(), 0);
+      if (swap === "refund") {
+        // A hidden editor can conceal a committed row. Check the live
+        // ledger again in a fresh document with the same IndexedDB.
+        await page.reload();
+        await click("账本");
+        await page.locator(".journal").waitFor();
+        assert.equal(await page.locator(".entry").count(), 0);
+        assert.deepEqual(errors, []);
+        console.log(
+          refund.join(" / "),
+          "blocked; zero ledger rows after reload",
+        );
+        await page.close();
+        continue;
+      }
+      await field("paid").fill("7");
+      await bill(2, "当前状态 已原路退回");
+      assert.equal(await field("paid").inputValue(), "7");
+      await click("记一笔");
+      await page.locator(".sheet").waitFor({ state: "detached" });
+      await page.reload();
+      await click("账本");
+      const entries = page.locator(".entry");
+      await entries.first().waitFor();
+      assert.equal(await entries.count(), 1);
+      assert.match(await entries.first().innerText(), /7\.00/);
+      assert.deepEqual(errors, []);
+      console.log("refunded Alipay requires review");
+      await page.close();
+      continue;
+    }
+    if (swap === "payment" || swap === "takeout") {
+      if (width === 320)
+        await page.addStyleTag({ content: "html{font-size:200%!important}" });
+      await page.waitForFunction(() => window.jobs?.length === 1);
+      const coffee = swap === "payment";
+      await page.evaluate(
+        (rows) => window.jobs[0](false, 1, rows),
+        coffee
+          ? [
+              "微信支付",
+              "账单详情",
+              "当前状态 支付成功",
+              "-18.50",
+              "商户全称",
+              "示例咖啡店",
+              "付款时间：2026年2月3日 09:05:30",
+            ]
+          : [
+              "美团外卖",
+              "店铺：示例餐厅",
+              "招牌牛肉面 ×1",
+              "优惠 ¥5",
+              "实付 ¥22.50",
+              "下单时间",
+              "2026-02-03 12:15",
+            ],
+      );
+      await field("time").waitFor();
+      assert.equal(
+        await field("paid").inputValue(),
+        coffee ? "18.50" : "22.50",
+      );
+      assert.equal(
+        await field("time").inputValue(),
+        coffee ? "09:05" : "12:15",
+      );
+      assert.equal(
+        await page
+          .getByRole("button", {
+            name: coffee ? "咖啡奶茶" : "午餐",
+            exact: true,
+          })
+          .getAttribute("aria-pressed"),
+        "true",
+      );
+      for (const rail of ["记录类型", "场景"]) {
+        const selected = page.locator(
+          '[aria-label="' + rail + '"] [aria-pressed=true]',
+        );
+        await selected.waitFor();
+        await page.waitForFunction((label) => {
+          const btn = document.querySelector(
+            '[aria-label="' + label + '"] [aria-pressed=true]',
+          );
+          const a = btn.getBoundingClientRect(),
+            b = btn.parentElement.getBoundingClientRect();
+          return a.left >= b.left - 1 && a.right <= b.right + 1;
+        }, rail);
+      }
+      await click("记一笔");
+      await page.locator(".sheet").waitFor({ state: "detached" });
+      await click("账本");
+      await page.locator(".entry").click();
+      await page
+        .locator(".detail")
+        .getByText(coffee ? /09:05/ : /12:15/)
+        .waitFor();
+      assert.deepEqual(errors, []);
+      console.log(swap, "synthetic OCR passed");
+      await page.close();
+      continue;
+    }
     if (swap === "camera") {
       async function capture(accept) {
         await click("订单截图 / 拍物识图");
@@ -326,7 +623,7 @@ try {
       await visible(button("停止识别"), "retry");
       await page.waitForFunction(() => window.jobs.length === 3);
       await page.evaluate(() => window.jobs[2](false, 2));
-      await visible(page.getByText("有多件商品，请核对单件实付"), "review");
+      await visible(page.getByText("检测到多件商品，请确认单品价格"), "review");
       assert.equal(await field("paid").inputValue(), "");
       await page.evaluate(() => window.sendImage("manual"));
       await accept.click();
@@ -336,7 +633,7 @@ try {
         el.scrollIntoView({ block: "center" }),
       );
       await page.evaluate(() => window.jobs[3](false, 2));
-      await visible(page.getByText("有多件商品，请核对单件实付"), "typing");
+      await visible(page.getByText("检测到多件商品，请确认单品价格"), "typing");
       await visible(field("paid"), "active");
       assert.ok(
         await field("paid").evaluate((el) => el === document.activeElement),
@@ -361,7 +658,7 @@ try {
           { n, title, parts },
         );
         await page
-          .getByText(/本地离线 · 订单|核对单件实付/)
+          .getByText(/本地离线 · 订单|确认单品价格/)
           .first()
           .waitFor();
       }
@@ -452,7 +749,8 @@ try {
       await click("用于当前草稿");
       await page.waitForFunction(() => window.jobs.length > 3);
       await page.evaluate((n) => window.jobs.pop()(false, n), n);
-      if (n !== 1) await page.getByText("有多件商品，请核对单件实付").waitFor();
+      if (n !== 1)
+        await page.getByText("检测到多件商品，请确认单品价格").waitFor();
       else
         await page
           .getByText(/标题不完整/)

@@ -75,6 +75,12 @@ export function Labels({
   const v = computeItemValuation(item, today);
   return (
     <>
+      {item.isReceivedGift && (
+        <small className="gift">
+          <Gift size={15} />
+          {item.giftFrom ? item.giftFrom + "送的" : "收到的礼物"}
+        </small>
+      )}
       {owner && (detail || owner.id !== "self") && (
         <small className="owner">
           <Owner row={owner} />
@@ -162,10 +168,12 @@ export function useRecommendations(d: Draft) {
   );
   const auto =
     !d.base && !d.manual.has("tags")
-      ? rec
-          .filter((r) => r.autoSelectRecommended)
-          .slice(0, 2)
-          .map((r) => r.tag)
+      ? d.scan?.suggestedTags?.length
+        ? d.scan.suggestedTags
+        : rec
+            .filter((r) => r.autoSelectRecommended)
+            .slice(0, 2)
+            .map((r) => r.tag)
       : [];
   return {
     category:

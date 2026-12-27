@@ -1,3 +1,4 @@
+import { Scenes, presets } from "./Quick";
 import { Actions } from "../components/Actions";
 import { OwnerChoice, Tags, useRecommendations } from "./Labels";
 import { Scanner, type Inbox } from "./Scanner";
@@ -375,6 +376,19 @@ export function Editor({
             inert={busy}
             className="stack body"
           >
+            {!d.base && (
+              <Choice
+                label="记录类型"
+                style="strip modes"
+                value={d.kind}
+                options={[
+                  ["durable", "耐用品"],
+                  ["consumable", "消耗品"],
+                  ["instant", "即时消费"],
+                ]}
+                select={(kind) => change({ kind: kind as Draft["kind"] })}
+              />
+            )}
             <Scanner
               cover={
                 <button
@@ -634,14 +648,75 @@ export function Editor({
                 )}
               </div>
             )}
+            {d.kind === "instant" && (
+              <>
+                <Scenes
+                  value={d.scene}
+                  select={(scene) =>
+                    change({
+                      scene,
+                      ...(!d.name || (d.scene && d.name === presets[d.scene])
+                        ? { name: presets[scene] }
+                        : {}),
+                    })
+                  }
+                />
+                <label>
+                  时间（选填）
+                  <input
+                    type="time"
+                    name="time"
+                    value={d.time}
+                    onChange={(e) => change({ time: e.target.value })}
+                  />
+                  <em>{errors.time}</em>
+                </label>
+              </>
+            )}
+            {d.kind === "consumable" && (
+              <label>
+                数量
+                <input
+                  placeholder="如 3 盒"
+                  value={d.quantity}
+                  onChange={(e) => change({ quantity: e.target.value })}
+                />
+              </label>
+            )}
+            {d.kind === "durable" && (
+              <>
+                <button
+                  className="soft"
+                  role="switch"
+                  aria-checked={d.gift}
+                  onClick={() => {
+                    pulse();
+                    change({ gift: !d.gift });
+                  }}
+                >
+                  收到的礼物 <span className="toggle" />
+                </button>
+                {d.gift && (
+                  <label>
+                    谁送的
+                    <input
+                      placeholder="选填"
+                      value={d.from}
+                      onChange={(e) => change({ from: e.target.value })}
+                    />
+                  </label>
+                )}
+              </>
+            )}
             <div className="pair">
               <label>
-                购入价格
+                {d.kind === "instant" ? "实付" : "购入价格"}
                 <input
                   name="paid"
                   inputMode="decimal"
                   placeholder={symbol + " 0.00"}
-                  value={d.paid}
+                  disabled={d.kind === "durable" && d.gift}
+                  value={d.kind === "durable" && d.gift ? "0.00" : d.paid}
                   onChange={(e) => change({ paid: e.target.value })}
                 />
                 <em>{errors.paid}</em>
@@ -718,62 +793,73 @@ export function Editor({
               />
             </div>
             <Tags {...recommendations} change={(tags) => change({ tags })} />
-            <div>
-              状态
-              <Choice
-                label="状态"
-                style="chips"
-                options={Object.entries(statuses).filter(
-                  ([key]) =>
-                    key === "active" ||
-                    (d.base?.itemKind === "consumable"
-                      ? key === "finished"
-                      : d.base?.itemKind !== "instant" && key !== "finished"),
-                )}
-                value={d.status}
-                select={(status) =>
-                  change({ status: status as Draft["status"] })
-                }
-              />
-            </div>
-            <Settlement {...fields} />
-            <label>
-              参考现价
-              <input
-                name="current"
-                inputMode="decimal"
-                placeholder="可选"
-                value={d.current}
-                onChange={(e) =>
-                  change({ current: e.target.value, stamp: undefined })
-                }
-              />
-              <em>{errors.current}</em>
-              {d.stamp !== undefined && (
-                <small>采集于 {new Date(d.stamp).toLocaleString()}</small>
-              )}
-            </label>
-            <label>
-              商品链接
-              <input
-                name="url"
-                type="url"
-                placeholder="https://"
-                value={d.url}
-                onChange={(e) => {
-                  stop();
-                  loading(false);
-                  report("");
-                  change({ url: e.target.value });
-                }}
-              />
-              <em>{errors.url}</em>
-              {changesSource(d) && (
-                <small>
-                  保存后会移除旧来源的参考价和网络封面，保留本次手填内容和本地照片。
-                </small>
-              )}
-            </label>
+            {d.kind !== "instant" && (
+              <>
+                <div>
+                  状态
+                  <Choice
+                    label="状态"
+                    style="chips"
+                    options={Object.entries({
+                      ...statuses,
+                      active: d.kind === "consumable" ? "在用" : "服役中",
+                    }).filter(
+                      ([key]) =>
+                        key === "active" ||
+                        (d.kind === "consumable"
+                          ? key === "finished"
+                          : key !== "finished"),
+                    )}
+                    value={d.status}
+                    select={(status) =>
+                      change({ status: status as Draft["status"] })
+                    }
+                  />
+                </div>
+                <Settlement {...fields} />
+              </>
+            )}
+            {d.kind === "durable" && (
+              <>
+                <label>
+                  参考现价
+                  <input
+                    name="current"
+                    inputMode="decimal"
+                    placeholder="可选"
+                    value={d.current}
+                    onChange={(e) =>
+                      change({ current: e.target.value, stamp: undefined })
+                    }
+                  />
+                  <em>{errors.current}</em>
+                  {d.stamp !== undefined && (
+                    <small>采集于 {new Date(d.stamp).toLocaleString()}</small>
+                  )}
+                </label>
+                <label>
+                  商品链接
+                  <input
+                    name="url"
+                    type="url"
+                    placeholder="https://"
+                    value={d.url}
+                    onChange={(e) => {
+                      stop();
+                      loading(false);
+                      report("");
+                      change({ url: e.target.value });
+                    }}
+                  />
+                  <em>{errors.url}</em>
+                  {changesSource(d) && (
+                    <small>
+                      保存后会移除旧来源的参考价和网络封面，保留本次手填内容和本地照片。
+                    </small>
+                  )}
+                </label>
+              </>
+            )}
             <label>
               备注
               <textarea
@@ -787,23 +873,38 @@ export function Editor({
             {error && <em role="alert">{error}</em>}
             <div className="between">
               <div>
-                <small>预计日均</small>
-                <div>
-                  {computed?.days === 0 ? (
-                    "待生效 · 0 天"
-                  ) : computed ? (
-                    <ItemDaily {...computed} />
-                  ) : (
-                    <>—</>
-                  )}
-                </div>
+                {d.kind === "instant" ? (
+                  <>
+                    <small>记入账本 · {item.tags.length} 个标签</small>
+                    <Money value={preview ? item.purchasePrice : undefined} />
+                  </>
+                ) : (
+                  <>
+                    <small>预计日均</small>
+                    <div>
+                      {computed?.days === 0 ? (
+                        "待生效 · 0 天"
+                      ) : computed ? (
+                        <ItemDaily {...computed} />
+                      ) : (
+                        <>—</>
+                      )}
+                    </div>
+                  </>
+                )}
               </div>
               <button
                 className="primary"
                 disabled={busy || photo === "正在压缩…"}
                 onClick={persist}
               >
-                {busy ? "保存中…" : "保存"}
+                {busy
+                  ? "保存中…"
+                  : d.kind === "instant"
+                    ? "记一笔"
+                    : d.kind === "consumable"
+                      ? "保存消耗品"
+                      : "保存"}
               </button>
             </div>
           </footer>

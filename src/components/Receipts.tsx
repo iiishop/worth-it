@@ -9,6 +9,7 @@ export type Receipt = {
   message: string;
   draftKey?: string;
   removed?: ItemRecord;
+  change?: { after: ItemRecord; before?: ItemRecord };
   view?: string;
 };
 type Props = {
@@ -16,21 +17,23 @@ type Props = {
   paused: boolean;
   remove: (r: Receipt) => void;
   view: (id: string) => void;
-  undo: (item: ItemRecord) => Promise<boolean>;
+  undo: (item: ItemRecord, change?: Receipt["change"]) => Promise<boolean>;
 };
 export function Receipts({ queue, paused, remove, view, undo }: Props) {
   const r = queue[0],
     quiet = useQuiet(),
     x = useMotionValue(0);
+  const swiped = useRef(false);
+  const reversible = r.removed ?? r.change?.after;
   const [collapsed, hide] = useState(false),
     [focus, hold] = useState(false),
     [drag, touch] = useState(false),
     [failed, fail] = useState(false);
   const [active, setActive] = useState(!document.hidden);
   const receipt = useRef<HTMLElement>(null);
-  const [visible, see] = useState(!r.removed);
+  const [visible, see] = useState(!reversible);
   useEffect(() => {
-    if (!r.removed || !receipt.current) return;
+    if (!reversible || !receipt.current) return;
     const observer = new IntersectionObserver(
       ([entry]) => see(entry.intersectionRatio >= 0.99),
       { threshold: [0, 0.99] },
@@ -39,7 +42,7 @@ export function Receipts({ queue, paused, remove, view, undo }: Props) {
     return () => observer.disconnect();
   }, [r]);
   const [seconds, tick] = useState(9);
-  const time = useRef(r.removed ? 8500 : 2400);
+  const time = useRef(reversible ? 8500 : 2400);
   useEffect(() => {
     function check() {
       setActive(!document.hidden && document.hasFocus());
@@ -57,7 +60,7 @@ export function Receipts({ queue, paused, remove, view, undo }: Props) {
     if (paused || !visible || !active || focus || drag || failed) return;
     const start = performance.now(),
       timer = setTimeout(() => remove(r), time.current);
-    const clock = r.removed
+    const clock = reversible
       ? setInterval(
           () =>
             tick(
@@ -77,7 +80,7 @@ export function Receipts({ queue, paused, remove, view, undo }: Props) {
   }, [paused, visible, active, focus, drag, failed, r, remove]);
   function dismiss() {
     pulse();
-    if (r.removed) {
+    if (reversible && !failed) {
       hide(true);
       hold(false);
       touch(false);
@@ -85,8 +88,8 @@ export function Receipts({ queue, paused, remove, view, undo }: Props) {
     } else remove(r);
   }
   async function restore() {
-    if (!r.removed || paused) return;
-    if (await undo(r.removed)) remove(r);
+    if (!reversible || paused) return;
+    if (await undo(reversible, r.change)) remove(r);
     else fail(true);
   }
   return (
@@ -102,7 +105,7 @@ export function Receipts({ queue, paused, remove, view, undo }: Props) {
     >
       {collapsed ? (
         <button className="paper" onClick={restore}>
-          {failed ? "恢复失败，重试" : "撤销删除"}
+          {failed ? "恢复失败，重试" : r.change ? "撤销操作" : "撤销删除"}
         </button>
       ) : (
         <>
@@ -127,14 +130,16 @@ export function Receipts({ queue, paused, remove, view, undo }: Props) {
           <motion.div
             role="status"
             className={
-              r.message.startsWith("已保存") ? "toast celebrate" : "toast"
+              r.change || r.message.startsWith("已保存")
+                ? "toast celebrate"
+                : "toast"
             }
             style={{ x }}
             initial={quiet ? false : { y: 16, opacity: 0 }}
             animate={{ opacity: 1, y: 0 }}
             transition={quiet ? fade : toastSpring}
           >
-            {r.removed && !quiet && (
+            {reversible && !quiet && (
               <i
                 className="countdown"
                 style={{
@@ -146,10 +151,24 @@ export function Receipts({ queue, paused, remove, view, undo }: Props) {
                 }}
               />
             )}
-            {r.message.startsWith("已保存") && !quiet && <Burst />}
+            {(r.change || r.message.startsWith("已保存")) && !quiet && (
+              <Burst />
+            )}
             <motion.span
               className="grow"
-              onPanStart={() => touch(true)}
+              onPointerDown={() => {
+                swiped.current = false;
+              }}
+              onClick={() => {
+                if (!swiped.current && r.view) {
+                  remove(r);
+                  view(r.view);
+                }
+              }}
+              onPanStart={() => {
+                swiped.current = true;
+                touch(true);
+              }}
               onPan={(_, info) => {
                 if (!quiet) x.set(info.offset.x);
               }}
@@ -168,10 +187,11 @@ export function Receipts({ queue, paused, remove, view, undo }: Props) {
               }}
             >
               <Check size={16} />
-              {failed ? "恢复失败，请重试" : r.message}
+              {failed ? "操作失败，请核对后重试" : r.message}
+              {queue.length > 1 && <small> · 另 {queue.length - 1} 条</small>}
             </motion.span>
-            {r.removed && <small aria-hidden>{seconds} 秒</small>}
-            {r.removed && <button onClick={restore}>撤销</button>}
+            {reversible && <small aria-hidden>{seconds} 秒</small>}
+            {reversible && <button onClick={restore}>撤销</button>}
             {r.view && (
               <button
                 onClick={() => {

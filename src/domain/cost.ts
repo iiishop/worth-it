@@ -292,6 +292,8 @@ export function computeDailyLivingCost(
     throw new RangeError("统计天数必须为正整数");
   const end = ordinal(today),
     start = end - windowDays + 1;
+  const contributions: { row: ItemRecord; days: number; overlap: number }[] =
+    [];
   const durable = new Map<number, bigint>(),
     consumed = new Map<number, bigint>();
   let first = end,
@@ -301,7 +303,10 @@ export function computeDailyLivingCost(
     if (row.isReceivedGift || bought > end) continue;
     first = Math.min(first, bought);
     if (row.itemKind === "instant") {
-      if (bought >= start) instant = add(instant, row.purchasePrice);
+      if (bought >= start) {
+        instant = add(instant, row.purchasePrice);
+        contributions.push({ row, days: 1, overlap: 1 });
+      }
     } else if (row.itemKind === "consumable") {
       const last =
         row.status === "finished"
@@ -309,12 +314,14 @@ export function computeDailyLivingCost(
           : end;
       const overlap = Math.max(0, last - Math.max(start, bought) + 1);
       if (!overlap) continue;
+      contributions.push({ row, days: last - bought + 1, overlap });
       addDaily(
         consumed,
         last - bought + 1,
         BigInt(row.purchasePrice) * BigInt(overlap),
       );
     } else if (row.status === "active") {
+      contributions.push({ row, days: cost(row, today).days, overlap: 1 });
       addDaily(durable, cost(row, today).days, BigInt(row.purchasePrice));
     }
   }
@@ -338,6 +345,9 @@ export function computeDailyLivingCost(
     basisPoints[part.categoryId as keyof typeof basisPoints] = part.basisPoints;
   }
   return {
+    effectiveDays: days,
+    contributions,
+    instant,
     durableDailyCents,
     consumableDailyCents,
     instantDailyCents,

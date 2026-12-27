@@ -22,7 +22,6 @@ import {
 import {
   controlSpring,
   digitRoll,
-  cardExpandSpring,
   mediaSpring,
   fade,
   useQuiet,
@@ -56,16 +55,11 @@ export function Mark({ id, size = 16 }: { id: string; size?: number }) {
   const [Icon, color] = useStyle(id);
   return <Icon aria-hidden color={color} size={size} />;
 }
-export function shared(id?: string, part = "surface") {
-  return id ? "library/grid/" + id + "/" + part : undefined;
-}
 export function Cover({
-  id,
   category,
   image,
   preview = false,
 }: {
-  id?: string;
   category: string;
   image?: string;
   preview?: boolean;
@@ -78,8 +72,6 @@ export function Cover({
   return (
     <motion.span
       className="cover"
-      layoutId={quiet ? undefined : shared(id, "photo")}
-      transition={cardExpandSpring}
       style={{
         background: has
           ? "var(--slot)"
@@ -133,9 +125,31 @@ export function Choice({
 }) {
   const group = useId(),
     quiet = useQuiet();
+  const track = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const rail = track.current;
+    const active = rail?.querySelector<HTMLButtonElement>(
+      'button[aria-pressed="true"]',
+    );
+    if (!rail || !active || !rail.classList.contains("strip")) return;
+    function align() {
+      const box = rail!.getBoundingClientRect(),
+        selected = active!.getBoundingClientRect();
+      if (box.width && (selected.left < box.left || selected.right > box.right))
+        rail!.scrollLeft +=
+          (selected.left + selected.right - box.left - box.right) / 2;
+    }
+    align();
+    const observer = new ResizeObserver(align);
+    observer.observe(rail);
+    for (const button of rail.querySelectorAll("button"))
+      observer.observe(button);
+    return () => observer.disconnect();
+  }, [value, style, options.length]);
   return (
     <LayoutGroup id={group}>
       <motion.div
+        ref={track}
         layoutScroll
         role="group"
         aria-label={label}
@@ -179,7 +193,11 @@ function Wheel({ value, text }: { value: number; text: string }) {
     quiet = useQuiet();
   useLayoutEffect(() => {
     const box = ref.current;
-    if (!box?.closest(".money")) return;
+    if (
+      !box?.closest(".money") ||
+      box.closest(".quick,.living,.journal,.batch")
+    )
+      return;
     const digits = box.lastElementChild as HTMLElement;
     function fit() {
       if (!box?.clientWidth) return;

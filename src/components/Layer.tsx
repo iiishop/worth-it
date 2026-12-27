@@ -9,7 +9,6 @@ import { App } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import { cardExpandSpring, sheetSpring, fade, useQuiet } from "../theme/motion";
 import { pulse } from "../services/haptics";
-import { shared } from "./Parts";
 
 const stack = new Set<() => void>();
 export function installBack() {
@@ -41,13 +40,15 @@ export function useBack(close: () => void, active = true) {
 export function Layer({
   children,
   close,
-  id,
+  detail = false,
+  onEntered,
   label,
   blocked = false,
 }: {
   children: ReactNode;
   close: () => void;
-  id?: string;
+  detail?: boolean;
+  onEntered?: () => void;
   label: string;
   blocked?: boolean;
 }) {
@@ -64,7 +65,7 @@ export function Layer({
     speed: number;
     active: boolean;
   } | null>(null);
-  const sheet = !id;
+  const sheet = !detail;
   useBack(close, present);
   useLayoutEffect(() => {
     if (!present) return;
@@ -139,15 +140,14 @@ export function Layer({
   return (
     <motion.div
       className={"layer " + (sheet ? "bottom" : "")}
-      layoutRoot
       aria-hidden={!present || blocked}
       inert={!present || blocked}
       onClick={(e) => {
         if (e.target === e.currentTarget && sheet) close();
       }}
-      initial={{ opacity: quiet || sheet ? 0 : 1 }}
+      initial={{ opacity: sheet ? 0 : 1 }}
       animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
+      exit={{ opacity: sheet ? 0 : 1 }}
       transition={{ duration: quiet ? 0.08 : 0.16 }}
     >
       <motion.div
@@ -157,20 +157,42 @@ export function Layer({
         tabIndex={-1}
         ref={panel}
         className={sheet ? "sheet" : "detail"}
-        layoutScroll
-        layoutId={quiet ? undefined : shared(id)}
+        onAnimationComplete={() => {
+          if (present) onEntered?.();
+        }}
         style={{
           y,
           borderRadius: sheet ? "24px 24px 0 0" : 0,
         }}
-        initial={sheet && !quiet ? { y: "100%" } : false}
-        animate={sheet ? { y: 0 } : undefined}
-        exit={
-          sheet && !quiet
-            ? { y: "100%", transition: { duration: 0.2 } }
-            : undefined
+        initial={
+          sheet
+            ? !quiet && { y: "100%" }
+            : { opacity: 0, y: quiet ? 0 : 20, scale: quiet ? 1 : 0.97 }
         }
-        transition={quiet ? fade : sheet ? sheetSpring : cardExpandSpring}
+        animate={sheet ? { y: 0 } : { opacity: 1, y: 0, scale: 1 }}
+        exit={
+          sheet
+            ? !quiet
+              ? { y: "100%", transition: { duration: 0.2 } }
+              : undefined
+            : {
+                opacity: 0,
+                scale: quiet ? 1 : 0.98,
+                transition: { duration: quiet ? 0.08 : 0.16 },
+              }
+        }
+        transition={
+          quiet
+            ? fade
+            : sheet
+              ? sheetSpring
+              : {
+                  ...cardExpandSpring,
+                  restDelta: 0.1,
+                  restSpeed: 2,
+                  opacity: { duration: 0.18 },
+                }
+        }
         onScroll={(e) => {
           if (!sheet)
             e.currentTarget.toggleAttribute(

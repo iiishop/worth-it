@@ -1,0 +1,426 @@
+import { useContext, useEffect, useRef, useState } from "react";
+import { Delete, Plus } from "lucide-react";
+import { Choice, Money, Display } from "../components/Parts";
+import { Layer, useBack } from "../components/Layer";
+import { OwnerChoice } from "./Labels";
+import { localDay } from "../domain/cost";
+import { itemSchema, type ItemRecord, type QuickPreset } from "../domain/model";
+import { toFen } from "../services/shareText";
+import { pulse } from "../services/haptics";
+
+export const presets: Record<QuickPreset, string> = {
+  breakfast: "早餐",
+  lunch: "午餐",
+  dinner: "晚餐",
+  coffee: "咖啡奶茶",
+  snack: "零食",
+  daily: "日用品",
+  transport: "交通",
+  other: "其他",
+};
+export const kinds = { durable: "好物", consumable: "消耗", instant: "账本" };
+export type Kind = keyof typeof kinds;
+export function Scenes({
+  value,
+  select,
+  order = Object.keys(presets) as QuickPreset[],
+}: {
+  value?: QuickPreset;
+  select: (s: QuickPreset) => void;
+  order?: QuickPreset[];
+}) {
+  return (
+    <Choice
+      label="场景"
+      options={order.map((s) => [s, presets[s]])}
+      value={value ?? ""}
+      select={(s) => select(s as QuickPreset)}
+    />
+  );
+}
+
+export function Add({
+  label,
+  short,
+  long,
+}: {
+  label: string;
+  short: () => void;
+  long: () => void;
+}) {
+  const pending = useRef<{
+    id: number;
+    x: number;
+    y: number;
+    timer: number;
+  } | null>(null);
+  const [holding, hold] = useState(false);
+  const suppress = useRef(false);
+  function cancel() {
+    if (!pending.current) return;
+    clearTimeout(pending.current.timer);
+    pending.current = null;
+    suppress.current = true;
+    hold(false);
+  }
+  useBack(cancel, holding);
+  useEffect(() => {
+    window.addEventListener("blur", cancel);
+    document.addEventListener("visibilitychange", cancel);
+    return () => {
+      cancel();
+      window.removeEventListener("blur", cancel);
+      document.removeEventListener("visibilitychange", cancel);
+    };
+  }, []);
+  return (
+    <button
+      className="primary add"
+      aria-label={label}
+      data-holding={holding}
+      onContextMenu={(e) => e.preventDefault()}
+      onPointerDown={(e) => {
+        if (!e.isPrimary || e.button !== 0) return;
+        suppress.current = false;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        hold(true);
+        pending.current = {
+          id: e.pointerId,
+          x: e.clientX,
+          y: e.clientY,
+          timer: window.setTimeout(() => {
+            cancel();
+            long();
+          }, 400),
+        };
+      }}
+      onPointerMove={(e) => {
+        const p = pending.current,
+          b = e.currentTarget.getBoundingClientRect();
+        if (
+          p?.id === e.pointerId &&
+          (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 10 ||
+            e.clientX < b.left ||
+            e.clientX > b.right ||
+            e.clientY < b.top ||
+            e.clientY > b.bottom)
+        )
+          cancel();
+      }}
+      onLostPointerCapture={cancel}
+      onPointerCancel={cancel}
+      onPointerUp={(e) => {
+        if (pending.current?.id === e.pointerId) {
+          cancel();
+          suppress.current = false;
+        }
+      }}
+      onClick={(e) => {
+        if (!e.detail || !suppress.current) short();
+      }}
+    >
+      <Plus size={28} />
+    </button>
+  );
+}
+
+export function calculate(expression: string) {
+  if (!expression || /[.+-]$/.test(expression)) return;
+  let total = 0;
+  for (const term of expression.split(/(?=[+-])/)) {
+    const cents = toFen(term.replace(/^[+-]/, ""));
+    if (cents === undefined) return;
+    total += term.startsWith("-") ? -cents : cents;
+    if (!Number.isSafeInteger(total)) return;
+  }
+  return total;
+}
+export function quickDraft(items: ItemRecord[]) {
+  const counts = new Map<QuickPreset, number>();
+  for (const i of items)
+    if (i.itemKind === "instant" && i.quickPreset)
+      counts.set(i.quickPreset, (counts.get(i.quickPreset) ?? 0) + 1);
+  const order = (Object.keys(presets) as QuickPreset[]).sort(
+    (a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0),
+  );
+  return {
+    order,
+    id: crypto.randomUUID(),
+    date: localDay(new Date()),
+    scene: undefined as QuickPreset | undefined,
+    expression: "",
+    note: "",
+    ownerId: "self",
+  };
+}
+export type QuickDraft = ReturnType<typeof quickDraft>;
+export function Quick({
+  initial,
+  today,
+  busy,
+  error,
+  close,
+  save,
+  waiting,
+}: {
+  initial: QuickDraft;
+  today: string;
+  busy: boolean;
+  error: string;
+  waiting: boolean;
+  close: (d?: QuickDraft) => void;
+  save: (row: ItemRecord, rect: DOMRect) => void;
+}) {
+  const [d, set] = useState(initial),
+    [warn, report] = useState(""),
+    [writing, write] = useState(false),
+    [confirmed, confirm] = useState("");
+  const { owners, categories } = useContext(Display);
+  const repeat = useRef<{ pointer: number; timer: number } | null>(null),
+    erased = useRef(false);
+
+  const note = useRef<HTMLInputElement>(null);
+  const amount = calculate(d.expression);
+  const old = d.date !== today && confirmed !== today;
+  const problem = old
+    ? "请选择入账日期"
+    : amount === undefined
+      ? d.expression && !/[.+-]$/.test(d.expression)
+        ? "金额超出范围"
+        : "请补全金额"
+      : amount < 0
+        ? "合计不能为负数"
+        : !d.scene
+          ? "请选择场景"
+          : !owners.some((o) => o.id === d.ownerId)
+            ? "请重新选择归属"
+            : "";
+  function key(k: string) {
+    if (busy) return;
+    pulse("Light", "key" + k);
+    report("");
+    set((prev) => {
+      let text = prev.expression;
+      const last = text.split(/[+-]/).at(-1)!;
+      if (k === "退格") text = text.slice(0, -1);
+      else if (k === "清空") text = "";
+      else if (k === "+" || k === "-") {
+        if (text && !text.endsWith(".")) text = text.replace(/[+-]$/, "") + k;
+      } else if (k === ".") {
+        if (!last.includes(".")) text += last ? "." : "0.";
+      } else if (!/\.\d{2}$/.test(last)) text += k;
+      return { ...prev, expression: text };
+    });
+    if (
+      (k === "." && d.expression.split(/[+-]/).at(-1)?.includes(".")) ||
+      (/^\d$/.test(k) && /\.\d{2}$/.test(d.expression))
+    )
+      report("金额最多两位小数");
+  }
+  useEffect(() => {
+    function press(e: KeyboardEvent) {
+      if (
+        !writing &&
+        !e.isComposing &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        /^(?:[0-9.+-]|Backspace)$/.test(e.key)
+      ) {
+        e.preventDefault();
+        key(e.key === "Backspace" ? "退格" : e.key);
+      }
+    }
+    window.addEventListener("keydown", press);
+    return () => window.removeEventListener("keydown", press);
+  });
+  function stop() {
+    if (repeat.current) clearTimeout(repeat.current.timer);
+    repeat.current = null;
+  }
+  function release(e: React.PointerEvent) {
+    if (repeat.current?.pointer === e.pointerId) stop();
+  }
+  useEffect(() => {
+    window.addEventListener("blur", stop);
+    document.addEventListener("visibilitychange", stop);
+    return () => {
+      stop();
+      window.removeEventListener("blur", stop);
+      document.removeEventListener("visibilitychange", stop);
+    };
+  }, []);
+  function back() {
+    if (busy) return;
+    if (writing) {
+      note.current?.blur();
+      return;
+    }
+    close(
+      d.expression || d.scene || d.note || d.ownerId !== "self" ? d : undefined,
+    );
+  }
+  function submit(rect: DOMRect) {
+    if (problem || !d.scene || busy || localDay(new Date()) !== today) return;
+    const now = new Date();
+    save(
+      itemSchema.parse({
+        id: d.id,
+        itemKind: "instant",
+        name: presets[d.scene],
+        quickPreset: d.scene,
+        ownerId: d.ownerId,
+        purchaseDate: d.date,
+        occurredTime: now.toTimeString().slice(0, 5),
+        purchasePrice: amount,
+        channel: "其他",
+        categoryId:
+          d.scene === "daily" && categories.some((c) => c.id === "daily")
+            ? "daily"
+            : "other",
+        note: d.note || undefined,
+        status: "active",
+        tags: [],
+        createdAt: +now,
+        updatedAt: +now,
+      }),
+      rect,
+    );
+  }
+  return (
+    <Layer label="极速记一笔" close={back} blocked={busy}>
+      <div className="handle" />
+      <div className="quick" inert={busy}>
+        <header>
+          <h2>极速记一笔</h2>
+          <button
+            onClick={() => {
+              pulse();
+              close();
+            }}
+          >
+            放弃草稿
+          </button>
+          <button
+            onClick={() => {
+              pulse();
+              back();
+            }}
+          >
+            收起
+          </button>
+        </header>
+        {waiting && <small>收到图片 · 稍后处理</small>}
+        {old && (
+          <div className="row">
+            <button onClick={() => confirm(today)}>记到 {d.date}</button>
+            <button onClick={() => set({ ...d, date: today })}>今天</button>
+          </div>
+        )}
+        <Scenes
+          value={d.scene}
+          select={(scene) => set({ ...d, scene })}
+          order={d.order}
+        />
+        <div className="between readout">
+          <button aria-label="清空金额" onClick={() => key("清空")}>
+            {d.expression || "输入金额"}
+          </button>
+          <Money value={amount} />
+        </div>
+        <div className="quickOwner">
+          <OwnerChoice
+            value={d.ownerId}
+            select={(ownerId) => set({ ...d, ownerId })}
+          />
+          <input
+            ref={note}
+            aria-label="快捷备注"
+            placeholder="备注"
+            value={d.note}
+            onFocus={() => write(true)}
+            onBlur={() => write(false)}
+            onChange={(e) => set({ ...d, note: e.target.value })}
+          />
+        </div>
+        <small role="status">
+          {error || warn || problem || "将记入账本 · " + d.date}
+        </small>
+        {writing ? (
+          <button
+            className="soft"
+            onClick={() => note.current?.blur()}
+            onPointerDown={(e) => e.preventDefault()}
+          >
+            完成备注
+          </button>
+        ) : (
+          <div className="pad">
+            {[
+              "1",
+              "2",
+              "3",
+              "退格",
+              "4",
+              "5",
+              "6",
+              "+",
+              "7",
+              "8",
+              "9",
+              "-",
+              ".",
+              "0",
+              "记一笔",
+            ].map((k) => (
+              <button
+                key={k}
+                aria-label={k}
+                className={k === "记一笔" ? "primary" : "soft"}
+                disabled={k === "记一笔" && !!problem}
+                onContextMenu={(e) => e.preventDefault()}
+                onPointerDown={(e) => {
+                  if (k !== "退格" || e.button !== 0 || !e.isPrimary) return;
+                  stop();
+                  erased.current = false;
+                  const hold = { pointer: e.pointerId, timer: 0 };
+                  repeat.current = hold;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  hold.timer = window.setTimeout(function erase() {
+                    if (repeat.current !== hold) return;
+                    erased.current = true;
+                    key("退格");
+                    hold.timer = window.setTimeout(erase, 100);
+                  }, 450);
+                }}
+                onPointerMove={(e) => {
+                  if (repeat.current?.pointer !== e.pointerId) return;
+                  const box = e.currentTarget.getBoundingClientRect();
+                  if (
+                    e.clientX < box.left ||
+                    e.clientX > box.right ||
+                    e.clientY < box.top ||
+                    e.clientY > box.bottom
+                  ) {
+                    erased.current = true;
+                    stop();
+                  }
+                }}
+                onPointerLeave={release}
+                onPointerUp={release}
+                onPointerCancel={release}
+                onLostPointerCapture={release}
+                onClick={(e) => {
+                  if (k === "记一笔")
+                    submit(e.currentTarget.getBoundingClientRect());
+                  else if (k !== "退格" || !erased.current || !e.detail) key(k);
+                }}
+              >
+                {k === "退格" ? <Delete /> : k}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </Layer>
+  );
+}

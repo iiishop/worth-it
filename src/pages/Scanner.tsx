@@ -22,7 +22,7 @@ import { cropThumbnail } from "../services/thumbnailCropper";
 import { pulse } from "../services/haptics";
 import { compress } from "../services/photo";
 import { Layer } from "../components/Layer";
-import { clearScan, applyScan, edit, type Draft } from "./workflow";
+import { applyScan, edit, type Draft } from "./workflow";
 import { Crop, safe, type Source } from "./Crop";
 type ScanMode = "order" | "photo" | "camera";
 export type Inbox = {
@@ -212,34 +212,47 @@ export function Scanner({
         url: dataUrl,
         w: raw.imageWidth,
         h: raw.imageHeight,
-        box: crop?.thumbnailCropBox,
+        box:
+          crop?.thumbnailCropBox ??
+          (result.reviewCropBox && safe(result.reviewCropBox, privateBoxes)
+            ? result.reviewCropBox
+            : undefined),
         privateBoxes,
       });
-      if (result.reviewReason) {
-        set(clearScan);
+      if (result.reviewReason && !result.itemKind) {
+        set((old) => applyScan(old, result));
+        highlight(id);
         tell(
           result.reviewReason === "payment"
             ? "金额归属不明，请核对单件实付"
-            : "有多件商品，请核对单件实付",
+            : "检测到多件商品，请确认单品价格",
         );
         return;
       }
       const cover =
-        captured ||
-        (photo &&
-          result.name &&
-          raw.lines.length === 0 &&
-          result.confidence >= 0.8)
+        !result.itemKind &&
+        (captured ||
+          (photo &&
+            result.name &&
+            raw.lines.length === 0 &&
+            result.confidence >= 0.8))
           ? dataUrl
           : crop?.dataUrl;
       set((old) => applyScan(old, result, cover));
       highlight(id);
+      if (result.itemKind && result.purchasePriceCents === null) {
+        tell("本地离线 · 付款待核对，请确认实付金额");
+        pulse("Warning", "scan");
+        return;
+      }
       tell(
         captured && !result.name
           ? "本地离线 · 已选照片，请填写名称和价格"
           : photo
             ? "本地离线 · 实物建议"
-            : "本地离线 · 订单",
+            : result.itemKind
+              ? "本地离线 · " + (result.channel || "付款记录")
+              : "本地离线 · 订单",
       );
       if (!document.hidden) pulse("Success", "scan");
     } catch {
@@ -420,6 +433,11 @@ export function Scanner({
             <div className="grow">
               <strong role="status">
                 {message || "已保留识别内容，重裁需重选原图"}
+                {!running &&
+                  !candidate &&
+                  scan?.payment &&
+                  !d.name.trim() &&
+                  " · 请补充名称"}
               </strong>
               {running ? (
                 <button
@@ -443,19 +461,34 @@ export function Scanner({
               )}
             </div>
           </div>
-          {!running && scan && message && !message.startsWith("本地离线") && (
-            <small>未替换 · 已保留原草稿</small>
+          {!running && !candidate && scan?.orderTotalCents !== undefined && (
+            <small>
+              订单实付 ¥{(scan.orderTotalCents / 100).toFixed(2)} ·
+              仅供参考，请核对单件实付
+            </small>
           )}
+          {!running &&
+            candidate &&
+            scan &&
+            message &&
+            !message.startsWith("本地离线") && (
+              <small>未替换 · 已保留原草稿</small>
+            )}
           {!running && scan && (!message || message.startsWith("本地离线")) && (
             <>
               <small>
                 已填{" "}
-                {
-                  scan.applied.filter((k) => k !== "image" && !d.manual.has(k))
-                    .length
-                }{" "}
-                项{!d.image ? " · 没找到商品图" : ""}
-                {d.manual.has("paid") ? " · 保留了手填的购入价" : ""}
+                {scan.applied.filter((k) => k !== "image" && !d.manual.has(k))
+                  .length +
+                  Number(
+                    !!d.time && !d.manual.has("time") && d.kind === "instant",
+                  )}{" "}
+                项{!d.image && d.kind !== "instant" ? " · 没找到商品图" : ""}
+                {d.manual.has("paid") &&
+                  d.paid &&
+                  (d.kind === "instant"
+                    ? " · 保留了手填的实付金额"
+                    : " · 保留了手填的购入价")}
               </small>
               {title && (
                 <div className="titleCheck">
@@ -528,10 +561,10 @@ export function Scanner({
           )}
         </div>
       )}
-      {source && (
+      {source && !scan?.payment && (
         <div className="row wrap scanActions">
           <button onClick={() => cropFrom(source)}>
-            {d.image ? "微调裁剪" : "手动裁剪"}
+            {d.image ? "微调裁剪" : source.box ? "确认首件封面" : "手动裁剪"}
           </button>
           <button onClick={replace}>重新换图</button>
           <button

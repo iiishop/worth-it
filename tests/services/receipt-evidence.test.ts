@@ -92,3 +92,73 @@ it.each([
   });
   expect(result.itemKind).not.toBe("instant");
 });
+
+for (const header of ["支付成功", "微信支付", "支付成动", ""]) {
+  it.each([true, false])(
+    "uses the debit with header '" + header + "' and split fields %s",
+    (split) => {
+      const field = (label: string, value: string) =>
+        split ? [label, value] : [label + " " + value];
+      const result = parse(
+        ...(header ? [header] : []),
+        "青竹饭堂",
+        "-¥17.80",
+        ...field("支付时间", "2026-12-27 12:30:00"),
+        ...field("支付状态", "支付成功"),
+        ...field("订单金额", "¥25.00"),
+      );
+      expect(result).toMatchObject({
+        itemKind: "instant",
+        name: "青竹饭堂",
+        purchasePriceCents: 1780,
+        purchaseDate: "2026-12-27",
+        occurredTime: "12:30",
+        reviewReason: null,
+      });
+    },
+  );
+}
+
+it.each([
+  ["支付状态 支付成功"],
+  ["付款状态", "付款成功", "订单金额", "¥25"],
+  ["-¥17.80", "-¥16.80", "支付状态支付成功"],
+  ["-¥17.80", "支付状态 支付成功", "已退至原支付方式"],
+])("requires review without one settled debit %j", (...fields) => {
+  expect(parse("青竹饭堂", ...fields, "订单金额 ¥25")).toMatchObject({
+    itemKind: "instant",
+    purchasePriceCents: null,
+    reviewReason: "payment",
+  });
+});
+
+it.each([["支付状态支付成功"], []])(
+  "recognizes a compressed bill even with damaged labels %j",
+  (...status) => {
+    expect(
+      parse(
+        "支付戍功",
+        "青竹饭堂",
+        "-¥17.80",
+        "支付时间 2026-12-27 12:30:00",
+        ...status,
+        "订单金额领 ¥25.00",
+      ),
+    ).toMatchObject({
+      itemKind: "instant",
+      purchasePriceCents: 1780,
+      reviewReason: null,
+    });
+  },
+);
+it("respects an order header before its payment status", () => {
+  const result = parse(
+    "订单详情",
+    "示例相机",
+    "支付状态 支付成功",
+    "订单金额 ¥25",
+    "实付 ¥20",
+  );
+  expect(result.itemKind).toBeUndefined();
+  expect(result.purchasePriceCents).toBe(2000);
+});

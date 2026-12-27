@@ -527,3 +527,300 @@ it("keeps a cropped wallet debit private when only the method identifies the app
   });
   expect(JSON.stringify(r)).not.toContain("合成甲");
 });
+
+it.each([
+  "当前状态 已全额退款",
+  "交易状态：已部分退款",
+  "已退款",
+  "退款成功",
+  "退款中",
+  "已退回",
+  "退款金额 ¥18.50",
+])("requires review for %s despite a labelled total", (status) => {
+  expect(
+    parse("支付宝", "账单详情", "示例咖啡店", "实付 ¥18.50", status),
+  ).toMatchObject({ purchasePriceCents: null, reviewReason: "payment" });
+});
+it("does not mistake refund help for a reversed payment", () => {
+  expect(
+    parse(
+      "微信支付",
+      "当前状态 支付成功",
+      "实付 ¥18.50",
+      "申请退款",
+      "退款规则",
+    ).purchasePriceCents,
+  ).toBe(1850);
+});
+
+for (const app of ["支付宝", "微信支付", "美团外卖", "饿了么"]) {
+  it.each([
+    ["当前状态 已全额退款"],
+    ["当前状态 已原路退回"],
+    ["当前状态 交易成功 已全额退款"],
+    ["当前状态 支付成功（已退款）"],
+    ["当前状态", "支付成功", "已原路退回"],
+    ["待支付"],
+    ["付款状态", "交易成功(部分退款)"],
+    ["当前状态", "支付成功", "已原", "路退回"],
+    ["交易成功（未结算）"],
+    ["账单详情 · 交易状态 交易成功，已申请退款"],
+    ["付款结果：支付成功（原路退回）"],
+    ["当前状态", "未", "支付"],
+    ["支付成功", "交易状态 已撤销"],
+    ["当前状态 付款成功", "退款状态：已完成"],
+    ["交易成功", "款项已按原路退还"],
+    ["当前状态 支付成功（银行卡尾号1234）已原路退回"],
+  ])(app + " checks the entire status field %j", (...rows) => {
+    const result = parse(
+      app,
+      "账单详情",
+      ...rows,
+      "实付 ¥18.50",
+      "商户全称",
+      "示例咖啡店",
+      "付款时间：2026年2月3日 09:05:30",
+    );
+    expect(result).toMatchObject({
+      purchasePriceCents: null,
+      reviewReason: "payment",
+      storeName: "示例咖啡店",
+      purchaseDate: "2026-02-03",
+    });
+    expect(JSON.stringify(result)).not.toContain("1234");
+  });
+  it.each([
+    ["当前状态 支付成功", "申请退款", "退款规则"],
+    ["当前状态 交易成功（申请退款）", "退款帮助", "如何申请退款"],
+    ["支付成功", "退款申请入口", "原路退回说明"],
+    ["支付成功", "退款", "规则"],
+    ["支付成功", "退款到账时间说明", "查看退款规则"],
+    ["支付成功", "商户名称 原路退回咖啡店"],
+  ])(app + " separates help and actions %j", (...rows) => {
+    expect(
+      parse(
+        app,
+        "账单详情",
+        ...rows,
+        "实付 ¥18.50",
+        "商户全称",
+        "示例咖啡店",
+        "付款时间：2026年2月3日 09:05:30",
+      ),
+    ).toMatchObject({
+      purchasePriceCents: 1850,
+      reviewReason: null,
+      storeName: "示例咖啡店",
+      purchaseDate: "2026-02-03",
+    });
+  });
+}
+it("flags conflicting totals for review", () => {
+  expect(parse("支付宝", "实付 ¥20", "实付 ¥10")).toMatchObject({
+    purchasePriceCents: null,
+    reviewReason: "payment",
+  });
+});
+
+for (const app of ["支付宝", "微信支付", "美团外卖", "饿了么"]) {
+  it.each([
+    ["已退至原支付方式"],
+    ["已退至支付宝余额"],
+    ["已退至", "银行卡尾号1234"],
+    ["款项已退到原账户"],
+    ["已退", "至原支付方式"],
+    ["已退回银行卡尾号1234"],
+    ["实际退款 ¥18.50"],
+    ["实际退款", "¥18.50"],
+    ["已退金额 ¥18.50"],
+    ["已退金额", "¥18.50"],
+    ["已退 ¥5.00"],
+    ["累计退款 ¥5.00"],
+    ["退款金额 ¥5.00"],
+    ["退款去向：银行卡尾号1234"],
+    ["查看退款规则（已部分退款）"],
+    ["申请退款成功"],
+    ["退款申请处理中"],
+    ["商户已退款"],
+    ["支付处理中"],
+    ["交易状态", "处理中"],
+    ["当前状态 已退至原支付方式"],
+    ["已退款", "说明"],
+    ["申请退款", "处理中"],
+    ["退款", "到账时间说明", "实际退款 ¥5"],
+  ])(
+    app + " prioritizes refund evidence %j regardless of layout",
+    (...facts) => {
+      const total = "实付 ¥18.50";
+      for (const fields of [
+        [...facts, total],
+        [total, ...facts],
+        ["申请退款", ...facts, "退款规则", total],
+      ]) {
+        const result = parse(
+          app,
+          "账单详情",
+          "当前状态 支付成功",
+          ...fields,
+          "付款金额 ¥20",
+          "-25.00",
+          "商户全称",
+          "示例咖啡店",
+          "付款时间 2026-02-03 09:05",
+        );
+        expect(result).toMatchObject({
+          purchasePriceCents: null,
+          reviewReason: "payment",
+          storeName: "示例咖啡店",
+          purchaseDate: "2026-02-03",
+        });
+        expect(JSON.stringify(result)).not.toMatch(/银行|1234/);
+      }
+    },
+  );
+
+  it.each([
+    ["可申请退款"],
+    ["申请", "退款"],
+    ["退款金额说明"],
+    ["查看退款规则"],
+    ["退款到账时间说明"],
+    ["申请退款", "退款帮助"],
+    ["退款", "规则"],
+    ["商户名称 原路退回咖啡店"],
+    ["菜品", "退款牛肉面"],
+    ["退款套餐 ×1"],
+    ["配送超时赔付说明"],
+    ["支持七天无理由退款"],
+    ["退款", "到账时间说明"],
+  ])(app + " ignores non-settlement fields %j", (...fields) => {
+    expect(
+      parse(app, "当前状态 支付成功", ...fields, "实付 ¥18.50"),
+    ).toMatchObject({ purchasePriceCents: 1850, reviewReason: null });
+  });
+}
+
+it("separates a wrapped dish label from an actual refund field", () => {
+  const receipt = (...fields: string[]) =>
+    parse("美团外卖", "当前状态 支付成功", "菜品", ...fields, "实付 ¥18.50");
+  expect(receipt("退款甜品")).toMatchObject({
+    name: "退款甜品",
+    purchasePriceCents: 1850,
+    reviewReason: null,
+  });
+  expect(receipt("实际退款 ¥5")).toMatchObject({
+    purchasePriceCents: null,
+    reviewReason: "payment",
+  });
+});
+
+it.each([
+  ["商家已退款"],
+  ["商户退款金额 ¥18.50"],
+  ["商家部分退款", "¥5"],
+  ["菜品", "实际退款", "¥5"],
+  ["菜品", "已退至原账户"],
+  ["菜品", "退款金额", "¥5"],
+])("keeps settlement fields distinct from names %j", (...fields) => {
+  expect(
+    parse(
+      "美团外卖",
+      "当前状态 支付成功",
+      ...fields,
+      "实付 ¥18.50",
+      "商户全称 示例咖啡店",
+    ),
+  ).toMatchObject({
+    name: "示例咖啡店",
+    purchasePriceCents: null,
+    reviewReason: "payment",
+  });
+});
+
+for (const key of ["消费金额", "支付金额", "付款金额"]) {
+  it.each([true, false])(
+    key + " reconciles independent debits across fields (wrapped %s)",
+    (wrapped) => {
+      const field = (label: string, amount: string) =>
+        wrapped ? [label, amount] : [label + " " + amount];
+      const nominal = field(key, "¥48.20");
+      const actual = field("实付", "¥31.49");
+      const debit = "-¥31.49";
+      const check = (expected: number | null, ...fields: string[]) => {
+        expect(
+          parse(
+            "支付成功",
+            "示例咖啡店",
+            ...fields,
+            "支付时间 2026-12-27 12:30",
+          ),
+          fields.join(" / "),
+        ).toMatchObject({
+          purchasePriceCents: expected,
+          reviewReason: expected === null ? "payment" : null,
+          storeName: "示例咖啡店",
+          purchaseDate: "2026-12-27",
+        });
+      };
+      check(null, debit, ...nominal, "优惠 ¥7.20");
+      check(null, ...nominal, debit);
+      check(null, ...nominal, "优惠 ¥7.20", debit);
+      check(null, debit, "-¥31.50", ...field(key, "¥31.49"));
+      check(null, debit, ...field("实付款", "¥48.20"));
+      check(null, debit, ...actual, "-¥31.50");
+      check(null, debit, ...actual, "已退款");
+      check(null, ...field("订单金额", "¥48.20"), "优惠 ¥7.20");
+      check(4820, ...nominal);
+      check(3149, debit, ...field(key, "¥31.49"), debit);
+      check(3149, ...nominal, ...actual);
+      check(3149, debit, ...nominal, ...actual);
+      check(3149, ...field(key, "-¥48.20"), ...actual);
+      check(3149, ...actual, ...field("优惠", "-¥7.20"));
+      check(3149, ...field("订单金额", "¥48.20"), debit);
+      check(3149, ...field("优惠", "-¥7.20"), debit);
+    },
+  );
+}
+
+it.each([
+  ["支付成功", "-¥18.50", "消费金额 ¥25"],
+  ["付款成功 -¥18.50", "实付 ¥25"],
+  ["支付金额 ¥25", "优惠：7.20元", "−18.50"],
+  ["实付 ¥25", "优惠", "-¥7.20", "-¥18.50"],
+])("keeps signed debit conflicts visible %j", (...fields) => {
+  expect(parse("微信支付", ...fields)).toMatchObject({
+    purchasePriceCents: null,
+    reviewReason: "payment",
+  });
+});
+
+it("keeps a detail count separate from its wrapped discount", () => {
+  expect(
+    parse("支付宝", "优惠(2项)", "-¥7.20", "-¥17.80", "订单金额 ¥25"),
+  ).toMatchObject({ purchasePriceCents: 1780, reviewReason: null });
+});
+
+it("does not silently choose between distinct unlabelled receipt totals", () => {
+  expect(parse("支付宝", "支付成功 ¥25", "-¥17.80")).toMatchObject({
+    purchasePriceCents: null,
+    reviewReason: "payment",
+  });
+});
+
+it.each([
+  "优惠 ¥7.20 (已减)",
+  "优惠 7.20 明细",
+  "优惠 ¥7 / 2项",
+  "优惠 7元 (2项)",
+])(
+  "keeps the next debit independent after an annotated detail %s",
+  (detail) => {
+    expect(
+      parse("支付成功", "青竹饭堂", "消费金额 ¥25", detail, "-¥17.80"),
+    ).toMatchObject({ purchasePriceCents: null, reviewReason: "payment" });
+    expect(
+      parse("支付成功", "青竹饭堂", "订单金额 ¥25", detail, "-¥17.80")
+        .purchasePriceCents,
+    ).toBe(1780);
+  },
+);

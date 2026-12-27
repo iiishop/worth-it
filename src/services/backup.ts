@@ -54,6 +54,13 @@ export function describeFile(name: string, json: string) {
     time,
     version,
     settings,
+    kinds:
+      "好物 " +
+      items.filter((i) => !i.itemKind || i.itemKind === "durable").length +
+      " · 消耗 " +
+      items.filter((i) => i.itemKind === "consumable").length +
+      " · 账本 " +
+      items.filter((i) => i.itemKind === "instant").length,
     photos: photoCount(items),
   };
 }
