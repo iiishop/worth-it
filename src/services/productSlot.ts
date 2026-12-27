@@ -10,7 +10,11 @@ import {
 } from "./ocr/fields";
 import { baselines, sameBaseline } from "./receiptLayout";
 import { amount, priceParts } from "./priceLayout";
-import { comparableAmounts, orderCurrency } from "./screenshotPrice";
+import {
+  comparableAmounts,
+  orderCurrency,
+  screenshotPrice,
+} from "./screenshotPrice";
 import { toFen } from "./shareText";
 import type { OcrLine, OrderCandidate } from "./orderScreenshotTypes";
 import { isPrivateOrderText, identityKey } from "./orderScreenshotPrivacy";
@@ -168,7 +172,9 @@ export function itemRows(
       band.length === 1
         ? band[0].text.split(/\s*[|｜]\s*/)
         : band.map((r) => r.text);
-    const name = cells.findIndex((t) =>
+    // In a quantity/amount table the only remaining descriptive
+    // column identifies the item, independent of the heading wording.
+    const named = cells.findIndex((t) =>
       /^(?:商品|品名|商品名|商品名称|item|product)$/i.test(t),
     );
     const qty = cells.findIndex((t) => /^(?:数量|件数|qty|quantity)$/i.test(t));
@@ -177,6 +183,15 @@ export function itemRows(
       /^(?:金额|小计|实付|amount|subtotal)$/i.test(t),
     );
     const value = total < 0 ? unit : total;
+    const other = cells
+      .map((_, i) => i)
+      .filter((i) => ![qty, unit, total].includes(i));
+    const name =
+      named >= 0
+        ? named
+        : qty >= 0 && other.length === 1 && /^\p{L}+$/u.test(cells[other[0]])
+          ? other[0]
+          : -1;
     if (name >= 0 && value >= 0) {
       schema = { header: band, length: cells.length, name, qty, unit, value };
       continue;
@@ -253,11 +268,20 @@ export function quoteOptions(
   const { bands } = doc;
   // Count roles, not successful numeric observations. A missing number
   // is still a separate offer and must not select its neighbour.
-  const row = bands.findIndex(
-    (b) =>
-      b.length > 1 &&
-      b.every((r) => current.test(r.text) && doc.visible.includes(r)),
+  const offers = bands.flatMap((keys, row) =>
+    keys.length > 1 &&
+    keys.every((r) => current.test(r.text) && doc.visible.includes(r))
+      ? (quotePanel(doc, title, row) ?? [])
+      : [],
   );
+  if (offers.length) return offers;
+}
+function quotePanel(
+  doc: DocumentFacts,
+  title: (s: string) => boolean,
+  row: number,
+) {
+  const { bands } = doc;
   if (row < 1) return;
   const keys = bands[row];
   const observations = keys.map((k) =>
@@ -286,11 +310,14 @@ export function quoteOptions(
     const sourceBoxes = sources([name, ...(q?.sources ?? [key])]);
     const item: OrderCandidate = {
       name: name.text.replace(productLabel, "").trim(),
-      priceCurrency: q?.unit,
+      priceCurrency:
+        doc.unitConflict || (doc.unit && doc.unit !== q?.unit)
+          ? undefined
+          : q?.unit,
       purchasePriceCents: price,
       sourceBoxes,
     };
-    if (price === null || !q?.unit)
+    if (price === null || !item.priceCurrency)
       item.fieldReviews = [
         price === null
           ? {
@@ -309,6 +336,44 @@ export function quoteOptions(
     list.push(item);
   }
   return list;
+}
+
+// Count names before validating the price. An unreadable duplicate
+// still makes ownership ambiguous. Preserve punctuation and word breaks.
+export function matchingQuote(
+  doc: DocumentFacts,
+  offers: OrderCandidate[],
+  targetName?: string,
+) {
+  const normalize = (name: string) =>
+    name.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+  const target = normalize(targetName ?? "");
+  if (!target || /(?:…|\.{2,})$/.test(target)) return;
+  // A second price band without its own unambiguous headings
+  // must not silently leave the first band looking unique.
+  if (doc.visible.filter((r) => current.test(r.text)).length !== offers.length)
+    return;
+  const matches = offers.filter((o) => normalize(o.name) === target);
+  if (matches.length !== 1) return;
+  const selected = matches[0];
+  if (
+    !selected.priceCurrency ||
+    selected.fieldReviews?.length ||
+    screenshotPrice(selected, selected.priceCurrency) === null
+  )
+    return;
+  return {
+    name: selected.name,
+    purchasePriceCents: selected.purchasePriceCents,
+    priceCurrency: selected.priceCurrency,
+    selectedCandidateIndex: offers.indexOf(selected),
+    evidence: {
+      paymentStatus: "unknown" as const,
+      sourceBoxes: selected.sourceBoxes,
+    },
+    reviewReason: null,
+    fieldReviews: undefined,
+  };
 }
 
 export function cardPayments(

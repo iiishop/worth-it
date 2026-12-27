@@ -16,6 +16,7 @@ import {
   productCandidates,
   cardPayments,
   quoteOptions,
+  matchingQuote,
   screenContent,
   unitAmount,
   counter,
@@ -133,7 +134,7 @@ const discount = new RegExp(
 const controls =
   /^(?:order|receipt|date)\b|已收货|商品(?:详情|信息)|单价|^数量|感谢使用|订单|配送|发货|预售|时间|支付|付款|收货|交易|物流|售后|评价|包邮|复制|^(?:电子)?小票(?:详情|明细)?$|成功|^详情$|状态|待付|未付|取消|关闭|币种|货币单位|拼单|渠道|平台|提示|帮助|指南|说明/i;
 const skuPrefix =
-  /^(?:数量\s*)?[×xX*]\s*\d+[,，\s]*|^(?:规格|颜色分类|已选|型号)[:\s]*/;
+  /^(?:数量\s*)?[×xX*]\s*\d+[,，\s]*|^(?:规格|颜色分类|已选|型号)[:\s]*|^(?:材质|尺码|颜色)[:\s]+/;
 const trimEnd = /[\s∨>›»]+$/;
 
 // Only known object classes may become suggestions. Drop generic scene,
@@ -506,10 +507,17 @@ function summarizeLabels(input: OcrResult) {
 
 export function parseOrderScreenshot(
   input: OcrResult,
+  options?: { targetName?: string },
 ): OrderScreenshotParseResult {
-  return separateReceipts(input, parseSingle) ?? parseSingle(input);
+  return (
+    separateReceipts(input, parseSingle) ??
+    parseSingle(input, options?.targetName)
+  );
 }
-function parseSingle(input: OcrResult): OrderScreenshotParseResult {
+function parseSingle(
+  input: OcrResult,
+  targetName?: string,
+): OrderScreenshotParseResult {
   const page = pageRows(input);
   const { rows, mask, blocked } = page;
   if (nonTransaction(rows))
@@ -807,6 +815,8 @@ function parseSingle(input: OcrResult): OrderScreenshotParseResult {
           result.priceCurrency,
           document.unit,
         );
+  if (quotes)
+    Object.assign(result, matchingQuote(document, quotes, targetName));
   return result;
 }
 export { parseHoldingScreenshot } from "./holdingScreenshotParser";

@@ -95,7 +95,23 @@ function dates(rows: OcrLine[], visible: Set<OcrLine>) {
       if (!parts) return [];
       const prev = rows[i - 1],
         next = rows[i + 1];
-      const fragment = financialFragment(r);
+      // A date and the modifiers of its event can occupy separate
+      // boxes. Stop at the first complete financial role on this line.
+      let fragment = financialFragment(r);
+      if (!fragment) {
+        let suffix = "";
+        for (
+          let j = i + 1;
+          rows[j] && visible.has(rows[j]) && sameBaseline(r, rows[j]);
+          j++
+        ) {
+          suffix += rows[j].text;
+          if (keyPattern.test(suffix)) {
+            fragment = suffix;
+            break;
+          }
+        }
+      }
       if (refundSubject.test(fragment)) return [];
       const prefix = datePrefix(text) ? "" : text.slice(0, match.index).trim();
       const label =
@@ -233,7 +249,7 @@ export function analyzeDocument(
   veto?: PaymentVeto,
 ) {
   const blocked = new Set(rows.filter((r) => !visible.has(r)));
-  const unit = documentUnit(rows, blocked);
+  const { unit, unitConflict } = documentUnit(rows, blocked);
   const conditional = conditionalRows(rows, masked);
   const bands = baselines(rows);
   const table = itemRows(bands, unit);
@@ -501,6 +517,7 @@ export function analyzeDocument(
     incomplete,
     ...dates(rows, visible),
     unit,
+    unitConflict,
     visible: [...visible],
     bands,
     table,

@@ -28,7 +28,7 @@ export const refundSubject =
   /(?:\brefund(?:ed)?\b|(?:退货款|退差价|退费|返款|退款|退回|退还|返还))/iu;
 const credited = /(?:已?(?:入账|到账|完成|成功)|已退|已获|已返还)/;
 export const refund = new RegExp(
-  "(?:部分|全额|实际|累计|已)?" +
+  "(?:(?:已(?:经)?(?:完成)?|部分|全额|实际|累计)\\s*)*" +
     refundSubject.source +
     "(?:金额|额)?(?:[:\\s]*" +
     credited.source +
@@ -142,7 +142,10 @@ export function documentUnit(rows: OcrLine[], blocked: ReadonlySet<OcrLine>) {
       return parts.markerOnly ? [orderCurrency({ ...parts, digits: "1" })] : [];
     }),
   );
-  return units.size === 1 ? [...units][0] : undefined;
+  return {
+    unit: units.size === 1 ? [...units][0] : undefined,
+    unitConflict: units.size > 1,
+  };
 }
 export function perUnit(text: string) {
   return /(?:每|按|\/)\s*(?:月|期|天|日|年|周|季|小时)|^起(?:售|步)?$|(?:月|期|年)付|分期(?:价|金额)|\d[\d,.]*\s*(?:\p{Sc}|[A-Z]{3}|元|円)?\s*起(?:售|步|$)/iu.test(

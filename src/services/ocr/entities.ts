@@ -13,8 +13,20 @@ import { identityKey, isPrivateOrderText } from "../orderScreenshotPrivacy";
 import { columnPeer } from "./spatial";
 
 const detail = /^(?:商品|购物|购买)?(?:明细|品名|商品名称)[:：]?$/;
-const qualifier = /(?:款|码|型|色|装|版)$/;
-const documentLabel = /(?:回执|凭证|回单|清单)$/;
+const documentLabel = /(?:回执|凭证|回单|清单|收据|单据|小票)$/;
+// Within a single item block a subordinate line can be a
+// material, size or colour without a unit suffix. Never join columns.
+function modifier(title: OcrLine, next: OcrLine) {
+  const em = Math.max(title.box.height, next.box.height);
+  const dy = next.box.y - title.box.y;
+  if (dy <= 0 || dy > 3 * em || !columnPeer(title, [next])) return false;
+  return (
+    /(?:款|码|型|色|装|版|号)$/.test(next.text) ||
+    (next.box.height <= title.box.height &&
+      next.text.length <= title.text.length &&
+      /^[\p{L}\d.-]+$/u.test(next.text))
+  );
+}
 const business =
   /^(?:商户|商家|店铺|门店|商铺|卖家|销售方|店名|商店|seller|store|merchant)/i;
 
@@ -41,7 +53,9 @@ export function entities(
   const available = (r: OcrLine) =>
     readable(r) && !consumed.has(r) && label(r.text);
   const payment = observations.filter((o) => o.rank > 0);
-  const hasRefund = observations.some((o) => o.role === "refund");
+  const hasRefund =
+    document.rejected?.code === "refunded" ||
+    document.rejected?.code === "partial_refund";
   const itemized = observations.some((o) => o.role === "item");
   const sales = payment.some(
     (o) => o.role === "actual" || o.role === "basket" || o.role === "success",
@@ -75,6 +89,23 @@ export function entities(
     for (const [j, cell] of band.entries()) {
       const text = cell.text;
       if (documentLabel.test(text)) consumed.add(cell);
+      if (band.length === 1 && payment.length && readable(cell)) {
+        const pair = text.split(/\s{2,}/);
+        if (pair.length === 2 && documentLabel.test(pair[1]))
+          bind(cell, pair[0]);
+        if (pair.length === 2 && documentLabel.test(pair[0]))
+          bind(cell, pair[1]);
+        if (
+          pair.length === 2 &&
+          detail.test(pair[0]) &&
+          label(pair[1]) &&
+          !consumed.has(cell)
+        ) {
+          consumed.add(cell);
+          product = cell;
+          productText = pair[1];
+        }
+      }
       // When two keys sit under two values, the monetary pair anchors
       // the orientation. The other value belongs to the merchant key.
       if (
@@ -168,16 +199,14 @@ export function entities(
     const [first, next] = candidates;
     if (
       first &&
-      (!next ||
-        (candidates.length === 2 &&
-          qualifier.test(next.text) &&
-          columnPeer(first, [next])))
+      (!next || (candidates.length === 2 && modifier(first, next)))
     ) {
       product = first;
       variant =
         next &&
-        next.box.y - first.box.y >
-          2.2 * Math.max(first.box.height, next.box.height)
+        (!/\p{L}{2}/u.test(next.text) ||
+          next.box.y - first.box.y >
+            2.2 * Math.max(first.box.height, next.box.height))
           ? next
           : undefined;
     }
