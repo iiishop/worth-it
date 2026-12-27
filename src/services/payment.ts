@@ -1,5 +1,5 @@
 import { receiptLayout, type Field } from "./receiptLayout";
-import { recommendTags } from "./tagRecommender";
+import { recommendPaymentTags } from "./tagRecommender";
 import { day, type QuickPreset } from "../domain/model";
 import { isPrivateOrderText } from "./orderScreenshotPrivacy";
 import type {
@@ -223,95 +223,29 @@ function safeLabel(text: string) {
   );
 }
 
-// Seed transactions cover everyday services missing from the product
-// taxonomy. Keep them separate from OCR extraction and personal history.
-// Compare adjacent characters anywhere in the label, never single Han
-// characters or a required merchant suffix.
-type Scene = "coffee" | "transport" | "daily" | "meal";
-const examples: Record<Scene, string[]> = {
-  coffee: ["午后拿铁", "冰美式", "拿铁加浓", "热美式"],
-  transport: [
-    "城市公交月票",
-    "公交换乘地铁",
-    "地铁交通卡",
-    "公共交通出行",
-    "夜间打车",
-    "打车出行",
-  ],
-  daily: ["社区便利店", "便利零售", "生鲜超市", "超市采购"],
-  meal: [
-    "职工食堂午饭",
-    "学生食堂",
-    "餐厅晚餐",
-    "餐厅堂食",
-    "面馆早餐",
-    "小面馆",
-    "街边饭馆",
-    "饭馆聚餐",
-  ],
-};
-function features(text: string) {
-  return new Set(
-    Array.from(text.matchAll(/(?=(\p{Script=Han}{2}))/gu), (m) => m[1]),
-  );
-}
-// Accept only features supported by independent samples. One incidental
-// overlap (e.g. time of day) cannot become a category by itself.
-const profiles = (Object.keys(examples) as Scene[]).map((scene) => {
-  const counts = new Map<string, number>();
-  for (const example of examples[scene]) {
-    for (const token of features(example))
-      counts.set(token, (counts.get(token) ?? 0) + 1);
-  }
-  return { scene, counts };
-});
-const tagScenes: Partial<Record<string, Scene>> = {
-  咖啡: "coffee",
-  通勤: "transport",
-  日用囤货: "daily",
-  速食: "meal",
-};
-function classify(text: string, takeout: boolean) {
-  const scores = new Map<Scene, number>();
-  const tokens = features(text);
-  for (const profile of profiles) {
-    let score = 0;
-    for (const token of tokens)
-      if ((profile.counts.get(token) ?? 0) >= 2) score++;
-    scores.set(profile.scene, score);
-  }
-  // Prefer a direct recommendation over a single partial match.
-  for (const { tag, confidence } of recommendTags({ name: text })) {
-    const scene = tagScenes[tag];
-    if (scene)
-      scores.set(scene, scores.get(scene)! + (confidence === "high" ? 2 : 1));
-  }
-  if (takeout) scores.set("meal", scores.get("meal")! + 1);
-  const [best, second] = [...scores].sort((a, b) => b[1] - a[1]);
-  return best[1] > second[1] ? best[0] : undefined;
-}
 function scene(
-  text: string,
+  name: string | null,
+  storeName: string | null,
   time: string | undefined,
   takeout: boolean,
 ): [QuickPreset, string[]] {
-  const preset = classify(text, takeout);
-  if (preset === "coffee") return [preset, ["咖啡"]];
-  if (preset === "transport") return [preset, ["交通"]];
-  if (preset === "daily") return [preset, ["商超"]];
-  if (preset === "meal") {
-    const hour = Number(time?.slice(0, 2));
-    const meal =
-      hour < 10
-        ? "breakfast"
-        : hour < 15
-          ? "lunch"
-          : hour < 22
-            ? "dinner"
-            : "snack";
-    return [time ? meal : "other", takeout ? ["外卖", "餐饮"] : ["餐饮"]];
-  }
-  return ["other", []];
+  const tags = recommendPaymentTags({ name, storeName });
+  if (takeout && !tags.includes("餐饮")) tags.push("餐饮");
+  if (tags.length !== 1) return ["other", []];
+  const [tag] = tags;
+  if (tag === "咖啡") return ["coffee", tags];
+  if (tag === "交通") return ["transport", tags];
+  if (tag === "商超") return ["daily", tags];
+  const hour = Number(time?.slice(0, 2));
+  const meal =
+    hour < 10
+      ? "breakfast"
+      : hour < 15
+        ? "lunch"
+        : hour < 22
+          ? "dinner"
+          : "snack";
+  return [time ? meal : "other", takeout ? ["外卖", "餐饮"] : ["餐饮"]];
 }
 
 const head = new RegExp(
@@ -433,7 +367,8 @@ export function parsePayment(
   }
   name ??= storeName;
   const [quickPreset, suggestedTags] = scene(
-    [name, storeName].join(" "),
+    name,
+    storeName,
     occurredTime,
     takeout,
   );

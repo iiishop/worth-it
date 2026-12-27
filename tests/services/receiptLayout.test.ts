@@ -529,3 +529,15 @@ it.each([
     ).toMatchObject(review);
   }
 });
+it.each(["星港咖啡超市", "便利公交出行", "星云机场地铁餐厅"])(
+  "does not rank conflicting categories for %s",
+  (name) => {
+    expect(
+      scan(
+        ...wallet,
+        line("实付 ¥36", 0.1, 0.18),
+        line("商户名称：" + name, 0.1, 0.32),
+      ),
+    ).toMatchObject({ quickPreset: "other", suggestedTags: [] });
+  },
+);

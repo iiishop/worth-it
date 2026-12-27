@@ -3,6 +3,7 @@ import { tagTaxonomy } from "../../src/domain/tagTaxonomy";
 import {
   affinityKeys,
   recommendTags,
+  recommendPaymentTags,
   type TagInput,
 } from "../../src/services/tagRecommender";
 
@@ -457,3 +458,43 @@ it.each([
     ).toEqual(["灯具"]);
   },
 );
+
+it.each([
+  ["北岸公交", "交通"],
+  ["湖畔Metro", "交通"],
+  ["星港便利", "商超"],
+  ["月湾食堂", "餐饮"],
+  ["银河拿铁", "咖啡"],
+  ["星空通勤", "交通"],
+  ["星云纸巾", "商超"],
+  ["海湾 Espresso", "咖啡"],
+])(
+  "enables consumption evidence only on payment records for %s",
+  (storeName, tag) => {
+    const input = { storeName };
+    expect(recommendPaymentTags(input)).toEqual([tag]);
+    expect(recommendPaymentTags({ name: storeName, storeName })).toEqual([tag]);
+  },
+);
+it.each([
+  "北岸公交",
+  "北岸便利",
+  "北岸食堂",
+  "云海拿铁",
+  "示例出行",
+  "示例超市",
+  "示例餐厅",
+])("does not add payment concepts to products or history for %s", (name) => {
+  expect(tags({ name })).toEqual([]);
+  expect(affinityKeys({ name })).toEqual(["root:" + name]);
+  expect(recommendPaymentTags({ name })).toHaveLength(1);
+  expect(tags({ name: "机械键盘", storeName: name })).toEqual(
+    tags({ name: "机械键盘" }),
+  );
+});
+it("keeps distinct payment categories visible and ignores incidental equipment", () => {
+  expect(
+    new Set(recommendPaymentTags({ name: "北岸咖啡", storeName: "星空超市" })),
+  ).toEqual(new Set(["咖啡", "商超"]));
+  expect(recommendPaymentTags({ name: "咖啡机" })).toEqual([]);
+});
