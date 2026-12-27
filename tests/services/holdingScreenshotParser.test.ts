@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseHoldingScreenshot } from "../../src/services/holdingScreenshotParser";
 
 function parse(...texts: string[]) {
@@ -463,4 +463,109 @@ it("distinguishes available shares, market value and unit cost in a complete tab
       avgCost: "9.00",
     },
   ]);
+});
+
+describe("current quantity ownership", () => {
+  const period = [
+    "600021 岑屿 当前持有 200 股",
+    "600022 槐序云帆 上月持有 100 股",
+    "600023 合成丙 计划持有 300 股",
+    "600024 合成丁 当前持有 400 股",
+  ];
+  const positions = (rows: string[][]) =>
+    parseHoldingScreenshot({
+      lines: rows.flatMap((r, i) =>
+        r
+          .map((text, j) => ({
+            text,
+            box: {
+              x: j / r.length,
+              y: i * 0.1,
+              width: 0.91 / r.length,
+              height: 0.05,
+            },
+          }))
+          .reverse(),
+      ),
+    })
+      .filter((r) => r.shares)
+      .map((r) => [r.symbol, r.shares]);
+  it.each(["spaced", "joined", "boxes"])(
+    "binds current labels in %s",
+    (mode) => {
+      expect(
+        positions(
+          period.map((r) =>
+            mode === "boxes"
+              ? r.split(" ")
+              : [mode === "joined" ? r.replaceAll(" ", "") : r],
+          ),
+        ),
+      ).toEqual([
+        ["600021", "200"],
+        ["600024", "400"],
+      ]);
+    },
+  );
+  it.each(["岑屿", "槐序云帆"])(
+    "ignores independent available fields for %s",
+    (name) => {
+      for (const fields of [
+        ["目前持有 37 股", "可用 13 股"],
+        ["可用 13 股", "目前持有 37 股"],
+      ]) {
+        expect(positions([["600031 " + name, ...fields]])).toEqual([
+          ["600031", "37"],
+        ]);
+      }
+    },
+  );
+  it.each([
+    "上月 持有 37 股 成本价 9",
+    "预计持有 37 股",
+    "持仓 37 股 持仓 13 股",
+    "持仓 37 元",
+    "持仓 37元",
+    "持仓 37 份",
+    "持有 ¥37",
+    "持有 37 万元",
+  ])("does not infer shares from %s", (field) => {
+    expect(positions([["证券代码 600031", field]])).toEqual([]);
+  });
+  it("retains qualifiers on adjacent lines and clears them at the next code", () => {
+    expect(
+      positions([
+        ["证券代码 600031"],
+        ["上月"],
+        ["持有 37 股"],
+        ["600032 槐序云帆 计划持有 13 股"],
+        ["成本价 11"],
+        ["证券代码 600033"],
+        ["持有 7 股"],
+      ]),
+    ).toEqual([["600033", "7"]]);
+  });
+  it("rejects contradictory evidence even across rows", () => {
+    expect(
+      positions([
+        ["证券代码 600031", "持有 37 股"],
+        ["持仓 13 股"],
+        ["600031 当前持有 37 股"],
+      ]),
+    ).toEqual([]);
+    expect(
+      positions([["600031 当前持有 37 股"], ["600031 当前持有 13 股"]]),
+    ).toEqual([]);
+  });
+  it("isolates headers and private fields", () => {
+    expect(
+      positions([
+        ["资金账号："],
+        ["600031 岑屿 当前持有 37 股"],
+        ["证券代码证券名称可用数量持仓数量成本价"],
+        ["600032 合成甲 13 37 9.00"],
+        ["600033 合成乙 14 99元 2.00"],
+      ]),
+    ).toEqual([["600032", "37"]]);
+  });
 });

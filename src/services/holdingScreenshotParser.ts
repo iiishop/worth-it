@@ -37,7 +37,7 @@ function visualRows(lines: OcrLine[], blocked: Set<OcrLine>) {
     row
       .sort((a, b) => a.box.x - b.box.x)
       .map((l) => l.text)
-      .join(" ")
+      .join("\t")
       .split(/[\r\n]+/)
       .map((line) => ({ line, excluded: row.some((l) => blocked.has(l)) })),
   );
@@ -86,11 +86,11 @@ function incompleteIdentity(text: string) {
 const quantityHeader = /^(?:持仓数量|持股数|持有份额|持仓份额|份额)$/;
 const costHeader = /^(?:成本价|成本均价|单位成本|平均成本)$/;
 const position =
-  /持仓数量|持有数量|持股数量|持股数|持有份额|持仓份额|份额|持仓|持有/;
+  /持仓数量|持有数量|持股数量|持股数|持有份额|持仓份额|份额|持仓|持有|持股/;
 const price = /成本价|成本均价|单位成本|平均成本价?|每股成本|每份成本/;
 const code =
-  /^(A股|港股|美股|基金)?\s*((?:证券|股票|基金)?代码)?[:\s]*([A-Z]{1,6}(?:\.[A-Z])?|\d{5,6})(?=\s|$)/;
-const title = /(?:^(?:证券|股票|基金)|\s(?:证券|股票|基金)?)名称[:\s]*([^\s]+)/;
+  /^(A股|港股|美股|基金)?\s*((?:证券|股票|基金)?代码)?[:\s]*([A-Z]{1,6}(?:\.[A-Z])?|\d{5,6})(?=\s|[\p{Script=Han}]|$)/u;
+const title = /(?:^|\s)(?:证券|股票|基金)?名称[:\s]*([^\s]+)/;
 const nameToken =
   /^(?=.*[\p{Script=Han}A-Za-z])[\p{Script=Han}A-Za-z0-9().-]{2,32}$/u;
 
@@ -121,25 +121,97 @@ function decimal(token: string) {
   if (number && /[1-9]/.test(number)) return number.replaceAll(",", "");
 }
 
-function labelled(label: RegExp) {
-  return new RegExp(
-    "(?:^|\\s)(?:" + label.source + ")[:\\s]*(?:(?:HK\\$|[$¥])\\s*)?(\\S+)",
+// Tabs preserve box breaks, newlines preserve wrapped lines. Neither
+// terminates a qualifier. Match the whole quantity including its unit.
+const field = new RegExp(
+  "(?:(当前|目前)\\s*)?(" +
+    position.source +
+    ")[:\\s]*" +
+    "([+\\-\\d,.]+)(?:\\s*(股|份|shares))?(?=$|[;|]|\\s*(?:可用|当前|目前|持仓|持有)|\\s)",
+  "gu",
+);
+const costField = new RegExp(
+  "(?:^|\\s)(?:" + price.source + ")[:\\s]*(?:(?:HK\\$|[$¥])\\s*)?(\\S+)",
+);
+const nextField = new RegExp(
+  "^(?:" +
+    [
+      position.source,
+      price.source,
+      "现价|当前价|最新价|净值|市值|可用|目前|当前",
+    ].join("|") +
+    ")",
+);
+
+function quantity(raw: string, market: HoldingCandidate["market"]) {
+  const match = raw.match(/^([\d,.]+)(股|份|shares)?$/);
+  if (!match) return;
+  const unit = match[2];
+  if (
+    unit &&
+    (market === "CN_FUND" ? unit !== "份" : unit !== "股" && unit !== "shares")
+  )
+    return;
+  return decimal(match[1]);
+}
+
+function unitCost(raw?: string) {
+  if (raw && !/[股份]$/.test(raw)) return decimal(raw);
+}
+
+// Only complete preceding fields establish the start of a bare label.
+// An unknown prefix might be historical, even on the previous line.
+function fieldBoundary(prefix: string) {
+  return /^(?:(?:证券|股票|基金)?名称[:\s]*[^\s]+\s+)?(?:(?:可用(?:数量)?|可卖数量|成本价|平均成本|现价|最新价|市值)[:\s]*[\d,.]+\s*(?:股|份|元)?\s*)*$/u.test(
+    prefix.trimStart(),
   );
 }
-const sharesField = labelled(position);
-const costField = labelled(price);
 
-function fill(
-  row: HoldingCandidate,
-  name?: string,
-  shares?: string,
-  cost?: string,
+interface PositionBlock {
+  row: HoldingCandidate;
+  body: string[];
+  explicit: boolean;
+}
+
+function readBlock(
+  { row, body, explicit }: PositionBlock,
+  evidence: Set<string>,
 ) {
-  if (name && nameToken.test(name)) row.name ??= name;
-  const quantity = shares && decimal(shares);
-  const avgCost = cost && decimal(cost);
-  if (quantity) row.shares ??= quantity;
-  if (avgCost) row.avgCost ??= avgCost;
+  const text = body.join("\n").trim();
+  const name = body[0].match(title)?.[1];
+  if (name && nameToken.test(name)) row.name = name;
+  const cost = unitCost(text.match(costField)?.[1]);
+  if (cost) row.avgCost = cost;
+
+  let offset = 0;
+  let invalid = false;
+  for (const match of text.matchAll(field)) {
+    const prefix = text.slice(offset, match.index);
+    offset = match.index + match[0].length;
+    const [, present, , amount, unit] = match;
+    if (!present && !fieldBoundary(prefix)) {
+      invalid = true;
+      continue;
+    }
+    // A unitless amount must end the record or meet another field.
+    // In particular whitespace cannot separate a number from its currency.
+    const rest = text.slice(offset).trimStart();
+    const value = quantity(amount + (unit ?? ""), row.market);
+    if (
+      !value ||
+      (!unit && rest && !nextField.test(rest)) ||
+      (row.shares && row.shares !== value)
+    )
+      invalid = true;
+    else row.shares = value;
+  }
+  if (invalid) {
+    evidence.add("");
+    delete row.shares;
+  }
+  const us = row.market === "US" && text.match(/^([\d,.]+)\s+shares$/i);
+  if (us && decimal(us[1])) row.shares = us[1];
+  if (explicit || row.shares || row.avgCost) return row;
 }
 
 // An unknown run could represent several joined columns. Counting it as
@@ -180,13 +252,12 @@ function tableRow(headers: string[], cells: string[]) {
   const value = (field: RegExp) =>
     cells[headers.findIndex((h) => field.test(h))];
   const row = instrument(cells[0], headers[0] === "基金代码" ? "基金" : "");
-  if (row)
-    fill(
-      row,
-      value(/^(?:证券|基金|股票)?名称$/),
-      value(quantityHeader),
-      value(costHeader),
-    );
+  if (!row) return;
+  row.name = cells[1];
+  const shares = quantity(value(quantityHeader) ?? "", row.market);
+  const cost = unitCost(value(costHeader));
+  if (shares) row.shares = shares;
+  if (cost) row.avgCost = cost;
   return row;
 }
 
@@ -196,7 +267,30 @@ export function parseHoldingScreenshot({
 }: Pick<OcrResult, "lines">): HoldingCandidate[] {
   const blocked = privateRows(lines);
   const result: HoldingCandidate[] = [];
-  let current: HoldingCandidate | undefined;
+  // Resolve once per instrument, across wrapped fields and repeated rows.
+  // An invalid observation cannot be repaired by a second, looser path.
+  const quantities = new Map<string, Set<string>>();
+  function evidence(row: HoldingCandidate) {
+    const key = row.market + ":" + row.symbol;
+    let values = quantities.get(key);
+    if (!values) {
+      values = new Set<string>();
+      quantities.set(key, values);
+    }
+    return values;
+  }
+  function record(row: HoldingCandidate) {
+    if (row.shares) evidence(row).add(row.shares);
+    result.push(row);
+  }
+  let current: PositionBlock | undefined;
+  function finish() {
+    if (current) {
+      const row = readBlock(current, evidence(current.row));
+      if (row) record(row);
+      current = undefined;
+    }
+  }
   let headers: string[] | undefined;
   let privateSection = false;
   for (const { line, excluded } of visualRows(lines, blocked)) {
@@ -209,14 +303,14 @@ export function parseHoldingScreenshot({
       // An unfilled private label owns subsequent ambiguous rows. Only an
       // explicit instrument or column header can start a new section.
       privateSection ||= incompleteIdentity(text);
-      current = undefined;
+      finish();
       headers = undefined;
       continue;
     }
     if (/^(证券|股票|基金)代码(?:证券|股票|基金)?名称/.test(compact)) {
       headers = tableHeaders(compact);
       if (headers) privateSection = false;
-      current = undefined;
+      finish();
       continue;
     }
     if (headers && /^[A-Z0-9]/.test(text)) {
@@ -224,66 +318,40 @@ export function parseHoldingScreenshot({
       const cells = text.split(/\s+/);
       if (cells.some(isPrivateOrderText)) continue;
       const row = tableRow(headers, cells);
-      if (row) result.push(row);
+      if (row) record(row);
       continue;
     }
 
     if (excluded || isPrivateOrderText(text)) {
-      current = undefined;
+      finish();
       headers = undefined;
       continue;
-    }
-    // A share unit alone does not distinguish positions from trades.
-    // Never discard arbitrary words between the ticker and the amount.
-    if (
-      /卖出|清仓|成交|可用|可卖|买入|昨日|曾经|不再|未持有|已售|sold|available/i.test(
-        compact,
-      )
-    ) {
-      current = undefined;
-      continue;
-    }
-    const joined = compact.match(
-      /^(?:A股)?(\d{6})[\p{Script=Han}]{0,16}?(?:持有|持仓|持股)(?:数量|数)?:?([\d,.]+)股$/u,
-    );
-    const units =
-      joined ?? text.match(/^([A-Z]{1,6})\s+([\d,.]+)\s+(?:shares|SHARES)$/);
-    if (!privateSection && units) {
-      current = instrument(units[1], joined ? "A股" : "美股");
-      if (current && decimal(units[2])) {
-        fill(current, undefined, units[2]);
-        result.push(current);
-        continue;
-      }
     }
     const match = text.match(code);
-    if (privateSection) {
-      if (!match?.[1] && (!match?.[2] || match[2] === "代码")) continue;
-    }
-    if (!match && /^(?:(?:证券|股票|基金)?代码|A股|港股|美股)/.test(text))
-      current = undefined;
     if (match) {
+      finish();
       headers = undefined;
       const [, market, label, symbol] = match;
+      if (privateSection && !market && (!label || label === "代码")) continue;
       const hint =
         market ||
         (label === "基金代码" || /(?:持有|持仓)份额/.test(text) ? "基金" : "");
-      current =
-        market || label || sharesField.test(text) || costField.test(text)
-          ? instrument(symbol, hint)
-          : undefined;
-      if (current) {
+      const row = instrument(symbol, hint);
+      if (row) {
         privateSection = false;
-        result.push(current);
+        current = {
+          row,
+          explicit: !!(market || label),
+          body: [text.slice(match[0].length)],
+        };
       }
-    }
-    if (current)
-      fill(
-        current,
-        text.match(title)?.[1],
-        text.match(sharesField)?.[1],
-        text.match(costField)?.[1],
-      );
+    } else if (/^(?:(?:证券|股票|基金)?代码|A股|港股|美股|\d{5,})/.test(text)) {
+      finish();
+    } else if (current) current.body.push(text);
+  }
+  finish();
+  for (const row of result) {
+    if (evidence(row).size > 1) delete row.shares;
   }
   return result;
 }
