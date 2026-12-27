@@ -19,7 +19,10 @@ export async function priceWindows(browser, url) {
   const blocked = (page) => page.getByText(/暂时取不到现价/).waitFor();
   const product = "https://item.jd.com/synthetic";
   let requests = 0;
-  let release;
+  let release, releaseQuote;
+  const quote = new Promise((resolve) => {
+    releaseQuote = resolve;
+  });
   const pending = new Promise((resolve) => {
     release = resolve;
   });
@@ -28,6 +31,13 @@ export async function priceWindows(browser, url) {
     if (requests === 1) {
       await pending;
       return route.abort().catch(() => {});
+    }
+    if (requests > 3) {
+      await quote;
+      return route.fulfill({
+        contentType: "text/html",
+        body: '<script type="application/ld+json">{"@type":"Product","offers":{"price":199}}</script>',
+      });
     }
     await new Promise((resolve) => setTimeout(resolve, 700));
     await route.fulfill({ status: 403, body: "登录后查看" });
@@ -61,6 +71,15 @@ export async function priceWindows(browser, url) {
     }, product);
     await Promise.all(pages.map((page) => page.goto(url)));
     await Promise.all([first.waitForRequest(product), open(first)]);
+    const lockName = "worth-it:auto-price:shared";
+    const queued = (page) =>
+      page.waitForFunction(
+        async (name) =>
+          (await navigator.locks.query()).pending.some(
+            (lock) => lock.name === name,
+          ),
+        lockName,
+      );
     await back(first);
     release();
     await Promise.all(pages.map(open));
@@ -86,11 +105,82 @@ export async function priceWindows(browser, url) {
     await open(first);
     assert.equal(await price.textContent(), "¥250.00");
     assert.equal(requests, 3);
+    // An old request and its waiter must both yield to a third page's edit.
+    const readRow = async (expire = false) =>
+      first.evaluate(async (expire) => {
+        const db = await new Promise((resolve) => {
+          const request = indexedDB.open("WorthIt");
+          request.onsuccess = () => resolve(request.result);
+        });
+        const tx = db.transaction("items", expire ? "readwrite" : "readonly");
+        const store = tx.objectStore("items");
+        const request = store.get("shared");
+        if (expire)
+          request.onsuccess = () =>
+            store.put({
+              ...request.result,
+              lastPriceAutoCheckAt: "2025-01-01T00:00:00Z",
+            });
+        await new Promise((resolve) => (tx.oncomplete = resolve));
+        db.close();
+        return request.result;
+      }, expire);
+    await Promise.all(pages.map(back));
+    await readRow(true);
+    await Promise.all(pages.map((page) => page.reload()));
+    const editor = await context.newPage();
+    await editor.goto(url);
+    await Promise.all([first.waitForRequest(product), open(first)]);
+    await open(second);
+    await queued(second);
+    await open(editor);
+    await click(editor, "手动改价");
+    await editor.getByLabel("现价 · 清空可移除").fill("275");
+    await click(editor, "保存现价");
+    await price.filter({ hasText: "275.00" }).waitFor({ state: "attached" });
+    const saved = await readRow();
+    assert.equal(saved.currentPrice, 27500);
+    assert.equal(saved.priceHistory.at(-1).source, "manual");
+    releaseQuote();
+    await first.evaluate(
+      (name) => navigator.locks.request(name, () => {}),
+      lockName,
+    );
+    await first.reload();
+    assert.deepEqual(await readRow(), saved);
+    assert.equal(requests, 4, "no GET for a stale waiter");
+    // With no intervening edit, cancelling the first page frees the lock
+    // for an already queued second page.
+    await readRow(true);
+    await Promise.all(pages.map((page) => page.reload()));
+    let finish;
+    const delayed = new Promise((resolve) => {
+      finish = resolve;
+    });
+    await first.route(product, async (route) => {
+      await delayed;
+      await route.abort().catch(() => {});
+    });
+    try {
+      await Promise.all([first.waitForRequest(product), open(first)]);
+      await open(second);
+      await queued(second);
+      await back(first);
+    } finally {
+      finish();
+    }
+    await second
+      .locator(".valuePanel dd .sr-only")
+      .filter({ hasText: "199.00" })
+      .waitFor({ state: "attached" });
+    assert.equal(requests, 5, "one waiter takes over when the holder cancels");
+    assert.equal((await readRow()).currentPrice, 19900);
     console.log(
-      "price cancellation, cross-page cooldown, explicit refresh and conflicting edit passed",
+      "price cancellation, cross-page cooldown, explicit refresh, stale waiter and cancellation handoff passed",
     );
   } finally {
     release();
+    releaseQuote();
     await context.close();
   }
 }

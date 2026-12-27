@@ -68,32 +68,44 @@ export function recordPrice(
   });
 }
 
-export function maybeAutoRefreshPrice(
+export async function maybeAutoRefreshPrice(
   item: Identity,
   now = Date.now(),
   signal?: AbortSignal,
 ) {
-  // Hold the origin-wide lock through the cooldown write. A waiting page
-  // reads the committed row, or takes over if the first page cancelled.
-  const run = () => refresh(item, true, now, signal);
-  return navigator.locks
-    ? navigator.locks.request("worth-it:auto-price:" + item.id, run)
-    : run();
+  if (!navigator.locks) return refresh(item, { automatic: true, now, signal });
+  // Bind the queued check to the row that existed before waiting. A cancelled
+  // holder leaves it unchanged, so its waiter can take over without retargeting
+  // a replacement or overwriting a price entered during the wait.
+  const snapshot = await library.items.get(item.id);
+  if (!snapshot) return { status: "stale" } as const;
+  return navigator.locks.request("worth-it:auto-price:" + item.id, () =>
+    refresh(item, { automatic: true, now, signal, snapshot }),
+  );
 }
 export function refreshPriceNow(
   item: Identity,
   signal?: AbortSignal,
   preview = false,
 ) {
-  return refresh(item, false, Date.now(), signal, preview);
+  return refresh(item, { automatic: false, now: Date.now(), signal, preview });
 }
 
 async function refresh(
   { id }: Identity,
-  automatic: boolean,
-  now: number,
-  signal?: AbortSignal,
-  preview = false,
+  {
+    automatic,
+    now,
+    signal,
+    preview,
+    snapshot,
+  }: {
+    automatic: boolean;
+    now: number;
+    signal?: AbortSignal;
+    preview?: boolean;
+    snapshot?: TrackedItem;
+  },
 ) {
   if (signal?.aborted) return { status: "cancelled" } as const;
   if (running.has(id) && !running.get(id)?.aborted)
@@ -114,6 +126,8 @@ async function refresh(
       now - Date.parse(item.lastPriceAutoCheckAt) < cooldown
     )
       return { status: "skipped", reason: "cooldown" } as const;
+    if (snapshot && !sameItem(snapshot, item))
+      return { status: "stale" } as const;
     const openUrl = item.sourceUrl;
     const result = await parseLink(openUrl, signal);
     if (signal?.aborted) return { status: "cancelled" } as const;

@@ -349,3 +349,51 @@ it.each(["manual", "screenshot_ocr", "auto_fetch"] as const)(
     expect(saved?.priceHistory?.at(-1)?.source).toBe(source);
   },
 );
+
+it.each(["manual", "screenshot_ocr", "link", "replacement"] as const)(
+  "invalidates a pending automatic check after a queued %s change",
+  async (change) => {
+    const lock = vi.fn(async (_key: string, run: () => Promise<unknown>) => {
+      if (change === "link")
+        await library.items.update(item.id, {
+          sourceUrl: "https://shop.example/another",
+        });
+      else if (change === "replacement")
+        await library.items.put({ ...item, name: "replacement" });
+      else await recordPrice(item, 25000, change, now + 1);
+      const saved = await library.items.get(item.id);
+      const result = await run();
+      expect(await library.items.get(item.id)).toEqual(saved);
+      return result;
+    });
+    vi.stubGlobal("navigator", { locks: { request: lock } });
+    request.mockResolvedValueOnce(product());
+    expect((await maybeAutoRefreshPrice(item, now)).status).toBe("stale");
+    expect(lock).toHaveBeenCalledOnce();
+    expect(request).not.toHaveBeenCalled();
+  },
+);
+
+it("allows an unchanged waiter to take over after cancellation and rejects a cancelled waiter", async () => {
+  const controller = new AbortController();
+  const lock = vi.fn(async (_key: string, run: () => Promise<unknown>) => {
+    controller.abort();
+    return run();
+  });
+  vi.stubGlobal("navigator", { locks: { request: lock } });
+  request.mockResolvedValueOnce(product());
+  expect(
+    (await maybeAutoRefreshPrice(item, now, controller.signal)).status,
+  ).toBe("cancelled");
+  expect(request).not.toHaveBeenCalled();
+  expect((await maybeAutoRefreshPrice(item, now)).status).toBe("success");
+  expect(request).toHaveBeenCalledOnce();
+});
+
+it("does not enqueue a check for a removed row", async () => {
+  const lock = vi.fn();
+  vi.stubGlobal("navigator", { locks: { request: lock } });
+  await library.items.delete(item.id);
+  expect((await maybeAutoRefreshPrice(item, now)).status).toBe("stale");
+  expect(lock).not.toHaveBeenCalled();
+});
