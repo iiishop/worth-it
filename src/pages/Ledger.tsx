@@ -1,3 +1,4 @@
+import { TodayLink, Reminder } from "./pay/Today";
 import { PayLink } from "./pay/Privacy";
 import { useContext, useState, useMemo } from "react";
 import { motion } from "motion/react";
@@ -225,6 +226,8 @@ export function Ledger({
           入账和非消费出账只影响结余，不计入好物日均或每日开机成本。
         </small>
       </div>
+      <Reminder />
+      <TodayLink />
       <PayLink />
       <div className="between wrap">
         <small>仅筛明细</small>
@@ -260,7 +263,7 @@ export function Ledger({
           {g.rows.map((row) => {
             const flow = "direction" in row;
             const info = entryInfo(row);
-            const income = info.direction === "income";
+            const income = info.direction === "income" || info.base < 0;
             const Icon = income
               ? ArrowDownLeft
               : flow
@@ -281,7 +284,9 @@ export function Ledger({
                   <Icon size={18} />
                 </span>
                 <div>
-                  {info.title}
+                  {flow && row.category === "recurring"
+                    ? (row.note ?? info.title)
+                    : info.title}
                   <small>
                     {owners.find((o) => o.id === row.ownerId)?.name} ·{" "}
                     {flow ? labels[row.direction] : itemTypes[row.itemKind]}
@@ -292,7 +297,7 @@ export function Ledger({
                 </div>
                 <div className="entryAmount">
                   <Money
-                    value={info.base}
+                    value={Math.abs(info.base)}
                     sign={info.base ? (income ? "+" : "−") : undefined}
                   />
                   {row.currency !== baseCurrency && (

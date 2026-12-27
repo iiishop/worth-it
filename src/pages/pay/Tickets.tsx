@@ -1,0 +1,449 @@
+import { useState, useContext, useRef, type ReactNode } from "react";
+import { motion } from "motion/react";
+import {
+  Ticket,
+  ArrowLeft,
+  Plus,
+  House,
+  Crown,
+  ChevronRight,
+} from "lucide-react";
+import { Layer } from "../../components/Layer";
+import { Money } from "../../components/Parts";
+import { pulse } from "../../services/haptics";
+import { cardExpandSpring, fade, useQuiet } from "../../theme/motion";
+import { changeRenewal } from "../../domain/recurring";
+import { daysBetween, plusDays } from "../../domain/civil";
+import { library } from "../../data/library";
+import { reverseCharge } from "../../data/posting";
+import { Finance } from "./Today";
+import { EyeButton } from "./Privacy";
+import { PlanForm } from "./PlanForm";
+import {
+  plans,
+  quote,
+  writePlan,
+  recordOne,
+  Changed,
+  type Rule,
+} from "./tickets";
+
+export function Tickets({
+  selected,
+  close,
+  posted,
+  skipped,
+  islands,
+}: {
+  selected: string;
+  close: () => void;
+  posted: (keys: string[]) => void;
+  skipped: (r: Rule, date: string) => void;
+  islands: ReactNode;
+}) {
+  const { data, today } = useContext(Finance)!;
+  const [id, pick] = useState(selected);
+  const [editor, edit] = useState<{ seed: string; initial?: Rule }>();
+  const [confirm, ask] = useState<{
+    text: string;
+    label: string;
+    run: () => Promise<void>;
+  }>();
+  const [manual, setManual] = useState<{ scope: string; value: string }>();
+  const [error, report] = useState("");
+  const [busy, working] = useState(false);
+  const lock = useRef(false);
+  const quiet = useQuiet();
+  const rows = plans(data, today);
+  const current = rows.find((row) => row.rule.id === id) ?? rows[0];
+  const others = rows.filter((row) => row !== current);
+  const { rule: r, next: p, history = [] } = current ?? {};
+  const needRate = r && p && r.currency !== data.settings.baseCurrency;
+  const scope = JSON.stringify([r?.id, p?.date, data.settings.baseCurrency]);
+  const rate = manual?.scope === scope ? manual.value : "";
+  const setRate = (value: string) => setManual({ scope, value });
+  const converted = r && p && quote(data, r, p, rate);
+  const top = useRef<HTMLDivElement>(null);
+  function select(next: string) {
+    pick(next);
+    setRate("");
+    report("");
+    top.current?.closest(".detail")?.scrollTo(0, 0);
+  }
+  async function run(task: () => Promise<void>, undo = false) {
+    if (lock.current) return;
+    lock.current = true;
+    working(true);
+    report("");
+    try {
+      await task();
+      ask(undefined);
+      setRate("");
+      pulse(undo ? "Light" : "Success");
+    } catch (e) {
+      report(
+        e instanceof Changed
+          ? "计划或期次已变化，请返回核对"
+          : "未能保存，请核对后重试",
+      );
+      pulse("Warning");
+    } finally {
+      working(false);
+      lock.current = false;
+    }
+  }
+  function add(seed: string, initial?: Rule) {
+    report("");
+    edit({ seed, initial });
+    pulse();
+  }
+  function confirmAction(
+    label: string,
+    text: string,
+    run: () => Promise<void>,
+  ) {
+    report("");
+    ask({ label, text, run });
+    pulse();
+  }
+  function header(row: typeof current, front: boolean) {
+    const { rule, next } = row;
+    const delta = next ? daysBetween(today, next.date) : 0;
+    const label = !rule.active
+      ? "已暂停"
+      : !next
+        ? "无后续扣费"
+        : delta < 0
+          ? "逾期待核"
+          : delta === 0
+            ? "今天待核"
+            : delta + " 天后";
+    return (
+      <motion.button
+        className="ticketHead"
+        layoutId={quiet ? undefined : "ticket-" + rule.id}
+        transition={cardExpandSpring}
+        disabled={busy}
+        onClick={() => {
+          if (front) add("", rule);
+          else {
+            pulse();
+            select(rule.id);
+          }
+        }}
+      >
+        <Ticket size={22} />
+        <span>
+          {rule.name}
+          {!front && <small>{next?.date}</small>}
+        </span>
+        <b>{label}</b>
+        <ChevronRight size={17} />
+      </motion.button>
+    );
+  }
+  function back() {
+    if (!lock.current) close();
+  }
+  return (
+    <>
+      <Layer label="周期扣费" detail slide close={back} blocked={busy}>
+        <div
+          className="payPage chargeWall"
+          ref={top}
+          inert={!!editor || !!confirm}
+        >
+          <header>
+            <button aria-label="返回" onClick={back}>
+              <ArrowLeft />
+            </button>
+            <h2>周期扣费</h2>
+            <EyeButton />
+            <button className="soft" onClick={() => add("")} disabled={busy}>
+              <Plus size={16} />
+              新增
+            </button>
+          </header>
+          {!r ? (
+            <section className="ticketEmpty">
+              <Ticket size={55} />
+              <h2>下一笔固定开销是什么</h2>
+              <p>按服务天数，把每期自己承担的部分算进每天。</p>
+              <button className="primary" onClick={() => add("房租")}>
+                <House />
+                记房租
+              </button>
+              <button className="soft" onClick={() => add("会员")}>
+                <Crown />
+                记会员
+              </button>
+              <button onClick={() => add("")}>自定义</button>
+            </section>
+          ) : (
+            <>
+              <article className="chargeTicket">
+                {header(current, true)}
+                <motion.div
+                  key={r.id}
+                  initial={quiet ? false : { opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={quiet ? fade : cardExpandSpring}
+                >
+                  <div className="contract">
+                    <Money
+                      value={p?.amountMinor ?? r.amountMinor}
+                      currency={r.currency}
+                      iso
+                    />
+                    {p && (
+                      <small>
+                        {converted ? (
+                          <>
+                            约 <Money value={converted.amount} /> ·{" "}
+                            {converted.source}
+                          </>
+                        ) : (
+                          "汇率待补"
+                        )}
+                      </small>
+                    )}
+                  </div>
+                  <div className="tear">
+                    {p ? (
+                      <>
+                        <b>
+                          {p.date} {r.autoPost ? "自动记账" : "手动确认"}
+                        </b>
+                        <div>
+                          我付 {r.shareBps / 100}%{" "}
+                          {converted && (
+                            <>
+                              {" "}
+                              · <Money value={converted.mine} />
+                            </>
+                          )}
+                        </div>
+                        <small>
+                          覆盖 {p.date} 至 {plusDays(p.end, -1)}
+                          {converted && (
+                            <>
+                              {" "}
+                              · 约 <Money value={converted.daily} daily />
+                            </>
+                          )}
+                        </small>
+                        {p.date <= today && (
+                          <>
+                            {needRate && (
+                              <label>
+                                手动汇率（1 {r.currency} 折{" "}
+                                {data.settings.baseCurrency}）
+                                <input
+                                  inputMode="decimal"
+                                  value={rate}
+                                  onChange={(e) => setRate(e.target.value)}
+                                />
+                              </label>
+                            )}
+                            <button
+                              className="primary"
+                              disabled={busy || !converted}
+                              onClick={() =>
+                                run(async () => {
+                                  posted([
+                                    await recordOne(
+                                      r,
+                                      p,
+                                      today,
+                                      data.settings.baseCurrency,
+                                      rate,
+                                    ),
+                                  ]);
+                                })
+                              }
+                            >
+                              记这一期
+                            </button>
+                          </>
+                        )}
+                        <button
+                          className="soft"
+                          disabled={busy}
+                          onClick={() =>
+                            confirmAction(
+                              "确认跳过",
+                              "跳过 " + p.date + "，本期不记账、不分摊。",
+                              async () => {
+                                const changed = {
+                                  ...r,
+                                  skip: [...r.skip, p.date],
+                                };
+                                await writePlan(changed, r, today, p.date);
+                                skipped(changed, p.date);
+                              },
+                            )
+                          }
+                        >
+                          跳过 {p.date}
+                        </button>
+                      </>
+                    ) : (
+                      <p>
+                        {r.active
+                          ? "计划已结束或日期待核"
+                          : "暂停后续提醒与记账"}
+                      </p>
+                    )}
+                    <div className="payLine">
+                      <button disabled={busy} onClick={() => add("", r)}>
+                        编辑计划
+                      </button>
+                      <label>
+                        启用计划{" "}
+                        <input
+                          type="checkbox"
+                          role="switch"
+                          checked={r.active}
+                          disabled={busy}
+                          onChange={() =>
+                            confirmAction(
+                              "确认",
+                              r.active
+                                ? "暂停后续提醒和记账，已付服务仍按原期限分摊。"
+                                : "从 " + today + " 恢复，暂停期间不补记。",
+                              async () => {
+                                await writePlan(
+                                  changeRenewal(r, !r.active, today),
+                                  r,
+                                  today,
+                                );
+                              },
+                            )
+                          }
+                        />
+                      </label>
+                    </div>
+                    <small>只影响记物，不会取消商家续费。</small>
+                  </div>
+                </motion.div>
+              </article>
+              {others.map((row, i) => (
+                <div
+                  key={row.rule.id}
+                  className={"ticketStub stub" + Math.min(i, 2)}
+                >
+                  {i >= 2 &&
+                    (i === 2 ||
+                      others[i - 1].order.slice(0, 7) !==
+                        row.order.slice(0, 7)) && (
+                      <h3>
+                        {row.next?.date.slice(0, 7) ??
+                          (row.rule.active ? "已结束" : "已暂停")}
+                      </h3>
+                    )}
+                  {header(row, false)}
+                </div>
+              ))}
+              {error && <em role="alert">{error}</em>}
+              {history.length > 0 && (
+                <section className="ticketHistory">
+                  <h3>{r.name} · 历史期次</h3>
+                  <small>
+                    撤销记账会冲正现金流水，已付服务仍按原期限分摊。
+                  </small>
+                  {history.map((h) => (
+                    <div key={h.periodKey} className="payLine">
+                      <span>
+                        {h.date}
+                        <small>
+                          {h.skipped
+                            ? "已跳过"
+                            : h.reversed
+                              ? "已冲正 · 不再自动记"
+                              : "已记 · 未核销"}
+                          {!h.skipped && (
+                            <>
+                              {" "}
+                              ·{" "}
+                              <Money
+                                value={h.amount}
+                                currency={h.fx?.baseCurrency}
+                              />
+                            </>
+                          )}
+                        </small>
+                      </span>
+                      {!h.reversed && !h.skipped && (
+                        <button
+                          className="soft"
+                          disabled={busy}
+                          onClick={() =>
+                            run(async () => {
+                              await reverseCharge(library, h.periodKey);
+                            }, true)
+                          }
+                        >
+                          撤销入账
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </section>
+              )}
+            </>
+          )}
+        </div>
+      </Layer>
+      {editor && (
+        <PlanForm
+          {...editor}
+          history={editor.initial ? history : []}
+          data={data}
+          today={today}
+          busy={busy}
+          error={error}
+          close={() => {
+            edit(undefined);
+            report("");
+          }}
+          save={(rule) =>
+            run(async () => {
+              await writePlan(rule, editor.initial, today);
+              edit(undefined);
+              select(rule.id);
+            })
+          }
+        />
+      )}
+      {confirm && (
+        <Layer
+          label="确认操作"
+          blocked={busy}
+          close={() => {
+            if (!busy) ask(undefined);
+          }}
+        >
+          <div className="stack">
+            <h2>{confirm.text}</h2>
+            {error && <em role="alert">{error}</em>}
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={() => run(confirm.run)}
+            >
+              {confirm.label}
+            </button>
+            <button
+              className="soft"
+              disabled={busy}
+              onClick={() => ask(undefined)}
+            >
+              取消
+            </button>
+          </div>
+        </Layer>
+      )}
+      {!editor && !confirm && <div className="chargeDock">{islands}</div>}
+    </>
+  );
+}

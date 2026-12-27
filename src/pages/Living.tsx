@@ -1,3 +1,4 @@
+import { ChargeLink, TodayLink } from "./pay/Today";
 import { withFixedCosts } from "../data/posting";
 import { purchase } from "../domain/currency";
 import { useState, useLayoutEffect, useRef } from "react";
@@ -120,6 +121,9 @@ export function Living({
   } catch {
     return <em>合计超出范围，请调整筛选</em>;
   }
+  const fixed = total === null ? null : total - daily.totalDailyLivingCents;
+  const pct = (n: number) =>
+    total ? Math.round((10000 * n) / total) / 100 : 0;
   const values = monthly
     ? new Map(trend.months.map((m) => [m.month, m.amount]))
     : new Map(trend.days.map((d) => [d.date, d.amount]));
@@ -228,17 +232,18 @@ export function Living({
           <small>
             含周期扣费{" "}
             <Money value={total - daily.totalDailyLivingCents} daily /> ·
-            下方为物品与日常占比
+            按今日服务分摊
           </small>
         )}
         <div className="livingBar">
           {sections.map(
             ([k, name, , n]) =>
-              daily.basisPoints[k] > 0 && (
+              total !== null &&
+              daily[`${k}DailyCents`] > 0 && (
                 <button
                   key={k}
                   aria-label={name + "占比"}
-                  style={{ width: daily.basisPoints[k] / 100 + "%" }}
+                  style={{ width: pct(daily[`${k}DailyCents`]) + "%" }}
                   onClick={() => toggle(k)}
                 >
                   <motion.i
@@ -251,8 +256,13 @@ export function Living({
                 </button>
               ),
           )}
+          {fixed !== null && fixed > 0 && (
+            <span
+              style={{ width: pct(fixed) + "%", background: "var(--plot-6)" }}
+            />
+          )}
         </div>
-        {!daily.totalDailyLivingCents && <small>暂无可计算的占比</small>}
+        {!total && <small>暂无可计算的占比</small>}
         {sections.map(([k, name, Icon, n]) => {
           const entries = daily.contributions.filter(
             (c) => c.row.itemKind === k,
@@ -268,7 +278,7 @@ export function Living({
                 <Icon size={19} color={"var(--plot-" + n + ")"} />
                 <span>
                   {name}
-                  <small>{daily.basisPoints[k] / 100}%</small>
+                  <small>{pct(daily[`${k}DailyCents`])}%</small>
                 </span>
                 <Money value={daily[`${k}DailyCents`]} />
                 {part === k ? <Check size={16} /> : <ChevronRight size={16} />}
@@ -338,6 +348,22 @@ export function Living({
             </div>
           );
         })}
+        {data.charges.length > 0 && (
+          <>
+            <div className="payLine">
+              固定扣费 · 今天{" "}
+              {fixed === null ? (
+                "待核"
+              ) : (
+                <>
+                  {pct(fixed)}% <Money value={fixed} daily />
+                </>
+              )}
+            </div>
+            <ChargeLink />
+          </>
+        )}
+        <TodayLink stats />
       </section>
       <section className="stack">
         <div className="between">

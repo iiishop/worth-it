@@ -18,6 +18,7 @@ export type Receipt = {
   key: number;
   message: string;
   investment?: boolean;
+  charge?: { key: string; restore: () => Promise<void>; skip?: boolean };
   draftKey?: string;
   flow?: CashFlowRecord;
   removed?: ItemRecord;
@@ -47,7 +48,7 @@ function clockFor(r: Receipt) {
   let clock = clocks.get(r);
   if (!clock) {
     clock = {
-      left: r.removed || r.change || r.flow ? 8500 : 2400,
+      left: r.removed || r.change || r.flow || r.charge ? 8500 : 2400,
       compact: false,
       failed: false,
       pending: false,
@@ -322,7 +323,7 @@ function Notice({
   index,
   running,
 }: Props & { r: Receipt; expanded: boolean; index: number; running: boolean }) {
-  const reversible = r.removed ?? r.change?.after ?? r.flow;
+  const reversible = r.removed ?? r.change?.after ?? r.flow ?? r.charge;
   const canView = r.view && !!queue[0].flow === !!r.flow;
   const clock = clockFor(r);
   const quiet = useQuiet();
@@ -425,11 +426,22 @@ function Notice({
   }
   async function restore() {
     const item = r.removed ?? r.change?.after;
-    if (paused || clock.pending || closing.current || (!r.flow && !item))
+    if (
+      paused ||
+      clock.pending ||
+      closing.current ||
+      (!r.flow && !item && !r.charge)
+    )
       return;
     clock.pending = true;
     animate(opacity, 0.55, fade);
     try {
+      if (r.charge) {
+        await r.charge.restore();
+        pulse();
+        remove(r);
+        return;
+      }
       if (await (item ? undo(item, r.change) : undoFlow(r.flow!))) {
         remove(r);
         return;

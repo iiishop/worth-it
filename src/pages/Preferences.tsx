@@ -1,3 +1,4 @@
+import { ChargeLink } from "./pay/Today";
 import { SessionFile, useWorkspacePaused } from "../components/PrivateSurface";
 import { PayLink } from "./pay/Privacy";
 import { EyeButton } from "./pay/Privacy";
@@ -412,10 +413,11 @@ export function Preferences({
         <header>
           <h1>设置</h1>
           <EyeButton />
-          <small className="versionSeal">记物 · 1.3.0</small>
+          <small className="versionSeal">记物 · 1.4.0</small>
         </header>
         <div className="stack preferences">
           <PayLink />
+          <ChargeLink />
           <ExchangeSettings
             key={settings.baseCurrency}
             base={settings.baseCurrency}

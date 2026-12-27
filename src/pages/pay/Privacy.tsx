@@ -134,6 +134,7 @@ export function EyeButton() {
   const quiet = useQuiet();
   return (
     <button
+      type="button"
       className="payEye"
       onClick={toggle}
       aria-label={masked ? "显示薪资" : "隐藏薪资"}
