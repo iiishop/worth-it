@@ -1,5 +1,11 @@
 import { expect, it } from "vitest";
-import { cost, summary, formatMoney, localDay } from "../src/domain/cost";
+import {
+  computeDailyLivingCost,
+  cost,
+  summary,
+  formatMoney,
+  localDay,
+} from "../src/domain/cost";
 import { item } from "./item";
 const today = "2024-03-01";
 it("counts local calendar boundaries including leap day and DST", () => {
@@ -135,4 +141,42 @@ it("breaks equal spending and frequency ties by stable identifiers", () => {
     "third",
     "other",
   ]);
+});
+
+it.each([
+  [6, 120],
+  [4, 80],
+])(
+  "rounds 200 items at %i cents over ten days only after summing",
+  (purchasePrice, expected) => {
+    const rows = Array.from({ length: 200 }, (_, id) => ({
+      ...item,
+      id: String(id),
+      purchasePrice,
+      purchaseDate: "2024-02-20",
+    }));
+    expect(summary(rows, today).daily).toBe(expected);
+    expect(computeDailyLivingCost(rows, 30, today).durableDailyCents).toBe(
+      expected,
+    );
+  },
+);
+it("excludes even a profitable sale from active daily costs", () => {
+  expect(
+    summary(
+      [
+        { ...item, purchasePrice: 1, purchaseDate: "2024-02-27" },
+        {
+          ...item,
+          id: "b",
+          status: "sold",
+          purchaseDate: "2024-02-24",
+          purchasePrice: 0,
+          resalePrice: 5,
+          soldDate: today,
+        },
+      ],
+      today,
+    ).daily,
+  ).toBe(0);
 });

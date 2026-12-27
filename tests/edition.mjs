@@ -1,0 +1,197 @@
+import { visual } from "./visual.mjs";
+import { chromium } from "playwright";
+import { preview } from "vite";
+import { mkdir } from "node:fs/promises";
+import assert from "node:assert/strict";
+const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
+const browser = await chromium.launch();
+try {
+  for (const [width, height] of [
+    [390, 844],
+    [320, 480],
+    [360, 780],
+    [412, 915],
+  ]) {
+    const page = await browser.newPage({
+      viewport: { width, height },
+      isMobile: true,
+      hasTouch: true,
+      reducedMotion: width === 412 ? "reduce" : "no-preference",
+    });
+    page.setDefaultTimeout(4500);
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    const get = (name) =>
+      page.getByRole("button", { name, exact: true }).last();
+    const tap = (name) => get(name).tap();
+    const shot = async (name) => {
+      await page.waitForTimeout(340);
+      assert.equal(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+        true,
+        name,
+      );
+      if (process.env.SCREENSHOTS) {
+        await mkdir(process.env.SCREENSHOTS, { recursive: true });
+        await page.screenshot({
+          path: process.env.SCREENSHOTS + "/" + width + "-" + name + ".png",
+        });
+      }
+    };
+    await page.goto(server.resolvedUrls.local[0]);
+    await tap("记一物");
+    await shot("create");
+    const channel = get("购买渠道 · 其他");
+    if (width >= 360)
+      assert(
+        await channel.evaluate(
+          (b) =>
+            b.getBoundingClientRect().bottom <=
+            b.closest(".body").getBoundingClientRect().bottom,
+        ),
+      );
+    await channel.tap();
+    await tap("京东");
+    await get("购买渠道 · 京东").waitFor();
+    const field = (n) => page.locator(".sheet input[name=" + n + "]");
+    await field("name").fill("合成相机");
+    await field("paid").fill("7703.15");
+    await field("current").fill("9243.78");
+    await field("date").fill("2025-12-07");
+    await tap("送女朋友");
+    await page.getByLabel("自定义标签").fill("纪念");
+    await tap("添加");
+    await shot("tags");
+    const save = get("保存");
+    await save.scrollIntoViewIfNeeded();
+    const box = await save.boundingBox();
+    for (let n = 0; n < 2; n++)
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await page.locator(".card:visible").waitFor();
+    assert.equal(await page.locator(".card").count(), 1);
+    await shot("gift");
+    const amounts = page.locator(".passFigures .money");
+    assert.equal(
+      await amounts.first().locator(".sr-only").innerText(),
+      "¥7,703.15",
+    );
+    assert.equal(await amounts.count(), 2);
+    for (const amount of await amounts.all()) {
+      assert(
+        await amount.evaluate((el) => {
+          const groups = Array.from(
+            el.querySelectorAll(".wheelGroup"),
+            (group) => group.getBoundingClientRect(),
+          );
+          return (
+            groups.length > 0 &&
+            groups.every(
+              (box) =>
+                Math.abs(box.top - groups[0].top) < 1 &&
+                box.right <= el.getBoundingClientRect().right + 1,
+            )
+          );
+        }),
+        "single-line total and daily amount at " + width,
+      );
+    }
+    assert.equal(await page.locator(".toast:visible").count(), 1);
+    await tap("切换归属");
+    await tap("送女朋友");
+    await tap("统计");
+    assert.equal(await get("送女朋友").getAttribute("aria-pressed"), "true");
+    await tap("全部含已出退役");
+    await tap("全部时间");
+    await page.locator(".kpi").getByText("范围日均").waitFor();
+    await tap("全部");
+    await page.locator(".kpi").getByText("全库日均").waitFor();
+    await page.getByText(/热门标签 ·/).click();
+    await page.locator(".ownerLine").filter({ hasText: "#纪念" }).click();
+    await page.locator(".kpi").getByText("范围日均").waitFor();
+    await tap("#纪念 ×");
+    await tap("送女朋友");
+    await tap("在役物品");
+    await page.getByText("2025 年", { exact: true }).first().click();
+    await page.waitForTimeout(450);
+    await page.waitForFunction(() => {
+      const trend = document.querySelector(".trend");
+      return (
+        trend?.children.length === 12 &&
+        trend.lastElementChild.getBoundingClientRect().right <=
+          trend.getBoundingClientRect().right + 1
+      );
+    });
+    await page.locator(".valuation").scrollIntoViewIfNeeded();
+    await shot("market");
+    await page.getByText("保值与溢价榜").click();
+    await tap("买最值");
+    await page.locator(".valuation .rankRow").click();
+    await tap("更新现价");
+    await page.getByLabel("现价 · 清空可移除").fill("6162.52");
+    await tap("保存现价");
+    await page.locator(".detail .value").filter({ hasText: "80%" }).waitFor();
+    await page.keyboard.press("Escape");
+    await tap("设置");
+    await page.getByRole("switch").evaluate((el) => {
+      el.click();
+      el.click();
+      el.click();
+    });
+    await page.getByRole("group", { name: "货币符号" }).evaluate((el) => {
+      const b = el.querySelectorAll("button");
+      b[1].click();
+      b[3].click();
+      b[2].click();
+    });
+    await tap("浅色");
+    await page.reload();
+    await tap("设置");
+    assert.equal(
+      await page.getByRole("switch").getAttribute("aria-checked"),
+      "false",
+    );
+    assert.equal(await get("€").getAttribute("aria-pressed"), "true");
+    assert.equal(
+      await page.locator("html").getAttribute("data-theme"),
+      "light",
+    );
+    await shot("light");
+    await tap("物品");
+    await shot("porcelain");
+    await tap("筛选与排序");
+    await tap("纪念");
+    assert.equal(await page.locator(".card").count(), 1);
+    await tap("切换归属");
+    await tap("我的");
+    assert.equal(await page.locator(".card").count(), 0);
+    await tap("清除筛选");
+    await tap("设置");
+    await tap("新增归属");
+    await page.getByLabel("归属名称").fill("家人");
+    await tap("保存归属");
+    await page.getByText("家人", { exact: true }).first().waitFor();
+    await page
+      .locator(".ownerLine")
+      .filter({ hasText: "家人" })
+      .getByRole("button", { name: "管理", exact: true })
+      .tap();
+    await tap("删除归属");
+    await tap("移入我的并删除");
+    await page
+      .getByText("家人", { exact: true })
+      .first()
+      .waitFor({ state: "hidden" });
+    await visual(page, width, shot);
+    assert.deepEqual(errors, []);
+    await page.close();
+    console.log(
+      width,
+      "save shield, tags, scopes, month, valuation, rapid preferences, owner passed",
+    );
+  }
+} finally {
+  await browser.close();
+  await server.close();
+}

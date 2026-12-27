@@ -28,6 +28,7 @@ export interface OrderScreenshotParseResult {
   occurredTime?: string;
   quickPreset?: import("../domain/model").QuickPreset;
   suggestedTags?: string[];
+  reviewReason: import("./orderScope").ReviewReason | null;
   recognitionMode: RecognitionMode;
   imageLabels: ImageLabel[]; // filtered summary only
   name: string | null;

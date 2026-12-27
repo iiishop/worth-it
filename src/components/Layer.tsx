@@ -4,13 +4,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
-import {
-  animate,
-  motion,
-  useIsPresent,
-  useMotionValue,
-  useTransform,
-} from "motion/react";
+import { animate, motion, useIsPresent, useMotionValue } from "motion/react";
 import { App } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import { cardExpandSpring, sheetSpring, fade, useQuiet } from "../theme/motion";
@@ -60,8 +54,7 @@ export function Layer({
   const quiet = useQuiet(),
     present = useIsPresent(),
     panel = useRef<HTMLDivElement>(null);
-  const y = useMotionValue(0),
-    scale = useTransform(y, [0, 180], [1, 0.94]);
+  const y = useMotionValue(0);
   const pointer = useRef<{
     id: number;
     x: number;
@@ -92,7 +85,7 @@ export function Layer({
     )
       return;
     const handle = (e.target as Element).closest(
-      sheet ? ".handle" : ".cover,.handle",
+      sheet ? ".handle" : ".cover,.handle,h1",
     );
     if (!handle || (!sheet && panel.current?.scrollTop)) return;
     handle.setPointerCapture(e.pointerId);
@@ -168,7 +161,6 @@ export function Layer({
         layoutId={quiet ? undefined : shared(id)}
         style={{
           y,
-          scale: sheet ? 1 : scale,
           borderRadius: sheet ? "24px 24px 0 0" : 0,
         }}
         initial={sheet && !quiet ? { y: "100%" } : false}

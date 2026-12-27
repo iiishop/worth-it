@@ -1,4 +1,9 @@
 import { localDay } from "../domain/cost";
+import {
+  categoryAffinitySchema,
+  updateCategories,
+  type CategoryTable,
+} from "./categoryStats";
 import Dexie, { type Table } from "dexie";
 import { z } from "zod";
 import {
@@ -9,7 +14,6 @@ import {
   categorySchema,
   type ItemRecord,
   type CategoryRecord,
-  type AppSettings,
 } from "../domain/model";
 
 import {
@@ -39,7 +43,11 @@ const defaultOwners: OwnerRecord[] = [
   },
 ];
 
-const defaults: AppSettings = { currencySymbol: "¥", hapticsEnabled: true };
+const defaults: z.input<typeof settingsSchema> = {
+  themeMode: "dark",
+  currencySymbol: "¥",
+  hapticsEnabled: true,
+};
 const builtins: CategoryRecord[] = [
   ["digital", "数码", "phone", "sky"],
   ["clothes", "服饰", "shirt", "violet"],
@@ -57,7 +65,9 @@ const builtins: CategoryRecord[] = [
   builtin: true,
 }));
 
-const legacyItem = itemSchema.refine((row) => row.itemKind === "durable");
+const legacyItem = itemSchema.refine(
+  (row) => row.itemKind === "durable" && !row.isReceivedGift,
+);
 const snapshotFields = {
   items: z.array(
     z.preprocess(
@@ -72,6 +82,7 @@ const modernFields = {
   ...snapshotFields,
   exportedAt: z.iso.datetime(),
   owners: z.array(ownerSchema),
+  categoryAffinity: z.array(categoryAffinitySchema).optional(),
   tagAffinity: z.array(affinitySchema).optional(),
 };
 const backup = z
@@ -128,13 +139,20 @@ function parseBackup(json: string) {
 
 export class Library extends Dexie {
   declare owners: Table<OwnerRecord, string>;
+  declare categoryAffinity: CategoryTable;
   declare tagAffinity: AffinityTable;
   get itemWriteTables() {
-    return [this.items, this.owners, this.categories, this.tagAffinity];
+    return [
+      this.items,
+      this.owners,
+      this.categories,
+      this.tagAffinity,
+      this.categoryAffinity,
+    ];
   }
   declare items: Table<ItemRecord, string>;
   declare categories: Table<CategoryRecord, string>;
-  declare settings: Table<AppSettings, string>;
+  declare settings: Table<z.input<typeof settingsSchema>, string>;
   constructor(name = "WorthIt") {
     // Wait for durable commits before acknowledging writes in Android WebView.
     super(name, { chromeTransactionDurability: "strict" });
@@ -157,12 +175,24 @@ export class Library extends Dexie {
           .modify({ ownerId: "self", tags: [] });
       });
     this.version(3)
+      .stores({ categoryAffinity: "[key+categoryId],key" })
+      .upgrade(async (tx) => {
+        await updateCategories(
+          tx.table("categoryAffinity"),
+          [],
+          await tx.table("items").toArray(),
+        );
+      });
+    this.version(4)
       .stores({
         items:
           "id,categoryId,purchaseDate,status,updatedAt,ownerId,*tags,itemKind,&reorderedFrom",
       })
       .upgrade(async (tx) => {
-        await tx.table("items").toCollection().modify({ itemKind: "durable" });
+        await tx
+          .table("items")
+          .toCollection()
+          .modify({ itemKind: "durable", isReceivedGift: false });
       });
     this.on("populate", (tx) => tx.table("owners").bulkAdd(defaultOwners));
   }
@@ -214,7 +244,7 @@ export class Library extends Dexie {
   async preferences() {
     return settingsSchema.parse(await this.settings.get("app"));
   }
-  async saveSettings(value: AppSettings) {
+  async saveSettings(value: z.input<typeof settingsSchema>) {
     await this.settings.put(settingsSchema.parse(value), "app");
   }
   async saveCategory(value: CategoryRecord) {
@@ -243,6 +273,7 @@ export class Library extends Dexie {
           before,
           before.map((i) => ({ ...i, categoryId: "other" })),
         );
+        await updateCategories(this.categoryAffinity, before, []);
         await items.modify({ categoryId: "other" });
       } else if (await items.first()) {
         throw new Error("分类仍有物品");
@@ -273,6 +304,7 @@ export class Library extends Dexie {
         throw new Error("分类不存在");
       if (!(await this.owners.get(row.ownerId))) throw Error("归属不存在");
       const old = await this.items.get(row.id);
+      await updateCategories(this.categoryAffinity, old ? [old] : [], [row]);
       await updateAffinity(this.tagAffinity, old ? [old] : [], [row]);
       await this.items.put(row);
     });
@@ -324,6 +356,7 @@ export class Library extends Dexie {
         tags,
         channel,
         imageDataUrl,
+        objectClass,
         storeName,
         skuSpec,
         purchasePrice,
@@ -338,6 +371,7 @@ export class Library extends Dexie {
         tags,
         channel,
         imageDataUrl,
+        objectClass,
         storeName,
         skuSpec,
         purchasePrice,
@@ -357,12 +391,19 @@ export class Library extends Dexie {
     });
   }
   removeItem(id: string) {
-    return this.transaction("rw", this.items, this.tagAffinity, async () => {
-      const old = await this.items.get(id);
-      if (!old) return;
-      await updateAffinity(this.tagAffinity, [old], []);
-      await this.items.delete(id);
-    });
+    return this.transaction(
+      "rw",
+      this.items,
+      this.tagAffinity,
+      this.categoryAffinity,
+      async () => {
+        const old = await this.items.get(id);
+        if (!old) return;
+        await updateCategories(this.categoryAffinity, [old], []);
+        await updateAffinity(this.tagAffinity, [old], []);
+        await this.items.delete(id);
+      },
+    );
   }
   exportBackup() {
     return this.transaction("r", this.tables, async () =>
@@ -370,6 +411,7 @@ export class Library extends Dexie {
         backup.parse({
           version: 4,
           owners: await this.listOwners(),
+          categoryAffinity: await this.categoryAffinity.toArray(),
           tagAffinity: await this.tagAffinity.toArray(),
           exportedAt: new Date().toISOString(),
           items: await this.items.toArray(),
@@ -393,6 +435,7 @@ export class Library extends Dexie {
     const snapshot = parseBackup(json);
     // Let any write error escape the transaction so IndexedDB aborts all clears.
     await this.transaction("rw", this.tables, async () => {
+      await this.categoryAffinity.clear();
       await this.tagAffinity.clear();
       await this.owners.clear();
       await this.owners.bulkAdd(snapshot.owners);
@@ -403,6 +446,7 @@ export class Library extends Dexie {
       await this.items.bulkAdd(snapshot.items);
       await this.settings.add(snapshot.settings, "app");
       // Recompute derived counts even if the optional exported cache is stale.
+      await updateCategories(this.categoryAffinity, [], snapshot.items);
       await updateAffinity(this.tagAffinity, [], snapshot.items);
     });
   }

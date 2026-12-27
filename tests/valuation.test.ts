@@ -48,3 +48,36 @@ it("counts only priced active purchases, sorting by rate or absolute premium", (
       .id,
   ).toBe("g");
 });
+it("rounds signed depreciation only after combining unlike day counts", () => {
+  const rows = [
+    { ...item, purchasePrice: 1, currentPrice: 0, purchaseDate: "2024-02-27" },
+    {
+      ...item,
+      id: "b",
+      purchasePrice: 0,
+      currentPrice: 5,
+      purchaseDate: "2024-02-24",
+    },
+  ];
+  expect(computePortfolioValuation(rows, today).estimatedDailyCostCents).toBe(
+    -1,
+  );
+});
+it.each([
+  [6, 120],
+  [4, 80],
+])(
+  "aggregates 200 active depreciation fractions at %i cents",
+  (purchasePrice, expected) => {
+    const rows = Array.from({ length: 200 }, (_, id) => ({
+      ...item,
+      id: String(id),
+      purchaseDate: "2024-02-20",
+      purchasePrice,
+      currentPrice: 0,
+    }));
+    expect(computePortfolioValuation(rows, today).estimatedDailyCostCents).toBe(
+      expected,
+    );
+  },
+);

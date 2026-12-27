@@ -1,4 +1,6 @@
 import "fake-indexeddb/auto";
+import { startDraft, validate } from "../src/pages/workflow";
+import { learnedCategory } from "../src/data/categoryStats";
 import Dexie from "dexie";
 import { it, expect, afterEach, beforeEach } from "vitest";
 import { Library } from "../src/data/library";
@@ -42,17 +44,21 @@ it("upgrades v2 records without changing owner and tags", async () => {
     owners: "id,&name,order",
     tagAffinity: "[key+tag],key",
   });
-  const { itemKind, ...legacy } = pack;
+  const { itemKind, isReceivedGift, ...legacy } = pack;
   const { quantity, ...row } = legacy;
   await old.table("items").add(row);
   old.close();
   await db.open();
-  expect(await db.items.get(item.id)).toEqual({ ...row, itemKind: "durable" });
+  expect(await db.items.get(item.id)).toEqual({
+    ...row,
+    itemKind: "durable",
+    isReceivedGift: false,
+  });
 });
 it("imports v3 and rejects corrupt v4 without changing stored rows", async () => {
   await db.initialize();
   const snapshot = JSON.parse(await db.exportBackup());
-  const { itemKind, ...legacy } = item;
+  const { itemKind, isReceivedGift, ...legacy } = item;
   await db.importBackup(
     JSON.stringify({ ...snapshot, version: 3, items: [legacy] }),
   );
@@ -292,4 +298,195 @@ it("rolls back failed reorders together with affinity and rejects conflicting re
   const snapshot = JSON.parse(await db.exportBackup());
   snapshot.items.push({ ...next, id: "duplicate" });
   expect(() => db.previewBackup(JSON.stringify(snapshot))).toThrow();
+});
+
+const gift = {
+  ...item,
+  id: "gift",
+  purchasePrice: 0,
+  currentPrice: 189900,
+  isReceivedGift: true,
+  giftFrom: "家人",
+};
+it("keeps received gifts distinct from legacy free purchases across edits and backups", async () => {
+  await db.initialize();
+  await db.saveItem(gift);
+  const edited = validate(
+    { ...startDraft(today, gift), name: "礼物" },
+    today,
+  ).item;
+  expect(edited).toMatchObject({
+    ...gift,
+    name: "礼物",
+    updatedAt: edited.updatedAt,
+  });
+  await db.saveItem(edited);
+  const json = await db.exportBackup();
+  await db.removeItem(gift.id);
+  await db.importBackup(json);
+  expect(await db.items.get(gift.id)).toEqual(edited);
+  await expect(db.saveItem({ ...gift, purchasePrice: 1 })).rejects.toThrow();
+  const snapshot = JSON.parse(json);
+  const { itemKind, isReceivedGift, giftFrom, ...legacy } = gift;
+  await db.importBackup(
+    JSON.stringify({ ...snapshot, version: 3, items: [legacy] }),
+  );
+  const free = await db.items.get(gift.id);
+  expect(free?.isReceivedGift).toBe(false);
+  expect(
+    computePortfolioValuation([free!], today, "premium").mostValueRetainingTop,
+  ).toHaveLength(1);
+});
+it("includes gift market value without fabricating a premium or changing the spending window", () => {
+  const paid = { ...item, purchasePrice: 10000, currentPrice: 8000 };
+  expect(cost(gift, today)).toEqual({ days: 2, daily: 0, net: 0 });
+  expect(computeItemValuation(gift, today)).toBeNull();
+  for (const sort of ["premium", "retention"] as const) {
+    const portfolio = computePortfolioValuation([paid, gift], today, sort);
+    expect(portfolio).toMatchObject({
+      totalCurrentMarketCents: 197900,
+      overallRetentionRate: 80,
+      totalDeltaCents: -2000,
+      pricedActiveCount: 2,
+    });
+    expect(portfolio.mostValueRetainingTop.map((r) => r.id)).toEqual([paid.id]);
+    expect(computePortfolioValuation([gift], today, sort)).toMatchObject({
+      totalCurrentMarketCents: 189900,
+      overallRetentionRate: null,
+      totalDeltaCents: 0,
+      mostValueRetainingTop: [],
+    });
+  }
+  const lunch = { ...meal, purchaseDate: today };
+  expect(costs.computeDailyLivingCost([gift, lunch], 30, today)).toEqual(
+    costs.computeDailyLivingCost([lunch], 30, today),
+  );
+  expect(costs.spendingSummary([gift, lunch], today)).toEqual(
+    costs.spendingSummary([lunch], today),
+  );
+});
+it("includes only active daily costs but all historical cash amounts", () => {
+  const sold = {
+    ...item,
+    id: "s",
+    status: "sold" as const,
+    soldDate: today,
+    resalePrice: 51,
+    tags: ["历史"],
+  };
+  const retired = {
+    ...item,
+    id: "r",
+    status: "retired" as const,
+    retiredDate: today,
+    tags: ["历史"],
+  };
+  const rows = [item, sold, retired];
+  expect(summary(rows, today)).toMatchObject({
+    investment: 303,
+    resale: 51,
+    net: 252,
+    daily: 51,
+  });
+  expect(summary(rows, today, { tag: "历史" })).toMatchObject({
+    investment: 202,
+    resale: 51,
+    net: 151,
+    daily: 0,
+  });
+  expect(cost(sold, "2025-01-01").daily).toBe(25);
+  expect(cost(retired, "2025-01-01").daily).toBe(51);
+});
+it("migrates a populated v3 custom category and rebuilds both caches on repeated imports", async () => {
+  const old = new Dexie(db.name);
+  old
+    .version(3)
+    .stores({
+      items: "id,categoryId,purchaseDate,status,updatedAt,ownerId,*tags",
+      categories: "id,&name,order",
+      settings: "",
+      owners: "id,&name,order",
+      tagAffinity: "[key+tag],key",
+      categoryAffinity: "[key+categoryId],key",
+    });
+  const { itemKind, isReceivedGift, ...legacy } = item;
+  const row = {
+    ...legacy,
+    categoryId: "custom",
+    name: "合成相机",
+    objectClass: "相机",
+    tags: ["摄影"],
+  };
+  const category = {
+    id: "custom",
+    name: "旅行",
+    order: 7,
+    icon: "star",
+    color: "red",
+    builtin: false,
+  };
+  await old
+    .table("owners")
+    .add({
+      id: "self",
+      name: "我的",
+      icon: "user",
+      colorToken: "warm",
+      isBuiltIn: true,
+      order: 0,
+    });
+  await old.table("categories").add(category);
+  await old.table("items").add(row);
+  const aff = { key: "object:相机", categoryId: "custom", count: 1 };
+  await old.table("categoryAffinity").add(aff);
+  await old
+    .table("tagAffinity")
+    .add({ key: "category:custom", tag: "摄影", count: 1 });
+  old.close();
+  await db.initialize();
+  expect(db.verno).toBe(4);
+  expect(await db.items.get(item.id)).toMatchObject({
+    ...row,
+    itemKind: "durable",
+  });
+  expect(await db.categoryAffinity.toArray()).toEqual([aff]);
+  expect(await db.tagAffinity.count()).toBe(1);
+  const snapshot = JSON.parse(await db.exportBackup());
+  for (const categoryAffinity of [[aff], undefined]) {
+    const json = JSON.stringify({
+      ...snapshot,
+      version: 3,
+      items: [row],
+      categoryAffinity,
+    });
+    await db.importBackup(json);
+    await db.importBackup(json);
+    expect(await learnedCategory(db.categoryAffinity, { name: row.name })).toBe(
+      "custom",
+    );
+    expect(
+      (await db.categoryAffinity.toArray()).every((r) => r.count === 1),
+    ).toBe(true);
+    expect((await db.tagAffinity.toArray()).every((r) => r.count === 1)).toBe(
+      true,
+    );
+  }
+  const source = { ...row, itemKind: "consumable" as const };
+  await db.saveItem(source);
+  await db.reorderConsumable(row.id);
+  await db.reorderConsumable(row.id);
+  const counts = await db.categoryAffinity.toArray();
+  expect(counts.every((r) => r.count === 2)).toBe(true);
+  const backup = await db.exportBackup();
+  const fail = () => {
+    throw Error("late failure");
+  };
+  db.tagAffinity.hook("creating", fail);
+  try {
+    await expect(db.importBackup(backup)).rejects.toThrow("late failure");
+  } finally {
+    db.tagAffinity.hook("creating").unsubscribe(fail);
+  }
+  expect(await db.categoryAffinity.toArray()).toEqual(counts);
+  expect(await db.items.count()).toBe(2);
 });

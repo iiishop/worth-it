@@ -1,8 +1,26 @@
 <!doctype html>
 <html lang="zh-CN">
   <head>
-    <meta name="theme-color" content="#f7f4ec" />
-    <style>html {background: #f7f4ec}</style>
+    <meta name="theme-color" content="#111318" />
+    <style>
+      html {
+        background: #111318;
+      }
+      html[data-theme="light"] {
+        background: #f3f6fb;
+      }
+    </style>
+    <script>
+      try {
+        const mode = localStorage.getItem("appearance");
+        document.documentElement.dataset.theme =
+          mode === "light" ||
+          (mode === "system" &&
+            matchMedia("(prefers-color-scheme:light)").matches)
+            ? "light"
+            : "dark";
+      } catch {}
+    </script>
     <meta charset="UTF-8" />
     <meta
       name="viewport"

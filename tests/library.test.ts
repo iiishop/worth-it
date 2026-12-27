@@ -26,6 +26,8 @@ it("seeds once, persists edits and protects category references across connectio
   expect(await db.preferences()).toEqual({
     currencySymbol: "¥",
     hapticsEnabled: true,
+    downloadLanes: 16,
+    themeMode: "dark",
   });
   await db.saveCategory(custom);
   await db.saveCategory({ ...custom, name: "旅途" });
@@ -139,10 +141,12 @@ it("previews v4 and legacy v1/v2 without writing, then restores each", async () 
   await db.saveCategory(custom);
   await db.saveItem({ ...item, categoryId: custom.id });
   const current = await db.exportBackup();
-  const { exportedAt, owners, tagAffinity, ...snapshot } = JSON.parse(current);
+  const { exportedAt, owners, tagAffinity, categoryAffinity, ...snapshot } =
+    JSON.parse(current);
   expect(snapshot.version).toBe(4);
   expect(exportedAt).toBe("2026-12-26T20:00:00.000Z");
-  const { itemKind, tags, ownerId, ...oldItem } = snapshot.items[0];
+  const { isReceivedGift, itemKind, tags, ownerId, ...oldItem } =
+    snapshot.items[0];
   snapshot.items = [oldItem];
   const v2 = JSON.stringify({ ...snapshot, version: 2, exportedAt });
   const legacy = JSON.stringify({ ...snapshot, version: 1 });
@@ -247,4 +251,55 @@ it("requires a full permutation of current custom ids and persists order", async
     { ...second, order: 7 },
     { ...custom, order: 8 },
   ]);
+});
+
+it("upgrades legacy preferences and all three backup formats without losing updater choices", async () => {
+  await db.initialize();
+  const legacy = { currencySymbol: "$", hapticsEnabled: false };
+  await db.settings.put(legacy, "app");
+  expect(await db.preferences()).toEqual({
+    ...legacy,
+    downloadLanes: 16,
+    themeMode: "dark",
+  });
+  const snapshot = JSON.parse(await db.exportBackup());
+  snapshot.settings = legacy;
+  for (const version of [3, 2, 1]) {
+    if (version === 2) {
+      delete snapshot.owners;
+      delete snapshot.categoryAffinity;
+      delete snapshot.tagAffinity;
+    }
+    if (version === 1) delete snapshot.exportedAt;
+    await db.importBackup(JSON.stringify({ ...snapshot, version }));
+    expect((await db.preferences()).downloadLanes).toBe(16);
+  }
+  const updated = {
+    ...legacy,
+    downloadLanes: 4 as const,
+    themeMode: "system" as const,
+    ignoredUpdateVersion: "1.2.0",
+    lastUpdateCheckAt: 123,
+  };
+  await db.saveSettings(updated);
+  const saved = await db.exportBackup();
+  await db.saveSettings(legacy);
+  await db.importBackup(saved);
+  expect(await db.preferences()).toEqual(updated);
+  for (const invalid of [
+    { downloadLanes: 3 },
+    { lastUpdateCheckAt: -1 },
+    { ignoredUpdateVersion: "foo" },
+  ]) {
+    await expect(
+      db.importBackup(
+        JSON.stringify({
+          ...snapshot,
+          version: 1,
+          settings: { ...legacy, ...invalid },
+        }),
+      ),
+    ).rejects.toThrow();
+    expect(await db.preferences()).toEqual(updated);
+  }
 });

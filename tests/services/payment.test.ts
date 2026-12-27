@@ -7,7 +7,7 @@ function parse(...texts: string[]) {
     imageHeight: 1600,
     lines: texts.map((text, i) => ({
       text,
-      box: { x: 0.3, y: i * 0.05, width: 0.5, height: 0.03 },
+      box: { x: 0.3, y: 0.08 + i * 0.05, width: 0.5, height: 0.03 },
     })),
   });
 }

@@ -1,3 +1,8 @@
+import { Actions } from "../components/Actions";
+import { Labels, Tags } from "./Labels";
+import { toFen } from "../services/shareText";
+import { computeItemValuation } from "../domain/valuation";
+import { formatMoney } from "../domain/cost";
 import { useLayoutEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import {
@@ -13,15 +18,15 @@ import type { ItemRecord } from "../domain/model";
 import { cost } from "../domain/cost";
 import { parseLink } from "../services/linkParser";
 import { pulse } from "../services/haptics";
-import { cardExpandSpring, useQuiet } from "../theme/motion";
+import { useQuiet } from "../theme/motion";
 import { Layer } from "../components/Layer";
 import {
   Badge,
   Cover,
   Mark,
   Money,
+  ItemDaily,
   Original,
-  shared,
 } from "../components/Parts";
 import { Settlement } from "./Editor";
 import {
@@ -51,7 +56,7 @@ function Comparison({ item, today }: { item: ItemRecord; today: string }) {
     <div>
       <Money value={c.net} />
       <p>{c.days} 天</p>
-      <Money value={c.daily} daily />
+      <ItemDaily {...c} />
     </div>
   );
 }
@@ -67,6 +72,37 @@ export function Detail({
   openEditor,
   write,
 }: Props) {
+  const [quick, change] = useState<{
+    base: ItemRecord;
+    tags?: string[];
+    price?: string;
+    candidate?: { value: number; at: number };
+  }>();
+  async function update() {
+    if (!quick) return;
+    const { base, price, tags, candidate } = quick;
+    const now = Math.max(Date.now(), base.updatedAt + 1);
+    if (
+      await write(base, {
+        ...base,
+        updatedAt: now,
+        ...(candidate
+          ? {
+              currentPrice: candidate.value,
+              currentPriceUpdatedAt: candidate.at,
+            }
+          : tags
+            ? { tags }
+            : {
+                currentPrice: price ? toFen(price) : undefined,
+                currentPriceUpdatedAt: price ? now : undefined,
+              }),
+      })
+    ) {
+      change(undefined);
+      if (candidate) report("现价已更新");
+    }
+  }
   const [touched, touch] = useState(false);
   const [more, menu] = useState(false),
     [d, set] = useState<Draft>();
@@ -82,6 +118,7 @@ export function Detail({
   const panel = useRef<HTMLDivElement>(null);
   function stop() {
     request.current?.abort();
+    change(undefined);
     loading(false);
   }
   useLayoutEffect(
@@ -99,6 +136,7 @@ export function Detail({
   function back() {
     if (busy) return;
     if (more) menu(false);
+    else if (quick) change(undefined);
     else if (d) set(undefined);
     else {
       stop();
@@ -114,6 +152,7 @@ export function Detail({
   function begin(status: ItemRecord["status"]) {
     stop();
     pulse();
+    change(undefined);
     touch(false);
     set({ ...startDraft(today, item), status, end: today });
   }
@@ -132,18 +171,14 @@ export function Detail({
       pulse("Warning");
       return;
     }
-    const now = Date.now();
-    if (
-      await write(item, {
-        ...item,
-        currentPrice: r.currentPrice,
-        currentPriceUpdatedAt: now,
-        updatedAt: Math.max(now, item.updatedAt + 1),
-      })
-    )
-      report("现价已更新");
+    change({
+      base: item,
+      candidate: { value: r.currentPrice, at: Date.now() },
+    });
   }
   async function copyLink() {
+    if (copy === "已复制" || copy === "复制中") return;
+    setCopy("复制中");
     const n = ++copies.current;
     clearTimeout(timer.current);
     try {
@@ -161,6 +196,36 @@ export function Detail({
   }
 
   const date = endDate(item);
+  const candidate = quick?.candidate;
+  const value = candidate
+    ? { ...quick.base, currentPrice: candidate.value }
+    : item;
+  const estimated = computeItemValuation(value, today)?.estimatedDailyCostCents;
+  // A grid title may wrap to a different height in the detail view.
+  // Keep its baseline and the metadata in the same coordinate system.
+  const reveal = {
+    initial: quiet ? (false as const) : { opacity: 0, y: 8 },
+    animate: { opacity: 1, y: 0 },
+    transition: quiet ? { duration: 0 } : { delay: 0.12, duration: 0.16 },
+    exit: { opacity: 0, transition: { duration: 0.06 } },
+  };
+  const detailTitle = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    const el = detailTitle.current?.closest<HTMLElement>(".detail");
+    if (!el) return;
+    const scroll = () =>
+      el.style.setProperty(
+        "--parallax",
+        quiet ? "0px" : Math.min(el.scrollTop * 0.22, 72) + "px",
+      );
+    scroll();
+    el.addEventListener("scroll", scroll);
+    return () => el.removeEventListener("scroll", scroll);
+  }, [quiet]);
+  const compare = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (candidate) compare.current?.scrollIntoView({ block: "nearest" });
+  }, [candidate]);
   return (
     <Layer id={origin} label="物品详情" close={back}>
       <div className="handle" />
@@ -186,7 +251,19 @@ export function Detail({
         </button>
       </header>
       {more && (
-        <div className="menu">
+        <Actions title="更多操作" close={() => menu(false)}>
+          {url ? (
+            <>
+              <Original url={url} />
+              <button className="soft" onClick={copyLink}>
+                <Copy size={16} />
+                {copy || "复制链接"}
+              </button>
+              {copy === "请长按选择链接" && <p>{url}</p>}
+            </>
+          ) : (
+            <button onClick={editor}>编辑补充链接</button>
+          )}
           <p>删除「{item.name}」后可在提示中撤销，刷新后失效</p>
           <button
             className="danger"
@@ -198,34 +275,216 @@ export function Detail({
           </button>
           <button onClick={() => menu(false)}>取消</button>
           {error && <em>{error}</em>}
-        </div>
+        </Actions>
       )}
       <Cover id={origin} category={item.categoryId} image={item.imageDataUrl} />
-      <motion.h1
-        tabIndex={-1}
-        layout="position"
-        layoutId={quiet ? undefined : shared(origin, "title")}
-        transition={cardExpandSpring}
-      >
+      <motion.h1 ref={detailTitle} tabIndex={-1} {...reveal}>
         {item.name}
       </motion.h1>
-      <motion.section
-        className="stack"
-        initial={quiet ? false : { opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={quiet ? { duration: 0 } : { delay: 0.17, duration: 0.12 }}
-        exit={{ opacity: 0, transition: { duration: 0.06 } }}
-      >
+      <motion.section className="stack" {...reveal}>
         <div className="row wrap">
           <Mark id={item.categoryId} />
           {category} · {statuses[item.status]}
           <Badge {...c} />
         </div>
-        <div className="between">
-          <div className="display">
-            {c.days ? <Money daily value={c.daily} /> : "待生效"}
+        <div
+          className="assetValue"
+          data-gain={
+            value.purchasePrice > 0 &&
+            value.currentPrice !== undefined &&
+            value.currentPrice >= value.purchasePrice
+          }
+        >
+          <Labels item={value} today={today} detail />
+          <div className="dailyPair">
+            <div className="display">
+              <small>全额摊销日均 · 陪伴 {c.days} 天</small>
+              <ItemDaily {...c} />
+              {!c.days && <small>待生效</small>}
+            </div>
+            {value.status === "active" && (
+              <div>
+                <small>{candidate ? "采用后 · " : ""}估算折旧日均</small>
+                <Money
+                  daily
+                  value={
+                    estimated == null
+                      ? undefined
+                      : Math.sign(estimated) * Math.round(Math.abs(estimated))
+                  }
+                />
+                {estimated != null && estimated < 0 && (
+                  <small>现价高于购入价，尚未卖出</small>
+                )}
+              </div>
+            )}
           </div>
-          陪伴 {c.days} 天
+        </div>
+        <div className="tiles" data-edit={!!quick}>
+          <div className="valuePanel" ref={compare}>
+            {url && (
+              <button
+                className="refresh soft"
+                aria-label={reading ? "停止" : "刷新现价"}
+                disabled={busy || !!d || !!quick || hasDraft}
+                onClick={reading ? stop : refresh}
+              >
+                <RefreshCw size={16} />
+                {reading && "停止"}
+              </button>
+            )}
+            <dl>
+              <dt>参考现价</dt>
+              <dd>
+                <Money value={item.currentPrice} />
+              </dd>
+            </dl>
+            {item.currentPriceUpdatedAt !== undefined && (
+              <small>
+                更新于 {new Date(item.currentPriceUpdatedAt).toLocaleString()}
+              </small>
+            )}
+            {url && <small>联网读取{item.channel}公开价</small>}
+            {notice && notice !== "结算已更新" && (
+              <small role="status">{notice}</small>
+            )}
+            {!quick ? (
+              <div className="between">
+                <button
+                  disabled={busy || hasDraft || !!d}
+                  onClick={() => {
+                    stop();
+                    change({
+                      base: item,
+                      price:
+                        item.currentPrice === undefined
+                          ? ""
+                          : formatMoney(item.currentPrice),
+                    });
+                  }}
+                >
+                  {url ? "手动改价" : "更新现价"}
+                </button>
+              </div>
+            ) : (
+              <>
+                {candidate ? (
+                  <div className="pricePreview">
+                    <div>
+                      原现价 <Money value={quick.base.currentPrice} />
+                    </div>
+                    <div>
+                      候选 <Money value={candidate.value} />
+                    </div>
+                    <small>
+                      与原现价差额{" "}
+                      <Money
+                        value={
+                          quick.base.currentPrice === undefined
+                            ? undefined
+                            : candidate.value - quick.base.currentPrice
+                        }
+                      />
+                    </small>
+                    <small>
+                      与购入价差额{" "}
+                      <Money
+                        value={candidate.value - quick.base.purchasePrice}
+                      />
+                    </small>
+                  </div>
+                ) : quick.tags ? (
+                  <Tags
+                    tags={quick.tags}
+                    change={(tags) => change({ ...quick, tags })}
+                  />
+                ) : (
+                  <label>
+                    现价 · 清空可移除
+                    <input
+                      inputMode="decimal"
+                      value={quick.price}
+                      onChange={(e) =>
+                        change({ ...quick, price: e.target.value })
+                      }
+                    />
+                  </label>
+                )}
+                <div className="between">
+                  <button onClick={() => change(undefined)}>取消</button>
+                  <button
+                    className="primary"
+                    disabled={
+                      busy ||
+                      (!!quick.price && toFen(quick.price) === undefined)
+                    }
+                    onClick={update}
+                  >
+                    {candidate
+                      ? "采用现价"
+                      : quick.tags
+                        ? "保存标签"
+                        : "保存现价"}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+          <dl className="paper">
+            <dt>购入价</dt>
+            <dd>
+              <Money value={item.purchasePrice} />
+            </dd>
+            <dt>回血价</dt>
+            <dd>
+              <Money
+                value={item.status === "sold" ? item.resalePrice : undefined}
+              />
+            </dd>
+            <dt>净成本</dt>
+            <dd>
+              <Money value={c.net} />
+            </dd>
+          </dl>
+        </div>
+        <div className="paper provenance">
+          <dl>
+            <dt>购买日期</dt>
+            <dd>{item.purchaseDate}</dd>
+            {date && (
+              <>
+                <dt>{item.status === "sold" ? "售出日" : "退役日"}</dt>
+                <dd>{date}</dd>
+              </>
+            )}
+            <dt>购买渠道</dt>
+            <dd>{item.channel}</dd>
+          </dl>
+          {url && <Original url={url} />}
+        </div>
+        <div className="row wrap tagPanel">
+          {item.tags.map((t) => (
+            <small className="tag" key={t}>
+              #{t}
+            </small>
+          ))}
+          {!quick && (
+            <>
+              {" "}
+              <button
+                disabled={busy || hasDraft || !!d}
+                onClick={() => {
+                  stop();
+                  change({ base: item, tags: item.tags });
+                  requestAnimationFrame(() =>
+                    compare.current?.scrollIntoView({ block: "center" }),
+                  );
+                }}
+              >
+                编辑标签
+              </button>
+            </>
+          )}
         </div>
         {error && !more && <em role="alert">{error}</em>}
         {notice === "结算已更新" && <small role="status">{notice}</small>}
@@ -282,10 +541,10 @@ export function Detail({
             继续填写或放弃草稿后结算
           </button>
         ) : item.status === "active" ? (
-          <div className="pair">
+          <div className="pair lifecycle">
             <button
               disabled={busy}
-              className="primary"
+              className="soft"
               onClick={() => begin("sold")}
             >
               已出闲置
@@ -306,65 +565,6 @@ export function Detail({
           >
             恢复服役中
           </button>
-        )}
-        <dl className="paper">
-          <dt>购入价</dt>
-          <dd>
-            <Money value={item.purchasePrice} />
-          </dd>
-          <dt>回血价</dt>
-          <dd>
-            <Money
-              value={item.status === "sold" ? item.resalePrice : undefined}
-            />
-          </dd>
-          <dt>净成本</dt>
-          <dd>
-            <Money value={c.net} />
-          </dd>
-          <dt>购买日期</dt>
-          <dd>{item.purchaseDate}</dd>
-          {date && (
-            <>
-              <dt>{item.status === "sold" ? "售出日" : "退役日"}</dt>
-              <dd>{date}</dd>
-            </>
-          )}
-          <dt>购买渠道</dt>
-          <dd>{item.channel}</dd>
-          <dt>参考现价</dt>
-          <dd>
-            <Money value={item.currentPrice} />
-            {item.currentPriceUpdatedAt !== undefined && (
-              <p>
-                <small>
-                  {new Date(item.currentPriceUpdatedAt).toLocaleString()}
-                </small>
-              </p>
-            )}
-          </dd>
-        </dl>
-        {url ? (
-          <>
-            <div className="row wrap">
-              <Original url={url} />
-              <button onClick={copyLink}>
-                {copy === "已复制" ? <Check size={16} /> : <Copy size={16} />}
-                {copy || "复制"}
-              </button>
-              <button
-                disabled={busy || !!d || hasDraft}
-                onClick={reading ? stop : refresh}
-              >
-                <RefreshCw size={16} />
-                {reading ? "停止" : "刷新现价"}
-              </button>
-            </div>
-            {copy === "请长按选择链接" && <p>{url}</p>}
-            {notice && notice !== "结算已更新" && <p role="status">{notice}</p>}
-          </>
-        ) : (
-          <button onClick={editor}>编辑补充链接</button>
         )}
         {item.note && <p className="note">{item.note}</p>}
       </motion.section>

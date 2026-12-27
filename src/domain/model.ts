@@ -40,6 +40,8 @@ const preset = z.enum([
 export type QuickPreset = z.infer<typeof preset>;
 const common = {
   itemKind: z.enum(["durable", "consumable", "instant"]).default("durable"),
+  isReceivedGift: z.boolean().default(false).optional(),
+  giftFrom: text.optional(),
   quantity: text.optional(),
   reorderedFrom: text.optional(),
   occurredTime: z
@@ -50,6 +52,7 @@ const common = {
   ownerId: text,
   tags: z.array(z.string()).transform(normalizeTags),
   storeName: z.string().optional(),
+  objectClass: z.string().max(24).optional(),
   skuSpec: z.string().optional(),
   id: text,
   name: text,
@@ -98,6 +101,7 @@ export const itemSchema = z
   .refine(
     (i) =>
       i.updatedAt >= i.createdAt &&
+      (i.isReceivedGift ? i.purchasePrice === 0 : i.giftFrom === undefined) &&
       (i.itemKind === "durable" ||
         i.status === "active" ||
         (i.itemKind === "consumable" && i.status === "finished")) &&
@@ -120,9 +124,16 @@ export const categorySchema = z.strictObject({
   order: z.int(),
   builtin: z.boolean(),
 });
+export const downloadLanes = [1, 4, 8, 16] as const;
+export const stableVersion =
+  /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 export const settingsSchema = z.strictObject({
+  themeMode: z.enum(["dark", "light", "system"]).catch("dark").default("dark"),
   hapticsEnabled: z.boolean(),
   currencySymbol: text,
+  downloadLanes: z.literal(downloadLanes).default(16),
+  ignoredUpdateVersion: z.string().regex(stableVersion).optional(),
+  lastUpdateCheckAt: z.int().nonnegative().optional(),
 });
 export type ItemRecord = z.infer<typeof itemSchema>;
 export type CategoryRecord = z.infer<typeof categorySchema>;

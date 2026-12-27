@@ -61,10 +61,7 @@ export function parsePayment(
   const texts = rows.map((row) => row.text);
   const platform = texts.find((t) => delivery.test(t))?.match(delivery)?.[0];
   const app = texts.find((t) => wallet.test(t))?.match(wallet)?.[0];
-  if (
-    !platform &&
-    (productOrder || (!app && !texts.some((t) => marker.test(t))))
-  )
+  if (productOrder || (!platform && !app && !texts.some((t) => marker.test(t))))
     return null;
   const channel = platform ?? app ?? null;
   const blocked = privateRows(rows);
@@ -114,9 +111,9 @@ export function parsePayment(
       const value = field(paid).match(/^[-−]?\s*¥?\s*([\d,.]+)\s*元?$/);
       if (value) explicit ??= toFen(value[1]);
     } else if (
-      !platform &&
-      !restricted &&
-      !/优惠|折扣|原价|退款|减免|立减|运费|余额/.test(clean[index - 1] ?? "")
+      productOrder ||
+      (!restricted &&
+        !/优惠|折扣|原价|退款|减免|立减|运费|余额/.test(clean[index - 1] ?? ""))
     ) {
       const value = text.match(/^(?:[-−]\s*¥?|¥)\s*([\d,.]+)\s*元?$/);
       if (value) standalone ??= toFen(value[1]);
@@ -157,6 +154,7 @@ export function parsePayment(
       .length / 4;
   return {
     recognitionMode: "order_screenshot",
+    reviewReason: null,
     sourceEngine: "ocr",
     itemKind: "instant",
     channel,

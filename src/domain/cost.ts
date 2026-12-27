@@ -40,7 +40,7 @@ export function cost(item: ItemRecord, today: string) {
     item.purchasePrice - (item.status === "sold" ? (item.resalePrice ?? 0) : 0);
   const divisor = BigInt(days);
   const daily = days
-    ? roundedDaily(BigInt(Math.abs(net)), divisor) * Math.sign(net)
+    ? roundRatio(BigInt(Math.abs(net)), divisor) * Math.sign(net)
     : 0;
   return { days, net, daily: daily || 0 };
 }
@@ -89,6 +89,33 @@ function record(
   totals.net = add(totals.net, net);
   map.set(key, totals);
 }
+function gcd(a: bigint, b: bigint) {
+  while (b !== 0n) [a, b] = [b, a % b];
+  return a;
+}
+// Group identical day counts before combining the fractions. Only the
+// portfolio total is rounded, with the same tie rule as individual items.
+export function addDaily(
+  totals: Map<number, bigint>,
+  days: number,
+  amount: bigint,
+) {
+  totals.set(days, (totals.get(days) ?? 0n) + amount);
+}
+export function roundedDaily(totals: Map<number, bigint>, windowDays = 1) {
+  let numerator = 0n,
+    denominator = 1n;
+  for (const [days, net] of totals) {
+    const divisor = BigInt(days);
+    const common = gcd(denominator, divisor);
+    numerator = numerator * (divisor / common) + net * (denominator / common);
+    denominator *= divisor / common;
+  }
+  denominator *= BigInt(windowDays);
+  const magnitude = numerator < 0n ? -numerator : numerator;
+  const rounded = (2n * magnitude + denominator) / (2n * denominator);
+  return Number(numerator < 0n ? -rounded : rounded);
+}
 export function summary(
   items: readonly ItemRecord[],
   today: string,
@@ -98,8 +125,8 @@ export function summary(
     tags = new Map<string, Totals>();
   let investment = 0,
     resale = 0,
-    active = 0,
-    daily = 0;
+    active = 0;
+  const dailyByDays = new Map<number, bigint>();
   const groups = new Map<string, number>(),
     periods = new Map<string, number>();
   const entries = [];
@@ -116,8 +143,10 @@ export function summary(
     for (const tag of item.tags) record(tags, tag, item.purchasePrice, c.net);
     investment = add(investment, item.purchasePrice);
     resale = add(resale, item.purchasePrice - c.net);
-    active += Number(item.status === "active");
-    daily = add(daily, c.daily);
+    if (item.status === "active") {
+      active++;
+      addDaily(dailyByDays, c.days, BigInt(c.net));
+    }
     accumulate(groups, item.categoryId, item.purchasePrice);
     accumulate(periods, item.purchaseDate.slice(0, 7), item.purchasePrice);
     entries.push({ id: item.id, price: item.purchasePrice, ...c });
@@ -127,7 +156,7 @@ export function summary(
     resale,
     net: investment - resale,
     active,
-    daily,
+    daily: roundedDaily(dailyByDays),
     ownerBreakdown: shares(
       new Map([...owners].map(([id, t]) => [id, t.investment])),
       investment,
@@ -233,7 +262,7 @@ export function spendingSummary(
   let totalCents = 0;
   for (const item of selected(items, filter)) {
     const date = ordinal(item.purchaseDate);
-    if (date < start || date > end) continue;
+    if (item.isReceivedGift || date < start || date > end) continue;
     totalCents = add(totalCents, item.purchasePrice);
     accumulate(categories, item.categoryId, item.purchasePrice);
     accumulate(months, item.purchaseDate.slice(0, 7), item.purchasePrice);
@@ -247,13 +276,7 @@ export function spendingSummary(
   };
 }
 
-// Combine partial batches before rounding. Reducing by the common factor
-// keeps the denominator at the least common multiple of cycle lengths.
-function gcd(a: bigint, b: bigint) {
-  while (b) [a, b] = [b, a % b];
-  return a;
-}
-function roundedDaily(amount: bigint, days: bigint) {
+function roundRatio(amount: bigint, days: bigint) {
   return Number((2n * amount + days) / (2n * days));
 }
 
@@ -269,14 +292,13 @@ export function computeDailyLivingCost(
     throw new RangeError("统计天数必须为正整数");
   const end = ordinal(today),
     start = end - windowDays + 1;
+  const durable = new Map<number, bigint>(),
+    consumed = new Map<number, bigint>();
   let first = end,
-    durableDailyCents = 0,
-    instant = 0,
-    consumed = 0n,
-    denominator = 1n;
+    instant = 0;
   for (const row of selected(items, filter)) {
     const bought = ordinal(row.purchaseDate);
-    if (bought > end) continue;
+    if (row.isReceivedGift || bought > end) continue;
     first = Math.min(first, bought);
     if (row.itemKind === "instant") {
       if (bought >= start) instant = add(instant, row.purchasePrice);
@@ -287,19 +309,19 @@ export function computeDailyLivingCost(
           : end;
       const overlap = Math.max(0, last - Math.max(start, bought) + 1);
       if (!overlap) continue;
-      const cycle = BigInt(last - bought + 1);
-      const factor = cycle / gcd(denominator, cycle);
-      denominator *= factor;
-      consumed =
-        consumed * factor +
-        BigInt(row.purchasePrice) * BigInt(overlap) * (denominator / cycle);
+      addDaily(
+        consumed,
+        last - bought + 1,
+        BigInt(row.purchasePrice) * BigInt(overlap),
+      );
     } else if (row.status === "active") {
-      durableDailyCents = add(durableDailyCents, cost(row, today).daily);
+      addDaily(durable, cost(row, today).days, BigInt(row.purchasePrice));
     }
   }
   const days = end - Math.max(first, start) + 1;
-  const instantDailyCents = roundedDaily(BigInt(instant), BigInt(days)),
-    consumableDailyCents = roundedDaily(consumed, denominator * BigInt(days));
+  const instantDailyCents = roundRatio(BigInt(instant), BigInt(days)),
+    durableDailyCents = roundedDaily(durable),
+    consumableDailyCents = roundedDaily(consumed, days);
   const totalDailyLivingCents = add(
     add(durableDailyCents, consumableDailyCents),
     instantDailyCents,

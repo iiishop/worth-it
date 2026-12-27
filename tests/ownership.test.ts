@@ -27,7 +27,7 @@ it("upgrades the actual v1 stores and keeps deleted presets deleted after reopen
     categories: "id,&name,order",
     settings: "",
   });
-  const { itemKind, tags, ownerId, ...legacy } = item;
+  const { isReceivedGift, itemKind, tags, ownerId, ...legacy } = item;
   await old.table("items").add(legacy);
   old.close();
   await db.open();
@@ -145,6 +145,7 @@ it("rebuilds history on restore and rolls back all stores on late failure", asyn
       }),
     ),
   ).toThrow();
+  delete snapshot.categoryAffinity;
   delete snapshot.tagAffinity;
   await db.importBackup(JSON.stringify(snapshot));
   expect(await db.historyStats(tagged)).toEqual(first);
@@ -377,4 +378,51 @@ it.each([
   );
   await db.removeItem(item.id);
   expect(await db.tagAffinity.count()).toBe(0);
+});
+
+import { learnedCategory } from "../src/data/categoryStats";
+it("relearns custom categories, derives backup counts and forgets removed evidence", async () => {
+  await db.initialize();
+  await db.categories.add({
+    id: "film",
+    name: "胶片",
+    color: "sky",
+    icon: "digital",
+    order: 9,
+    builtin: false,
+  });
+  const row = {
+    ...tagged,
+    name: "合成相机",
+    categoryId: "film",
+    objectClass: "相机",
+  };
+  const match = (name: string) =>
+    learnedCategory(db.categoryAffinity, { name, channel: row.channel });
+  await db.saveItem(row);
+  await db.saveItem(row);
+  expect(await match("另一台相机")).toBe("film");
+  expect(await match("雨伞")).toBeUndefined();
+  expect(
+    await learnedCategory(db.categoryAffinity, { storeName: row.storeName }),
+  ).toBe("film");
+  expect(
+    await learnedCategory(db.categoryAffinity, {
+      imageLabels: [{ label: "Camera", confidence: 0.91 }],
+    }),
+  ).toBe("film");
+  const snap = JSON.parse(await db.exportBackup());
+  expect(
+    snap.categoryAffinity.every((r: { count: number }) => r.count === 1),
+  ).toBe(true);
+  await db.saveItem({ ...row, categoryId: "digital" });
+  expect(await match(row.name)).toBe("digital");
+  snap.categoryAffinity[0].count = 100;
+  await db.importBackup(JSON.stringify(snap));
+  expect(await match(row.name)).toBe("film");
+  await db.removeItem(row.id);
+  expect(await db.categoryAffinity.count()).toBe(0);
+  await db.saveItem(row);
+  await db.moveToOtherAndRemove("film");
+  expect(await match(row.name)).toBeUndefined();
 });

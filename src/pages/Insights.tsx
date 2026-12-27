@@ -1,4 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useId } from "react";
+import { OwnerChoice } from "./Labels";
+import { Portfolio, Ownership, Popular } from "./Portfolio";
+import { useLayoutEffect, useRef, useEffect, useMemo, useState } from "react";
 import { motion } from "motion/react";
 import { Check, ChevronRight, ChartNoAxesColumn } from "lucide-react";
 import {
@@ -8,6 +11,7 @@ import {
   Cover,
   Mark,
   Money,
+  ItemDaily,
   shared,
 } from "../components/Parts";
 import { cost, summary } from "../domain/cost";
@@ -18,6 +22,8 @@ import type { Snapshot } from "./Home";
 
 export type Slice = { label: string; matches: (item: ItemRecord) => boolean };
 type Props = {
+  owner: string;
+  selectOwner: (id: string) => void;
   data: Snapshot;
   today: string;
   open: (id: string, source: string) => void;
@@ -39,6 +45,7 @@ function Ring({
   total: number;
   choose: (g: Group) => void;
 }) {
+  const gradient = useId();
   const quiet = useQuiet(),
     amount = selected?.amount ?? total;
   const outside = amount >= 1000000 || (selected?.name.length ?? 0) > 6;
@@ -54,7 +61,7 @@ function Ring({
   return (
     <div className="donut">
       <svg width="196" height="196" viewBox="0 0 196 196" aria-hidden>
-        {groups.map((g) => {
+        {groups.map((g, index) => {
           const arc = (g.amount / total) * 2 * Math.PI,
             mid = angle + arc / 2,
             start = angle;
@@ -67,17 +74,27 @@ function Ring({
               animate={{ x: move * Math.cos(mid), y: move * Math.sin(mid) }}
               transition={quiet ? { duration: 0 } : controlSpring}
             >
-              <circle
+              <defs>
+                <linearGradient id={gradient + index} x2="1" y2="1">
+                  <stop stopColor={g.color} />
+                  <stop offset="1" stopColor={g.color} stopOpacity=".62" />
+                </linearGradient>
+              </defs>
+              <motion.circle
+                initial={quiet ? false : { strokeDasharray: "0 500" }}
+                animate={{
+                  strokeDasharray:
+                    Math.max(0, arc * 78 - (arc === Math.PI * 2 ? 0 : 2)) +
+                    " 500",
+                }}
+                transition={{ duration: quiet ? 0 : 0.42 }}
                 cx="98"
                 cy="98"
                 r="78"
                 fill="none"
-                stroke={g.color}
+                stroke={"url(#" + gradient + index + ")"}
                 strokeWidth="22"
                 transform={"rotate(" + (start * 180) / Math.PI + " 98 98)"}
-                strokeDasharray={
-                  Math.max(0, arc * 78 - (arc === Math.PI * 2 ? 0 : 2)) + " 500"
-                }
                 onClick={() => choose(g)}
               />
             </motion.g>
@@ -135,11 +152,10 @@ function Rows({
                 </motion.span>
                 {mode === "days" ? (
                   c.days + " 天"
+                ) : mode === "daily" ? (
+                  <ItemDaily {...c} />
                 ) : (
-                  <Money
-                    daily={mode === "daily"}
-                    value={mode === "daily" ? c.daily : i.purchasePrice}
-                  />
+                  <Money value={i.purchasePrice} />
                 )}
               </span>
               {rank ? <Bar ratio={ratio} /> : <small>{i.purchaseDate}</small>}
@@ -151,7 +167,15 @@ function Rows({
   );
 }
 
-export function Insights({ data, today, open, show, add }: Props) {
+export function Insights({
+  owner,
+  selectOwner,
+  data,
+  today,
+  open,
+  show,
+  add,
+}: Props) {
   const [scope, status] = useState("active"),
     [time, span] = useState("year"),
     [rank, sort] = useState("daily");
@@ -160,12 +184,20 @@ export function Insights({ data, today, open, show, add }: Props) {
     [period, pick] = useState("");
   const thisYear = today.slice(0, 4),
     current = time === "year" ? thisYear : year;
+  const [tag, setTag] = useState("");
+  const pool = useMemo(
+    () =>
+      data.items.filter(
+        (i) =>
+          i.purchaseDate <= today &&
+          (scope === "all" || i.status === "active") &&
+          (time === "all" || i.purchaseDate.startsWith(thisYear)),
+      ),
+    [data, today, scope, time, thisYear],
+  );
   const { items, stats, groups, byId, longest } = useMemo(() => {
-    const items = data.items.filter(
-      (i) =>
-        i.purchaseDate <= today &&
-        (scope === "all" || i.status === "active") &&
-        (time === "all" || i.purchaseDate.startsWith(thisYear)),
+    const items = pool.filter(
+      (i) => (!owner || i.ownerId === owner) && (!tag || i.tags.includes(tag)),
     );
     let stats;
     try {
@@ -187,7 +219,7 @@ export function Insights({ data, today, open, show, add }: Props) {
       .slice(0, 5)
       .map((e) => e.i);
     return { items, stats, groups, byId, longest };
-  }, [data, today, scope, time, thisYear]);
+  }, [data, today, pool, owner, tag]);
   const selected = groups?.find((g) => g.categoryId === category?.categoryId);
   const [notice, say] = useState("");
   useEffect(() => {
@@ -236,6 +268,8 @@ export function Insights({ data, today, open, show, add }: Props) {
                   (mode === "period" && year && period ? year + " 年 " : "") +
                   label,
                 matches: (i) =>
+                  (!owner || i.ownerId === owner) &&
+                  (!tag || i.tags.includes(tag)) &&
                   (scope === "all" || i.status === "active") &&
                   (time === "all" || i.purchaseDate.startsWith(thisYear)) &&
                   match(i),
@@ -263,6 +297,30 @@ export function Insights({ data, today, open, show, add }: Props) {
         (_, i) => current + "-" + String(i + 1).padStart(2, "0"),
       )
     : [...amounts.keys()];
+  const trend = useRef<HTMLDivElement>(null);
+  const positions = useRef(new Map<string, number>());
+  const key = JSON.stringify([scope, time, current, tag, owner]);
+  const last = dates.reduce(
+    (n, k, i) => ((amounts.get(k) ?? 0) > 0 ? i : n),
+    -1,
+  );
+  const anchor =
+    last < 0 ? dates.reduce((n, k, i) => (amounts.has(k) ? i : n), -1) : last;
+  useLayoutEffect(() => {
+    const el = trend.current;
+    if (!el) return;
+    function align() {
+      if (!el?.clientWidth) return;
+      const n = positions.current.get(key) ?? anchor;
+      const bar = el.children[n] as HTMLElement | undefined;
+      if (bar)
+        el.scrollLeft = bar.offsetLeft + (bar.offsetWidth - el.clientWidth) / 2;
+    }
+    align();
+    const observer = new ResizeObserver(align);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [key, !!items.length, anchor]);
   const max = Math.max(1, ...dates.map((k) => amounts.get(k) ?? 0));
   const label = (k: string) =>
     current ? Number(k.slice(-2)) + " 月" : k + " 年";
@@ -274,6 +332,12 @@ export function Insights({ data, today, open, show, add }: Props) {
         <small>按购买日期 · {items.length} 件</small>
       </header>
       <div className="stack insights">
+        <OwnerChoice all value={owner} select={selectOwner} />
+        {tag && (
+          <button className="tag" onClick={() => setTag("")}>
+            #{tag} ×
+          </button>
+        )}
         <Choice
           label="统计状态"
           style="sort"
@@ -305,27 +369,39 @@ export function Insights({ data, today, open, show, add }: Props) {
           <em>合计超出显示范围，请核对金额</em>
         ) : (
           <>
-            <div className="paper metrics kpi" aria-live="polite">
-              <div>
-                <small>总投入</small>
-                <Money value={stats.investment} />
+            <div className="portfolio">
+              <div className="paper metrics kpi" aria-live="polite">
+                <div>
+                  <small>总投入</small>
+                  <Money value={stats.investment} />
+                </div>
+                <div>
+                  <small>净成本</small>
+                  <Money value={stats.net} />
+                </div>
+                <div>
+                  <small>
+                    {scope === "all" && time === "all" && !owner && !tag
+                      ? "全库"
+                      : "范围"}
+                    日均
+                  </small>
+                  <Money daily value={stats.daily} />
+                </div>
+                <div>
+                  <small>在役件数</small>
+                  <b>
+                    <Count n={stats.active} />
+                  </b>
+                </div>
               </div>
-              <div>
-                <small>净成本</small>
-                <Money value={stats.net} />
-              </div>
-              <div>
-                <small>
-                  {scope === "all" && time === "all" ? "全库" : "范围"}日均
-                </small>
-                <Money daily value={stats.daily} />
-              </div>
-              <div>
-                <small>在役件数</small>
-                <b>
-                  <Count n={stats.active} />
-                </b>
-              </div>
+              <Ownership
+                today={today}
+                rows={pool.filter((i) => !tag || i.tags.includes(tag))}
+                value={owner}
+                select={selectOwner}
+              />
+              <Portfolio items={items} today={today} open={open} />
             </div>
             {!items.length ? (
               <section className="empty">
@@ -395,6 +471,12 @@ export function Insights({ data, today, open, show, add }: Props) {
                       (i) => i.categoryId === selected.categoryId,
                     )}
                 </section>
+                <Popular
+                  today={today}
+                  rows={pool.filter((i) => !owner || i.ownerId === owner)}
+                  value={tag}
+                  select={setTag}
+                />
                 <section className="paper stack">
                   <div className="between">
                     <h2>消费趋势</h2>
@@ -413,7 +495,27 @@ export function Insights({ data, today, open, show, add }: Props) {
                       </small>
                     )}
                   </div>
-                  <div className="trend" key={current}>
+                  <div
+                    className="trend"
+                    key={key}
+                    ref={trend}
+                    onScroll={(e) => {
+                      const el = e.currentTarget;
+                      if (el.clientWidth && el.scrollWidth > el.clientWidth)
+                        positions.current.set(
+                          key,
+                          el.scrollLeft <= 1
+                            ? 0
+                            : el.scrollLeft + el.clientWidth >=
+                                el.scrollWidth - 1
+                              ? el.children.length - 1
+                              : Math.floor(
+                                  (el.scrollLeft + el.clientWidth / 2) /
+                                    el.children[0].clientWidth,
+                                ),
+                        );
+                    }}
+                  >
                     {dates.map((k) => (
                       <button
                         key={k}
@@ -438,7 +540,7 @@ export function Insights({ data, today, open, show, add }: Props) {
                     ))}
                   </div>
                   {current && (
-                    <div className="between">
+                    <div key={period} className="between periodBubble">
                       <b>
                         {current} 年{period && " " + label(period)}
                       </b>

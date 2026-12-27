@@ -13,6 +13,9 @@ import android.graphics.Paint;
 import android.net.Uri;
 import android.provider.MediaStore;
 import android.webkit.WebView;
+import androidx.test.runner.lifecycle.ActivityLifecycleCallback;
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry;
+import androidx.test.runner.lifecycle.Stage;
 import androidx.test.filters.SdkSuppress;
 import androidx.test.platform.app.InstrumentationRegistry;
 import java.io.OutputStream;
@@ -58,9 +61,27 @@ public class OrderScreenshotTest {
             Intent send = new Intent(runner.getTargetContext(), MainActivity.class)
                 .setAction(Intent.ACTION_SEND).setType("image/png")
                 .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            MainActivity activity = (MainActivity) runner.startActivitySync(send);
+            // This bridge contract test drives peek/ack itself. Isolate its JS
+            // consumer from the React inbox before the first page can execute.
+            ActivityLifecycleCallback isolate = (screen, stage) -> {
+                if (screen instanceof MainActivity && stage == Stage.CREATED) {
+                    var bridge = ((MainActivity) screen).getBridge();
+                    WebView web = bridge.getWebView();
+                    web.stopLoading();
+                    web.loadUrl(android.net.Uri.parse(bridge.getAppUrl()).buildUpon()
+                        .path("/bridge-test.html").build().toString());
+                }
+            };
+            var monitor = ActivityLifecycleMonitorRegistry.getInstance();
+            monitor.addLifecycleCallback(isolate);
+            MainActivity activity;
+            try {
+                activity = (MainActivity) runner.startActivitySync(send);
+            } finally {
+                monitor.removeLifecycleCallback(isolate);
+            }
             WebView view = activity.getBridge().getWebView();
-            await(view, "!!window.Capacitor?.Plugins?.OrderScreenshot");
+            await(view, "document.title === 'Bridge test' && !!window.Capacitor?.Plugins?.OrderScreenshot");
             await(view, """
                 (() => {
                   if (!window.checkStarted) {
@@ -110,6 +131,15 @@ public class OrderScreenshotTest {
             }
             runner.getTargetContext().startActivity(new Intent(send));
             await(view, "window.warm");
+            // Switching colors must preserve the padding applied by Capacitor on older WebViews.
+            runner.runOnMainSync(() -> {
+                android.view.View decor = activity.getWindow().getDecorView();
+                int top = decor.getPaddingTop(), bottom = decor.getPaddingBottom();
+                activity.appearance("light");
+                activity.appearance("dark");
+                assertEquals(top, decor.getPaddingTop());
+                assertEquals(bottom, decor.getPaddingBottom());
+            });
             activity.finish();
         } finally {
             resolver.delete(uri, null, null);

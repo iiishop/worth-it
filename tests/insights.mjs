@@ -65,7 +65,7 @@ export async function insights(browser, url, width = 390, height = 844) {
     await click("新增分类");
     await page.getByLabel("分类名称").fill(name);
     await click("唱片");
-    await click("赤陶");
+    await click("浅紫");
     await click("保存分类");
   }
   await click("上移通勤");
@@ -83,6 +83,8 @@ export async function insights(browser, url, width = 390, height = 844) {
   assert.equal(snap.version, 4);
   assert.deepEqual(snap.settings, {
     hapticsEnabled: false,
+    downloadLanes: 16,
+    themeMode: "dark",
     currencySymbol: "$",
   });
   const travel = snap.categories.find((c) => c.name === "旅行");
@@ -210,6 +212,7 @@ export async function insights(browser, url, width = 390, height = 844) {
   await click("设置");
   delete snap.exportedAt;
   delete snap.owners;
+  delete snap.categoryAffinity;
   delete snap.tagAffinity;
   delete row.itemKind;
   delete row.tags;
