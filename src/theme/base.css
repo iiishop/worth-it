@@ -2747,13 +2747,18 @@ textarea:focus {
   pointer-events: none;
   z-index: -1;
 }
-.detail {
+/* Only the cover supplies space for an overlaid toolbar. Let the
+   ledger toolbar size itself in flow, including wrapped actions. */
+.detail:has(> .cover) {
   padding-top: 0;
 }
 .detail > .handle {
   display: none;
 }
 .detail > header {
+  margin-bottom: 16px;
+}
+.detail:has(> .cover) > header {
   position: absolute;
   inset: var(--top) var(--right) auto var(--left);
   z-index: 2;

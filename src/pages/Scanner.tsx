@@ -251,7 +251,7 @@ export function Scanner({
           : photo
             ? "本地离线 · 实物建议"
             : result.itemKind
-              ? "本地离线 · " + result.channel
+              ? "本地离线 · " + (result.channel || "付款记录")
               : "本地离线 · 订单",
       );
       if (!document.hidden) pulse("Success", "scan");
@@ -433,6 +433,11 @@ export function Scanner({
             <div className="grow">
               <strong role="status">
                 {message || "已保留识别内容，重裁需重选原图"}
+                {!running &&
+                  !candidate &&
+                  scan?.payment &&
+                  !d.name.trim() &&
+                  " · 请补充名称"}
               </strong>
               {running ? (
                 <button
@@ -479,7 +484,11 @@ export function Scanner({
                     !!d.time && !d.manual.has("time") && d.kind === "instant",
                   )}{" "}
                 项{!d.image && d.kind !== "instant" ? " · 没找到商品图" : ""}
-                {d.manual.has("paid") ? " · 保留了手填的购入价" : ""}
+                {d.manual.has("paid") &&
+                  d.paid &&
+                  (d.kind === "instant"
+                    ? " · 保留了手填的实付金额"
+                    : " · 保留了手填的购入价")}
               </small>
               {title && (
                 <div className="titleCheck">

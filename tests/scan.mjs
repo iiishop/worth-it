@@ -5,6 +5,7 @@ const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const browser = await chromium.launch();
 try {
   for (const [width, height, swap, refund] of [
+    [360, 780, "uncategorized"],
     [320, 480, "payment"],
     [360, 780, "manual-refund", ["当前状态 支付成功（已退款）"]],
     [390, 844, "refund", ["当前状态 已退至原支付方式"]],
@@ -181,6 +182,38 @@ try {
       page.locator(".layer:not([inert]) input[name=" + n + "]");
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).last().click();
+    if (swap === "uncategorized") {
+      await page.waitForFunction(() => window.jobs?.length === 1);
+      await page.evaluate(() =>
+        window.jobs[0](false, 1, [
+          "账单详情",
+          "当前状态 支付成功",
+          "实付 ¥25",
+          "付款时间 2026-02-03 12:15",
+        ]),
+      );
+      await field("time").waitFor();
+      const receipt = page.locator(".scanReceipt");
+      assert.doesNotMatch(await receipt.innerText(), /null|undefined/);
+      assert.match(await receipt.innerText(), /请补充名称/);
+      assert.equal(await field("paid").inputValue(), "25.00");
+      if (process.env.SCREENSHOTS) {
+        await page.waitForTimeout(400);
+        await page.screenshot({
+          path: process.env.SCREENSHOTS + "/unknown-channel.png",
+        });
+      }
+      await field("name").fill("合成午餐");
+      assert.doesNotMatch(await receipt.innerText(), /请补充名称/);
+      await click("记一笔");
+      await page.locator(".sheet").waitFor({ state: "detached" });
+      await click("账本");
+      assert.match(await page.locator(".entry").innerText(), /25\.00/);
+      assert.deepEqual(errors, []);
+      console.log("unknown channel and missing name passed");
+      await page.close();
+      continue;
+    }
     if (refund) {
       async function bill(index, ...status) {
         if (index) {

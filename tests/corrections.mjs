@@ -4,9 +4,14 @@ import assert from "node:assert/strict";
 const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const browser = await chromium.launch();
 const failures = [];
-async function scenario(name, run, width = 390) {
+async function scenario(
+  name,
+  run,
+  width = 390,
+  height = width === 320 ? 480 : 844,
+) {
   const p = await browser.newPage({
-    viewport: { width, height: width === 320 ? 480 : 844 },
+    viewport: { width, height },
     isMobile: true,
     hasTouch: true,
     reducedMotion: "reduce",
@@ -30,6 +35,77 @@ async function scenario(name, run, width = 390) {
   }
 }
 try {
+  for (const [width, height] of [
+    [320, 480],
+    [360, 780],
+    [390, 844],
+    [412, 915],
+  ]) {
+    await scenario(
+      "ledger title and scene at " + width,
+      async (p, click) => {
+        await click("账本");
+        for (const meal of ["午餐", "晚餐"]) {
+          await click("极速记一笔", meal, "1", "8", "记一笔");
+          await p.locator(".entry").filter({ hasText: meal }).waitFor();
+        }
+        const detail = p.locator(".detail");
+        const check = async (meal, step) => {
+          await detail.locator("h1").waitFor();
+          await p.locator(".sheet").waitFor({ state: "detached" });
+          await p.waitForTimeout(350);
+          const result = await detail.evaluate((el) => {
+            const header = el.querySelector("header").getBoundingClientRect();
+            const title = el.querySelector("h1");
+            const scene = el.querySelector("section small");
+            const bounds = [title, scene].map((text) => {
+              const range = document.createRange();
+              range.selectNodeContents(text);
+              const rect = range.getBoundingClientRect();
+              return (
+                rect.top >= header.bottom &&
+                rect.left >= 0 &&
+                rect.right <= innerWidth &&
+                rect.bottom <= innerHeight
+              );
+            });
+            return [
+              title.textContent,
+              scene.textContent.split(" · ")[0],
+              ...bounds,
+            ];
+          });
+          assert.deepEqual(result, [meal, meal, true, true]);
+          if (process.env.SCREENSHOTS)
+            await p.screenshot({
+              path: process.env.SCREENSHOTS + "/" + width + "-" + step + ".png",
+            });
+        };
+        for (const [meal, entry] of [
+          ["晚餐", "receipt"],
+          ["午餐", "list"],
+        ]) {
+          if (entry === "receipt") await click("查看");
+          else await p.locator(".entry").filter({ hasText: meal }).click();
+          await check(meal, entry);
+          await click("编辑");
+          await p.locator('input[name="paid"]').fill("19");
+          await click("记一笔");
+          await check(meal, entry + "-edited");
+          assert.match(await detail.locator(".display").innerText(), /19\.00/);
+          await click("返回");
+          await detail.waitFor({ state: "detached" });
+        }
+        await p.addStyleTag({
+          content: "html{font-size:200%!important;--top:32px!important}",
+        });
+        await p.locator(".entry").filter({ hasText: "午餐" }).click();
+        await check("午餐", "large-detail");
+      },
+      width,
+      height,
+    );
+  }
   await scenario(
     "detail enters and exits once without hiding the card",
     async (p, click) => {
