@@ -634,3 +634,91 @@ it("binds a cost to its own scope even when there is no quantity after the quali
     { market: "CN_A", symbol: "600890", shares: "25", avgCost: "9.99" },
   ]);
 });
+
+describe("section ownership before conflict detection", () => {
+  const header = "证券代码 证券名称 持仓数量 成本价 最新价";
+  const current = [
+    "当前持仓",
+    "证券代码 600035",
+    "持仓数量 200 股",
+    "成本价 10.00",
+  ];
+  const previous = [
+    "上月持仓",
+    "证券代码 600036",
+    "持仓数量 135 股",
+    "成本价 9.00",
+  ];
+  const same = previous.map((s) => s.replace("600036", "600035"));
+  const table = ["当前持仓", header, "600035 合成甲 200 10.00 11.00"];
+  const plan = ["计划持仓", header, "600037 合成丙 300 12.00 13.00"];
+  it.each([
+    ["current", current],
+    ["list", [...previous, ...current]],
+    [
+      "table",
+      [...table, "上月持仓", header, "600036 合成乙 135 9.00 8.00", ...plan],
+    ],
+    ["same code before", [...same, ...current]],
+    ["same code after", [...current, ...same]],
+    ["table to fields", [...plan, ...current]],
+    ["fields to table", [...previous, ...table]],
+    [
+      "repeated header",
+      [...plan, header, "600035 合成甲 135 9.00 8.00", ...current],
+    ],
+    ["another security", [...previous, ...same.slice(1), ...current]],
+    ["unknown period", ["对比期持仓明细", ...same.slice(1), ...current]],
+    ["suffix period", ["持仓（上月）", ...same.slice(1), ...current]],
+    ["split title", ["上 月\t持 仓", ...same.slice(1), ...current]],
+    ["neutral title", [...previous, "我的持仓", ...same.slice(1), ...current]],
+  ] as const)("keeps current evidence only in %s", (_, rows) => {
+    expect(parse(...rows)).toEqual([
+      expect.objectContaining({
+        symbol: "600035",
+        shares: "200",
+        avgCost: "10.00",
+      }),
+    ]);
+  });
+  it("still rejects conflicts between current sections", () => {
+    const rows = parse(
+      ...current,
+      ...previous,
+      ...table.map((s) => s.replace("200", "135")),
+    );
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.shares).toBeUndefined();
+      expect(row.avgCost).toBeUndefined();
+    }
+  });
+});
+
+it("uses prominent section titles before identities even if OCR damages the holding noun", () => {
+  const rows = [
+    ["上月特仓", 54],
+    ["证券代码 600036", 36],
+    ["持仓数量135股", 40],
+    ["成本价9.00", 36],
+    ["当前诗仓", 56],
+    ["证券代码 600035", 38],
+    ["持仓数量 200股", 36],
+    ["成本价 10.00", 38],
+    ["对比区", 58],
+    ["证券代码证券名称持仓数量成本价", 38],
+    ["600035 合成甲 135 9.00", 38],
+  ] as const;
+  expect(
+    parseHoldingScreenshot({
+      lines: rows
+        .map(([text, height], i) => ({
+          text,
+          box: { x: 0.03, y: i * 0.1, width: 0.7, height: height / 1400 },
+        }))
+        .reverse(),
+    }),
+  ).toEqual([
+    { market: "CN_A", symbol: "600035", shares: "200", avgCost: "10.00" },
+  ]);
+});

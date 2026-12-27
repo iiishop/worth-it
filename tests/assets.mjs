@@ -1,3 +1,4 @@
+import { reviewShares } from "./positionReview.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { preview } from "vite";
@@ -10,6 +11,7 @@ const ago = (n) => {
 const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const browser = await chromium.launch();
 try {
+  await reviewShares(browser, server.resolvedUrls.local[0]);
   for (const [width, height] of [
     [320, 480],
     [360, 780],

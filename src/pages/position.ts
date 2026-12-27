@@ -61,6 +61,15 @@ export function preview(price: string, d: Draft) {
     return undefined;
   }
 }
+export class PositionError extends Error {
+  constructor(
+    readonly field: "symbol" | "shares" | "avgCost" | "price" | "date",
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 function position(d: Draft, old?: HoldingRecord): HoldingRecord {
   const { market, currency, id, shares, price, date, avgCost } = d;
   const symbol = d.symbol.trim().toUpperCase();
@@ -70,13 +79,16 @@ function position(d: Draft, old?: HoldingRecord): HoldingRecord {
     CN_A: /^(?:[03468]\d{5}|92\d{4})$/,
     CN_FUND: /^\d{6}$/,
   };
-  if (!pattern[market].test(symbol)) throw Error("请核对市场和代码");
-  if (!decimal.safeParse(shares).success) throw Error("请输入大于零的份额");
+  if (!pattern[market].test(symbol))
+    throw new PositionError("symbol", "请核对市场和代码");
+  if (!decimal.safeParse(shares).success)
+    throw new PositionError("shares", "请输入大于零的份额");
   if (
     avgCost &&
     !(currency === "JPY" ? /^\d+$/ : /^\d+(?:\.\d{1,2})?$/).test(avgCost)
   )
-    throw Error(
+    throw new PositionError(
+      "avgCost",
       currency === "JPY"
         ? "日元成本请填整数"
         : "成本单价最多两位小数，请手动核对",
@@ -87,14 +99,15 @@ function position(d: Draft, old?: HoldingRecord): HoldingRecord {
       ? 0
       : marketAmount(avgCost, "1", "1", currency);
   if (avgCostCents && preview(avgCost, d) === undefined)
-    throw Error("请核对成本与份额");
+    throw new PositionError("avgCost", "请核对成本与份额");
   if (price || date) {
-    if (
-      !validDate(market, date) ||
-      !decimal.safeParse(price).success ||
-      preview(price, d) === undefined
-    )
-      throw Error("请填写有效收盘价和已结束的交易日");
+    const validPrice =
+      decimal.safeParse(price).success && preview(price, d) !== undefined;
+    if (!validDate(market, date) || !validPrice)
+      throw new PositionError(
+        validPrice ? "date" : "price",
+        "请填写有效收盘价和已结束的交易日",
+      );
   }
   const row = {
     id,
@@ -110,8 +123,17 @@ function position(d: Draft, old?: HoldingRecord): HoldingRecord {
   const next = { ...old, ...row };
   if (old && !sameInstrument(old, next)) return withoutQuote(next);
   if (next.latestClose && preview(next.latestClose, d) === undefined)
-    throw Error("请核对市值");
+    throw new PositionError("shares", "请核对市值");
   return next;
+}
+
+// Revalidate an attempted row without running a transaction.
+export function inputError(d: Draft, old?: HoldingRecord) {
+  try {
+    position(d, old);
+  } catch (error) {
+    if (error instanceof PositionError) return error;
+  }
 }
 
 export async function savePosition(

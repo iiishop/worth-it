@@ -225,3 +225,7 @@
     display: none;
   }
 }
+.positionField {
+  display: grid;
+  gap: 6px;
+}

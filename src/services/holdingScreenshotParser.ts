@@ -39,7 +39,11 @@ function visualRows(lines: OcrLine[], blocked: Set<OcrLine>) {
       .map((l) => l.text)
       .join("\t")
       .split(/[\r\n]+/)
-      .map((line) => ({ line, excluded: row.some((l) => blocked.has(l)) })),
+      .map((line) => ({
+        line,
+        height: Math.max(...row.map((l) => l.box.height)),
+        excluded: row.some((l) => blocked.has(l)),
+      })),
   );
 }
 
@@ -301,6 +305,31 @@ function tableRow(headers: string[], cells: string[]) {
   return row;
 }
 
+// Only standalone headings set scope. Bare labels can be wrapped quantity
+// fields. A neutral heading cannot release a preceding time restriction.
+function sectionScope(text: string, prominent: boolean) {
+  const heading = text
+    .replace(/:$/, "")
+    .replace(/^【|】$/g, "")
+    .replace(/\(\d+\)$/, "");
+  const match = heading.match(
+    /^(.*?)(?:持仓|持股|持有)(?:明细|列表|记录|情况)?(?:\((.+)\))?$/u,
+  );
+  if (code.test(heading)) return;
+  if (!match) {
+    // OCR can mangle the heading noun. Only a prominent title directly
+    // above an identity may use the intact period and final 仓 as anchors.
+    if (!prominent || !/^\p{Script=Han}+$/u.test(heading)) return;
+    return /^(?:当前|目前)(?:\p{Script=Han}仓)?$/u.test(heading)
+      ? "current"
+      : "unknown";
+  }
+  const period = match[1] + (match[2] ?? "");
+  if (!period) return;
+  if (period === "我的") return "neutral";
+  return /^(?:当前|目前)$/.test(period) ? "current" : "unknown";
+}
+
 /** Pure, unconfirmed clues only. No source text, account data or image references. */
 export function parseHoldingScreenshot({
   lines,
@@ -334,7 +363,9 @@ export function parseHoldingScreenshot({
   }
   let headers: string[] | undefined;
   let privateSection = false;
-  for (const { line, excluded } of visualRows(lines, blocked)) {
+  let inScope = true;
+  const rows = visualRows(lines, blocked);
+  for (const [i, { line, excluded, height }] of rows.entries()) {
     const text = line
       .normalize("NFKC")
       .replace(/\p{Cf}/gu, "")
@@ -349,6 +380,22 @@ export function parseHoldingScreenshot({
       headers = undefined;
       continue;
     }
+    const next = rows[i + 1];
+    const prominent =
+      next &&
+      height > next.height * 1.2 &&
+      /^(?:证券|股票|基金)代码/.test(next.line.replace(/\s/g, ""));
+    const scope = sectionScope(compact, prominent);
+    if (scope) {
+      finish();
+      list.flush(result);
+      headers = undefined;
+      if (scope !== "neutral") inScope = scope === "current";
+      continue;
+    }
+    // Suppress out-of-scope observations before either reader can add
+    // values (including invalid markers) to per-instrument evidence.
+    if (!inScope) continue;
     if (/^(证券|股票|基金)代码(?:证券|股票|基金)?名称/.test(compact)) {
       headers = tableHeaders(compact);
       if (headers) privateSection = false;
