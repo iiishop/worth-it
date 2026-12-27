@@ -8,7 +8,6 @@ import androidx.core.content.FileProvider;
 import com.getcapacitor.annotation.ActivityCallback;
 import java.io.File;
 import java.io.FileInputStream;
-import android.graphics.Rect;
 import android.net.Uri;
 import androidx.core.content.IntentCompat;
 import com.getcapacitor.JSArray;
@@ -23,10 +22,6 @@ import com.google.mlkit.vision.label.ImageLabel;
 import com.google.mlkit.vision.label.ImageLabeler;
 import com.google.mlkit.vision.label.ImageLabeling;
 import com.google.mlkit.vision.label.defaults.ImageLabelerOptions;
-import com.google.mlkit.vision.text.Text;
-import com.google.mlkit.vision.text.TextRecognition;
-import com.google.mlkit.vision.text.TextRecognizer;
-import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions;
 import java.util.ArrayDeque;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -44,7 +39,7 @@ public class OrderScreenshotPlugin extends Plugin {
                 if (labeler != null) labeler.close();
             }
         };
-    private TextRecognizer engine;
+    private PaddleOcr engine;
     private ImageLabeler labeler;
     private final java.util.concurrent.ConcurrentMap<String, Recognition> jobs =
         new java.util.concurrent.ConcurrentHashMap<>();
@@ -233,7 +228,7 @@ public class OrderScreenshotPlugin extends Plugin {
 
         void cancel() {
             cancelled = true;
-            // ML Kit owns an in-flight bitmap until its task finishes.
+            // The engine owns an in-flight bitmap until its task finishes.
             if (worker.remove(this)) {
                 jobs.remove(id, this);
                 call.reject("Cancelled", "OCR_CANCELLED");
@@ -255,13 +250,11 @@ public class OrderScreenshotPlugin extends Plugin {
                 check();
                 JSArray lines = new JSArray(), labels = new JSArray();
                 code = "OCR_ENGINE";
-                if (engine == null) engine = TextRecognition.getClient(
-                    new ChineseTextRecognizerOptions.Builder().build());
+                if (engine == null) engine = new PaddleOcr(getContext().getAssets());
                 int height = image.height;
                 image.visit((part, strip) -> {
                     check();
-                    Text text = Tasks.await(engine.process(InputImage.fromBitmap(part, 0)));
-                    append(lines, part, strip, height, text);
+                    engine.scan(part, strip, height, lines, this::check);
                 });
                 check();
                 // Never let a label disguise a failed text recognition task.
@@ -280,39 +273,19 @@ public class OrderScreenshotPlugin extends Plugin {
                     .put("elapsedMs", android.os.SystemClock.elapsedRealtime() - started);
                 call.resolve(new JSObject().put("lines", lines).put("imageLabels", labels)
                     .put("imageWidth", image.width).put("imageHeight", height).put("diagnostics", diagnostics));
-            } catch (Exception failure) {
-                if (failure instanceof java.io.IOException) code = "OCR_DECODE";
-                if (failure instanceof java.util.concurrent.ExecutionException) {
-                    if (code.equals("OCR_ENGINE") && engine != null) {
-                        engine.close();
-                        engine = null;
-                    } else if (code.equals("OCR_LABELS") && labeler != null) {
-                        labeler.close();
-                        labeler = null;
-                    }
+            } catch (Exception | LinkageError failure) {
+                if (failure instanceof java.io.IOException && image != null && engine != null) code = "OCR_DECODE";
+                if (!cancelled && code.equals("OCR_ENGINE") && engine != null) {
+                    engine.close();
+                    engine = null;
+                } else if (code.equals("OCR_LABELS") && labeler != null) {
+                    labeler.close();
+                    labeler = null;
                 }
                 call.reject("Recognition failed", cancelled ? "OCR_CANCELLED" : code);
             } finally {
                 if (image != null) image.bitmap.recycle();
                 jobs.remove(id, this);
-            }
-        }
-    }
-
-    private static void append(JSArray lines, android.graphics.Bitmap part,
-            OcrTiles.Strip strip, int height, Text text) {
-        int width = part.getWidth();
-        double scale = (double) (strip.end() - strip.start()) / part.getHeight();
-        for (Text.TextBlock block : text.getTextBlocks()) {
-            for (Text.Line line : block.getLines()) {
-                Rect r = line.getBoundingBox();
-                if (r == null || !r.intersect(0, 0, width, part.getHeight())) continue;
-                double center = strip.start() + r.exactCenterY() * scale;
-                if (center < strip.from() || center >= strip.to()) continue;
-                JSObject box = new JSObject()
-                    .put("x", (double) r.left / width).put("y", (strip.start() + r.top * scale) / height)
-                    .put("width", (double) r.width() / width).put("height", r.height() * scale / height);
-                lines.put(new JSObject().put("text", line.getText()).put("box", box));
             }
         }
     }

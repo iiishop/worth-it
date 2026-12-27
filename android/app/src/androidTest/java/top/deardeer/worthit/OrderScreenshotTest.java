@@ -130,6 +130,39 @@ public class OrderScreenshotTest {
                   return window.cold;
                 })()
                 """);
+            // Synthetic, individually positioned columns must stay separate.
+            await(view, """
+                (() => {
+                  if (!window.gridStarted) {
+                    window.gridStarted = true;
+                    window.stage = "table recognition";
+                    const canvas = document.createElement("canvas");
+                    canvas.width = 1440;
+                    canvas.height = 1050;
+                    const ctx = canvas.getContext("2d");
+                    ctx.fillStyle = "white";
+                    ctx.fillRect(0, 0, 1440, 1050);
+                    ctx.fillStyle = "black";
+                    ctx.font = "50px sans-serif";
+                    const columns = ["证券名称", "证券代码", "持仓数量", "成本价", "现价"];
+                    const row = ["星云科技", "600002", "100", "3.50", "4.50"];
+                    const x = [50, 380, 710, 980, 1220];
+                    columns.forEach((label,i) => {
+                      ctx.fillText(label, x[i], 200);
+                      ctx.fillText(row[i], x[i], 300);
+                    });
+                    window.Capacitor.Plugins.OrderScreenshot.recognizeText({dataUrl:canvas.toDataURL()})
+                      .then(({lines}) => {
+                        const exact = values => values.filter((value,i) => lines.some(l =>
+                          l.text.replaceAll(" ", "") === value &&
+                          l.box.x <= (x[i]+50)/1440 && l.box.x + l.box.width >= (x[i]+50)/1440)).length;
+                        window.stage = ["grid", exact(columns), exact(row)];
+                        window.gridOK = exact(columns) === columns.length && exact(row) === row.length;
+                      });
+                  }
+                  return window.gridOK;
+                })()
+                """);
             // Replace the same URI with a synthetic clock, without any text.
             canvas.drawColor(Color.WHITE);
             paint.setStyle(Paint.Style.STROKE);
