@@ -14,6 +14,7 @@ const id = z
   .min(1)
   .refine((s) => !!s.trim());
 const fields = {
+  potBalanceId: z.string().trim().min(1).optional(),
   ...lockedFields,
   id,
   ownerId: id,

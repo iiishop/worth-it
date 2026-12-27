@@ -270,8 +270,19 @@ it("round trips v5 and rejects orphan, duplicate, altered or absent sales atomic
   const linked = data.cashFlows.find(
     (f: { linkedItemId?: string }) => f.linkedItemId,
   );
-  const { engine, cashFlows, holdings, netWorthSnapshots, fxCache, ...old } =
-    data;
+  const {
+    accounts,
+    pots,
+    potBalances,
+    transfers,
+    adjustments,
+    engine,
+    cashFlows,
+    holdings,
+    netWorthSnapshots,
+    fxCache,
+    ...old
+  } = data;
   const { currency, baseCurrency, fxRateToBase, ...legacy } = sold;
   const { baseCurrency: base, investmentsEnabled, ...settings } = data.settings;
   await db.importBackup(
@@ -283,7 +294,15 @@ it("round trips v5 and rejects orphan, duplicate, altered or absent sales atomic
   expect(await db.holdings.count()).toBe(0);
   expect(await db.fxCache.count()).toBe(0);
   expect(await db.netWorthSnapshots.count()).toBe(0);
-  const { engine: ignored, ...v5 } = data;
+  const {
+    accounts: cards,
+    pots: groups,
+    potBalances: slots,
+    transfers: moves,
+    adjustments: corrections,
+    engine: ignored,
+    ...v5
+  } = data;
   await db.importBackup(JSON.stringify({ ...v5, version: 5 }));
   expect(JSON.parse(await db.exportBackup(true))).toEqual({
     ...data,
@@ -735,8 +754,19 @@ it("restores v4 atomically, rebuilding both affinity tables and one local resale
   await db.saveHolding(fund);
   await db.saveCashFlow(income);
   const saved = JSON.parse(await db.exportBackup());
-  const { engine, cashFlows, holdings, fxCache, netWorthSnapshots, ...legacy } =
-    saved;
+  const {
+    accounts,
+    pots,
+    potBalances,
+    transfers,
+    adjustments,
+    engine,
+    cashFlows,
+    holdings,
+    fxCache,
+    netWorthSnapshots,
+    ...legacy
+  } = saved;
   const { currency, baseCurrency, fxRateToBase, resaleCurrency, ...old } =
     yenSale;
   const v4 = JSON.stringify({

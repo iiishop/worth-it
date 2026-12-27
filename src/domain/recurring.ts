@@ -12,6 +12,7 @@ const chargeFields = z
   .strictObject({
     id,
     name: id,
+    potBalanceId: z.string().trim().min(1).optional(),
     ownerId: id,
     categoryId: id.optional(),
     tags: z.array(id).optional(),
@@ -101,6 +102,7 @@ function renewalState(rule: RecurringChargeRecord, date: string, asOf: string) {
     : "due";
 }
 export const paySchema = z.strictObject({
+  potBalanceId: z.string().trim().min(1).optional(),
   id,
   date: day,
   net: money,

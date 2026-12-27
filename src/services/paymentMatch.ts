@@ -1,3 +1,4 @@
+import { baselines } from "./receiptLayout";
 import type {
   AccountRecord,
   Currency,
@@ -18,19 +19,32 @@ export function matchPayment(
   lines: readonly Pick<OcrLine, "text">[],
   { currency, accounts, pots, balances }: PaymentContext,
 ) {
-  const text = lines
-    .map((l) => l.text)
-    .join(" ")
-    .normalize("NFKC")
-    .replace(/\s/g, "");
+  // Payment information is a row, not the concatenation of the whole page.
+  const positioned = lines.filter((l): l is OcrLine => "box" in l && !!l.box);
+  const rows =
+    positioned.length === lines.length
+      ? baselines(positioned)
+      : lines.map((l) => [l]);
+  const fields = rows.map((row) =>
+    row
+      .map((l) => l.text)
+      .join("")
+      .normalize("NFKC")
+      .replace(/\s/g, ""),
+  );
+  const methods = fields.filter((f) => /^(?:支付|付款)方式/.test(f));
+  const text = (methods.length ? methods : fields).join("\n");
   const tails = new Set(
     Array.from(text.matchAll(/尾号[:为*]*(\d{4})(?!\d)/g), (m) => m[1]),
   );
-  const channels = ["微信", "支付宝", "多多"].filter((n) => text.includes(n));
   const credit = /信用卡/.test(text),
     debit = /储蓄卡|借记卡/.test(text);
-  const walletBalance =
-    /(?:微信|支付宝|多多)(?:支付)?[:(·-]?(?:零钱|余额)(?!不足|宝)/.test(text);
+  const balance =
+    /^(?:支付方式|付款方式)?[:：]?(.+?)(?:支付)?[:(·-]?(?:零钱|余额)(?:支付)?[)]?$/;
+  const sources = new Set(
+    text.split("\n").flatMap((row) => row.match(balance)?.[1] ?? []),
+  );
+  const walletBalance = sources.size > 0;
   if (tails.size && walletBalance) return [];
   if (tails.size > 1 || (credit && debit)) return [];
   const cards = accounts.filter((a) => {
@@ -46,10 +60,11 @@ export function matchPayment(
       );
     return (
       !/尾号|银行卡|信用卡|储蓄卡|借记卡/.test(text) &&
-      channels.length === 1 &&
+      sources.size === 1 &&
       a.type === "ewallet" &&
-      a.name.includes(channels[0]) &&
-      walletBalance
+      Array.from(sources).some(
+        (provider) => provider.length >= 2 && a.name.includes(provider),
+      )
     );
   });
   const ids = new Set(cards.map((c) => c.id));

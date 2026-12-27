@@ -31,6 +31,7 @@ const shifts = z
     );
   });
 export const profileSchema = z.strictObject({
+  potBalanceId: z.string().trim().min(1).optional(),
   id: z.string().min(1),
   revision: z.int().positive(),
   pay: pay.omit({ date: true, actualTax: true, bonus: true }),

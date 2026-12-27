@@ -130,3 +130,32 @@ it("suggests only one matching active slot, never a payment channel alone", asyn
   balances.push({ ...slot, id: "second" });
   expect(match("尾号0318")).toHaveLength(2);
 });
+it("keeps payment values on their baseline and excludes unrelated tails", async () => {
+  const slot = (await db.potBalances.toArray())[0];
+  const ctx = {
+    currency: "CNY" as const,
+    accounts: [bank],
+    pots: await db.pots.toArray(),
+    balances: [slot],
+  };
+  const line = (text: string, x: number, y: number) => ({
+    text,
+    box: { x, y, width: 0.15, height: 0.04 },
+  });
+  expect(
+    matchPayment([line("尾号", 0, 0), line("0318", 0, 0.75)], ctx),
+  ).toEqual([]);
+  expect(
+    matchPayment([line("尾号", 0, 0), line("0318", 0.16, 0)], ctx),
+  ).toEqual([slot.id]);
+  expect(
+    matchPayment(
+      [
+        line("付款方式", 0, 0.2),
+        line("尾号0318", 0.6, 0.2),
+        line("尾号1111", 0, 0.8),
+      ],
+      ctx,
+    ),
+  ).toEqual([slot.id]);
+});

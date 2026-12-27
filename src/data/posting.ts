@@ -32,6 +32,7 @@ export type Lookup = (
 ) => Quote | undefined;
 function tables(db: Library) {
   return [
+    ...db.balanceTables,
     db.charges,
     db.payRuns,
     db.profiles,
@@ -148,6 +149,7 @@ export function trialDue(
             category: "recurring",
             date: p.date,
             ownerId: r.ownerId,
+            potBalanceId: r.potBalanceId,
             tags: r.tags ?? [],
             note: r.name + " · 自动记录，未核销",
             amountCents: p.amountMinor,
@@ -184,6 +186,7 @@ export function trialDue(
             category: "salary",
             date: run.date,
             ownerId: "self",
+            potBalanceId: run.potBalanceId,
             tags: [],
             amountCents: amount,
             currency: "CNY",
@@ -224,16 +227,34 @@ export function scanDue(db: Library, today: string, lookup?: Lookup) {
       { charges, payRuns, postings: await db.postings.toArray() },
       await db.cashFlows.toArray(),
     );
-    const { rows, flows, ...report } = trialDue(
+    const {
+      rows: planned,
+      flows,
+      ...report
+    } = trialDue(
       today,
       baseCurrency,
       rates,
       charges,
-      profile?.autoPost === false ? [] : payRuns,
+      profile?.autoPost === false
+        ? []
+        : payRuns.map((r) => ({
+            ...r,
+            potBalanceId: r.potBalanceId ?? profile?.potBalanceId,
+          })),
       ledger,
       lookup,
     );
-    await db.cashFlows.bulkAdd(flows);
+    const declined = await db.settleDue(flows);
+    report.pending.push(...declined);
+    const rows = planned.filter((p) => !declined.has(p.periodKey));
+    if (
+      planned.some(
+        (p) =>
+          declined.has(p.periodKey) && p.kind === "charge" && today < p.end,
+      )
+    )
+      report.missingToday = true;
     await db.postings.bulkAdd(rows);
     const chargeKeys = rows.flatMap((p) =>
       p.kind === "charge" && !p.skipped ? [p.periodKey] : [],
@@ -256,7 +277,7 @@ export function cancelChargeShare(db: Library, expected: ChargeReceipt) {
 function correctCharge(db: Library, key: string, cancel?: ChargeReceipt) {
   return db.transaction(
     "rw",
-    [db.charges, db.postings, db.cashFlows],
+    [db.charges, db.postings, db.cashFlows, ...db.balanceTables],
     async () => {
       const receipt = await db.postings.get(key);
       if (receipt?.kind !== "charge" || receipt.skipped)
@@ -294,7 +315,7 @@ function correctCharge(db: Library, key: string, cancel?: ChargeReceipt) {
         return true;
       }
       if (receipt.reversed) return false;
-      await db.cashFlows.add(
+      await db.addPostedFlows([
         cashFlowSchema.parse({
           ...original,
           id: automaticId(reverseKey),
@@ -302,7 +323,7 @@ function correctCharge(db: Library, key: string, cancel?: ChargeReceipt) {
           reversalOf: key,
           note: "冲正 · " + (original.note ?? "周期扣费"),
         }),
-      );
+      ]);
       await db.postings.put(
         postingSchema.parse({ ...receipt, reversed: true }),
       );

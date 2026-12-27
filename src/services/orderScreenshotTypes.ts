@@ -15,6 +15,7 @@ export interface ImageLabel {
 }
 export type RecognitionMode = "order_screenshot" | "product_photo";
 export interface OcrResult {
+  ocrComplete?: boolean;
   lines: OcrLine[];
   imageLabels?: ImageLabel[];
   imageWidth: number;
@@ -24,6 +25,7 @@ export type OrderCategoryId =
   "digital" | "clothes" | "home" | "peripheral" | "daily" | "hobby" | "other";
 
 export interface OrderScreenshotParseResult {
+  paymentCandidates?: string[];
   itemKind?: "instant";
   occurredTime?: string;
   quickPreset?: import("../domain/model").QuickPreset;

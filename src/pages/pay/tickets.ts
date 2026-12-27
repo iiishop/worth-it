@@ -137,6 +137,7 @@ export function recordOne(
     [
       library.charges,
       library.cashFlows,
+      ...library.balanceTables,
       library.postings,
       library.fxCache,
       library.settings,
@@ -172,7 +173,9 @@ export function recordOne(
         flow = result.flows.find((f) => f.periodKey === key);
       if (!row || !flow) throw new Changed();
       await library.postings.add(row);
-      await library.cashFlows.add({ ...flow, note: rule.name + " · 本期确认" });
+      await library.addPostedFlows([
+        { ...flow, note: rule.name + " · 本期确认" },
+      ]);
       return key;
     },
   );
@@ -227,6 +230,7 @@ export function saveWithHistory(
       library.owners,
       library.postings,
       library.cashFlows,
+      ...library.balanceTables,
       library.fxCache,
       library.settings,
     ],
@@ -248,7 +252,7 @@ export function saveWithHistory(
         ledger,
       );
       await library.postings.bulkAdd(rows);
-      await library.cashFlows.bulkAdd(
+      await library.addPostedFlows(
         flows.map((f) => ({ ...f, note: rule.name + " · 历史补记" })),
       );
       return flows.map((f) => f.periodKey!);

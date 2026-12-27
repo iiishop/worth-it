@@ -1,3 +1,4 @@
+import { matchPayment, type PaymentContext } from "./paymentMatch";
 import { assemblePrices, priceParts } from "./priceLayout";
 import { orderCurrency } from "./screenshotPrice";
 import { sameBaseline } from "./receiptLayout";
@@ -562,7 +563,13 @@ function summarizeLabels(input: OcrResult) {
 
 export function parseOrderScreenshot(
   input: OcrResult,
+  context?: PaymentContext,
 ): OrderScreenshotParseResult {
+  const result = parseDocument(input);
+  if (context) result.paymentCandidates = matchPayment(input.lines, context);
+  return result;
+}
+function parseDocument(input: OcrResult): OrderScreenshotParseResult {
   const page = pageRows(input);
   const { rows, mask, blocked, slot } = page;
   // A verified marketplace slot can contain a wallet link. A price and

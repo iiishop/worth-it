@@ -87,6 +87,7 @@ function useLibrary(posted: (keys: string[]) => void) {
         postings: await library.postings
           .filter((p) => p.kind === "charge")
           .toArray(),
+        walletBalances: await library.potBalances.toArray(),
         flows: await library.cashFlows.toArray(),
         items: await library.items.toArray(),
         categories: await library.categories.orderBy("order").toArray(),
@@ -618,19 +619,15 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   function saveFlow(row: CashFlowRecord, rect: DOMRect) {
     return transact(
       () =>
-        library.transaction(
-          "rw",
-          [library.cashFlows, library.items, library.settings, library.owners],
-          async () => {
-            if (
-              row.baseCurrency !== (await library.preferences()).baseCurrency ||
-              (await library.cashFlows.get(row.id)) ||
-              (await library.items.get(row.id))
-            )
-              throw new Conflict();
-            await library.saveCashFlow(row);
-          },
-        ),
+        library.transaction("rw", library.flowTables, async () => {
+          if (
+            row.baseCurrency !== (await library.preferences()).baseCurrency ||
+            (await library.cashFlows.get(row.id)) ||
+            (await library.items.get(row.id))
+          )
+            throw new Conflict();
+          await library.saveCashFlow(row);
+        }),
       () => {
         protect(rect);
         if (quick) {
@@ -648,10 +645,10 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   function undoFlow(row: CashFlowRecord) {
     return transact(
       () =>
-        library.transaction("rw", library.cashFlows, async () => {
+        library.transaction("rw", library.flowTables, async () => {
           if (!sameFlow(await library.cashFlows.get(row.id), row))
             throw new Conflict();
-          await library.cashFlows.delete(row.id);
+          await library.removeCashFlow(row.id);
         }),
       () => notify({ message: "已撤销" }),
       false,

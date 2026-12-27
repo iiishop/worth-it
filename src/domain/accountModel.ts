@@ -1,10 +1,6 @@
 import { z } from "zod";
-export const currency = z.enum(["CNY", "USD", "GBP", "JPY", "EUR", "HKD"]);
-export type Currency = z.infer<typeof currency>;
-export const decimal = z
-  .string()
-  .regex(/^(?:0|[1-9]\d{0,15})(?:\.\d{1,18})?$/)
-  .regex(/[1-9]/);
+import { currency, decimal } from "./currency";
+export { currency, decimal, type Currency } from "./currency";
 const safe = z
   .string()
   .trim()

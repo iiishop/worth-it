@@ -51,6 +51,7 @@ function matchesReversal(
     !mirror.linkedItemId &&
     mirror.date === original.date &&
     mirror.ownerId === original.ownerId &&
+    mirror.potBalanceId === original.potBalanceId &&
     mirror.amountCents === original.amountCents &&
     mirror.shareBps === original.shareBps &&
     mirror.currency === original.currency &&

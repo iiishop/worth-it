@@ -1,3 +1,5 @@
+import { scanDue, reverseCharge } from "../src/data/posting";
+import { initialPlan, savePlan } from "../src/pages/pay/plan";
 import "fake-indexeddb/auto";
 import { commit, startDraft, validate } from "../src/pages/workflow";
 import { beforeEach, afterEach, it, expect } from "vitest";
@@ -164,62 +166,52 @@ it("aborts a debit if the destination overflows or the ledger write fails", asyn
   expect((await db.potBalances.get(a.id))?.balanceCents).toBe(200);
 });
 
-// This prebuild predates the gift schema. Exercise the payment transaction
-// directly until gift creation can go through Library.saveItem after rebase.
-class PaymentFixture extends Library {
-  post(old?: typeof item, next?: typeof item) {
-    return this.transaction("rw", this.itemWriteTables, async () =>
-      this.applyPayment(old, next),
-    );
-  }
-}
-
 it("ignores unbound, dangling and priced gifts on create, delete and undo", async () => {
-  const tx = new PaymentFixture(db.name);
-  try {
-    const gift = { ...item, isReceivedGift: true, currentPrice: 999 };
-    await tx.post(undefined, gift);
-    expect(await db.accounts.count()).toBe(0);
-    const slot = await db.createAccount(card, "CNY", 300);
-    for (const potBalanceId of [slot.id, "missing"]) {
-      const row = { ...gift, potBalanceId };
-      await tx.post(undefined, row);
-      expect(await db.potBalances.get(slot.id)).toEqual(slot);
-      await db.items.put(row);
-      await db.removeItem(row.id);
-      expect(await db.potBalances.get(slot.id)).toEqual(slot);
-      await tx.post(undefined, row);
-      expect(await db.potBalances.get(slot.id)).toEqual(slot);
-    }
-  } finally {
-    tx.close();
+  const gift = {
+    ...item,
+    isReceivedGift: true,
+    purchasePrice: 0,
+    currentPrice: 999,
+  };
+  await db.saveItem(gift);
+  expect(await db.accounts.count()).toBe(0);
+  const slot = await db.createAccount(card, "CNY", 300);
+  for (const potBalanceId of [slot.id, "missing"]) {
+    const row = { ...gift, potBalanceId };
+    await db.saveItem(row);
+    expect(await db.potBalances.get(slot.id)).toEqual(slot);
+    await db.importBackup(await db.exportBackup());
+    await db.removeItem(row.id);
+    expect(await db.potBalances.get(slot.id)).toEqual(slot);
+    await db.saveItem(row);
+    expect(await db.potBalances.get(slot.id)).toEqual(slot);
   }
 });
 
 it("refunds only a prior purchase and charges the new binding once after a gift", async () => {
-  const tx = new PaymentFixture(db.name);
-  try {
-    const a = await db.createAccount(card, "CNY", 300);
-    const b = await db.createAccount(
-      { ...card, id: "other", isDefault: false },
-      "CNY",
-      500,
-    );
-    const paid = { ...item, potBalanceId: a.id };
-    const gift = { ...paid, isReceivedGift: true, purchasePrice: 222 };
-    await db.saveItem(paid);
-    expect((await db.potBalances.get(a.id))?.balanceCents).toBe(199);
-    await tx.post(paid, gift);
-    await tx.post(gift, gift);
-    expect((await db.potBalances.get(a.id))?.balanceCents).toBe(300);
-    await db.items.put(gift);
-    const next = { ...item, purchasePrice: 75, potBalanceId: b.id };
-    await Promise.all([db.saveItem(next), db.saveItem(next)]);
-    expect((await db.potBalances.get(a.id))?.balanceCents).toBe(300);
-    expect((await db.potBalances.get(b.id))?.balanceCents).toBe(425);
-  } finally {
-    tx.close();
-  }
+  const a = await db.createAccount(card, "CNY", 300);
+  const b = await db.createAccount(
+    { ...card, id: "other", isDefault: false },
+    "CNY",
+    500,
+  );
+  const paid = { ...item, potBalanceId: a.id };
+  const gift = {
+    ...paid,
+    isReceivedGift: true,
+    purchasePrice: 0,
+    currentPrice: 222,
+  };
+  await db.saveItem(paid);
+  expect((await db.potBalances.get(a.id))?.balanceCents).toBe(199);
+  await commit(db, paid, gift);
+  await db.saveItem(gift);
+  expect((await db.potBalances.get(a.id))?.balanceCents).toBe(300);
+  await db.importBackup(await db.exportBackup());
+  const next = { ...item, purchasePrice: 75, potBalanceId: b.id };
+  await Promise.all([db.saveItem(next), db.saveItem(next)]);
+  expect((await db.potBalances.get(a.id))?.balanceCents).toBe(300);
+  expect((await db.potBalances.get(b.id))?.balanceCents).toBe(425);
 });
 
 const sold = {
@@ -227,6 +219,7 @@ const sold = {
   status: "sold",
   soldDate: "2024-03-01",
   currency: "GBP",
+  fxRateToBase: "9",
   resalePrice: 80,
 } as const;
 
@@ -243,6 +236,7 @@ it("posts resale only to the selected pot, switches currency and reverses exactl
     ...sold,
     potBalanceId: payer.id,
     resaleCurrency: "USD",
+    resaleFxRateToBase: 7,
     resalePotId: receiver.potId,
   } as const;
   const balances = async () =>
@@ -251,7 +245,12 @@ it("posts resale only to the selected pot, switches currency and reverses exactl
     ).map((b) => b?.balanceCents);
   await Promise.all([db.saveItem(row), db.saveItem(row)]);
   expect(await balances()).toEqual([399, 40, 90, 20]);
-  const changed = { ...row, resaleCurrency: undefined, resalePrice: 65 };
+  const changed = {
+    ...row,
+    resaleCurrency: undefined,
+    resaleFxRateToBase: undefined,
+    resalePrice: 65,
+  };
   await db.saveItem(changed);
   await db.saveItem(changed);
   expect(await balances()).toEqual([399, 40, 10, 85]);
@@ -273,7 +272,12 @@ it("rejects a missing receiving currency and rolls back both legs on failed cred
   );
   const row = { ...sold, potBalanceId: payer.id, resalePotId: receiver.potId };
   await db.saveItem(row);
-  const change = { ...row, purchasePrice: 125, resaleCurrency: "USD" } as const;
+  const change = {
+    ...row,
+    purchasePrice: 125,
+    resaleCurrency: "USD",
+    resaleFxRateToBase: 7,
+  } as const;
   await expect(db.saveItem(change)).rejects.toThrow("收款");
   expect(await db.potBalances.get(other.id)).toEqual(other);
   const full = await db.addCurrency(
@@ -317,6 +321,7 @@ it("preserves resale binding through a note edit and workflow delete/undo", asyn
   const row = {
     ...sold,
     resaleCurrency: "USD",
+    resaleFxRateToBase: 7,
     resalePotId: receiver.potId,
   } as const;
   await commit(db, undefined, row);
@@ -336,4 +341,262 @@ it("preserves resale binding through a note edit and workflow delete/undo", asyn
   expect((await db.potBalances.get(receiver.id))?.balanceCents).toBe(0);
   await commit(db, undefined, edited.item);
   expect((await db.potBalances.get(receiver.id))?.balanceCents).toBe(80);
+});
+
+const date = "2025-01-01";
+it("settles only my share and confirmed salary, reverses once and restores without replay", async () => {
+  const a = await db.createAccount(card, "CNY", 1000);
+  await savePlan(db, undefined, {
+    ...initialPlan(),
+    autoPost: true,
+    potBalanceId: a.id,
+  });
+  await db.payRuns.add({ id: "p", date, net: 2100, fund: 50, confirmed: true });
+  await db.charges.add({
+    id: "c",
+    ownerId: "self",
+    name: "订阅",
+    amountMinor: 201,
+    currency: "CNY",
+    shareBps: 5000,
+    firstDue: date,
+    endInclusive: date,
+    unit: "month",
+    active: true,
+    autoPost: true,
+    skip: [],
+    potBalanceId: a.id,
+  });
+  const scans = await Promise.all([scanDue(db, date), scanDue(db, date)]);
+  const [key] = scans.flatMap((s) => s.chargeKeys);
+  expect((await db.potBalances.get(a.id))?.balanceCents).toBe(2999);
+  const masked = JSON.parse(await db.exportBackup());
+  expect(masked.potBalances).toEqual([]);
+  expect(JSON.stringify(masked)).not.toContain(a.id);
+  const full = await db.exportBackup(true);
+  await db.importBackup(full);
+  expect((await scanDue(db, date)).added).toBe(0);
+  await Promise.all([reverseCharge(db, key), reverseCharge(db, key)]);
+  expect((await db.potBalances.get(a.id))?.balanceCents).toBe(3100);
+  await db.importBackup(await db.exportBackup(true));
+  expect((await db.captureNetWorth(date)).cashFlowNetCents).toBe(3100);
+  await db.importBackup(JSON.stringify(masked));
+  expect(await db.accounts.count()).toBe(0);
+});
+it("moves manual flow between slots, rolls back insufficient edits and undoes once", async () => {
+  const a = await db.createAccount(card, "CNY", 200);
+  const b = await db.createAccount(
+    { ...card, id: "b", isDefault: false },
+    "CNY",
+    0,
+  );
+  const f = {
+    id: "f",
+    ownerId: "self",
+    tags: [],
+    direction: "income",
+    category: "other_in",
+    amountCents: 150,
+    date,
+    potBalanceId: a.id,
+  } as const;
+  const row = { ...f, tags: [] };
+  await db.saveCashFlow(row);
+  await db.saveCashFlow({ ...row, potBalanceId: b.id });
+  expect((await db.potBalances.get(a.id))?.balanceCents).toBe(200);
+  expect((await db.potBalances.get(b.id))?.balanceCents).toBe(150);
+  await expect(
+    db.saveCashFlow({
+      ...row,
+      direction: "non_living_outflow",
+      category: "loss_damage",
+      amountCents: 300,
+    }),
+  ).rejects.toThrow();
+  expect((await db.potBalances.get(b.id))?.balanceCents).toBe(150);
+  await db.removeCashFlow(row.id);
+  await db.removeCashFlow(row.id);
+  expect((await db.potBalances.get(b.id))?.balanceCents).toBe(0);
+});
+it("sells a received gift in whole yen without a second credit from the linked flow", async () => {
+  const a = await db.createAccount(card, "JPY", 0);
+  const gift = {
+    ...sold,
+    isReceivedGift: true,
+    purchasePrice: 0,
+    potBalanceId: "gone",
+    resaleCurrency: "JPY",
+    resaleFxRateToBase: 0.05,
+    resalePotId: a.potId,
+    resalePrice: 125,
+  } as const;
+  await db.saveItem(gift);
+  expect((await db.cashFlows.toArray())[0].amountCents).toBe(125);
+  await db.importBackup(await db.exportBackup());
+  expect((await db.potBalances.get(a.id))?.balanceCents).toBe(125);
+  await db.saveItem({ ...gift, resalePotId: undefined });
+  expect((await db.potBalances.get(a.id))?.balanceCents).toBe(0);
+});
+it("retries unpaid periods without blocking startup or fabricating a receipt", async () => {
+  const a = await db.createAccount(card, "CNY", 0);
+  await db.charges.add({
+    id: "rent",
+    name: "租金",
+    ownerId: "self",
+    unit: "month",
+    currency: "CNY",
+    firstDue: date,
+    endInclusive: date,
+    skip: [],
+    shareBps: 10000,
+    amountMinor: 90,
+    autoPost: true,
+    active: true,
+    potBalanceId: a.id,
+  });
+  expect((await db.initializeWithReport()).pending).toHaveLength(1);
+  expect(await db.postings.count()).toBe(0);
+  expect(await db.cashFlows.count()).toBe(0);
+  await db.reconcileBalance(a.id, 100);
+  expect((await db.initializeWithReport()).added).toBe(1);
+  expect((await db.potBalances.get(a.id))?.balanceCents).toBe(10);
+});
+it("books the implicit fee only once, keeps principal and adjustments out of the ledger", async () => {
+  const a = await db.createAccount(card, "CNY", 500000);
+  const b = await db.createAccount(
+    { ...card, id: "b", isDefault: false },
+    "CNY",
+    0,
+  );
+  const t = {
+    id: "fee",
+    fromId: a.id,
+    toId: b.id,
+    amount: 500000,
+    received: 499500,
+  };
+  await expect(
+    db.transfer({ ...t, feeCurrency: "USD" } as typeof t),
+  ).rejects.toThrow();
+  await Promise.all([db.transfer(t), db.transfer(t)]);
+  const flows = await db.cashFlows.toArray();
+  expect(flows).toMatchObject([
+    { direction: "non_living_outflow", amountCents: 500 },
+  ]);
+  expect((await db.captureNetWorth(date)).cashFlowNetCents).toBe(499500);
+  await db.importBackup(await db.exportBackup());
+  await db.reverseMovement(t.id);
+  expect(await db.cashFlows.count()).toBe(0);
+  expect((await db.potBalances.get(a.id))?.balanceCents).toBe(500000);
+});
+it("upgrades a v6 engine and restores its linked ledger without replay", async () => {
+  const { accounts, pots, potBalances, transfers, adjustments, ...v6 } =
+    JSON.parse(await db.exportBackup());
+  v6.version = 6;
+  v6.engine.containsSalary = true;
+  v6.engine.payRuns.push({ id: "pay", net: 123, date, confirmed: true });
+  await db.importBackup(JSON.stringify(v6));
+  await scanDue(db, date);
+  const full = await db.exportBackup(true);
+  await db.importBackup(full);
+  expect((await scanDue(db, date)).added).toBe(0);
+  expect(await db.cashFlows.count()).toBe(1);
+});
+it("supports a same-slot gift transition, rollback and real workflow undo", async () => {
+  const a = await db.createAccount(card, "GBP", 200);
+  const paid = {
+    ...item,
+    currency: "GBP",
+    fxRateToBase: "9",
+    potBalanceId: a.id,
+  } as const;
+  const gift = {
+    ...paid,
+    purchasePrice: 0,
+    isReceivedGift: true,
+    currentPrice: 12345,
+  };
+  await commit(db, undefined, paid);
+  await commit(db, paid, gift);
+  await expect(
+    commit(db, gift, { ...paid, purchasePrice: 201 }),
+  ).rejects.toThrow();
+  expect(await db.items.get(gift.id)).toEqual(gift);
+  await commit(db, gift, undefined);
+  await commit(db, undefined, gift);
+  expect((await db.potBalances.get(a.id))?.balanceCents).toBe(200);
+  await commit(db, gift, paid);
+  expect((await db.potBalances.get(a.id))?.balanceCents).toBe(99);
+});
+it("keeps an active charge pending until a valid balance is available", async () => {
+  const a = await db.createAccount(card, "CNY", 0);
+  await db.charges.add({
+    id: "c",
+    name: "测试",
+    ownerId: "self",
+    currency: "CNY",
+    firstDue: date,
+    unit: "month",
+    amountMinor: 10,
+    shareBps: 10000,
+    active: true,
+    autoPost: true,
+    skip: [],
+    potBalanceId: a.id,
+  });
+  expect((await scanDue(db, date)).missingToday).toBe(true);
+  expect(await db.postings.count()).toBe(0);
+});
+it("uses wallet FX only once and preserves booked amounts through base changes", async () => {
+  const { planBase } = await import("../src/services/exchange");
+  const a = await db.createAccount(card, "GBP", 501);
+  await db.fxCache.add({
+    currency: "GBP",
+    baseCurrency: "CNY",
+    rateToBase: "9",
+    date,
+    checkedOn: date,
+  });
+  await db.saveItem({
+    ...item,
+    potBalanceId: a.id,
+    currency: "GBP",
+    fxRateToBase: "8",
+  });
+  expect((await db.captureNetWorth(date)).cashFlowNetCents).toBe(3600);
+  await (await planBase(db, "GBP")).apply();
+  expect((await db.captureNetWorth("2025-01-02")).cashFlowNetCents).toBe(400);
+  expect((await db.netWorthSnapshots.get(date))?.cashFlowNetCents).toBe(3600);
+});
+it("retains the original charge binding after a plan change and across a no-note restore", async () => {
+  const slot = await db.createAccount(card, "CNY", 300);
+  const other = await db.createAccount(
+    { ...card, id: "other", isDefault: false },
+    "CNY",
+    400,
+  );
+  await db.charges.add({
+    id: "renew",
+    name: "测试",
+    ownerId: "self",
+    currency: "CNY",
+    firstDue: date,
+    unit: "month",
+    amountMinor: 100,
+    shareBps: 10000,
+    active: true,
+    autoPost: true,
+    skip: [],
+    potBalanceId: slot.id,
+  });
+  const {
+    chargeKeys: [key],
+  } = await scanDue(db, date);
+  const data = JSON.parse(await db.exportBackup());
+  delete data.cashFlows[0].note;
+  data.engine.charges[0].potBalanceId = other.id;
+  await db.importBackup(JSON.stringify(data));
+  await reverseCharge(db, key);
+  expect((await db.potBalances.get(slot.id))?.balanceCents).toBe(300);
+  expect((await db.potBalances.get(other.id))?.balanceCents).toBe(400);
 });

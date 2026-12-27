@@ -18,7 +18,10 @@ import {
 import { quoteTransfer } from "../domain/accounts";
 import type { ItemRecord } from "../domain/model";
 
-type PaymentItem = ItemRecord & { isReceivedGift?: boolean };
+import type { CashFlowRecord } from "../domain/cashflow";
+import { share } from "../domain/recurring";
+import { walletValue } from "../domain/accounts";
+import type { Rates } from "../domain/currency";
 
 function receipt(item: ItemRecord) {
   if (item.status !== "sold" || !item.resalePotId) return;
@@ -61,6 +64,7 @@ export function validateWallet(data: WalletSnapshot, items: ItemRecord[]) {
     currencies.size !== slots.size ||
     items.some((i) => {
       if (
+        !i.isReceivedGift &&
         i.potBalanceId &&
         slots.get(i.potBalanceId)?.currency !== (i.currency ?? "CNY")
       )
@@ -92,6 +96,7 @@ function validBalance(card: AccountRecord, amount: number) {
     (card.archived ? amount === 0 : card.type === "credit" || amount >= 0)
   );
 }
+export class UnavailableBalance extends Error {}
 export class Wallet extends Dexie {
   declare cardArt: Table<CardArt, string>;
   async setCardArt(accountId: string, source: Blob | null) {
@@ -124,10 +129,10 @@ export class Wallet extends Dexie {
   declare potBalances: Table<PotBalanceRecord, string>;
   declare transfers: Table<TransferRecord, string>;
   declare adjustments: Table<AdjustmentRecord, string>;
-  protected get balanceTables() {
+  get balanceTables() {
     return [this.accounts, this.pots, this.potBalances];
   }
-  private get movementTables() {
+  protected get movementTables() {
     return [...this.balanceTables, this.transfers, this.adjustments];
   }
   protected async walletSnapshot(): Promise<WalletSnapshot> {
@@ -207,28 +212,67 @@ export class Wallet extends Dexie {
       return slot;
     });
   }
+  async walletTotals(rates: Rates, base: Currency) {
+    return this.transaction("r", this.balanceTables, async () =>
+      walletValue(
+        await this.accounts.toArray(),
+        await this.pots.toArray(),
+        await this.potBalances.toArray(),
+        rates,
+        base,
+      ),
+    );
+  }
   private async slot(id: string) {
     const row = await this.potBalances.get(id);
     const pot = row && (await this.pots.get(row.potId));
     const card = pot && (await this.accounts.get(pot.accountId));
-    if (!row || !card || card.archived) throw Error("账户已归档或余额槽不存在");
+    if (!row || !card || card.archived)
+      throw new UnavailableBalance("账户已归档或余额槽不存在");
     return { row, card };
   }
   private async move(id: string, delta: number) {
     const { row, card } = await this.slot(id);
     const balanceCents = row.balanceCents + z.int().parse(delta);
-    if (!validBalance(card, balanceCents)) throw Error("余额不足或超出范围");
+    if (!validBalance(card, balanceCents))
+      throw new UnavailableBalance("余额不足或超出范围");
     await this.potBalances.update(id, { balanceCents, updatedAt: Date.now() });
   }
+  protected async applyFlow(
+    previous?: CashFlowRecord,
+    current?: CashFlowRecord,
+  ) {
+    const changes = new Map<string, bigint>();
+    const collect = async (f: CashFlowRecord, sign: bigint) => {
+      if (!f.potBalanceId) return;
+      const slot = await this.potBalances.get(f.potBalanceId);
+      if (!slot || slot.currency !== f.currency)
+        throw new UnavailableBalance("流水绑定槽或币种无效");
+      const amount =
+        f.direction === "living"
+          ? share(f.amountCents, f.shareBps)
+          : f.amountCents;
+      const credit =
+        f.direction === "income" || (f.direction === "living" && f.reversalOf);
+      changes.set(
+        slot.id,
+        (changes.get(slot.id) ?? 0n) + BigInt(amount) * (credit ? sign : -sign),
+      );
+    };
+    if (previous) await collect(previous, -1n);
+    if (current) await collect(current, 1n);
+    for (const [id, delta] of changes)
+      if (delta) await this.move(id, Number(delta));
+  }
   // Caller owns the ledger write in this same Dexie transaction.
-  protected async applyPayment(previous?: PaymentItem, current?: PaymentItem) {
+  protected async applyPayment(previous?: ItemRecord, current?: ItemRecord) {
     // Reverse the stored legs and apply the replacement in original minor units.
     // Net per slot before enforcing balance limits, including when both legs coincide.
     const changes = new Map<string, bigint>();
     function add(id: string, delta: bigint) {
       changes.set(id, (changes.get(id) ?? 0n) + delta);
     }
-    const collect = async (item: PaymentItem, sign: bigint) => {
+    const collect = async (item: ItemRecord, sign: bigint) => {
       if (!item.isReceivedGift && item.potBalanceId) {
         const slot = await this.potBalances.get(item.potBalanceId);
         if (!slot || slot.currency !== (item.currency ?? "CNY"))
