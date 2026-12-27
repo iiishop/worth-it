@@ -18,6 +18,7 @@ const merchantField = new RegExp(merchant.source + "$");
 const business =
   /(?:公司|商行|商店|店|餐厅|食堂|厨房|餐饮|茶饮|饭馆|咖啡|面馆|超市|便利|商场|出行|打车|地铁|公交|交通|出租车|奶茶|汉堡|快餐|小吃|烘焙)(?:\([^()]+\))?$/;
 const dish = /^(?:主菜品?|菜品(?:名称)?|商品名称)[:\s]*/;
+const dishField = new RegExp(dish.source + "$");
 const timestamp = /^(?:下单|付款|支付|交易|创建)时间[:\s]*/;
 
 // Resolve the document before selecting an amount or a merchant.
@@ -68,46 +69,54 @@ function receiptPage(
   return { channel: app?.match(wallet)?.[1] ?? method ?? null, takeout: false };
 }
 
-// Read complete status fields before ranking any amounts. OCR may separate
-// the label, a successful debit and a later reversal into adjacent boxes.
-// Masked text is used for a veto only; it never becomes an output value.
-const statusLabel = /(?:当前|交易|支付|付款|订单|结算)状态:?|^状态:?/;
-const resultMarker =
-  /(?:交易|支付|付款|订单|结算)(?:成功|完成|已|未|失败|取消|关闭|撤销)|(?:已|原路|全额|部分)(?:退|原路)|^(?:款项|资金|钱款|已|未|尚|待|等待|失败|取消|关闭|撤销|超时|退款|原路|全额|全部|部分|退回|退还|不成功)/;
-const continuation =
-  /^(?:路|退|款|回|还|结算|支付|付款|完成|成功|规则|说明|入口|帮助|[()])/;
-const reversal = /退款|退回|退还|已退(?:全款|款)|原路返还/;
+// Refund fields are independent of the payment status and may follow the
+// total. Read masked rows here only for a veto, never for output values.
+const reversal = /退款|退回|退还|已退|部分退|全额退|原路返还/;
+const statusField =
+  /状态|(?:交易|支付|付款|订单|结算)(?:结果|处理中|中|成功|完成|已|未|失败|取消|关闭|撤销)|^(?:款项|资金|钱款|已|未|尚|待|等待|失败|取消|关闭|撤销|超时|不成功)/;
 const unsettled =
-  /失败|关闭|取消|撤销|超时|未成功|未完成|未结算|未支付|未付款|不成功|(?:等待|待)(?:支付|付款|结算)/;
-const assistance =
-  /(?:如何|怎么|(?<!已)申请|查看|点击|发起|支持|可申请|可)(?:原路退回|退款)|(?:退款|原路退回)(?:到账时间|申请)?(?:规则|说明|政策|入口|须知|帮助|指南|教程|流程|服务|问题)/g;
+  /处理中|(?:支付|付款|交易|结算)中|失败|关闭|取消|撤销|超时|未成功|未完成|未结算|未支付|未付款|不成功|(?:等待|待)(?:支付|付款|结算)/;
+const guidance =
+  /(?:退款|原路退回)(?:到账时间|金额|去向|申请)?(?:规则|说明|政策|入口|须知|帮助|指南|教程|流程|服务|问题)/g;
+const action =
+  /(?:如何|怎么|(?<!已)申请|查看|点击|发起|支持(?:七天无理由)?|可)(?:原路退回|退款)(?!成功|中|处理中|金额|已|到账|完成|结果|状态|[:¥\d])/g;
+const dishName =
+  /(?:面|饭|粥|汤|粉|饺|堡|套餐|沙拉|奶茶|拿铁|鸡腿|披萨|米线|馄饨)$/;
+
 function vetoed(rows: OcrLine[]) {
   const fields: string[] = [];
-  let inStatus = false;
-  for (const { text } of rows) {
+  for (const [i, { text }] of rows.entries()) {
     const value = text.replace(/[\s\p{Cf}]/gu, "");
-    const label = value.match(statusLabel);
-    if (label) {
-      fields.push(value.slice(label.index! + label[0].length));
-      inStatus = true;
-    } else if (
-      merchant.test(value) ||
-      paymentMethod.test(value) ||
-      timestamp.test(value) ||
+    const previous = rows[i - 1]?.text ?? "";
+    if (
+      (merchant.test(value) && !/^商户(?:已|正在|部分|全额)/.test(value)) ||
       dish.test(value) ||
-      business.test(value)
+      business.test(value) ||
+      dishName.test(value.replace(/[×xX*¥].*$/, "")) ||
+      (dishField.test(previous) && safeLabel(text))
     ) {
-      inStatus = false;
-    } else if (inStatus && continuation.test(value)) {
+      fields.push("");
+      continue;
+    }
+    // Join OCR fragments within a field, keeping adjacent facts separate
+    // so removing a help link cannot consume a later refund.
+    const last = fields[fields.length - 1] ?? "";
+    if (
+      /(?:状态:?|申请|原|未|待|已|原路|退)$/.test(last) ||
+      (/^(?:退款|原路退回)$/.test(last) && (last + value).match(guidance)) ||
+      (last.endsWith("申请退款") && /^(?:成功|处理中|中)$/.test(value))
+    ) {
       fields[fields.length - 1] += value;
     } else {
-      inStatus = resultMarker.test(value);
-      if (inStatus) fields.push(value);
+      fields.push(value);
     }
   }
   return fields.some((field) => {
-    const status = field.replace(assistance, "");
-    return reversal.test(status) || unsettled.test(status);
+    const evidence = field.replace(guidance, "").replace(action, "");
+    return (
+      reversal.test(evidence) ||
+      (statusField.test(evidence) && unsettled.test(evidence))
+    );
   });
 }
 
@@ -255,9 +264,7 @@ export function parsePayment(
       if (
         safeLabel(dishText) &&
         (dish.test(text) ||
-          (/(?:面|饭|粥|汤|粉|饺|堡|套餐|沙拉|奶茶|拿铁|鸡腿|披萨|米线|馄饨)$/.test(
-            dishText,
-          ) &&
+          (dishName.test(dishText) &&
             (/[×xX*¥]/.test(text) || /^[×xX*¥]\s*\d/.test(next))))
       )
         name = dishText;

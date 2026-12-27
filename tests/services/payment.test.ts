@@ -621,3 +621,81 @@ it("flags conflicting totals for review", () => {
     reviewReason: "payment",
   });
 });
+
+for (const app of ["支付宝", "微信支付", "美团外卖", "饿了么"]) {
+  it.each([
+    ["已退至原支付方式"],
+    ["已退至支付宝余额"],
+    ["已退至", "银行卡尾号1234"],
+    ["款项已退到原账户"],
+    ["已退", "至原支付方式"],
+    ["已退回银行卡尾号1234"],
+    ["实际退款 ¥18.50"],
+    ["实际退款", "¥18.50"],
+    ["已退金额 ¥18.50"],
+    ["已退金额", "¥18.50"],
+    ["已退 ¥5.00"],
+    ["累计退款 ¥5.00"],
+    ["退款金额 ¥5.00"],
+    ["退款去向：银行卡尾号1234"],
+    ["查看退款规则（已部分退款）"],
+    ["申请退款成功"],
+    ["退款申请处理中"],
+    ["商户已退款"],
+    ["支付处理中"],
+    ["交易状态", "处理中"],
+    ["当前状态 已退至原支付方式"],
+    ["已退款", "说明"],
+    ["申请退款", "处理中"],
+    ["退款", "到账时间说明", "实际退款 ¥5"],
+  ])(
+    app + " prioritizes refund evidence %j regardless of layout",
+    (...facts) => {
+      const total = "实付 ¥18.50";
+      for (const fields of [
+        [...facts, total],
+        [total, ...facts],
+        ["申请退款", ...facts, "退款规则", total],
+      ]) {
+        const result = parse(
+          app,
+          "账单详情",
+          "当前状态 支付成功",
+          ...fields,
+          "付款金额 ¥20",
+          "-25.00",
+          "商户全称",
+          "示例咖啡店",
+          "付款时间 2026-02-03 09:05",
+        );
+        expect(result).toMatchObject({
+          purchasePriceCents: null,
+          reviewReason: "payment",
+          storeName: "示例咖啡店",
+          purchaseDate: "2026-02-03",
+        });
+        expect(JSON.stringify(result)).not.toMatch(/银行|1234/);
+      }
+    },
+  );
+
+  it.each([
+    ["可申请退款"],
+    ["申请", "退款"],
+    ["退款金额说明"],
+    ["查看退款规则"],
+    ["退款到账时间说明"],
+    ["申请退款", "退款帮助"],
+    ["退款", "规则"],
+    ["商户名称 原路退回咖啡店"],
+    ["菜品", "退款牛肉面"],
+    ["退款套餐 ×1"],
+    ["配送超时赔付说明"],
+    ["支持七天无理由退款"],
+    ["退款", "到账时间说明"],
+  ])(app + " ignores non-settlement fields %j", (...fields) => {
+    expect(
+      parse(app, "当前状态 支付成功", ...fields, "实付 ¥18.50"),
+    ).toMatchObject({ purchasePriceCents: 1850, reviewReason: null });
+  });
+}
