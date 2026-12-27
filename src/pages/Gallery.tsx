@@ -8,6 +8,59 @@ import { pulse } from "../services/haptics";
 import { controlSpring, useQuiet } from "../theme/motion";
 import { statuses } from "./workflow";
 
+type Anchor = { id: string; top: number };
+// A shorter card may need a temporary offset. Keep it local to that card's
+// lifetime, including when the gallery is hidden behind another tab.
+const clipped = new WeakMap<
+  HTMLElement,
+  { desired: number; applied: number }
+>();
+function firstCard(grid: HTMLElement, shift = 0): Anchor | undefined {
+  for (const card of grid.querySelectorAll<HTMLElement>(".card")) {
+    const box = card.getBoundingClientRect();
+    if (box.bottom > shift) {
+      const top = box.top - shift;
+      if (top >= innerHeight) break;
+      const saved = clipped.get(card);
+      return {
+        id: card.dataset.itemId!,
+        top: saved && Math.abs(top - saved.applied) <= 1 ? saved.desired : top,
+      };
+    }
+  }
+}
+function alignCard(grid: HTMLElement, anchor: Anchor) {
+  const card = grid.querySelector<HTMLElement>(
+    `[data-item-id="${CSS.escape(anchor.id)}"]`,
+  );
+  if (!card) return;
+  const box = card.getBoundingClientRect();
+  // Keep a strip visible even if the old offset exceeds the new card height.
+  const top = Math.max(anchor.top, 10 - box.height);
+  if (top !== anchor.top)
+    clipped.set(card, { desired: anchor.top, applied: top });
+  else clipped.delete(card);
+  window.scrollBy(0, box.top - top);
+  return true;
+}
+
+export type ScrollPosition = { y: number; card?: Anchor };
+const homeGrid = () =>
+  document.querySelector<HTMLElement>('.gridlist[data-source="home"]');
+export function rememberPosition(): ScrollPosition {
+  const grid = homeGrid();
+  return {
+    y: scrollY,
+    card: scrollY && grid?.clientWidth ? firstCard(grid) : undefined,
+  };
+}
+export function restorePosition(position?: ScrollPosition) {
+  const grid = homeGrid();
+  if (grid?.clientWidth && position?.card && alignCard(grid, position.card))
+    return;
+  window.scrollTo(0, position?.y ?? 0);
+}
+
 type Props = {
   items: ItemRecord[];
   today: string;
@@ -39,18 +92,9 @@ export function Gallery({ items, today, open, source }: Props) {
       const shift = top - (previousTop.current ?? top);
       previousTop.current = top;
       if (grid.hasAttribute("data-single") !== single) {
-        const anchor = window.scrollY
-          ? values
-              .find(
-                (v) =>
-                  v.closest("button")!.getBoundingClientRect().bottom > shift,
-              )
-              ?.closest("button")
-          : null;
-        const offset = anchor ? anchor.getBoundingClientRect().top - shift : 0;
+        const anchor = window.scrollY ? firstCard(grid, shift) : undefined;
         grid.toggleAttribute("data-single", single);
-        if (anchor && offset < innerHeight)
-          window.scrollBy(0, anchor.getBoundingClientRect().top - offset);
+        if (anchor) alignCard(grid, anchor);
       } else if (shift && window.scrollY > top - shift) {
         // Digit fitting can resize the overview again in the same frame.
         window.scrollBy(0, shift);

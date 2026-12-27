@@ -151,6 +151,28 @@ export function Editor({
     sequence = useRef(draft.request),
     picture = useRef(0);
   const body = useRef<HTMLDivElement>(null);
+  const paid = useRef<HTMLInputElement>(null);
+  const amount = d.kind === "durable" && d.gift ? "0.00" : d.paid;
+  useLayoutEffect(() => {
+    const input = paid.current;
+    if (!input) return;
+    function fit() {
+      if (!input?.clientWidth) return;
+      // Measure at the preferred size so deletion and wider screens can grow it back.
+      input.style.removeProperty("font-size");
+      const width = input.clientWidth;
+      const natural = input.scrollWidth;
+      if (natural > width) {
+        const size = parseFloat(getComputedStyle(input).fontSize);
+        input.style.fontSize =
+          Math.max(16, (size * (width - 4)) / natural) + "px";
+      }
+    }
+    const observer = new ResizeObserver(fit);
+    observer.observe(input);
+    fit();
+    return () => observer.disconnect();
+  }, [amount, discard]);
   const shareBox = useRef<HTMLTextAreaElement>(null),
     quiet = useQuiet();
   const recommendations = useRecommendations(d);
@@ -413,7 +435,8 @@ export function Editor({
                   inputMode="decimal"
                   placeholder={symbol + " 0.00"}
                   disabled={d.kind === "durable" && d.gift}
-                  value={d.kind === "durable" && d.gift ? "0.00" : d.paid}
+                  ref={paid}
+                  value={amount}
                   onChange={(e) => change({ paid: e.target.value })}
                 />
                 <em>{errors.paid}</em>

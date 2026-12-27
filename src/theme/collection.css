@@ -36,10 +36,16 @@ main {
   box-shadow: none;
 }
 .summaryLine {
+  display: flex;
+  align-items: center;
+  min-width: 0;
   max-width: 100%;
   white-space: nowrap;
   gap: 12px;
   padding: 0;
+}
+.summaryLine button {
+  flex: none;
 }
 .summaryLine span,
 .cardFace .title,
@@ -435,6 +441,12 @@ main {
 }
 .scanTools .coverAction {
   min-height: 70px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.coverAction .preview {
+  position: relative;
+  padding-block: 6px;
 }
 .body > .textAxis {
   order: -4;

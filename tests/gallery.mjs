@@ -137,6 +137,19 @@ try {
       return m.left >= box.left && m.right <= box.right;
     }),
   );
+  await card.first().tap();
+  await page.getByRole("button", { name: "编辑", exact: true }).tap();
+  const savedPaid = page.locator('input[name="paid"]');
+  assert.equal(await savedPaid.inputValue(), "999999999.99");
+  assert.ok(
+    await savedPaid.evaluate(
+      (el) => el.scrollWidth <= el.clientWidth && !el.scrollLeft,
+    ),
+  );
+  await page.getByRole("button", { name: "关闭", exact: true }).last().tap();
+  await page.locator(".editorHeader").waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "返回", exact: true }).last().tap();
+  await page.locator(".detail").waitFor({ state: "detached" });
   await page.evaluate(() => (document.documentElement.style.fontSize = "100%"));
   await editPrice("4");
   assert.equal(
@@ -162,7 +175,7 @@ try {
   await search.press("Enter");
   assert.equal(await card.count(), 1);
   assert.match(await page.locator(".overview").innerText(), /1 件/);
-  await page.locator(".summaryLine").tap();
+  await page.locator(".summaryLine button").tap();
   await page.route("https://example.invalid/**", (r) =>
     r.fulfill({ status: 403 }),
   );
@@ -283,7 +296,51 @@ try {
         await tap("物品");
         await tap("记一物");
         await shot("add");
+        const cover = await page.locator(".coverAction").evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          return [...el.querySelectorAll(".preview > *")].every((child) => {
+            const b = child.getBoundingClientRect();
+            return b.top >= box.top - 0.5 && b.bottom <= box.bottom + 0.5;
+          });
+        });
+        assert.ok(cover, [width, theme, scale, "cover"].join(" "));
+        const paid = page.locator('input[name="paid"]');
+        async function checkPaid(value, phase) {
+          assert.equal(await paid.inputValue(), value);
+          const [natural, available, left] = await paid.evaluate((el) => [
+            el.scrollWidth,
+            el.clientWidth,
+            el.scrollLeft,
+          ]);
+          console.log(
+            width,
+            theme,
+            scale,
+            phase,
+            value,
+            natural,
+            available,
+            left,
+          );
+          assert.ok(
+            natural <= available && left === 0,
+            [width, theme, scale, phase, value].join(" "),
+          );
+        }
+        for (const value of ["123456.78", "123456789.12"]) {
+          await paid.fill(value);
+          await checkPaid(value, "typing");
+          await page.locator('input[name="name"]').focus();
+          await checkPaid(value, "blur");
+        }
         await tap("关闭");
+        await page.locator(".editorHeader").waitFor({ state: "detached" });
+        await tap("继续填写");
+        await checkPaid("123456789.12", "draft");
+        if (process.env.SCREENSHOTS && scale === 200) await shot("draft");
+        await tap("放弃草稿");
+        await tap("确认放弃");
+        await page.locator(".editorHeader").waitFor({ state: "detached" });
         await tap("筛选与排序");
         await tap("送女朋友");
         if (theme === "dark") await page.keyboard.press("Escape");
@@ -291,9 +348,19 @@ try {
         assert.equal(await card.count(), 6);
         await tap("筛选与排序");
         await tap("送女朋友");
+        await tap("日均最低");
+        await tap("一");
         await tap("应用");
         assert.equal(await card.count(), 1);
-        await page.locator(".summaryLine").tap();
+        const summary = page.locator(".summaryLine");
+        await summary.locator("span").tap();
+        assert.equal(await card.count(), 1);
+        const text = await summary.locator("span").textContent();
+        for (const part of ["送女朋友", "一", "日均最低"])
+          assert.ok(text.includes(part));
+        if (process.env.SCREENSHOTS && width === 320 && scale === 200)
+          await shot("summary");
+        await summary.getByRole("button", { name: "清除" }).tap();
         assert.equal(await card.count(), 6);
       }
   await page.setViewportSize({ width: 390, height: 844 });
@@ -318,6 +385,61 @@ try {
     assert.equal(after.id, before.id);
     assert.ok(Math.abs(after.top - before.top) <= 1);
   }
+  async function position(offset) {
+    await card
+      .nth(10)
+      .evaluate(
+        (el, offset) => scrollBy(0, el.getBoundingClientRect().top - offset),
+        offset,
+      );
+    return firstVisible();
+  }
+  async function verifyAnchor(label, start, clamp = false) {
+    const now = await firstVisible();
+    console.log(label, start, now);
+    assert.equal(now.id, start.id, label);
+    assert.ok(
+      clamp
+        ? now.top > -162 && now.top < 0
+        : Math.abs(now.top - start.top) <= 1,
+      label,
+    );
+  }
+  const zoom = (scale) =>
+    page.evaluate(
+      (scale) => (document.documentElement.style.fontSize = scale + "%"),
+      scale,
+    );
+  await page.setViewportSize({ width: 320, height: 680 });
+  await measure();
+  const origin = await position(-65);
+  await tap("统计");
+  await zoom(200);
+  await tap("物品");
+  await verifyAnchor("hidden zoom", origin);
+  await zoom(100);
+  await measure();
+  const deep = await position(-180);
+  await zoom(200);
+  await verifyAnchor("shorter", deep, true);
+  await zoom(100);
+  await verifyAnchor("taller", deep);
+  await tap("统计");
+  await zoom(200);
+  await tap("物品");
+  await verifyAnchor("hidden shorter", deep, true);
+  await zoom(100);
+  await verifyAnchor("hidden taller", deep);
+  await page.setViewportSize({ width: 412, height: 915 });
+  await page.evaluate(() => scrollTo(0, 0));
+  await editPrice("123456.78");
+  assert.equal((await measure()).cols, 2);
+  const wideOrigin = await position(-65);
+  await tap("统计");
+  await page.setViewportSize({ width: 320, height: 680 });
+  await tap("物品");
+  assert.equal((await measure()).cols, 1);
+  await verifyAnchor("hidden resize", wideOrigin);
 } finally {
   await browser.close();
   await server.close();

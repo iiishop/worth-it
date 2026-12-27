@@ -450,16 +450,18 @@ export function Grid({
         </Actions>
       )}
       {!temporary && summaryText && (
-        <button
-          className="summaryLine"
-          onClick={() => {
-            find("");
-            update(clear);
-            pulse();
-          }}
-        >
-          <span>{summaryText}</span>清除
-        </button>
+        <div className="summaryLine">
+          <span>{summaryText}</span>
+          <button
+            onClick={() => {
+              find("");
+              update(clear);
+              pulse();
+            }}
+          >
+            清除
+          </button>
+        </div>
       )}
       {kind === "durable" && (
         <section className="overview" aria-live="polite">
