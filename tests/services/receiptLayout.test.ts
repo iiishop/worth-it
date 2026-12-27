@@ -442,3 +442,90 @@ it.each(["支付失败", "未结算", "已退款"])(
     ).toMatchObject(review);
   },
 );
+
+const equivalentFacts = [
+  ["交易状态", "已退款", true],
+  ["交易状态", "未结算", true],
+  ["交易状态", "支付失败", true],
+  ["交易状态", "支付成功", false],
+  ["退款金额", "¥5", true],
+  ["退款去向", "银行卡尾号1234", true],
+  ["商户名称", "冷杉退货岛", false],
+  ["菜品", "退款琉光 ×1", false],
+] as const;
+for (const [key, value, veto] of equivalentFacts) {
+  it.each(["售后指南", "退款帮助", "如何申请部分退款"])(
+    "keeps " + key + " " + value + " independent of %s across OCR partitions",
+    (action) => {
+      const prefix = [
+        line("美团外卖", 0.08, 0.06),
+        line("实付 ¥47", 0.1, 0.18),
+        line("付款时间：2026-12-21", 0.1, 0.24),
+      ];
+      if (key !== "商户名称")
+        prefix.push(
+          line("商户名称", 0.08, 0.32),
+          line("冷杉退货岛", 0.53, 0.32),
+        );
+      const fact = key + "：" + value;
+      const variants = [
+        [line(fact, 0.07, 0.47)],
+        [line(fact + " " + action, 0.07, 0.47)],
+        [line(fact, 0.07, 0.47), line(action, 0.78, 0.47)],
+        [
+          line(key, 0.07, 0.47),
+          line(value, 0.38, 0.47),
+          line(action, 0.78, 0.47),
+        ],
+        [line(key, 0.07, 0.47), line(value + " " + action, 0.38, 0.47)],
+        [line(fact, 0.07, 0.47), line(action, 0.78, 0.52)],
+        [
+          line(key, 0.07, 0.47),
+          line(value, 0.07, 0.52),
+          line(action, 0.07, 0.57),
+        ],
+        [line(action, 0.07, 0.47), line(fact, 0.48, 0.47)],
+      ];
+      for (const cells of variants) {
+        const rows = [...prefix, ...cells];
+        for (const input of [
+          rows,
+          rows.slice().reverse(),
+          rows.map(({ text }) => line(text, 0, 0, 0, 0)),
+        ]) {
+          const r = scan(...input);
+          expect(r, cells.map((c) => c.text).join(" / ")).toMatchObject({
+            purchasePriceCents: veto ? null : 4700,
+            reviewReason: veto ? "payment" : null,
+            storeName: "冷杉退货岛",
+            purchaseDate: "2026-12-21",
+            name: key === "菜品" ? "退款琉光" : "冷杉退货岛",
+          });
+          expect(JSON.stringify(r)).not.toContain("1234");
+        }
+      }
+    },
+  );
+}
+
+it.each([
+  "交易状态：支付失败",
+  "交易状态：已退款",
+  "未结算",
+  "退款金额¥5",
+  "已部分退款",
+  "退款成功",
+  "退款申请处理中",
+  "申请退款成功",
+])("retains completed evidence with no delimiter after %s", (fact) => {
+  for (const action of ["售后指南", "退款帮助", "如何申请部分退款"]) {
+    expect(
+      scan(
+        ...wallet,
+        line("实付 ¥36", 0.1, 0.18),
+        ...heading,
+        line(fact + action, 0.08, 0.46),
+      ),
+    ).toMatchObject(review);
+  }
+});

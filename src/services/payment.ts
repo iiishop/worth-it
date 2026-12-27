@@ -73,8 +73,7 @@ const unsettled =
   /处理中|(?:支付|付款|交易|结算)中|失败|关闭|取消|撤销|超时|未成功|未完成|未结算|未支付|未付款|不成功|(?:等待|待)(?:支付|付款|结算)/;
 const stateContext =
   /状态|结果|(?:交易|支付|付款|订单|结算)(?:处理中|中|成功|完成|已|未|失败|取消|关闭|撤销)|^(?:已|未|尚|待|等待|失败|取消|关闭|撤销|超时|不成功)/;
-const evidence =
-  /已(?:申请|部分|全额)?退|(?:部分|全额|实际|累计)退款|原路退[回还]|原路返还|退款(?:申请)?(?:成功|处理中|中|到账|完成|已)/;
+const evidence = /(?:部分|全额|实际|累计)退款|原路退[回还]|原路返还|退款到账/;
 const help =
   /(?:规则|说明|政策|入口|须知|帮助|指南|教程|流程|服务|问题)$|^(?:如何|怎么|可|查看|申请|支持|点击|发起).*退款$/;
 const quantity = /(?<![×xX*])[×xX*]\s*\d+(?:$|\s|¥)/;
@@ -85,6 +84,18 @@ function compact(text: string) {
 
 const refundSlot = /^(?:退款|退回|退还)(?:金额|去向|状态|结果)/;
 
+// Terminal predicates are evidence even if OCR removes all spacing before
+// a trailing control. A topic alone (e.g. a refund label in a guide) is not.
+function confirmed(text: string) {
+  return (
+    (stateContext.test(text) && unsettled.test(text)) ||
+    /已(?:申请|部分|全额)?退|退款(?:申请)?(?:成功|处理中|中|完成|已)/.test(
+      text,
+    ) ||
+    (refundSlot.test(text) && /[¥\d]/.test(text))
+  );
+}
+
 // Apply the same boundaries to geometric continuation and text-only
 // labels. A standalone fact must keep its own mask and its own role.
 function startsField(raw: string) {
@@ -93,7 +104,7 @@ function startsField(raw: string) {
     help.test(text) ||
     refund.test(text) ||
     evidence.test(text) ||
-    (stateContext.test(text) && unsettled.test(text))
+    confirmed(text)
   );
 }
 
@@ -130,12 +141,12 @@ function vetoed(fields: Field[]) {
       )
         text += compact(next.value);
     }
+    if (confirmed(text)) return true;
     if (help.test(text)) return false;
     if (evidence.test(text)) return true;
     if (/^(?:退款|原路退回)$/.test(text) && fields[i - 1]?.value === "申请")
       return false;
-    if (refund.test(text) || (stateContext.test(text) && unsettled.test(text)))
-      return true;
+    if (refund.test(text)) return true;
     return status.test(key) && /^(?:退[款回还])/.test(value);
   });
 }
@@ -314,7 +325,11 @@ export function parsePayment(
   blocked: ReadonlySet<OcrLine>,
   platformFact: PlatformFact,
 ): OrderScreenshotParseResult | null {
-  const fields = receiptLayout(rows, blocked, head, startsField);
+  const fields = receiptLayout(rows, blocked, {
+    head,
+    startsField,
+    action: (text) => help.test(text),
+  });
   // Text-only OCR may put a label on its own line. A new settlement
   // field always wins over an empty merchant or item slot.
   for (let i = 0; i < fields.length; i++) {

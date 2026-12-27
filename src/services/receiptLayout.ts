@@ -28,71 +28,91 @@ export interface Field {
   masked: boolean;
 }
 
+// OCR boundaries can fall inside a field or between two fields. Use
+// the same segmentation for spaces inside a box and for neighbouring boxes.
+// Each fragment retains its original mask, including after a split.
+interface Grammar {
+  head: RegExp;
+  startsField: (text: string) => boolean;
+  action: (text: string) => boolean;
+}
+function label(text: string, head: RegExp) {
+  return (text.match(head) ?? text.match(/^[^:\d]{1,16}:/))?.[0];
+}
+function* segments(row: OcrLine[], { head, startsField, action }: Grammar) {
+  let cells: OcrLine[] = [];
+  let text = "";
+  for (const cell of row) {
+    for (const token of cell.text.split(/\s+/)) {
+      const pending = label(text, head);
+      const complete = text && pending !== text;
+      if (
+        text &&
+        (action(token) ||
+          action(text) ||
+          (complete && (startsField(token) || head.test(token))))
+      ) {
+        yield { cells, text };
+        cells = [];
+        text = "";
+      }
+      if (cells.at(-1) !== cell) cells.push(cell);
+      else text += " ";
+      text += token;
+    }
+  }
+  yield { cells, text };
+}
+
 export function receiptLayout(
   rows: OcrLine[],
   blocked: ReadonlySet<OcrLine>,
-  head: RegExp,
-  startsField: (text: string) => boolean,
+  grammar: Grammar,
 ) {
   const fields: Field[] = [];
   let column: OcrLine | undefined;
   let previous: OcrLine | undefined;
   let detail = false;
-  // The first two cells can be a label and its value. A further
-  // independent action or fact on that baseline starts a new field.
   for (const baseline of baselines(rows)) {
-    const boundary = baseline.findIndex(
-      (cell, index) => index >= 2 && startsField(cell.text),
-    );
-    const group = boundary < 0 ? baseline : baseline.slice(0, boundary);
-    const [left, right] = group;
-    const masked = group.some((line) => blocked.has(line));
-    const last = fields.at(-1);
-    const text = left.text;
-    const match = text.match(head) ?? text.match(/^[^:\d]{1,16}:/);
-    const pair = right && right.box.x >= left.box.x + left.box.width - 0.02;
-    const gap = previous
-      ? left.box.y - previous.box.y - previous.box.height
-      : 0;
-    previous = left;
-    const footer =
-      !match &&
-      !right &&
-      left.box.y > 0.78 &&
-      (gap > 2 * left.box.height || last?.zone === "footer");
-    if (
-      last &&
-      !footer &&
-      !match &&
-      !right &&
-      column &&
-      !/\d$/.test(last.value) &&
-      gap < 1.25 * left.box.height &&
-      Math.abs(left.box.x - column.box.x) < 0.055 &&
-      !startsField(text)
-    ) {
-      last.value += text;
-      last.masked ||= masked;
-      continue;
-    }
-    column = pair ? right : undefined;
-    const key = (match?.[0] ?? (pair ? text : "")).replace(/[:\s]+$/, "");
-    const rest = text.slice(key.length).replace(/^[:\s]+/, "");
-    const value = [rest, ...group.slice(1).map((r) => r.text)].join("").trim();
-    if (key && (value || !/成功$/.test(key))) detail = true;
-    fields.push({
-      key,
-      value,
-      zone: footer ? "footer" : detail ? "detail" : "hero",
-      masked,
-    });
-    for (const cell of baseline.slice(group.length)) {
-      column = undefined;
+    for (const { cells, text } of segments(baseline, grammar)) {
+      const [left, right] = cells;
+      const masked = cells.some((line) => blocked.has(line));
+      const last = fields.at(-1);
+      const match = label(text, grammar.head);
+      const pair = right && right.box.x >= left.box.x + left.box.width - 0.02;
+      const gap = previous
+        ? left.box.y - previous.box.y - previous.box.height
+        : 0;
+      previous = left;
+      const footer =
+        !match &&
+        !right &&
+        left.box.y > 0.78 &&
+        (gap > 2 * left.box.height || last?.zone === "footer");
+      if (
+        last &&
+        !footer &&
+        !match &&
+        !right &&
+        column &&
+        !/\d$/.test(last.value) &&
+        gap < 1.25 * left.box.height &&
+        Math.abs(left.box.x - column.box.x) < 0.055 &&
+        !grammar.startsField(text)
+      ) {
+        last.value += text;
+        last.masked ||= masked;
+        continue;
+      }
+      column = pair ? right : undefined;
+      const key = (match ?? (pair ? left.text : "")).replace(/[:\s]+$/, "");
+      const value = text.slice(key.length).replace(/^[:\s]+/, "");
+      if (key && (value || !/成功$/.test(key))) detail = true;
       fields.push({
-        key: "",
-        value: cell.text,
-        zone: "detail",
-        masked: blocked.has(cell),
+        key,
+        value,
+        zone: footer ? "footer" : detail ? "detail" : "hero",
+        masked,
       });
     }
   }
