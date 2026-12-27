@@ -3,7 +3,7 @@ import { it, expect, vi, afterEach } from "vitest";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { SaveGuard } from "../src/components/SaveGuard";
-import { Quick, quickDraft } from "../src/pages/Quick";
+import { Add, Quick, quickDraft } from "../src/pages/Quick";
 import { Display } from "../src/components/Parts";
 
 vi.mock("../src/components/Layer", () => ({
@@ -114,4 +114,41 @@ it("locks quick submit before busy renders, releasing only on failure", async ()
   button.click();
   expect(save).toHaveBeenCalledTimes(2);
   root.unmount();
+});
+
+it("consumes the long press release but lets a new touch reach the note", () => {
+  vi.useFakeTimers();
+  const node = document.createElement("div");
+  document.body.append(node);
+  const root = createRoot(node);
+  const long = vi.fn(),
+    short = vi.fn(),
+    focus = vi.fn();
+  flushSync(() => root.render(<Add label="加号" short={short} long={long} />));
+  const add = node.querySelector("button")!;
+  add.setPointerCapture = vi.fn();
+  const pointer = (type: string) =>
+    Object.assign(new MouseEvent(type, { bubbles: true }), {
+      isPrimary: true,
+      pointerId: 1,
+    });
+  add.dispatchEvent(pointer("pointerdown"));
+  vi.advanceTimersByTime(700);
+  expect(long).toHaveBeenCalledOnce();
+  const input = document.createElement("input");
+  input.onclick = focus;
+  node.append(input);
+  add.dispatchEvent(pointer("pointerup"));
+  const tap = () =>
+    input.dispatchEvent(
+      new MouseEvent("click", { detail: 1, bubbles: true, cancelable: true }),
+    );
+  expect(tap()).toBe(false);
+  expect(focus).not.toHaveBeenCalled();
+  input.dispatchEvent(pointer("pointerdown"));
+  tap();
+  expect(focus).toHaveBeenCalledOnce();
+  expect(short).not.toHaveBeenCalled();
+  root.unmount();
+  node.remove();
 });

@@ -59,6 +59,40 @@ export function Scenes({
   );
 }
 
+// The sheet mounts under the held pointer. Chromium can retarget its
+// compatibility click to a field even when the button captured pointerup.
+function consumeRelease(pointerId: number) {
+  const controller = new AbortController();
+  const options = { capture: true, signal: controller.signal };
+  const clear = () => controller.abort();
+  window.addEventListener("pointerdown", clear, options);
+  window.addEventListener("pointercancel", clear, options);
+  window.addEventListener("blur", clear, options);
+  window.addEventListener("touchend", (e) => e.preventDefault(), {
+    ...options,
+    passive: false,
+    once: true,
+  });
+  window.addEventListener(
+    "pointerup",
+    (e) => {
+      if (e.pointerId !== pointerId) return;
+      window.addEventListener(
+        "click",
+        (click) => {
+          if (!click.detail) return;
+          click.preventDefault();
+          click.stopPropagation();
+          clear();
+        },
+        options,
+      );
+      window.setTimeout(clear, 350);
+    },
+    options,
+  );
+}
+
 export function Add({
   label,
   short,
@@ -131,6 +165,7 @@ export function Add({
           y: e.clientY,
           timer: window.setTimeout(() => {
             cancel();
+            consumeRelease(e.pointerId);
             long();
           }, 400),
         };
@@ -242,6 +277,13 @@ export function Quick({
   const rate =
     currency === baseCurrency ? "1" : (d.manualRate ?? reference?.rate);
   const old = d.date !== today && confirmed !== today;
+  const destination =
+    (currency === "JPY" ? "日元不使用小数 · " : "") +
+    (direction === "living"
+      ? "将记入账本"
+      : flowNames[d.selection[direction]]) +
+    " · 上海 " +
+    d.date;
   const problem = old
     ? "请选择入账日期"
     : currency === "JPY" && d.expression.includes(".")
@@ -397,92 +439,87 @@ export function Quick({
         className={currency === "CNY" ? "quick" : "quick quickIso"}
         inert={busy}
       >
-        <header>
-          <h2>极速记一笔</h2>
-          <button
-            onClick={() => {
-              pulse();
-              close();
-            }}
-          >
-            放弃草稿
-          </button>
-          <button
-            onClick={() => {
-              pulse();
-              back();
-            }}
-          >
-            收起
-          </button>
-        </header>
-        {waiting && <small>收到图片 · 稍后处理</small>}
-        {old && (
-          <div className="row">
-            <button onClick={() => confirm(today)}>记到 {d.date}</button>
-            <button onClick={() => set({ ...d, date: today })}>今天</button>
-          </div>
-        )}
-        <FlowChoice
-          value={d.selection}
-          select={(selection) => set({ ...d, selection })}
-        >
-          <Scenes
-            value={d.scene}
-            select={(scene) => set({ ...d, scene })}
-            order={d.order}
-          />
-        </FlowChoice>
-        <div className="between fxReadout">
-          <Unit
-            currency={currency}
-            label="记账币种"
-            select={(currency) => {
-              report("");
-              set({ ...d, currency, manualRate: undefined });
-            }}
-          />
-          <div className="readout">
-            <button aria-label="清空金额" onClick={() => key("清空")}>
-              {d.expression || "输入金额"}
+        <div className="quickFields">
+          <header>
+            <h2>极速记一笔</h2>
+            <button
+              onClick={() => {
+                pulse();
+                close();
+              }}
+            >
+              放弃草稿
             </button>
-            <Money currency={currency} value={amount} />
+            <button
+              onClick={() => {
+                pulse();
+                back();
+              }}
+            >
+              收起
+            </button>
+          </header>
+          {waiting && <small>收到图片 · 稍后处理</small>}
+          {old && (
+            <div className="row">
+              <button onClick={() => confirm(today)}>记到 {d.date}</button>
+              <button onClick={() => set({ ...d, date: today })}>今天</button>
+            </div>
+          )}
+          <FlowChoice
+            value={d.selection}
+            select={(selection) => set({ ...d, selection })}
+          >
+            <Scenes
+              value={d.scene}
+              select={(scene) => set({ ...d, scene })}
+              order={d.order}
+            />
+          </FlowChoice>
+          <div className="between fxReadout">
+            <Unit
+              currency={currency}
+              label="记账币种"
+              select={(currency) => {
+                report("");
+                set({ ...d, currency, manualRate: undefined });
+              }}
+            />
+            <div className="readout">
+              <button aria-label="清空金额" onClick={() => key("清空")}>
+                {d.expression || "输入金额"}
+              </button>
+              <Money currency={currency} value={amount} />
+            </div>
           </div>
-        </div>
-        <Rate
-          currency={currency}
-          base={baseCurrency}
-          amount={amount}
-          reference={reference}
-          manual={d.manualRate}
-          apply={(manualRate) => set({ ...d, manualRate })}
-        />
-        <div className="quickOwner">
-          <OwnerChoice
-            value={d.ownerId}
-            select={(ownerId) => set({ ...d, ownerId })}
+          <Rate
+            currency={currency}
+            base={baseCurrency}
+            amount={amount}
+            reference={reference}
+            manual={d.manualRate}
+            apply={(manualRate) => set({ ...d, manualRate })}
           />
-          <input
-            ref={note}
-            aria-label="快捷备注"
-            placeholder="备注"
-            value={d.note}
-            onFocus={() => write(true)}
-            onBlur={() => write(false)}
-            onChange={(e) => set({ ...d, note: e.target.value })}
-          />
+          <div className="quickOwner">
+            <OwnerChoice
+              value={d.ownerId}
+              select={(ownerId) => set({ ...d, ownerId })}
+            />
+            <input
+              ref={note}
+              aria-label="快捷备注"
+              placeholder="备注"
+              value={d.note}
+              onFocus={() => write(true)}
+              onBlur={() => write(false)}
+              onChange={(e) => set({ ...d, note: e.target.value })}
+            />
+          </div>
+          <small role="status" className="quickStatus">
+            <span aria-hidden="true">{destination}</span>
+            <span>{error || warn || problem || destination}</span>
+          </small>
         </div>
-        <small role="status">
-          {error ||
-            warn ||
-            problem ||
-            (currency === "JPY" ? "日元不使用小数 · " : "") +
-              (direction === "living"
-                ? "将记入账本"
-                : flowNames[d.selection[direction]]) +
-              " · 上海 " +
-              d.date}
-        </small>
         {writing ? (
           <button
             className="soft"

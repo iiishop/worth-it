@@ -27,13 +27,35 @@
 .sheet:has(.quick) {
   max-height: calc(100dvh - var(--top));
   overflow: auto;
-  padding-bottom: calc(var(--bottom) + 12px);
+  padding-bottom: var(--bottom);
 }
 .quick {
-  flex: none;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   gap: 5px;
+}
+.quickFields {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  overflow-y: auto;
+  min-height: 64px;
+}
+.quickFields > * {
+  flex: none;
+}
+.quickStatus {
+  display: grid;
+}
+.quickStatus span {
+  grid-area: 1 / 1;
+}
+.quickStatus [aria-hidden] {
+  visibility: hidden;
+}
+.quick > :is(.pad, button) {
+  flex: none;
 }
 .quick header {
   flex-wrap: wrap;
@@ -755,6 +777,16 @@ main .receipts .toast .grow {
   display: none;
 }
 @container (max-width:17rem) {
+  .quick .fxReadout .readout {
+    display: flex;
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .quick .pad button {
+    line-height: 1.15;
+    padding: 4px;
+  }
   .pad .primary {
     grid-column: 1/-1;
     flex-direction: column;
@@ -766,6 +798,7 @@ main .receipts .toast .grow {
   }
   .pad .quickReview {
     display: block;
+    min-height: 1.4em;
     max-width: 100%;
     color: inherit;
     font-variant-numeric: tabular-nums;

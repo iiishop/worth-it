@@ -2,7 +2,10 @@ package top.deardeer.worthit;
 
 import android.content.res.Configuration;
 import android.graphics.drawable.ColorDrawable;
+import android.provider.Settings;
 import android.view.View;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import android.view.ViewGroup;
 import android.webkit.WebView;
 import com.getcapacitor.BridgeActivity;
@@ -47,10 +50,41 @@ public class MainActivity extends BridgeActivity {
         shield.setElevation(1000f);
         shield.setClickable(true);
         shield.setVisibility(View.INVISIBLE);
+        // Observe our own view without replacing Capacitor's inset handling.
+        ViewCompat.setOnApplyWindowInsetsListener(shield, (view, insets) -> {
+            updateGestureInset(insets);
+            return insets;
+        });
         addContentView(shield, new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         appearance(getPreferences(0).getString("appearance", "dark"));
         if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false);
+    }
+
+    private int gestureBottom = -1;
+
+    int refreshGestureInset() {
+        if (shield != null) updateGestureInset(ViewCompat.getRootWindowInsets(getWindow().getDecorView()));
+        return gestureBottom < 0 ? 48 : gestureBottom;
+    }
+
+    private void updateGestureInset(WindowInsetsCompat insets) {
+        if (insets == null || bridge == null || isDestroyed()) return;
+        int mode = -1;
+        try {
+            mode = Settings.Secure.getInt(getContentResolver(), "navigation_mode", -1);
+        } catch (SecurityException ignored) {
+            // On restricted devices infer navigation from the inset overlap.
+        }
+        int next = GestureInset.extraDp(mode,
+            insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom,
+            insets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures()).bottom,
+            insets.getInsets(WindowInsetsCompat.Type.systemGestures()).bottom,
+            getResources().getDisplayMetrics().density);
+        if (next == gestureBottom) return;
+        gestureBottom = next;
+        bridge.getWebView().evaluateJavascript(
+            "document.documentElement?.style.setProperty('--gesture-bottom','" + next + "px')", null);
     }
 
     private final TaskPrivacy privacy = new TaskPrivacy(android.os.Build.VERSION.SDK_INT >= 29);
@@ -157,6 +191,7 @@ public class MainActivity extends BridgeActivity {
             cover();
         } else if (bridge != null) {
             appearance(mode);
+            refreshGestureInset();
             revealMaskedFrame(privacy.transition());
         }
     }
@@ -170,6 +205,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
+        refreshGestureInset();
         privacy.resume();
         revealMaskedFrame(privacy.transition());
     }
@@ -218,6 +254,7 @@ public class MainActivity extends BridgeActivity {
         super.onWindowFocusChanged(focused);
         if (focused && bridge != null) {
             appearance(mode);
+            refreshGestureInset();
             revealMaskedFrame(privacy.transition());
         }
     }
@@ -227,6 +264,7 @@ public class MainActivity extends BridgeActivity {
         super.onConfigurationChanged(config);
         if (bridge != null) {
             appearance(mode);
+            refreshGestureInset();
             getWindow().getDecorView().requestApplyInsets();
             bridge.triggerWindowJSEvent("appearanceChanged");
         }

@@ -22,7 +22,8 @@ class Boundary extends Component<{ children: ReactNode }> {
     );
   }
 }
-document.documentElement.dataset.platform = Capacitor.getPlatform();
+if (Capacitor.getPlatform() === "android")
+  document.documentElement.style.setProperty("--gesture-bottom", "48px");
 installBack();
 createRoot(document.getElementById("root")!).render(
   <Boundary>
