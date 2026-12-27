@@ -104,6 +104,27 @@ async function roundTrip(quick, target) {
         "¥90.00",
       );
     await click("设置");
+    if (target === 1) {
+      const redacted = page.waitForEvent("download");
+      page.once("dialog", (dialog) => {
+        assert.match(dialog.message(), /脱敏备份/);
+        return dialog.accept();
+      });
+      await click("导出 JSON");
+      const safe = JSON.parse(
+        await readFile(await (await redacted).path(), "utf8"),
+      );
+      assert.equal(safe.engine.redacted, true);
+      assert.deepEqual(safe.cashFlows, []);
+      page.once("dialog", (dialog) => {
+        assert.match(dialog.message(), /脱敏备份/);
+        page.once("dialog", (confirmation) => {
+          assert.match(confirmation.message(), /完整明文备份/);
+          return confirmation.accept();
+        });
+        return dialog.dismiss();
+      });
+    }
     const download = page.waitForEvent("download");
     await click("导出 JSON");
     const { items, cashFlows } = JSON.parse(
