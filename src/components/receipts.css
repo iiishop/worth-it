@@ -1,0 +1,211 @@
+main .receipts.islands {
+  bottom: calc(
+    var(--bottom) + var(--dock-height, 68px) + var(--quick-inset, 0px) + 4px
+  );
+  --capacity: min(
+    var(--quick-space, 100dvh),
+    54dvh,
+    calc(
+      100dvh - var(--top) - var(--bottom) - var(--dock-height, 68px) -
+        var(--quick-inset, 0px) - 8px
+    )
+  );
+  max-height: var(--capacity);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  left: max(0px, calc(var(--left) - 12px));
+  right: max(0px, calc(var(--right) - 12px));
+  padding: 12px 12px 22px;
+  pointer-events: none;
+}
+
+.islandList {
+  display: grid;
+  position: relative;
+  gap: 10px;
+}
+.islandSlot,
+.stackTools button {
+  pointer-events: auto;
+}
+.islandBack {
+  position: absolute;
+  inset: 0;
+  transform-origin: bottom;
+  background: var(--raised);
+  border: 1px solid var(--ui-stroke);
+  border-radius: 24px;
+  box-shadow: var(--shadow-down);
+}
+main .receipts.islands .island {
+  background: var(--card) var(--ui-pane);
+  max-height: none;
+  overflow: hidden;
+  gap: 4px;
+  padding: 6px 7px 6px 12px;
+  border-radius: 24px;
+  box-shadow:
+    inset 0 1px var(--rim),
+    var(--shadow-float);
+  border: 1px solid var(--ui-stroke);
+  user-select: none;
+}
+main .receipts.islands .island .grow {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 1 1 7.2rem;
+  min-height: 44px;
+  font-size: 0.94rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.islands .noticeMark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 31px;
+  height: 31px;
+  border-radius: 50%;
+  color: var(--accent);
+  background: var(--selected);
+}
+.islands .noticeMark[data-kind="danger"] {
+  color: var(--danger);
+  background: var(--blush);
+}
+.islands .noticeMark[data-kind="success"] {
+  color: #6fe5be;
+  background: #48dfac18;
+  box-shadow:
+    inset 0 0 0 1px #49d4a42e,
+    0 0 14px #4bd6aa13;
+}
+[data-theme="light"] .islands .noticeMark[data-kind="success"] {
+  color: #087153;
+}
+.islands .toast .grow .noticeMark svg {
+  color: inherit;
+  margin: 0;
+}
+.islands .island button {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 9px;
+  background: none;
+}
+.islands .island .reverse {
+  background: var(--selected);
+  box-shadow: inset 0 1px var(--rim);
+  padding-inline: 14px;
+}
+.islands .island .reverse:active {
+  color: var(--on-brand);
+  background: var(--brand);
+}
+.islands .island .closeIsland {
+  color: var(--muted);
+}
+.islands .island small {
+  line-height: 1.4;
+  margin-right: 4px;
+}
+.islands .islandTrack {
+  position: absolute;
+  bottom: 0;
+  left: 19px;
+  right: 19px;
+  height: 2px;
+  background: var(--hairline);
+}
+.islandTrack i {
+  display: block;
+  height: 100%;
+  background: var(--ui-action);
+  transform-origin: left;
+}
+.stackTools {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.stackTools button {
+  min-height: 44px;
+  padding-inline: 14px;
+  background: var(--raised) var(--ui-soft);
+  border: 1px solid var(--ui-stroke);
+  box-shadow: var(--shadow-card);
+  color: var(--ink);
+  font-size: 0.8125rem;
+}
+
+/* Independent status surfaces keep their own placement and live regions. */
+main .fxPanel .fxNotice,
+main .feedback:not(:empty),
+.toast.gainNotice,
+.toast.quoteNotice,
+main .receipts:not(.islands) .toast {
+  background: var(--card) var(--ui-pane);
+  border: 1px solid var(--ui-stroke);
+  box-shadow:
+    inset 0 1px var(--rim),
+    var(--shadow-float);
+  backdrop-filter: none;
+}
+.fxPanel .fxNotice span::before {
+  content: "↻";
+  display: inline-block;
+  color: var(--accent);
+  margin-inline-end: 8px;
+  font-weight: 700;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fxPanel .fxNotice span::before {
+    animation: rateTurn 420ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+}
+@keyframes rateTurn {
+  from {
+    transform: rotate(-160deg);
+  }
+}
+
+main[inert] .islands {
+  display: none;
+}
+
+main .receipts.islands[data-expanded="true"] {
+  display: flex;
+  flex-direction: column;
+  height: min(var(--capacity), 18rem);
+  overflow: hidden;
+}
+/* Forward vertical swipes through the card to the scrollable list. */
+main .receipts.islands[data-expanded="true"] .island {
+  overflow: clip;
+  overscroll-behavior: auto;
+}
+.islands .stackTools {
+  flex: none;
+}
+.islands[data-expanded="true"] .islandList {
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin-inline: -10px;
+  padding-inline: 10px;
+  scrollbar-width: none;
+  align-content: start;
+  grid-auto-rows: max-content;
+}
+.islands .noticeText {
+  touch-action: inherit;
+  max-height: max(
+    2.6rem,
+    calc(var(--capacity) - var(--tools-height, 12px) - 94px)
+  );
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
