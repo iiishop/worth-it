@@ -5,6 +5,7 @@ import {
   follows,
   bindValue,
   receiptLayout,
+  regularColumn,
   type Field,
 } from "./receiptLayout";
 import { recommendPaymentTags } from "./tagRecommender";
@@ -359,6 +360,7 @@ export function parsePayment(
     action: (text) => help.test(text),
     ownsValue: statusValue,
   });
+  const aligned = regularColumn(rows);
   // Text-only OCR may put a label on its own line. A new settlement
   // field always wins over an empty merchant or item slot.
   for (let i = 0; i < fields.length; i++) {
@@ -369,7 +371,8 @@ export function parsePayment(
       next.key ||
       f.value ||
       !f.key ||
-      !follows(f, next) ||
+      (!follows(f, next) &&
+        !(aligned && (merchant.test(f.key) || timestamp.test(f.key)))) ||
       (startsField(next.value) && !statusValue(f.key, next.value))
     )
       continue;
