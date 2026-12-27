@@ -1,4 +1,10 @@
-import { decimal, lockedFields, validLock, currency } from "./currency";
+import {
+  resaleLock,
+  decimal,
+  lockedFields,
+  validLock,
+  currency,
+} from "./currency";
 import { z } from "zod";
 const text = z.string().refine((value) => value.trim().length > 0);
 const money = z.int().nonnegative();
@@ -87,6 +93,10 @@ const common = {
   createdAt: z.int().nonnegative(),
   updatedAt: z.int().nonnegative(),
 };
+function validResale(item: Parameters<typeof resaleLock>[0]) {
+  const lock = resaleLock(item);
+  return !!lock && validLock(lock);
+}
 export const itemSchema = z
   .discriminatedUnion("status", [
     z.strictObject({ ...common, status: z.literal("active") }),
@@ -100,7 +110,12 @@ export const itemSchema = z
       status: z.literal("sold"),
       soldDate: day,
       resalePrice: money.optional(),
-      resaleFxRateToBase: decimal.optional(),
+      resaleCurrency: currency.optional(),
+      resaleFxRateToBase: z
+        .number()
+        .positive()
+        .refine((n) => decimal.safeParse(String(n)).success)
+        .optional(),
     }),
     z.strictObject({
       ...common,
@@ -112,9 +127,9 @@ export const itemSchema = z
     (i) =>
       validLock(i) &&
       (i.status !== "sold" ||
-        i.resaleFxRateToBase === undefined ||
-        (i.resalePrice !== undefined &&
-          validLock({ ...i, fxRateToBase: i.resaleFxRateToBase }))) &&
+        (i.resalePrice === undefined
+          ? i.resaleFxRateToBase === undefined
+          : validResale(i))) &&
       i.updatedAt >= i.createdAt &&
       (i.isReceivedGift ? i.purchasePrice === 0 : i.giftFrom === undefined) &&
       (i.itemKind === "durable" ||

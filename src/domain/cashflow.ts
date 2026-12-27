@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { lockedFields, validLock, convert, purchase } from "./currency";
+import {
+  resaleLock,
+  lockedFields,
+  validLock,
+  convert,
+  purchase,
+} from "./currency";
 import { day, normalizeTags, type ItemRecord } from "./model";
 import { add } from "./cost";
 const id = z
@@ -55,11 +61,9 @@ export function saleId(id: string) {
 }
 export function sale(item: ItemRecord): CashFlowRecord | undefined {
   if (item.status !== "sold" || item.resalePrice === undefined) return;
-  const { currency, baseCurrency, fxRateToBase, ownerId, tags, id } = item;
+  const { ownerId, tags, id } = item;
   return cashFlowSchema.parse({
-    currency,
-    baseCurrency,
-    fxRateToBase: item.resaleFxRateToBase ?? fxRateToBase,
+    ...resaleLock(item),
     ownerId,
     tags,
     id: saleId(id),

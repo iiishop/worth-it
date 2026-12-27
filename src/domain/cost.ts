@@ -1,4 +1,4 @@
-import { purchase, convert } from "./currency";
+import { purchase, convert, resaleLock } from "./currency";
 import { day, type ItemRecord } from "./model";
 
 export function localDay(date: Date) {
@@ -39,11 +39,8 @@ export function cost(item: ItemRecord, today: string) {
         );
   const net =
     purchase(item) -
-    (item.status === "sold"
-      ? convert(item.resalePrice ?? 0, {
-          ...item,
-          fxRateToBase: item.resaleFxRateToBase ?? item.fxRateToBase,
-        })
+    (item.status === "sold" && item.resalePrice !== undefined
+      ? convert(item.resalePrice, resaleLock(item)!)
       : 0);
   const divisor = BigInt(days);
   const daily = days

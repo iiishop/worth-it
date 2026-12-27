@@ -2,7 +2,8 @@ import { z } from "zod";
 const integer = z.int();
 export const currencies = ["CNY", "USD", "GBP", "JPY", "EUR", "HKD"] as const;
 export const currency = z.enum(currencies);
-export type Currency = z.infer<typeof currency>;
+export type CurrencyCode = z.infer<typeof currency>;
+export type Currency = CurrencyCode;
 export const decimal = z
   .string()
   .regex(/^(?:0|[1-9]\d{0,15})(?:\.\d{1,18})?$/)
@@ -21,6 +22,27 @@ export function validLock(row: Required<Locked>) {
   return (
     row.currency !== row.baseCurrency || /^1(?:\.0+)?$/.test(row.fxRateToBase)
   );
+}
+// Only same-currency sales may inherit the purchase lock. A third
+// currency needs its own rate, even when the original purchase was local.
+export function resaleLock(
+  item: Required<Locked> & {
+    resaleCurrency?: CurrencyCode;
+    resaleFxRateToBase?: number;
+  },
+) {
+  const currency = item.resaleCurrency ?? item.currency;
+  const { baseCurrency } = item;
+  const fxRateToBase =
+    item.resaleFxRateToBase !== undefined
+      ? String(item.resaleFxRateToBase)
+      : currency === baseCurrency
+        ? "1"
+        : currency === item.currency
+          ? item.fxRateToBase
+          : undefined;
+  if (!fxRateToBase) return undefined;
+  return { currency, baseCurrency, fxRateToBase };
 }
 // Cents fields hold integer minor units (whole yen for JPY).
 function scale(c: Currency) {

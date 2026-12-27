@@ -5,6 +5,7 @@ import { Library } from "../src/data/library";
 import { item } from "./item";
 import {
   spendingSummary,
+  cost,
   computeDailyLivingCost,
   summary,
 } from "../src/domain/cost";
@@ -494,17 +495,15 @@ it("recovers an abandoned FX request after its bounded lease", async () => {
 it("upgrades the v4 IndexedDB schema and backfills only known sales once", async () => {
   const name = crypto.randomUUID();
   const old = new Dexie(name);
-  old
-    .version(4)
-    .stores({
-      categoryAffinity: "[key+categoryId],key",
-      items:
-        "id,categoryId,purchaseDate,status,updatedAt,ownerId,*tags,itemKind,&reorderedFrom",
-      categories: "id,&name,order",
-      owners: "id,&name,order",
-      settings: "",
-      tagAffinity: "[key+tag],key",
-    });
+  old.version(4).stores({
+    categoryAffinity: "[key+categoryId],key",
+    items:
+      "id,categoryId,purchaseDate,status,updatedAt,ownerId,*tags,itemKind,&reorderedFrom",
+    categories: "id,&name,order",
+    owners: "id,&name,order",
+    settings: "",
+    tagAffinity: "[key+tag],key",
+  });
   const { currency, baseCurrency, fxRateToBase, ...legacy } = sold;
   await old
     .table("items")
@@ -539,7 +538,7 @@ it("upgrades the v4 IndexedDB schema and backfills only known sales once", async
   }
 });
 it("locks a separate sale-day FX rate without repricing the original purchase", async () => {
-  const later = { ...sold, resaleFxRateToBase: "8", soldDate: "2026-12-26" };
+  const later = { ...sold, resaleFxRateToBase: 8, soldDate: "2026-12-26" };
   await db.saveItem(later);
   expect(summary([later], later.soldDate)).toMatchObject({
     investment: 758,
@@ -605,4 +604,141 @@ it("locks the latest available cached rate when reordering a foreign batch", asy
   const next = await db.reorderConsumable(batch.id);
   expect(next.fxRateToBase).toBe("8");
   expect((await db.items.get(batch.id))?.fxRateToBase).toBe("7.5");
+});
+const yenSale = {
+  ...sold,
+  currency: "JPY" as const,
+  purchasePrice: 10000,
+  fxRateToBase: "0.048",
+  purchaseDate: "2026-12-15",
+  resaleCurrency: "CNY" as const,
+  resalePrice: 32050,
+};
+it("freezes JPY purchase and CNY proceeds independently across FX changes and restore", async () => {
+  expect(cost(yenSale, date)).toEqual({ days: 10, net: 15950, daily: 1595 });
+  await db.saveItem(yenSale);
+  await db.fxCache.put({
+    currency: "JPY",
+    baseCurrency: "CNY",
+    rateToBase: "0.041",
+    date,
+    checkedOn: date,
+  });
+  const json = await db.exportBackup();
+  await db.removeItem(item.id);
+  await db.importBackup(json);
+  const items = await db.items.toArray(),
+    flows = await db.cashFlows.toArray();
+  expect(items).toMatchObject([{ resaleCurrency: "CNY" }]);
+  expect(summary(items, date)).toMatchObject({
+    investment: 48000,
+    resale: 32050,
+    net: 15950,
+  });
+  expect(flows).toMatchObject([
+    {
+      linkedItemId: item.id,
+      currency: "CNY",
+      amountCents: 32050,
+      fxRateToBase: "1",
+    },
+  ]);
+  expect(cashFlowSummary(items, flows, items[0].purchaseDate, date)).toEqual({
+    livingCents: 48000,
+    incomeCents: 32050,
+    nonLivingCents: 0,
+    netCents: -15950,
+  });
+});
+it("persists a manual non-base resale lock, corrects one flow, and rejects mismatched imports", async () => {
+  const sale = {
+    ...yenSale,
+    resaleCurrency: "USD" as const,
+    resaleFxRateToBase: 7,
+    resalePrice: 4001,
+  };
+  await db.saveItem(sale);
+  const tuned = { ...sale, resaleFxRateToBase: 7.125 };
+  await db.saveItem(tuned);
+  await db.fxCache.put({
+    currency: "USD",
+    baseCurrency: "CNY",
+    rateToBase: "8",
+    date,
+    checkedOn: date,
+  });
+  const json = await db.exportBackup();
+  await db.importBackup(json);
+  const rows = await db.items.toArray();
+  expect(rows).toMatchObject([tuned]);
+  expect(cost(rows[0], date)).toEqual({ days: 10, net: 19493, daily: 1949 });
+  expect(summary(rows, date)).toMatchObject({
+    investment: 48000,
+    resale: 28507,
+    net: 19493,
+  });
+  const flows = await db.cashFlows.toArray();
+  expect(flows).toMatchObject([
+    {
+      linkedItemId: item.id,
+      currency: "USD",
+      amountCents: 4001,
+      fxRateToBase: "7.125",
+      date,
+    },
+  ]);
+  expect(cashFlowSummary(rows, flows, date, date).incomeCents).toBe(28507);
+  for (const patch of [{ currency: "JPY" }, { fxRateToBase: "7" }]) {
+    const data = JSON.parse(json);
+    Object.assign(data.cashFlows[0], patch);
+    await expect(db.importBackup(JSON.stringify(data))).rejects.toThrow();
+    expect(await db.cashFlows.toArray()).toEqual(flows);
+  }
+  await expect(
+    db.saveItem({ ...sale, resaleFxRateToBase: undefined }),
+  ).rejects.toThrow();
+  await expect(
+    db.saveItem({ ...yenSale, resaleFxRateToBase: 2 }),
+  ).rejects.toThrow();
+});
+it("restores v4 atomically, rebuilding both affinity tables and one local resale", async () => {
+  await db.saveItem({ ...yenSale, tags: ["出行"] });
+  await db.saveHolding(fund);
+  await db.saveCashFlow(income);
+  const saved = JSON.parse(await db.exportBackup());
+  const { cashFlows, holdings, fxCache, netWorthSnapshots, ...legacy } = saved;
+  const { currency, baseCurrency, fxRateToBase, resaleCurrency, ...old } =
+    yenSale;
+  const v4 = JSON.stringify({
+    ...legacy,
+    version: 4,
+    items: [{ ...old, name: "合成相机", tags: ["摄影"], objectClass: "相机" }],
+    categoryAffinity: [],
+    tagAffinity: [],
+    settings: { currencySymbol: "¥", hapticsEnabled: true },
+  });
+  const fail = () => {
+    throw Error("late rebuild failure");
+  };
+  db.tagAffinity.hook("creating", fail);
+  try {
+    await expect(db.importBackup(v4)).rejects.toThrow("late rebuild failure");
+  } finally {
+    db.tagAffinity.hook("creating").unsubscribe(fail);
+  }
+  expect({
+    ...JSON.parse(await db.exportBackup()),
+    exportedAt: saved.exportedAt,
+  }).toEqual(saved);
+  await db.importBackup(v4);
+  await db.importBackup(v4);
+  expect(await db.cashFlows.toArray()).toMatchObject([
+    { currency: "CNY", fxRateToBase: "1", amountCents: 32050 },
+  ]);
+  expect(
+    await db.categoryAffinity.get(["object:相机", "digital"]),
+  ).toMatchObject({ count: 1 });
+  expect(await db.tagAffinity.get(["category:digital", "摄影"])).toMatchObject({
+    count: 1,
+  });
 });

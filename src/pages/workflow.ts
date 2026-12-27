@@ -285,6 +285,8 @@ export function validate(draft: Draft, today: string) {
           status: "sold",
           soldDate: d.end,
           resalePrice: d.unknown ? undefined : refund,
+          resaleCurrency:
+            d.base?.status === "sold" ? d.base.resaleCurrency : undefined,
           resaleFxRateToBase:
             !d.unknown && d.base?.status === "sold"
               ? d.base.resaleFxRateToBase
