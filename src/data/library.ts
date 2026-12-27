@@ -401,6 +401,19 @@ export class Library extends Dexie {
         }
         if ((old?.latestCloseDate ?? "") > (row.latestCloseDate ?? ""))
           throw Error("持仓已更新");
+        // A later form save timestamp does not make a stale quote current.
+        if (
+          old?.latestCloseDate &&
+          old.latestCloseDate === row.latestCloseDate
+        ) {
+          if (
+            old.latestClose !== row.latestClose ||
+            old.closeSource !== row.closeSource ||
+            old.previousClose !== row.previousClose
+          )
+            throw Error("持仓已更新");
+          row.checkedThrough = old.checkedThrough;
+        }
         await this.holdings.put(row);
       },
     );
