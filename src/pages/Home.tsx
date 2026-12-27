@@ -283,6 +283,8 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   }
   function editor(base?: ItemRecord) {
     const key = base?.id ?? "";
+    if (drafts.current.has(key))
+      queue((old) => old.filter((r) => r.draftKey !== key));
     newSession((n) => n + 1);
     show(
       drafts.current.get(key) ??
@@ -295,7 +297,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     const key = draft?.base?.id ?? "";
     if (saved) {
       drafts.current.set(key, saved);
-      notify({ message: "草稿仅本次保留，刷新后失效" });
+      notify({ message: "草稿仅本次保留，刷新后失效", draftKey: key });
     } else drafts.current.delete(key);
     begin(undefined);
     show(undefined);

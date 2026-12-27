@@ -7,6 +7,7 @@ import type { ItemRecord } from "../domain/model";
 export type Receipt = {
   key: number;
   message: string;
+  draftKey?: string;
   removed?: ItemRecord;
   view?: string;
 };

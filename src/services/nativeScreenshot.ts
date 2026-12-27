@@ -25,8 +25,16 @@ export interface ScreenshotInbox {
 
 const native =
   Capacitor.getPlatform() === "android"
-    ? registerPlugin<ScreenshotEngine & ScreenshotInbox>("OrderScreenshot")
+    ? registerPlugin<
+        ScreenshotEngine &
+          ScreenshotInbox & { capturePhoto(): Promise<{ dataUrl?: string }> }
+      >("OrderScreenshot")
     : undefined;
+
+export async function capturePhoto() {
+  if (!native) throw new Error("Camera unavailable");
+  return (await native.capturePhoto()).dataUrl;
+}
 
 export async function recognizeText(
   input: ScreenshotInput,

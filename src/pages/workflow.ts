@@ -308,7 +308,9 @@ export function applyScan(
   const applied: ScanKey[] = [];
   for (const key of Object.keys(fields) as ScanKey[]) {
     if (
-      (result.recognitionMode === "product_photo" && result.confidence < 0.8) ||
+      (key !== "image" &&
+        result.recognitionMode === "product_photo" &&
+        result.confidence < 0.8) ||
       d.manual.has(key) ||
       d.base ||
       next[key] !== d.initial[key] ||

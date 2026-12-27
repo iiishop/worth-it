@@ -5,6 +5,7 @@ const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const browser = await chromium.launch();
 try {
   for (const [width, height, swap] of [
+    [390, 844, "camera"],
     [320, 480, "receipt"],
     [390, 844, "receipt"],
     [390, 844, true],
@@ -56,6 +57,7 @@ try {
             "peekScreenshot",
             "acknowledgeScreenshot",
             "recognizeText",
+            "capturePhoto",
             "impact",
             "notification",
             "getInstalledVersion",
@@ -118,6 +120,12 @@ try {
             window.installed = opts.filePath;
             return { needsPermission: true };
           }
+          if (method === "capturePhoto") {
+            return new Promise((resolve) => {
+              window.finishCapture = (accept) =>
+                resolve(accept ? { dataUrl } : {});
+            });
+          }
           if (method === "peekScreenshot") return queue[0] ?? {};
           if (method === "acknowledgeScreenshot") {
             window.acks.push(opts.id);
@@ -163,6 +171,74 @@ try {
       page.locator(".layer:not([inert]) input[name=" + n + "]");
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).last().click();
+    if (swap === "camera") {
+      async function capture(accept) {
+        await click("订单截图 / 拍物识图");
+        assert.equal(
+          await page
+            .locator(".actions input[type=file]:not([capture])")
+            .count(),
+          1,
+        );
+        await click("拍实物");
+        await page.waitForFunction(() => !!window.finishCapture);
+        await page.evaluate((ok) => {
+          window.finishCapture(ok);
+          delete window.finishCapture;
+        }, accept);
+        await page.locator(".actions").waitFor({ state: "detached" });
+      }
+      await page.waitForFunction(() => window.jobs?.length === 1);
+      await page.evaluate(() => window.jobs[0](false, 1, []));
+      await page.getByText(/没认清/).waitFor();
+      await field("paid").fill("17");
+      await capture(false);
+      assert.equal(await field("paid").inputValue(), "17");
+      assert.equal(await page.evaluate(() => window.jobs.length), 1);
+      await capture(true);
+      await page.waitForFunction(() => window.jobs.length === 2);
+      await click("停止识别");
+      await click("重试识图");
+      await page.waitForFunction(() => window.jobs.length === 3);
+      await page.evaluate(() => window.jobs[2](false, 1, []));
+      await page.evaluate(() => window.jobs[1](true));
+      await page.getByText(/已选照片/).waitFor();
+      const image = page.locator(".preview img");
+      await image.waitFor();
+      const cover = await image.getAttribute("src");
+      assert.equal(await field("name").inputValue(), "");
+      await field("name").fill("合成书架");
+      await capture(false);
+      assert.equal(await image.getAttribute("src"), cover);
+      assert.equal(await field("name").inputValue(), "合成书架");
+      assert.equal(await field("paid").inputValue(), "17");
+      await page.evaluate(() => {
+        window.stale = false;
+        new MutationObserver(() => {
+          if (document.body.textContent.includes("已停止识别"))
+            window.stale = true;
+        }).observe(document.body, {
+          subtree: true,
+          characterData: true,
+          childList: true,
+        });
+      });
+      await click("关闭");
+      await click("继续填写");
+      await page.locator(".layer:not([inert]) .preview img").waitFor();
+      assert.equal(await field("paid").inputValue(), "17");
+      await click("保存");
+      await page.locator(".card img").waitFor();
+      await page.locator(".sheet").waitFor({ state: "detached" });
+      assert.equal(await page.getByText(/草稿仅本次保留/).count(), 0);
+      assert.equal(await page.evaluate(() => window.stale), false);
+      assert.deepEqual(errors, []);
+      console.log(
+        "camera cancellation, confirmed unlabeled photo, hand edits and save passed",
+      );
+      await page.close();
+      continue;
+    }
     if (swap === "receipt") {
       await page.addStyleTag({ content: "html{font-size:200% !important}" });
       const button = (name) => page.getByRole("button", { name, exact: true });

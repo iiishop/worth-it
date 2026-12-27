@@ -1,6 +1,13 @@
 package top.deardeer.worthit;
 
+import android.app.Activity;
 import android.content.Intent;
+import android.provider.MediaStore;
+import androidx.activity.result.ActivityResult;
+import androidx.core.content.FileProvider;
+import com.getcapacitor.annotation.ActivityCallback;
+import java.io.File;
+import java.io.FileInputStream;
 import android.graphics.Rect;
 import android.net.Uri;
 import androidx.core.content.IntentCompat;
@@ -34,6 +41,80 @@ public class OrderScreenshotPlugin extends Plugin {
         1, 1, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(LIMIT));
     private static final int LIMIT = 4;
     private final ArrayDeque<JSObject> pending = new ArrayDeque<>();
+
+    // Own only our private capture output. Never accept a path or returned
+    // URI from JS or the camera app, and never silently open the gallery.
+    private File capture;
+
+    @Override
+    public void load() {
+        // Recover from process death while the external camera was open.
+        File[] stale = captureDir().listFiles();
+        if (stale != null) for (File file : stale) file.delete();
+    }
+
+    private File captureDir() {
+        return new File(getContext().getCacheDir(), "worthit-camera");
+    }
+
+    @PluginMethod
+    public void capturePhoto(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            if (capture != null) {
+                call.reject("Camera busy");
+                return;
+            }
+            Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+            if (intent.resolveActivity(getContext().getPackageManager()) == null) {
+                call.reject("Camera unavailable");
+                return;
+            }
+            try {
+                File dir = captureDir();
+                dir.mkdirs();
+                capture = File.createTempFile("photo-", ".jpg", dir);
+                Uri output = FileProvider.getUriForFile(getContext(),
+                    getContext().getPackageName() + ".fileprovider", capture);
+                intent.putExtra(MediaStore.EXTRA_OUTPUT, output);
+                intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivityForResult(call, intent, "photoTaken");
+            } catch (Exception ignored) {
+                if (capture != null) capture.delete();
+                capture = null;
+                call.reject("Camera unavailable");
+            }
+        });
+    }
+
+    @ActivityCallback
+    private void photoTaken(PluginCall call, ActivityResult result) {
+        File file = capture;
+        capture = null;
+        if (file == null || call == null || result.getResultCode() != Activity.RESULT_OK) {
+            if (file != null) file.delete();
+            if (call != null) call.resolve(new JSObject());
+            return;
+        }
+        try {
+            worker.execute(() -> {
+                try (FileInputStream input = new FileInputStream(file)) {
+                    ScreenshotImage image = ScreenshotImage.read(input);
+                    try {
+                        call.resolve(new JSObject().put("dataUrl", image.cameraJpeg()));
+                    } finally {
+                        image.bitmap.recycle();
+                    }
+                } catch (Exception ignored) {
+                    call.reject("Photo unavailable");
+                } finally {
+                    file.delete();
+                }
+            });
+        } catch (RejectedExecutionException ignored) {
+            file.delete();
+            call.reject("Camera busy");
+        }
+    }
 
     @Override
     protected void handleOnNewIntent(Intent intent) {
@@ -158,7 +239,7 @@ public class OrderScreenshotPlugin extends Plugin {
     @Override
     protected void handleOnDestroy() {
         // Let in-flight ML Kit tasks finish before recycling their bitmap.
-        worker.getQueue().clear();
+        if (capture != null) capture.delete();
         worker.shutdown();
     }
 }

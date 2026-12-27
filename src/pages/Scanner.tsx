@@ -1,6 +1,8 @@
+import { Display } from "../components/Parts";
 import { Actions } from "../components/Actions";
 import { createPortal } from "react-dom";
 import {
+  useContext,
   useLayoutEffect,
   useRef,
   useState,
@@ -10,6 +12,7 @@ import {
 import { Capacitor } from "@capacitor/core";
 import { ScanLine, Camera, Images } from "lucide-react";
 import {
+  capturePhoto,
   recognizeText,
   type SharedScreenshot,
 } from "../services/nativeScreenshot";
@@ -21,6 +24,7 @@ import { compress } from "../services/photo";
 import { Layer } from "../components/Layer";
 import { clearScan, applyScan, edit, type Draft } from "./workflow";
 import { Crop, safe, type Source } from "./Crop";
+type ScanMode = "order" | "photo" | "camera";
 export type Inbox = {
   failed: boolean;
   clearError: () => void;
@@ -46,9 +50,10 @@ export function Scanner({
   cancelRef: { current: () => void };
   replace: () => void;
 }) {
+  const { categories } = useContext(Display);
   const [keep, retain] = useState(false);
   const [source, show] = useState<Source>(),
-    [candidate, stage] = useState(""),
+    [candidate, stage] = useState<{ url: string; mode?: ScanMode }>(),
     [cropSource, cropFrom] = useState<Source>(),
     [running, run] = useState(false),
     [message, tell] = useState(""),
@@ -131,16 +136,25 @@ export function Scanner({
       void Promise.allSettled(animations.map((a) => a.finished)).then(cancel);
     });
   }
-  function stop() {
+  function cancelScan() {
     effects.current?.abort();
     ticket.current++;
     clearTimeout(timer.current);
     run(false);
-    tell("已停止识别");
   }
-  async function start(input: string | File, mode?: "order" | "photo") {
-    stop();
-    stage("");
+  async function photograph() {
+    pick(false);
+    const id = ticket.current;
+    try {
+      const photo = await capturePhoto();
+      if (photo && id === ticket.current) await start(photo, "camera");
+    } catch {
+      if (id === ticket.current) tell("拍摄未完成，请重拍或从相册选图");
+    }
+  }
+  async function start(input: string | File, mode?: ScanMode) {
+    cancelScan();
+    stage(undefined);
     pick(false);
     run(true);
     tell("正在本机识别");
@@ -149,7 +163,7 @@ export function Scanner({
     try {
       const dataUrl = typeof input === "string" ? input : await compress(input);
       if (id !== ticket.current) return;
-      stage(dataUrl);
+      stage({ url: dataUrl, mode });
       const raw = await recognizeText({ dataUrl });
       if (id !== ticket.current) return;
       if (!raw) throw Error();
@@ -166,6 +180,9 @@ export function Scanner({
         result.imageLabels = [];
       }
       const photo = result.recognitionMode === "product_photo";
+      // Confirming the system camera selects a photo, not a model label.
+      // Never promote a text-bearing image or an anonymous gallery input.
+      const captured = mode === "camera" && photo && raw.lines.length === 0;
       const crop =
         result.thumbnailCropBox && safe(result.thumbnailCropBox, privateBoxes)
           ? await cropThumbnail(
@@ -179,6 +196,7 @@ export function Scanner({
       // A pending image can be previewed or retried without becoming
       // the source of the accepted draft. Commit only after the last await.
       if (
+        !captured &&
         !result.reviewReason &&
         !result.name &&
         !result.channel &&
@@ -188,7 +206,7 @@ export function Scanner({
         tell("没认清，请重选图片或手动填写");
         return;
       }
-      stage("");
+      stage(undefined);
       retain(false);
       show({
         url: dataUrl,
@@ -207,15 +225,22 @@ export function Scanner({
         return;
       }
       const cover =
-        photo &&
-        result.name &&
-        raw.lines.length === 0 &&
-        result.confidence >= 0.8
+        captured ||
+        (photo &&
+          result.name &&
+          raw.lines.length === 0 &&
+          result.confidence >= 0.8)
           ? dataUrl
           : crop?.dataUrl;
       set((old) => applyScan(old, result, cover));
       highlight(id);
-      tell(photo ? "本地离线 · 实物建议" : "本地离线 · 订单");
+      tell(
+        captured && !result.name
+          ? "本地离线 · 已选照片，请填写名称和价格"
+          : photo
+            ? "本地离线 · 实物建议"
+            : "本地离线 · 订单",
+      );
       if (!document.hidden) pulse("Success", "scan");
     } catch {
       if (id === ticket.current) tell("没认清，请重选图片或手动填写");
@@ -227,7 +252,7 @@ export function Scanner({
     }
   }
   useLayoutEffect(() => {
-    cancelRef.current = stop;
+    cancelRef.current = cancelScan;
     if (inbox.initial) {
       void start(inbox.initial.dataUrl);
       inbox.release();
@@ -238,7 +263,7 @@ export function Scanner({
       clearTimeout(timer.current);
     };
   }, []);
-  const preview = running ? candidate : source?.url || candidate;
+  const preview = running ? candidate?.url : source?.url || candidate?.url;
   const scan = d.scan;
   const native = Capacitor.getPlatform() === "android";
   const title =
@@ -343,31 +368,23 @@ export function Scanner({
           <Actions title="选择识图方式" close={() => pick(false)}>
             {native ? (
               <div className="stack">
-                {[false, true].map((camera) => (
-                  <label key={String(camera)} className="upload">
-                    {camera ? (
-                      <>
-                        <Camera />
-                        拍实物
-                      </>
-                    ) : (
-                      <>
-                        <Images />
-                        从相册选图
-                      </>
-                    )}
-                    <input
-                      type="file"
-                      accept="image/*"
-                      capture={camera ? "environment" : undefined}
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        e.target.value = "";
-                        if (file) void start(file);
-                      }}
-                    />
-                  </label>
-                ))}
+                <label className="upload">
+                  <Images />
+                  从相册选图
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = "";
+                      if (file) void start(file);
+                    }}
+                  />
+                </label>
+                <button className="upload" onClick={photograph}>
+                  <Camera />
+                  拍实物
+                </button>
                 <small>无法拍照时可从相册选图</small>
               </div>
             ) : (
@@ -405,11 +422,22 @@ export function Scanner({
                 {message || "已保留识别内容，重裁需重选原图"}
               </strong>
               {running ? (
-                <button onClick={stop}>停止识别</button>
+                <button
+                  onClick={() => {
+                    cancelScan();
+                    tell("已停止识别");
+                  }}
+                >
+                  停止识别
+                </button>
               ) : (
                 <>
                   {candidate && (
-                    <button onClick={() => start(candidate)}>重试识图</button>
+                    <button
+                      onClick={() => start(candidate.url, candidate.mode)}
+                    >
+                      重试识图
+                    </button>
                   )}
                 </>
               )}
@@ -467,7 +495,12 @@ export function Scanner({
                       key={k}
                       onClick={() => set((old) => edit(old, { [k]: v }))}
                     >
-                      采用识图值 · {k === "image" ? "封面" : v}
+                      采用识图值 ·{" "}
+                      {k === "image"
+                        ? "封面"
+                        : k === "category"
+                          ? (categories.find((c) => c.id === v)?.name ?? "其他")
+                          : v}
                     </button>
                   ),
               )}
