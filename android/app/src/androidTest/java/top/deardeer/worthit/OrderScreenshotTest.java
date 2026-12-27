@@ -94,19 +94,35 @@ public class OrderScreenshotTest {
                       window.stage = "ack";
                       await plugin.acknowledgeScreenshot({id});
                       if ((await plugin.peekScreenshot()).id) return;
+                      window.stage = "decode failure";
+                      const failure = await plugin.recognizeText({dataUrl:"data:image/png;base64,AA=="})
+                        .then(() => "", e => e.code);
+                      if (failure !== "OCR_DECODE") return;
+                      window.stage = "cancel queued job";
+                      const first = plugin.recognizeText({dataUrl});
+                      const stale = plugin.recognizeText({dataUrl, requestId:"obsolete"})
+                        .then(() => "", e => e.code);
+                      await plugin.cancelRecognition({requestId:"obsolete"});
+                      if (await stale !== "OCR_CANCELLED") return;
                       window.stage = "recognize";
-                      const r = await plugin.recognizeText({dataUrl});
+                      const r = await first;
                       window.stage = ["result", r.lines.length, r.imageLabels?.length];
                       await plugin.addListener('screenshotAvailable', async e => {
                         const next = await plugin.peekScreenshot();
-                        const photo = await plugin.recognizeText({dataUrl: next.dataUrl});
+                        if (window.warm) {
+                          window.large = next.dataUrl?.startsWith("data:image/jpeg;base64,") &&
+                            next.dataUrl.length > 4 * 1024 * 1024;
+                          return;
+                        }
+                        await plugin.acknowledgeScreenshot({id:next.id});
+                        const photo = await plugin.recognizeText({dataUrl: next.dataUrl, includeLabels:true});
                         window.stage = ["photo", photo.imageLabels.length];
                         window.warm = next.id === e.id && e.id !== id &&
                           photo.imageLabels.some(item => item.label && item.confidence > 0 &&
                             item.confidence <= 1);
                       });
                       window.cold = r.imageWidth === 900 && r.imageHeight === 600 &&
-                        Array.isArray(r.imageLabels) && r.imageLabels.length > 0 &&
+                        Array.isArray(r.imageLabels) && r.imageLabels.length === 0 && r.diagnostics.code === "OK" &&
                         r.lines.some(l => l.text.replaceAll(' ', '').includes('商品') && l.box.x > 0 &&
                           l.box.width > 0 && l.box.x + l.box.width <= 1);
                     })().catch(() => { window.stage = ["failed",window.stage]; });
@@ -131,6 +147,20 @@ public class OrderScreenshotTest {
             }
             runner.getTargetContext().startActivity(new Intent(send));
             await(view, "window.warm");
+            // Noisy synthetic image exceeds the former 3 MiB share cutoff.
+            Bitmap noise = Bitmap.createBitmap(2048, 2048, Bitmap.Config.ARGB_8888);
+            java.util.Random random = new java.util.Random(1);
+            int[] row = new int[noise.getWidth()];
+            for (int y = 0; y < noise.getHeight(); y++) {
+                for (int x = 0; x < row.length; x++) row[x] = random.nextInt() | Color.BLACK;
+                noise.setPixels(row, 0, row.length, 0, y, row.length, 1);
+            }
+            try (OutputStream out = resolver.openOutputStream(uri, "wt")) {
+                assertTrue(noise.compress(Bitmap.CompressFormat.JPEG, 95, out));
+            }
+            noise.recycle();
+            runner.getTargetContext().startActivity(new Intent(send));
+            await(view, "window.large");
             // Switching colors must preserve the padding applied by Capacitor on older WebViews.
             runner.runOnMainSync(() -> {
                 android.view.View decor = activity.getWindow().getDecorView();

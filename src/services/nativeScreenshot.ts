@@ -5,10 +5,16 @@ import {
 } from "@capacitor/core";
 import type { OcrResult } from "./orderScreenshotTypes";
 
-export type ScreenshotInput =
-  { dataUrl: string; uri?: never } | { uri: string; dataUrl?: never };
+export type ScreenshotInput = (
+  { dataUrl: string; uri?: never } | { uri: string; dataUrl?: never }
+) & { includeLabels?: boolean; requestId?: string };
 export interface ScreenshotEngine {
-  recognizeText(input: ScreenshotInput): Promise<OcrResult>;
+  recognizeText(input: ScreenshotInput): Promise<
+    OcrResult & {
+      diagnostics?: { stage: string; code: string; elapsedMs?: number };
+    }
+  >;
+  cancelRecognition?(input: { requestId: string }): Promise<void>;
 }
 export interface SharedScreenshot {
   id: string;
@@ -19,7 +25,7 @@ export interface ScreenshotInbox {
     event: "screenshotAvailable",
     wake: () => void,
   ): Promise<PluginListenerHandle>;
-  peekScreenshot(): Promise<Partial<SharedScreenshot>>;
+  peekScreenshot(): Promise<Partial<SharedScreenshot> & { code?: string }>;
   acknowledgeScreenshot(input: { id: string }): Promise<void>;
 }
 
@@ -39,9 +45,31 @@ export async function capturePhoto() {
 export async function recognizeText(
   input: ScreenshotInput,
   engine: ScreenshotEngine | undefined = native,
+  signal?: AbortSignal,
 ) {
   if (!engine) return null;
-  return engine.recognizeText(input);
+  if (!signal) return engine.recognizeText(input);
+  signal.throwIfAborted();
+  const requestId = crypto.randomUUID();
+  const cancel = () => {
+    void engine.cancelRecognition?.({ requestId }).catch(() => {});
+  };
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    const result = await engine.recognizeText({ ...input, requestId });
+    signal.throwIfAborted();
+    return result;
+  } catch (error) {
+    signal.throwIfAborted();
+    if (
+      typeof (error as { code?: unknown })?.code === "string" &&
+      String((error as { code: string }).code).startsWith("OCR_")
+    )
+      throw error;
+    throw { code: "OCR_BRIDGE" };
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
 }
 
 // Serialize startup and event reads across remounts. Keep only the last ID
@@ -51,7 +79,7 @@ let reads = Promise.resolve();
 
 export function listenForScreenshots(
   receive: (image: SharedScreenshot) => void,
-  onError: () => void,
+  onError: (code?: string) => void,
   inbox: ScreenshotInbox | undefined = native,
 ) {
   if (!inbox) return () => {};
@@ -63,11 +91,11 @@ export function listenForScreenshots(
     reads = reads
       .then(async () => {
         while (active) {
-          const { id, dataUrl } = await inbox.peekScreenshot();
+          const { id, dataUrl, code } = await inbox.peekScreenshot();
           if (!active || !id) return;
           if (delivered.get(inbox) !== id) {
             if (dataUrl) receive({ id, dataUrl });
-            else fail();
+            else onError(code);
             delivered.set(inbox, id);
           }
           await inbox.acknowledgeScreenshot({ id });

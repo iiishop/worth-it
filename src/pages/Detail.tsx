@@ -33,7 +33,7 @@ import { historyForItem } from "../domain/priceHistory";
 import { isDurable } from "../domain/model";
 import { PriceTrendChart } from "../components/PriceTrendChart";
 import { MilestoneProgress } from "../components/MilestoneProgress";
-import { compress } from "../services/photo";
+import { ocrInput, scanFailure } from "../services/photo";
 import { recognizeText } from "../services/nativeScreenshot";
 import { parseOrderScreenshot } from "../services/orderScreenshotParser";
 import { pulse } from "../services/haptics";
@@ -256,20 +256,23 @@ export function Detail({
     request.current = task;
     loading(true);
     try {
-      const dataUrl = await compress(file);
+      const dataUrl = await ocrInput(file, task.signal);
       if (task.signal.aborted) return;
-      const result = await recognizeText({ dataUrl });
+      const result = await recognizeText({ dataUrl }, undefined, task.signal);
       if (task.signal.aborted) return;
-      const value =
-        result && screenshotPrice(parseOrderScreenshot(result), item.currency);
+      if (!result) throw { code: "OCR_BRIDGE" };
+      const value = screenshotPrice(
+        parseOrderScreenshot(result),
+        item.currency,
+      );
       if (value === null) report("未识别到明确价格或币种不符，请手动改价");
       else
         change({
           base: item,
           candidate: { value, at: Date.now(), source: "screenshot_ocr" },
         });
-    } catch {
-      if (!task.signal.aborted) report("截图无法读取，请手动改价");
+    } catch (error) {
+      if (!task.signal.aborted) report(scanFailure(error));
     } finally {
       if (!task.signal.aborted) loading(false);
     }

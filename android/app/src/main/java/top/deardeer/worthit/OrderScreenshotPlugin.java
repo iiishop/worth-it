@@ -38,7 +38,16 @@ import java.util.concurrent.TimeUnit;
 public class OrderScreenshotPlugin extends Plugin {
     // Serialize bitmap work off both the UI thread and Capacitor's plugin thread.
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(
-        1, 1, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(LIMIT));
+        1, 1, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(LIMIT)) {
+            @Override protected void terminated() {
+                if (engine != null) engine.close();
+                if (labeler != null) labeler.close();
+            }
+        };
+    private TextRecognizer engine;
+    private ImageLabeler labeler;
+    private final java.util.concurrent.ConcurrentMap<String, Recognition> jobs =
+        new java.util.concurrent.ConcurrentHashMap<>();
     private static final int LIMIT = 4;
     private final ArrayDeque<JSObject> pending = new ArrayDeque<>();
 
@@ -61,12 +70,12 @@ public class OrderScreenshotPlugin extends Plugin {
     public void capturePhoto(PluginCall call) {
         getActivity().runOnUiThread(() -> {
             if (capture != null) {
-                call.reject("Camera busy");
+                call.reject("Camera busy", "OCR_BUSY");
                 return;
             }
             Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
             if (intent.resolveActivity(getContext().getPackageManager()) == null) {
-                call.reject("Camera unavailable");
+                call.reject("Camera unavailable", "CAMERA_UNAVAILABLE");
                 return;
             }
             try {
@@ -81,7 +90,7 @@ public class OrderScreenshotPlugin extends Plugin {
             } catch (Exception ignored) {
                 if (capture != null) capture.delete();
                 capture = null;
-                call.reject("Camera unavailable");
+                call.reject("Camera unavailable", "CAMERA_UNAVAILABLE");
             }
         });
     }
@@ -100,19 +109,21 @@ public class OrderScreenshotPlugin extends Plugin {
                 try (FileInputStream input = new FileInputStream(file)) {
                     ScreenshotImage image = ScreenshotImage.read(input);
                     try {
-                        call.resolve(new JSObject().put("dataUrl", image.cameraJpeg()));
+                        call.resolve(new JSObject().put("dataUrl", image.dataUrl()));
                     } finally {
                         image.bitmap.recycle();
                     }
+                } catch (ScreenshotImage.TooLarge ignored) {
+                    call.reject("Photo too large", "INPUT_LIMIT");
                 } catch (Exception ignored) {
-                    call.reject("Photo unavailable");
+                    call.reject("Photo unavailable", "OCR_DECODE");
                 } finally {
                     file.delete();
                 }
             });
         } catch (RejectedExecutionException ignored) {
             file.delete();
-            call.reject("Camera busy");
+            call.reject("Camera busy", "OCR_BUSY");
         }
     }
 
@@ -128,13 +139,15 @@ public class OrderScreenshotPlugin extends Plugin {
             }
             if (uri == null || !"content".equals(uri.getScheme()) ||
                 (intent.getClipData() != null && intent.getClipData().getItemCount() > 1)) {
-                enqueue(null);
+                enqueue(null, "SHARE_ACCESS");
                 return;
             }
             Uri source = uri;
             worker.execute(() -> receive(source));
+        } catch (RejectedExecutionException ignored) {
+            enqueue(null, "SHARE_BUSY");
         } catch (RuntimeException ignored) {
-            enqueue(null);
+            enqueue(null, "SHARE_ACCESS");
         }
     }
 
@@ -142,24 +155,32 @@ public class OrderScreenshotPlugin extends Plugin {
         try {
             ScreenshotImage image = ScreenshotImage.read(getContext(), uri, null);
             try {
-                String dataUrl = image.jpeg();
-                enqueue(dataUrl);
+                String dataUrl = image.dataUrl();
+                enqueue(dataUrl, null);
             } finally {
                 image.bitmap.recycle();
             }
+        } catch (ScreenshotImage.TooLarge ignored) {
+            enqueue(null, "INPUT_LIMIT");
+        } catch (java.io.FileNotFoundException | SecurityException ignored) {
+            enqueue(null, "SHARE_ACCESS");
         } catch (Exception ignored) {
-            enqueue(null);
+            enqueue(null, "OCR_DECODE");
         }
     }
 
     // Deliver read failures through the same cold/warm queue. Never log the URI.
-    private void enqueue(String dataUrl) {
+    private void enqueue(String dataUrl, String code) {
         execute(() -> {
             String id = UUID.randomUUID().toString();
             // Retain the FIFO head until its matching acknowledgement. Reserve
             // one additional, payload-free slot to report a burst of overflow.
             if (pending.size() > LIMIT) return;
-            pending.addLast(new JSObject().put("id", id).put("dataUrl", pending.size() == LIMIT || dataUrl == null ? "" : dataUrl));
+            JSObject entry = new JSObject().put("id", id);
+            if (pending.size() == LIMIT) entry.put("code", "SHARE_BUSY");
+            else if (dataUrl == null) entry.put("code", code);
+            else entry.put("dataUrl", dataUrl);
+            pending.addLast(entry);
             notifyListeners("screenshotAvailable", new JSObject().put("id", id));
         });
     }
@@ -179,67 +200,127 @@ public class OrderScreenshotPlugin extends Plugin {
 
     @PluginMethod
     public void recognizeText(PluginCall call) {
+        Recognition job = new Recognition(call);
+        if (jobs.putIfAbsent(job.id, job) != null) {
+            call.reject("Duplicate request", "OCR_BUSY");
+            return;
+        }
         try {
-            worker.execute(() -> {
-                try {
-                    String uri = call.getString("uri");
-                    ScreenshotImage image = ScreenshotImage.read(getContext(),
-                        uri == null ? null : Uri.parse(uri), call.getString("dataUrl"));
-                    try {
-                        InputImage input = InputImage.fromBitmap(image.bitmap, 0);
-                        JSArray labels = new JSArray();
-                        // Return candidates with scores; the order parser filters weak matches.
-                        ImageLabelerOptions options = new ImageLabelerOptions.Builder()
-                            .setConfidenceThreshold(0.15f).build();
-                        try (ImageLabeler labeler = ImageLabeling.getClient(options)) {
-                            for (ImageLabel label : Tasks.await(labeler.process(input))) {
-                                labels.put(new JSObject().put("label", label.getText())
-                                    .put("confidence", (double) label.getConfidence()));
-                            }
-                        } catch (java.util.concurrent.ExecutionException ignored) {
-                            // OCR remains useful even if the independent label model fails.
-                        }
-                        JSArray lines = new JSArray();
-                        try (TextRecognizer engine = TextRecognition.getClient(
-                                new ChineseTextRecognizerOptions.Builder().build())) {
-                            lines = lines(image, Tasks.await(engine.process(input)));
-                        } catch (java.util.concurrent.ExecutionException failure) {
-                            if (labels.length() == 0) throw failure;
-                        }
-                        call.resolve(new JSObject().put("lines", lines).put("imageLabels", labels)
-                            .put("imageWidth", image.width).put("imageHeight", image.height));
-                    } finally {
-                        image.bitmap.recycle();
-                    }
-                } catch (Exception ignored) {
-                    call.reject("Screenshot recognition failed");
-                }
-            });
+            worker.execute(job);
         } catch (RejectedExecutionException ignored) {
-            call.reject("Screenshot recognition busy");
+            jobs.remove(job.id, job);
+            call.reject("Recognition busy", "OCR_BUSY");
         }
     }
 
-    private static JSArray lines(ScreenshotImage image, Text text) {
-        int width = image.bitmap.getWidth(), height = image.bitmap.getHeight();
-        JSArray lines = new JSArray();
+    @PluginMethod
+    public void cancelRecognition(PluginCall call) {
+        Recognition job = jobs.get(call.getString("requestId", ""));
+        if (job != null) job.cancel();
+        call.resolve();
+    }
+
+    private final class Recognition implements Runnable {
+        final PluginCall call;
+        final String id;
+        final long started = android.os.SystemClock.elapsedRealtime();
+        volatile boolean cancelled;
+
+        Recognition(PluginCall call) {
+            this.call = call;
+            id = call.getString("requestId", UUID.randomUUID().toString());
+        }
+
+        void cancel() {
+            cancelled = true;
+            // ML Kit owns an in-flight bitmap until its task finishes.
+            if (worker.remove(this)) {
+                jobs.remove(id, this);
+                call.reject("Cancelled", "OCR_CANCELLED");
+            }
+        }
+
+        void check() {
+            if (cancelled) throw new java.util.concurrent.CancellationException();
+        }
+
+        @Override public void run() {
+            String code = "OCR_DECODE";
+            ScreenshotImage image = null;
+            try {
+                check();
+                String uri = call.getString("uri");
+                image = ScreenshotImage.read(getContext(),
+                    uri == null ? null : Uri.parse(uri), call.getString("dataUrl"));
+                check();
+                JSArray lines = new JSArray(), labels = new JSArray();
+                code = "OCR_ENGINE";
+                if (engine == null) engine = TextRecognition.getClient(
+                    new ChineseTextRecognizerOptions.Builder().build());
+                int height = image.height;
+                image.visit((part, strip) -> {
+                    check();
+                    Text text = Tasks.await(engine.process(InputImage.fromBitmap(part, 0)));
+                    append(lines, part, strip, height, text);
+                });
+                check();
+                // Never let a label disguise a failed text recognition task.
+                if (call.getBoolean("includeLabels", false) && lines.length() == 0) {
+                    code = "OCR_LABELS";
+                    if (labeler == null) labeler = ImageLabeling.getClient(
+                        new ImageLabelerOptions.Builder().setConfidenceThreshold(0.15f).build());
+                    for (ImageLabel label : Tasks.await(labeler.process(InputImage.fromBitmap(image.bitmap, 0)))) {
+                        labels.put(new JSObject().put("label", label.getText())
+                            .put("confidence", (double) label.getConfidence()));
+                    }
+                }
+                check();
+                JSObject diagnostics = new JSObject().put("stage", "recognition")
+                    .put("code", lines.length() == 0 ? "NO_TEXT" : "OK")
+                    .put("elapsedMs", android.os.SystemClock.elapsedRealtime() - started);
+                call.resolve(new JSObject().put("lines", lines).put("imageLabels", labels)
+                    .put("imageWidth", image.width).put("imageHeight", height).put("diagnostics", diagnostics));
+            } catch (Exception failure) {
+                if (failure instanceof java.io.IOException) code = "OCR_DECODE";
+                if (failure instanceof java.util.concurrent.ExecutionException) {
+                    if (code.equals("OCR_ENGINE") && engine != null) {
+                        engine.close();
+                        engine = null;
+                    } else if (code.equals("OCR_LABELS") && labeler != null) {
+                        labeler.close();
+                        labeler = null;
+                    }
+                }
+                call.reject("Recognition failed", cancelled ? "OCR_CANCELLED" : code);
+            } finally {
+                if (image != null) image.bitmap.recycle();
+                jobs.remove(id, this);
+            }
+        }
+    }
+
+    private static void append(JSArray lines, android.graphics.Bitmap part,
+            OcrTiles.Strip strip, int height, Text text) {
+        int width = part.getWidth();
+        double scale = (double) (strip.end() - strip.start()) / part.getHeight();
         for (Text.TextBlock block : text.getTextBlocks()) {
             for (Text.Line line : block.getLines()) {
                 Rect r = line.getBoundingBox();
-                if (r == null || !r.intersect(0, 0, width, height)) continue;
+                if (r == null || !r.intersect(0, 0, width, part.getHeight())) continue;
+                double center = strip.start() + r.exactCenterY() * scale;
+                if (center < strip.from() || center >= strip.to()) continue;
                 JSObject box = new JSObject()
-                    .put("x", (double) r.left / width).put("y", (double) r.top / height)
-                    .put("width", (double) r.width() / width).put("height", (double) r.height() / height);
+                    .put("x", (double) r.left / width).put("y", (strip.start() + r.top * scale) / height)
+                    .put("width", (double) r.width() / width).put("height", r.height() * scale / height);
                 lines.put(new JSObject().put("text", line.getText()).put("box", box));
             }
         }
-        return lines;
     }
 
     @Override
     protected void handleOnDestroy() {
-        // Let in-flight ML Kit tasks finish before recycling their bitmap.
         if (capture != null) capture.delete();
+        for (Recognition job : jobs.values()) job.cancel();
         worker.shutdown();
     }
 }

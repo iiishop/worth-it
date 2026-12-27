@@ -13,6 +13,7 @@ import { sameItem } from "../domain/model";
 import { currencyPrefix, formatCurrency } from "../domain/currency";
 import { cost } from "../domain/cost";
 
+import { scanFailure } from "../services/photo";
 import { recordPrice } from "../services/priceTracker";
 import { Updates } from "./Updates";
 import { SaveGuard, useSaveGuard } from "../components/SaveGuard";
@@ -669,11 +670,11 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   }
   const [{ images, shareError }, enqueue] = useState<{
       images: SharedScreenshot[];
-      shareError: boolean;
+      shareError: boolean | string;
     }>({ images: [], shareError: false }),
     [initial, begin] = useState<SharedScreenshot>(),
     [deferred, defer] = useState(false);
-  function setShareError(shareError: boolean) {
+  function setShareError(shareError: boolean | string) {
     enqueue((q) => ({ ...q, shareError }));
   }
   useEffect(
@@ -685,7 +686,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
               ? { ...q, shareError: true }
               : { ...q, images: [...q.images, img] },
           ),
-        () => setShareError(true),
+        (code) => setShareError(code ? scanFailure({ code }) : true),
       ),
     [],
   );
@@ -856,7 +857,10 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
               )}
               {shareError && (
                 <div className="hint" role="alert">
-                  部分图片未接收，请处理待办后逐张重选
+                  部分图片未接收，
+                  {typeof shareError === "string"
+                    ? shareError
+                    : "请处理待办后逐张重选"}
                   <button
                     onClick={() => {
                       setShareError(false);

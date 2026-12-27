@@ -6,7 +6,7 @@ import { Choice, Money } from "../components/Parts";
 import { Unit } from "../components/Exchange";
 import { type HoldingRecord } from "../domain/holdings";
 import { decimal } from "../domain/currency";
-import { compress } from "../services/photo";
+import { ocrInput, scanFailure } from "../services/photo";
 import { recognizeText } from "../services/nativeScreenshot";
 import { parseHoldingScreenshot } from "../services/holdingScreenshotParser";
 import { pulse } from "../services/haptics";
@@ -60,31 +60,37 @@ export function PositionForm({
       behavior: "instant",
     });
   }, [busy, failures]);
+  const active = useRef<AbortController | null>(null);
   const file = useRef<HTMLInputElement>(null),
     job = useRef(0);
   useLayoutEffect(
     () => () => {
+      active.current?.abort();
       job.current++;
     },
     [],
   );
   async function read(image: File) {
+    active.current?.abort();
+    const task = new AbortController();
+    active.current = task;
     const ticket = ++job.current;
     scan(true);
     warn("");
     try {
-      const dataUrl = await compress(image);
+      const dataUrl = await ocrInput(image, task.signal);
       if (ticket !== job.current) return;
-      const result = await recognizeText({ dataUrl });
+      const result = await recognizeText({ dataUrl }, undefined, task.signal);
       if (ticket !== job.current) return;
-      const clues = result && parseHoldingScreenshot(result);
-      if (!clues?.length) throw Error();
+      if (!result) throw { code: "OCR_BRIDGE" };
+      const clues = parseHoldingScreenshot(result);
+      if (!clues?.length)
+        return warn("未读到持仓，请在 Android 上换图或手动填写");
       source(true);
       set(clues.map((c) => draft(undefined, c)));
       pulse();
-    } catch {
-      if (ticket === job.current)
-        warn("未读到持仓，请在 Android 上换图或手动填写");
+    } catch (error) {
+      if (ticket === job.current) warn(scanFailure(error));
     } finally {
       if (ticket === job.current) scan(false);
     }
@@ -157,6 +163,7 @@ export function PositionForm({
             <button
               className="soft assetScan"
               onClick={() => {
+                active.current?.abort();
                 job.current++;
                 scan(false);
                 pulse();
@@ -180,6 +187,7 @@ export function PositionForm({
             className="soft"
             onClick={() => {
               pulse();
+              active.current?.abort();
               job.current++;
               scan(false);
               warn("");

@@ -22,13 +22,13 @@ import { privateRows } from "../services/orderScreenshotPrivacy";
 import { parseOrderScreenshot } from "../services/orderScreenshotParser";
 import { cropThumbnail } from "../services/thumbnailCropper";
 import { pulse } from "../services/haptics";
-import { compress } from "../services/photo";
+import { ocrInput, scanFailure, photoCover } from "../services/photo";
 import { Layer } from "../components/Layer";
 import { applyScan, edit, type Draft } from "./workflow";
 import { Crop, safe, type Source } from "./Crop";
 type ScanMode = "order" | "photo" | "camera";
 export type Inbox = {
-  failed: boolean;
+  failed: boolean | string;
   clearError: () => void;
   release: () => void;
   initial?: SharedScreenshot;
@@ -62,6 +62,7 @@ export function Scanner({
     [choose, pick] = useState(false),
     [modal, open] = useState(""),
     [later, defer] = useState(false);
+  const active = useRef<AbortController | null>(null);
   const ticket = useRef(0),
     timer = useRef(0);
   const effects = useRef<AbortController | null>(null);
@@ -141,6 +142,7 @@ export function Scanner({
   }
   function cancelScan() {
     effects.current?.abort();
+    active.current?.abort();
     ticket.current++;
     clearTimeout(timer.current);
     run(false);
@@ -152,12 +154,14 @@ export function Scanner({
     try {
       const photo = await capturePhoto();
       if (photo && id === ticket.current) await start(photo, "camera");
-    } catch {
-      if (id === ticket.current) tell("拍摄未完成，请重拍或从相册选图");
+    } catch (error) {
+      if (id === ticket.current) tell(scanFailure(error));
     }
   }
   async function start(input: string | File, mode?: ScanMode) {
     cancelScan();
+    const task = new AbortController();
+    active.current = task;
     stage(undefined);
     pick(false);
     run(true);
@@ -165,12 +169,17 @@ export function Scanner({
     const id = ticket.current;
     timer.current = window.setTimeout(() => tell("仍在识别，可先手填"), 2000);
     try {
-      const dataUrl = typeof input === "string" ? input : await compress(input);
+      const dataUrl =
+        typeof input === "string" ? input : await ocrInput(input, task.signal);
       if (id !== ticket.current) return;
       stage({ url: dataUrl, mode });
-      const raw = await recognizeText({ dataUrl });
+      const raw = await recognizeText(
+        { dataUrl, includeLabels: mode !== "order" },
+        undefined,
+        task.signal,
+      );
       if (id !== ticket.current) return;
-      if (!raw) throw Error();
+      if (!raw) throw { code: "OCR_BRIDGE" };
       const privateBoxes = Array.from(privateRows(raw.lines), (r) => r.box);
       const original = parseOrderScreenshot(raw);
       const result =
@@ -195,7 +204,6 @@ export function Scanner({
               dataUrl,
               result.thumbnailCropBox,
               result.recognitionMode,
-              result.channel === "拼多多",
             )
           : null;
       if (id !== ticket.current) return;
@@ -212,6 +220,16 @@ export function Scanner({
         tell("没认清，请重选图片或手动填写");
         return;
       }
+      const cover =
+        !result.itemKind &&
+        (captured ||
+          (photo &&
+            result.name &&
+            raw.lines.length === 0 &&
+            result.confidence >= 0.8))
+          ? await photoCover(dataUrl)
+          : crop?.dataUrl;
+      if (id !== ticket.current) return;
       stage(undefined);
       retain(false);
       show({
@@ -235,15 +253,6 @@ export function Scanner({
         );
         return;
       }
-      const cover =
-        !result.itemKind &&
-        (captured ||
-          (photo &&
-            result.name &&
-            raw.lines.length === 0 &&
-            result.confidence >= 0.8))
-          ? dataUrl
-          : crop?.dataUrl;
       set((old) => applyScan(old, result, cover, price));
       highlight(id);
       if (result.itemKind && price === null) {
@@ -261,8 +270,8 @@ export function Scanner({
               : "本地离线 · 订单",
       );
       if (!document.hidden) pulse("Success", "scan");
-    } catch {
-      if (id === ticket.current) tell("没认清，请重选图片或手动填写");
+    } catch (error) {
+      if (id === ticket.current) tell(scanFailure(error));
     } finally {
       if (id === ticket.current) {
         clearTimeout(timer.current);
@@ -282,6 +291,7 @@ export function Scanner({
     }
     return () => {
       effects.current?.abort();
+      active.current?.abort();
       ticket.current++;
       clearTimeout(timer.current);
     };
@@ -324,7 +334,10 @@ export function Scanner({
     <>
       {inbox.failed && (
         <div className="hint" role="alert">
-          部分图片未接收，请处理待办后逐张重选
+          部分图片未接收，
+          {typeof inbox.failed === "string"
+            ? inbox.failed
+            : "请处理待办后逐张重选"}
           <button
             onClick={() => {
               inbox.clearError();
