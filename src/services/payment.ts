@@ -68,20 +68,46 @@ function receiptPage(
   return { channel: app?.match(wallet)?.[1] ?? method ?? null, takeout: false };
 }
 
-// Status labels can be split from their values. Inspect each status locally
-// so a merchant or a different field cannot complete a status phrase.
-const statusLabel = /^(?:当前|交易|支付|付款|订单)?状态:?/;
-// Keep "申请退款" and "退款规则" (actions/help) distinct from a refund status.
-const refund =
-  /^(?:(?:订单|交易|款项|支付)?(?:已|已完成)?(?:全额|全部|部分)?(?:退款(?!规则|说明|政策|入口|须知)|退回|退还)|已退(?:全款|款)|原路退回)/;
+// Read complete status fields before ranking any amounts. OCR may separate
+// the label, a successful debit and a later reversal into adjacent boxes.
+// Masked text is used for a veto only; it never becomes an output value.
+const statusLabel = /(?:当前|交易|支付|付款|订单|结算)状态:?|^状态:?/;
+const resultMarker =
+  /(?:交易|支付|付款|订单|结算)(?:成功|完成|已|未|失败|取消|关闭|撤销)|(?:已|原路|全额|部分)(?:退|原路)|^(?:款项|资金|钱款|已|未|尚|待|等待|失败|取消|关闭|撤销|超时|退款|原路|全额|全部|部分|退回|退还|不成功)/;
+const continuation =
+  /^(?:路|退|款|回|还|结算|支付|付款|完成|成功|规则|说明|入口|帮助|[()])/;
+const reversal = /退款|退回|退还|已退(?:全款|款)|原路返还/;
 const unsettled =
-  /^(?:(?:支付|付款|交易|订单|结算)?(?:已|尚)?(?:失败|关闭|取消|撤销|超时|未成功|未完成|未结算|未支付|未付款|不成功)|(?:等待|待|未)(?:支付|付款|结算))/;
+  /失败|关闭|取消|撤销|超时|未成功|未完成|未结算|未支付|未付款|不成功|(?:等待|待)(?:支付|付款|结算)/;
+const assistance =
+  /(?:如何|怎么|(?<!已)申请|查看|点击|发起|支持|可申请|可)(?:原路退回|退款)|(?:退款|原路退回)(?:到账时间|申请)?(?:规则|说明|政策|入口|须知|帮助|指南|教程|流程|服务|问题)/g;
 function vetoed(rows: OcrLine[]) {
-  // A private suffix (e.g. a card number) can share the status row.
-  // Only a negative decision may cross the privacy mask, never a value.
-  return rows.some(({ text }) => {
-    const status = text.replace(/\s/g, "").replace(statusLabel, "");
-    return unsettled.test(status) || refund.test(status);
+  const fields: string[] = [];
+  let inStatus = false;
+  for (const { text } of rows) {
+    const value = text.replace(/[\s\p{Cf}]/gu, "");
+    const label = value.match(statusLabel);
+    if (label) {
+      fields.push(value.slice(label.index! + label[0].length));
+      inStatus = true;
+    } else if (
+      merchant.test(value) ||
+      paymentMethod.test(value) ||
+      timestamp.test(value) ||
+      dish.test(value) ||
+      business.test(value)
+    ) {
+      inStatus = false;
+    } else if (inStatus && continuation.test(value)) {
+      fields[fields.length - 1] += value;
+    } else {
+      inStatus = resultMarker.test(value);
+      if (inStatus) fields.push(value);
+    }
+  }
+  return fields.some((field) => {
+    const status = field.replace(assistance, "");
+    return reversal.test(status) || unsettled.test(status);
   });
 }
 
@@ -118,7 +144,10 @@ function settledAmount(clean: string[], takeout: boolean) {
     }
   }
   const best = final.size ? final : nominal.size ? nominal : standalone;
-  return best.size === 1 ? [...best][0] : null;
+  return {
+    purchasePriceCents: best.size === 1 ? [...best][0] : null,
+    conflict: best.size > 1,
+  };
 }
 
 // Admit only merchant and dish slots. A wallet screenshot never falls back
@@ -167,7 +196,9 @@ export function parsePayment(
   const page = receiptPage(clean, platformFact, rejected);
   if (!page) return null;
   const { channel, takeout } = page;
-  const purchasePriceCents = rejected ? null : settledAmount(clean, takeout);
+  const { purchasePriceCents, conflict } = rejected
+    ? { purchasePriceCents: null, conflict: true }
+    : settledAmount(clean, takeout);
   let storeName: string | null = null,
     name: string | null = null,
     purchaseDate: string | null = null,
@@ -243,7 +274,7 @@ export function parsePayment(
       .length / 4;
   return {
     recognitionMode: "order_screenshot",
-    reviewReason: rejected ? "payment" : null,
+    reviewReason: conflict ? "payment" : null,
     sourceEngine: "ocr",
     itemKind: "instant",
     channel,

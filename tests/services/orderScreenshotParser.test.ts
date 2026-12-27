@@ -427,7 +427,13 @@ it("keeps the item slot when the store falls inside the status bar mask", () => 
   expect(read().thumbnailCropBox).toBeNull();
 });
 
-function posterOrder(platform: string, more = false) {
+function posterOrder(
+  platform: string,
+  more = false,
+  y = 0.135,
+  suffix = "",
+  extra = "",
+) {
   const line = (text: string, x: number, y: number, width = 0.18) => ({
     text,
     box: { x, y, width, height: 0.024 },
@@ -437,7 +443,8 @@ function posterOrder(platform: string, more = false) {
     imageHeight: 1200,
     lines: [
       line(platform, 0.04, platform.startsWith("[企]") ? 0.02 : 0.06, 0.55),
-      line("冷变杯 68元/件", 0.04, 0.135),
+      line("冷变杯 68元/件" + suffix, 0.04, y, 0.23),
+      ...(extra ? [line(extra, 0.04, 0.24)] : []),
       line("合成星空杯", 0.32, 0.15, 0.4),
       line("¥68", 0.81, 0.15),
       line("TOP", 0.06, 0.18),
@@ -485,3 +492,46 @@ it("keeps the first item as a cue but never assigns the total despite a conflict
   });
   expect(result.reviewCropBox).toBeTruthy();
 });
+
+for (const [platform, channel] of [
+  ["[企] 合成集市 >", "淘宝"],
+  ["淘宝", "淘宝"],
+  ["京东", "京东"],
+  ["拼多多", "拼多多"],
+]) {
+  it.each([
+    [0.135, ""],
+    [0.12, ""],
+    [0.16, " 共3色"],
+    [0.125, " 共12款"],
+  ] as const)(
+    platform + " keeps one item despite poster at %d %s",
+    (y, suffix) => {
+      expect(posterOrder(platform, false, y, suffix)).toMatchObject({
+        name: "合成星空杯",
+        channel,
+        purchaseDate: "2026-03-19",
+        purchasePriceCents: 7500,
+        reviewReason: null,
+      });
+    },
+  );
+  it(platform + " preserves a second row over a summary", () => {
+    expect(posterOrder(platform, true, 0.16, " 共3色")).toMatchObject({
+      name: "合成星空杯",
+      channel,
+      purchaseDate: "2026-03-19",
+      purchasePriceCents: null,
+      reviewReason: "products",
+      orderTotalCents: 8500,
+    });
+  });
+}
+it.each(["共2件", "数量 ×2", "合并支付", "合单", "×2", "共两笔订单"])(
+  "keeps structural evidence %s inside the left column",
+  (extra) => {
+    expect(
+      posterOrder("淘宝", false, 0.16, " 共3色", extra).purchasePriceCents,
+    ).toBeNull();
+  },
+);

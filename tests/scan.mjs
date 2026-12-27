@@ -179,25 +179,54 @@ try {
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).last().click();
     if (swap === "refund") {
-      await page.waitForFunction(() => window.jobs?.length === 1);
-      await page.evaluate(() =>
-        window.jobs[0](false, 1, [
-          "支付宝",
-          "账单详情",
-          "当前状态 已全额退款",
-          "商户全称 示例餐厅",
-          "实付 ¥18.50",
-        ]),
-      );
-      await field("time").waitFor();
+      async function bill(index, status) {
+        if (index) {
+          await page.evaluate((n) => window.sendImage("bill" + n), index);
+          await click("用于当前草稿");
+        }
+        await page.waitForFunction((n) => window.jobs.length === n + 1, index);
+        await page.evaluate(
+          ({ index, status }) =>
+            window.jobs[index](false, 1, [
+              "支付宝",
+              "账单详情",
+              status,
+              "商户全称 示例餐厅",
+              "实付 ¥18.50",
+              "付款时间 2026-02-03 09:05",
+            ]),
+          { index, status },
+        );
+        await page
+          .getByText(index ? /请确认实付金额/ : /本地离线 · 支付宝/)
+          .waitFor();
+      }
+      await bill(0, "支付成功");
+      assert.equal(await field("paid").inputValue(), "18.50");
+      await bill(1, "当前状态 支付成功（已退款）");
       assert.equal(await field("paid").inputValue(), "");
-      await page.getByText(/请确认实付金额/).waitFor();
+      assert.equal(await field("name").inputValue(), "示例餐厅");
+      assert.equal(await field("date").inputValue(), "2026-02-03");
+      if (process.env.SCREENSHOTS)
+        await page.screenshot({
+          path: process.env.SCREENSHOTS + "/refund-review.png",
+        });
       await click("记一笔");
       await page
         .getByText(/请填写非负金额/)
         .first()
         .waitFor();
       assert.equal(await page.locator(".entry").count(), 0);
+      await field("paid").fill("7");
+      await bill(2, "当前状态 已原路退回");
+      assert.equal(await field("paid").inputValue(), "7");
+      await click("记一笔");
+      await page.locator(".sheet").waitFor({ state: "detached" });
+      await click("账本");
+      const entries = page.locator(".entry");
+      await entries.first().waitFor();
+      assert.equal(await entries.count(), 1);
+      assert.match(await entries.first().innerText(), /7\.00/);
       assert.deepEqual(errors, []);
       console.log("refunded Alipay requires review");
       await page.close();

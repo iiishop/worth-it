@@ -552,3 +552,72 @@ it("does not mistake refund help for a reversed payment", () => {
     ).purchasePriceCents,
   ).toBe(1850);
 });
+
+for (const app of ["支付宝", "微信支付", "美团外卖", "饿了么"]) {
+  it.each([
+    ["当前状态 已全额退款"],
+    ["当前状态 已原路退回"],
+    ["当前状态 交易成功 已全额退款"],
+    ["当前状态 支付成功（已退款）"],
+    ["当前状态", "支付成功", "已原路退回"],
+    ["待支付"],
+    ["付款状态", "交易成功(部分退款)"],
+    ["当前状态", "支付成功", "已原", "路退回"],
+    ["交易成功（未结算）"],
+    ["账单详情 · 交易状态 交易成功，已申请退款"],
+    ["付款结果：支付成功（原路退回）"],
+    ["当前状态", "未", "支付"],
+    ["支付成功", "交易状态 已撤销"],
+    ["当前状态 付款成功", "退款状态：已完成"],
+    ["交易成功", "款项已按原路退还"],
+    ["当前状态 支付成功（银行卡尾号1234）已原路退回"],
+  ])(app + " checks the entire status field %j", (...rows) => {
+    const result = parse(
+      app,
+      "账单详情",
+      ...rows,
+      "实付 ¥18.50",
+      "商户全称",
+      "示例咖啡店",
+      "付款时间：2026年2月3日 09:05:30",
+    );
+    expect(result).toMatchObject({
+      purchasePriceCents: null,
+      reviewReason: "payment",
+      storeName: "示例咖啡店",
+      purchaseDate: "2026-02-03",
+    });
+    expect(JSON.stringify(result)).not.toContain("1234");
+  });
+  it.each([
+    ["当前状态 支付成功", "申请退款", "退款规则"],
+    ["当前状态 交易成功（申请退款）", "退款帮助", "如何申请退款"],
+    ["支付成功", "退款申请入口", "原路退回说明"],
+    ["支付成功", "退款", "规则"],
+    ["支付成功", "退款到账时间说明", "查看退款规则"],
+    ["支付成功", "商户名称 原路退回咖啡店"],
+  ])(app + " separates help and actions %j", (...rows) => {
+    expect(
+      parse(
+        app,
+        "账单详情",
+        ...rows,
+        "实付 ¥18.50",
+        "商户全称",
+        "示例咖啡店",
+        "付款时间：2026年2月3日 09:05:30",
+      ),
+    ).toMatchObject({
+      purchasePriceCents: 1850,
+      reviewReason: null,
+      storeName: "示例咖啡店",
+      purchaseDate: "2026-02-03",
+    });
+  });
+}
+it("flags conflicting totals for review", () => {
+  expect(parse("支付宝", "实付 ¥20", "实付 ¥10")).toMatchObject({
+    purchasePriceCents: null,
+    reviewReason: "payment",
+  });
+});

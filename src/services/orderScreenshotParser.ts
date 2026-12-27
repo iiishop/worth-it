@@ -1,5 +1,10 @@
 import { parsePayment } from "./payment";
-import { reviewOrder, type Payment, readingOrder } from "./orderScope";
+import {
+  orderMarker,
+  reviewOrder,
+  type Payment,
+  readingOrder,
+} from "./orderScope";
 import { productSlot, screenContent } from "./productSlot";
 import { day } from "../domain/model";
 import { toFen } from "./shareText";
@@ -298,24 +303,42 @@ function merchandise(rows: OcrLine[], mask: Set<OcrLine>, input: OcrResult) {
     )
       continue;
     const h = (Math.min(0.31, x - 0.05) * input.imageWidth) / input.imageHeight;
-    const column = clear.filter(
-      (r) => r.box.x >= 0.65 && r.box.y >= y - height && r.box.y < y + h,
+    // A title alone cannot claim the text to its left. Locate its price
+    // on the same baseline and corroborate with a count or summary.
+    const price = clear.find(
+      ({ box, text }) =>
+        box.x >= 0.65 &&
+        /^¥\s*\d/.test(text) &&
+        box.y < y + height &&
+        box.y + box.height > y,
     );
     if (
-      !column.some((r) => /^¥\s*\d/.test(r.text)) ||
-      !(summary || column.some((r) => /^[×xX*]\s*\d/.test(r.text)))
+      !price ||
+      !(
+        summary ||
+        clear.some(
+          ({ box, text }) =>
+            box.x >= 0.65 &&
+            box.y >= y - height &&
+            box.y < y + h &&
+            /^[×xX*]\s*\d/.test(text),
+        )
+      )
     )
       continue;
     anchors.add(title);
+    // The first text baseline is inset from the image edge. Test box
+    // overlap, including taller poster lines above that baseline.
+    const top = Math.min(y, price.box.y) - Math.max(height, price.box.height);
     for (const r of clear) {
       const b = r.box;
+      const overlap = Math.min(b.y + b.height, y + h) - Math.max(b.y, top);
       if (
         b.x + b.width <= x &&
-        b.y >= y - height &&
-        b.y < y + h &&
-        !/实付|合计|合并|合单|多件|付款|总价|运费|共|数量|[×xX*]\s*\d|^[×xX*合并支付]$|订单|支付|时间|总计|^\d+件/.test(
-          r.text,
-        )
+        overlap >= b.height / 2 &&
+        !orderMarker(r.text) &&
+        !platformFact(r.text) &&
+        !store.test(r.text)
       )
         poster.add(r);
     }
