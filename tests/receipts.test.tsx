@@ -119,3 +119,25 @@ it("pauses in a sheet and keeps a failed undo available for retry", async () => 
   await act(async () => click("重试"));
   expect(remove).toHaveBeenCalledExactlyOnceWith(r);
 });
+
+it("keeps siblings painted and inert while a local undo is committing", async () => {
+  const rows = [deletion(1), deletion(2)];
+  let settle!: (ok: boolean) => void;
+  undo.mockImplementationOnce(
+    () =>
+      new Promise<boolean>((resolve) => {
+        settle = resolve;
+      }),
+  );
+  render(rows);
+  act(() => click("展开通知"));
+  act(() => click("撤销", 1));
+  render(rows, true);
+  const stack = host.querySelector("aside")!;
+  expect(stack.hidden).toBe(false);
+  expect(stack.hasAttribute("inert")).toBe(true);
+  await act(async () => settle(true));
+  expect(remove).toHaveBeenCalledExactlyOnceWith(rows[1]);
+  render(rows.slice(0, 1), true);
+  expect(stack.hidden).toBe(true);
+});

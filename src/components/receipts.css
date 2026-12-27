@@ -171,3 +171,7 @@ main .receipts:not(.islands) .toast {
     transform: rotate(-160deg);
   }
 }
+
+main[inert] .islands {
+  display: none;
+}

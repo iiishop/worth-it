@@ -63,6 +63,9 @@ export function Receipts(props: Props) {
   const pages = Math.ceil(queue.length / 3);
   const current = expanded ? Math.min(page, pages - 1) : 0;
   const stack = useRef<HTMLElement>(null);
+  // A local undo pauses Home while the transaction settles. Keep the
+  // remaining cards painted but inert, so the entire stack doesn't blink.
+  const hidden = paused && !queue.some((r) => clocks.get(r)?.pending);
   // The top bar contains navigation and filters. Dock above the measured
   // bottom bar, lifting only as far as needed to clear the quick action.
   useLayoutEffect(() => {
@@ -70,7 +73,7 @@ export function Receipts(props: Props) {
     const main = el.closest("main");
     const quick = main?.querySelector(".quickLink");
     const dock = main?.querySelector(".dock");
-    if (!main || !quick || !dock || paused) return;
+    if (!main || !quick || !dock || hidden) return;
     // When the quick button follows a short ledger, moving just above it
     // would cover the entries. Prefer the summary between the two toolbars.
     const summary = main.querySelector(".flowSummary");
@@ -166,7 +169,8 @@ export function Receipts(props: Props) {
       ref={stack}
       className="receipts islands"
       aria-label="操作通知"
-      hidden={paused}
+      hidden={hidden}
+      inert={paused}
       onPointerEnter={(e) => {
         if (e.pointerType === "mouse") setHover(true);
       }}
@@ -330,6 +334,7 @@ function Notice({
     if (paused || clock.pending || closing.current || (!r.flow && !item))
       return;
     clock.pending = true;
+    animate(opacity, 0.55, fade);
     try {
       if (await (item ? undo(item, r.change) : undoFlow(r.flow!))) {
         remove(r);
@@ -338,6 +343,7 @@ function Notice({
     } catch {
       // Retain the same retry target if the transaction rejects.
     }
+    animate(opacity, 1, fade);
     clock.pending = false;
     clock.failed = true;
     fail(true);
@@ -373,8 +379,6 @@ function Notice({
   return (
     <motion.div
       className="islandSlot"
-      layout={quiet ? false : "position"}
-      layoutDependency={expanded}
       initial={
         !clock.seen
           ? {
