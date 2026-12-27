@@ -9,41 +9,34 @@ import { clockTime } from "./plan";
 import "./pay.css";
 
 const key = "worthit:mask";
-export function usePrivacyState(profile?: PayrollProfile, hasRuns = false) {
-  const [visible, set] = useState<boolean | undefined>();
+export function usePrivacyState(profile?: PayrollProfile) {
+  // Revealing is a foreground capability. No persistent value can grant it.
+  const [masked, setMasked] = useState(true);
   const [open, show] = useState(false);
   const [pending, resume] = useState(false);
   const [generation, reset] = useState(0);
-  const protectedData = !!profile || hasRuns;
-  const masked = !(
-    visible ??
-    (!protectedData && localStorage.getItem(key) !== "1")
-  );
-  function restored(sensitive: boolean) {
+  function lock() {
+    setMasked(true);
+    // Each lock must reach other tabs, even after another tab revealed locally.
+    try {
+      localStorage.setItem(key, crypto.randomUUID());
+    } catch {
+      /* Private WebViews may disable storage. */
+    }
+  }
+  function restored() {
     reset((n) => n + 1);
     resume(false);
     show(false);
-    if (sensitive || protectedData || localStorage.getItem(key)) lock();
-  }
-  function lock() {
-    localStorage.setItem(key, "1");
-    set(false);
+    lock();
   }
   useLayoutEffect(() => {
-    const hide = () => flushSync(() => set(false));
+    const hide = () => flushSync(() => setMasked(true));
     const background = () => {
-      if (
-        document.hidden &&
-        (visible ||
-          protectedData ||
-          pending ||
-          open ||
-          localStorage.getItem(key))
-      )
-        hide();
+      if (document.hidden) hide();
     };
     const sync = (e: StorageEvent) => {
-      if (e.key === key && e.newValue === "1") hide();
+      if (e.key === key) hide();
     };
     document.addEventListener("visibilitychange", background);
     window.addEventListener("pagehide", hide);
@@ -53,11 +46,8 @@ export function usePrivacyState(profile?: PayrollProfile, hasRuns = false) {
       window.removeEventListener("pagehide", hide);
       window.removeEventListener("storage", sync);
     };
-  }, [visible, protectedData, pending, open]);
+  }, []);
   return {
-    keepVisible: () => {
-      if (!masked && !document.hidden) set(true);
-    },
     generation,
     restored,
     profile,
@@ -65,18 +55,15 @@ export function usePrivacyState(profile?: PayrollProfile, hasRuns = false) {
     open,
     pending,
     resume,
-    lock,
     close: () => show(false),
     openConfig: () => {
       pulse("Medium");
-      if (!masked) set(true);
       show(true);
     },
     toggle: () => {
       pulse();
       if (masked) {
-        localStorage.setItem(key, "0");
-        set(true);
+        if (!document.hidden) setMasked(false);
       } else lock();
     },
   };
@@ -112,7 +99,13 @@ export function PayLink() {
   if (!context) return null;
   const { profile, openConfig, pending } = context;
   return (
-    <button className="payLine payLink" onClick={openConfig}>
+    <button
+      className="payLine payLink"
+      onClick={(event) => {
+        event.currentTarget.focus({ preventScroll: true });
+        openConfig();
+      }}
+    >
       {profile ? "工资拆解" : "设置工资"}
       <span>
         {pending ? "继续填写" : profile ? "调整工资" : "班段与发薪日"}{" "}

@@ -1,3 +1,4 @@
+import { reveal } from "./reveal.mjs";
 import { chromium } from "playwright";
 import { preview } from "vite";
 import assert from "node:assert/strict";
@@ -69,6 +70,7 @@ try {
       assert.deepEqual(await amounts(".flowTotals"), [net, amount, "¥20.00"]);
     }
     await page.goto(server.resolvedUrls.local[0]);
+    await reveal(page);
     await click("记一物");
     await field("name").fill("合成耳机");
     await field("paid").fill("20");
@@ -166,6 +168,7 @@ async function staleUndo() {
       await page.getByRole("button", { name, exact: true }).last().click();
   };
   await page.goto(server.resolvedUrls.local[0]);
+  await reveal(page);
   await click("账本", "极速记一笔", "入账", "奖金", "0");
   assert(await page.getByRole("button", { name: "记入账" }).isDisabled());
   await click("退格", "8", "8");

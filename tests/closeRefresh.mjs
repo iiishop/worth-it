@@ -1,3 +1,4 @@
+import { reveal } from "./reveal.mjs";
 import assert from "node:assert/strict";
 import { preview } from "vite";
 import { chromium } from "playwright";
@@ -17,6 +18,7 @@ try {
     page.setDefaultTimeout(4000);
     await installMarketBridge(page);
     await page.goto(server.resolvedUrls.local[0]);
+    await reveal(page);
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).last().click();
     const toggle = page.getByRole("switch", {
@@ -42,7 +44,10 @@ try {
     }
     await click("保存持仓");
     await page.locator(".position").waitFor();
-    if (mode === "auto") await page.reload();
+    if (mode === "auto") {
+      await page.reload();
+      await reveal(page);
+    }
     else await click("刷新收盘价");
     if (mode === "delay") {
       await page

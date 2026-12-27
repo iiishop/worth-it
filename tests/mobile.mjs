@@ -1,3 +1,4 @@
+import { reveal } from "./reveal.mjs";
 import { priceWindows } from "./priceWindows.mjs";
 import { layout } from "./layout.mjs";
 import { recovery } from "./recovery.mjs";
@@ -90,6 +91,7 @@ async function scenario(width, height, quiet) {
     });
   });
   await page.goto(server.resolvedUrls.local[0]);
+  await reveal(page);
   await click("记一物");
   if (width === 390) {
     await paste("旧 https://item.jd.com/slow");
@@ -159,6 +161,7 @@ async function scenario(width, height, quiet) {
   await click("保存");
   await find(".card").nth(1).waitFor();
   await page.reload();
+  await reveal(page);
   await card.waitFor();
   await capture("grid");
   assert.equal(
@@ -257,6 +260,7 @@ async function scenario(width, height, quiet) {
   await click("撤销");
   await card.waitFor();
   await page.reload();
+  await reveal(page);
   await page.waitForFunction(
     () => document.querySelector(".card img")?.naturalWidth,
   );
@@ -277,6 +281,7 @@ async function scenario(width, height, quiet) {
     await click("撤销");
     await find(".card").nth(1).waitFor();
     await page.reload();
+    await reveal(page);
     await page.waitForFunction(() =>
       [...document.querySelectorAll(".card img")].some(
         (i) => i.naturalWidth === 1440 && i.src.startsWith("data:image/jpeg"),

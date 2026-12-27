@@ -1,4 +1,3 @@
-import { salaryFlow } from "../data/finance";
 import { Privacy, Masked, usePrivacyState } from "./pay/Privacy";
 import { Salary } from "./pay/Salary";
 import { useInvestments } from "./useInvestments";
@@ -54,7 +53,6 @@ import { Editor } from "./Editor";
 import { commit, Conflict, startDraft, type Draft } from "./workflow";
 
 export type Snapshot = {
-  hasRuns?: boolean;
   profile?: import("../domain/payroll").PayrollProfile;
   holdings: import("../domain/holdings").HoldingRecord[];
   cache: FxRecord[];
@@ -74,7 +72,6 @@ function useLibrary() {
     let alive = true;
     const query = liveQuery(() =>
       library.transaction("r", library.tables, async () => ({
-        hasRuns: !!(await library.payRuns.count()),
         profile: await library.profiles.toCollection().first(),
         owners: await library.listOwners(),
         holdings: (await library.preferences()).investmentsEnabled
@@ -180,10 +177,8 @@ export function Home() {
 }
 function Workspace({ broadcast }: { broadcast: () => void }) {
   const { data: stored, failed, reload } = useLibrary();
-  const privacy = usePrivacyState(
-    stored?.profile,
-    stored?.hasRuns || stored?.flows.some(salaryFlow),
-  );
+  const privacy = usePrivacyState(stored?.profile);
+  const [restoredCount, setRestoredCount] = useState<number>();
   const prefs = usePreferences(stored?.settings);
   const data = stored && { ...stored, settings: prefs.settings! };
   const [tab, switchTo] = useState("物品"),
@@ -240,6 +235,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   const anchors = useRef(new Map<string, ScrollPosition>());
   function navigate(value: string) {
     if (value === tab) return;
+    setRestoredCount(undefined);
     if (!slice) anchors.current.set(tab, rememberPosition());
     report("");
     if (value !== "物品") drill(undefined);
@@ -276,11 +272,13 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
         library.fxCache,
         library.charges,
         library.payRuns,
+        library.profiles,
         async () =>
           Promise.all([
             library.fxCache.toArray(),
             library.charges.toArray(),
             library.payRuns.toArray(),
+            library.profiles.toCollection().first(),
           ]),
       ),
     ).subscribe({
@@ -525,7 +523,6 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     return !!current && JSON.stringify(current) === JSON.stringify(expected);
   }
   function saveFlow(row: CashFlowRecord, rect: DOMRect) {
-    if (salaryFlow(row)) privacy.keepVisible();
     void transact(
       () =>
         library.transaction(
@@ -999,8 +996,10 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                         });
                       }
                     }}
-                    restored={(sensitive) => {
-                      privacy.restored(sensitive);
+                    restoredCount={restoredCount}
+                    restored={(count) => {
+                      setRestoredCount(count);
+                      privacy.restored();
                       broadcast();
                       drafts.current.clear();
                       remember(undefined);

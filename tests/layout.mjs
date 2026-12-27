@@ -1,3 +1,4 @@
+import { reveal } from "./reveal.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { preview } from "vite";
@@ -52,6 +53,7 @@ export async function layout(browser, url, width, height) {
     route.fulfill({ status: 403 }),
   );
   await page.goto(url, { timeout: 30000 });
+  await reveal(page);
   await button("记一物").waitFor();
   await page.evaluate(async () => {
     const db = await new Promise((resolve) => {
@@ -83,6 +85,7 @@ export async function layout(browser, url, width, height) {
     db.close();
   });
   await page.reload({ timeout: 30000 });
+  await reveal(page);
   await tap("统计");
   await tap("统计筛选");
   await tap("全部含已出退役");

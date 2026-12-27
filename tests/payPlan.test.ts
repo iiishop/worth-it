@@ -122,3 +122,70 @@ it("keeps user rates, validates time and deduction conflicts", () => {
   expect(() => build({ ...f, days: "" })).toThrow(/工作日/);
   expect(() => build({ ...f, base: "1.999" })).toThrow(/两位/);
 });
+
+import { scanDue } from "../src/data/posting";
+it("checks saved authorization inside the scan across restart and competing connections", async () => {
+  const a = new Library("pay-authorization"),
+    b = new Library("pay-authorization");
+  await a.initialize();
+  const off = await savePlan(a, undefined, build({ ...fields(), net: "8100" }));
+  const date = "2026-04-15";
+  const run = { date, net: 810000, confirmed: true, fund: 10000 };
+  await a.payRuns.bulkAdd([
+    { ...run, id: "due" },
+    { ...run, id: "future", date: "2026-04-16" },
+    { ...run, id: "draft", confirmed: false },
+  ]);
+  const scan = () => Promise.all([a, b].map((db) => scanDue(db, date)));
+  a.close();
+  await a.open();
+  await scan();
+  expect(await a.cashFlows.count()).toBe(0);
+  expect(await a.postings.count()).toBe(0);
+  const on = await savePlan(b, off, { ...off, autoPost: true });
+  await scan();
+  expect(await a.cashFlows.count()).toBe(1);
+  expect(await a.postings.count()).toBe(2);
+  const again = await savePlan(a, on, { ...on, autoPost: false });
+  await a.payRuns.add({ ...run, id: "second" });
+  await scan();
+  expect(await b.cashFlows.count()).toBe(1);
+  await savePlan(b, again, { ...again, autoPost: true });
+  await scan();
+  expect(await b.cashFlows.count()).toBe(2);
+  b.close();
+  await a.delete();
+});
+it("keeps old v6 multi-shift hours on a payday-only edit", () => {
+  const p = profileSchema.parse({
+    ...basic,
+    shifts: [
+      [32400, 36000],
+      [39600, 43200],
+      [48600, 64800],
+    ],
+    pay: { ...basic.pay, base: 2000000 },
+  });
+  expect(build({ ...fields(p), payDay: "16" }, p).shifts).toEqual(p.shifts);
+});
+it("retains the Beijing limit only while using that source", () => {
+  const p = build(
+    template(
+      {
+        ...fields(),
+        manual: "",
+        base: "40000",
+        fundSelf: "10",
+        fundUnit: "10",
+      },
+      "Beijing",
+    ),
+  );
+  const f = fields(profileSchema.parse(p));
+  expect(f.city).toBe("Beijing");
+  const edited = { ...f, fundBase: "50000" };
+  expect(forecast(build(edited, p), 2026)[3].fund).toBe(726960);
+  expect(forecast(build(template(edited, "custom"), p), 2026)[3].fund).toBe(
+    1000000,
+  );
+});

@@ -1,6 +1,6 @@
 import { useState, useRef, useMemo, useLayoutEffect } from "react";
 import { ArrowLeft } from "lucide-react";
-import { motion } from "motion/react";
+import { motion, AnimatePresence, useIsPresent } from "motion/react";
 import { Layer } from "../../components/Layer";
 import { library } from "../../data/library";
 import { type PayrollProfile } from "../../domain/payroll";
@@ -32,6 +32,14 @@ function preview(f: Fields, year: number, original?: PayrollProfile) {
   } catch (error) {
     return { error: error instanceof Error ? error.message : "请检查配置" };
   }
+}
+function StepContent({ children }: { children: React.ReactNode }) {
+  const present = useIsPresent();
+  return (
+    <div inert={!present} aria-hidden={!present}>
+      {children}
+    </div>
+  );
 }
 export function Salary() {
   const {
@@ -77,22 +85,60 @@ export function Salary() {
   const editing = !!draft || !profile;
   const manual = !!f.manual;
   const scroll = useRef(0);
+  const [kind, pick] = useState<keyof typeof kinds>();
+  const [backward, reverse] = useState(false);
+  const parentScroll = useRef(0);
+  const focus = useRef("");
+  const restoredField = useRef("");
   useLayoutEffect(() => {
-    const el = top.current?.closest(".detail");
-    if (el) el.scrollTop = scroll.current;
-  }, [open, step, editing, manual, masked]);
-  if (!open) return null;
+    if (!open || masked) return;
+    const panel = top.current?.closest(".detail");
+    if (!panel) return;
+    panel.scrollTop = scroll.current;
+    const key = restoredField.current;
+    if (key) {
+      panel
+        .querySelector<HTMLElement>('[data-field="' + key + '"]')
+        ?.focus({ preventScroll: true });
+      restoredField.current = "";
+    }
+    function remember() {
+      scroll.current = panel!.scrollTop;
+    }
+    panel.addEventListener("scroll", remember);
+    return () => {
+      panel.removeEventListener("scroll", remember);
+      restoredField.current = focus.current;
+    };
+  }, [open, step, editing, manual, masked, kind]);
+  function editKind(next?: keyof typeof kinds) {
+    reverse(!next);
+    if (next) {
+      parentScroll.current = top.current?.closest(".detail")?.scrollTop ?? 0;
+      scroll.current = 0;
+      focus.current = next + "Base";
+    } else {
+      scroll.current = parentScroll.current;
+      focus.current = kind ?? "";
+    }
+    pick(next);
+    pulse();
+  }
   function update(patch: Fields) {
     edit({ source: original, f: { ...f, ...patch } });
     resume(true);
     report("");
   }
   function change(next: number) {
+    reverse(next < step);
+    focus.current = "";
     scroll.current = 0;
     go(next);
     pulse();
   }
   function reset() {
+    pick(undefined);
+    focus.current = "";
     edit(undefined);
     customize(false);
     resume(false);
@@ -106,6 +152,10 @@ export function Salary() {
     if (saving.current) return;
     if (discard) {
       confirm(false);
+      return;
+    }
+    if (!masked && kind) {
+      editKind();
       return;
     }
     if (!masked && editing && !manual && step) {
@@ -122,6 +172,7 @@ export function Salary() {
       <label className="payLine">
         {label}
         <input
+          data-field={key}
           type={type}
           inputMode={type === "text" ? "decimal" : undefined}
           autoComplete="off"
@@ -203,6 +254,15 @@ export function Salary() {
   const time = (
     <>
       <h3>每天的班段</h3>
+      {original && original.shifts.length > 2 && (
+        <small>
+          原班段{" "}
+          {original.shifts
+            .map(([a, b]) => clockTime(a) + "–" + clockTime(b))
+            .join("、")}
+          。修改上下班或午休将重排为所填起止范围内的班段。
+        </small>
+      )}
       {field("start", "上班时间", "time")}
       {field("end", "下班时间", "time")}
       {f.end < f.start && <small>次日下班</small>}
@@ -326,20 +386,23 @@ export function Salary() {
         留空按月薪。比例填百分数，个人实缴优先，按可扣额试算。未填项目不计入。
       </small>
       {(Object.keys(kinds) as (keyof typeof kinds)[]).map((k) => (
-        <details key={k}>
-          <summary>
-            {kinds[k]}　
+        <button
+          key={k}
+          className="payLine payLink"
+          aria-label={kinds[k]}
+          data-field={k}
+          onClick={() => editKind(k)}
+        >
+          {kinds[k]}
+          <span>
             {f[k + "Actual"]
               ? "实缴 " + f[k + "Actual"]
               : f[k + "Self"]
                 ? f[k + "Self"] + "%"
                 : "待填"}
-          </summary>
-          {field(k + "Base", "核定基数")}
-          {field(k + "Self", "个人比例 %")}
-          {field(k + "Unit", "单位比例 %")}
-          {field(k + "Actual", "个人实缴")}
-        </details>
+            　›
+          </span>
+        </button>
       ))}
       <h3>专项附加扣除</h3>
       <small>每月申报金额 · 租房与房贷二选一</small>
@@ -349,167 +412,246 @@ export function Salary() {
     </>
   );
   const next = !manual && step < 2;
+  const editor = kind && (
+    <>
+      <h3>{kinds[kind]}</h3>
+      {kind === "fund" && f.city === "Beijing" && (
+        <small>
+          北京参考 · 核定基数按 2540–36348 元计算。切回照工资条填可解除限制。
+        </small>
+      )}
+      {field(kind + "Base", "核定基数")}
+      {field(kind + "Self", "个人比例 %")}
+      {field(kind + "Unit", "单位比例 %")}
+      {field(kind + "Actual", "个人实缴")}
+      <button onClick={() => editKind()}>返回缴费明细</button>
+    </>
+  );
   return (
-    <Layer detail label="工资方案" close={back}>
-      <article className="payPage" ref={top}>
-        <header>
-          <button aria-label="返回" disabled={busy} onClick={back}>
-            <ArrowLeft />
-          </button>
-          <h2>{editing ? "工资设置" : "工资拆解"}</h2>
-          <EyeButton />
-        </header>
-        {masked ? (
-          <section className="paySection">
-            <strong className="payHero">****</strong>
-            <p>薪资已隐藏</p>
-            {profile && (
-              <small>
-                {profile.shifts
-                  .map(([a, b]) => clockTime(a) + "–" + clockTime(b))
-                  .join("　")}{" "}
-                · {profile.payDay} 日发薪
-              </small>
-            )}
-            <small>点右上角眼睛继续查看</small>
-          </section>
-        ) : discard ? (
-          <>
-            <p>放弃本次填写？已保存的方案不变。</p>
-            <button onClick={() => confirm(false)}>继续填写</button>
-            <button onClick={reset}>确认放弃</button>
-          </>
-        ) : (
-          <>
-            {editing ? (
-              <fieldset disabled={busy}>
-                <div className="payModes">
-                  {["直接填到手", "按税前试算"].map((t, i) => (
+    <AnimatePresence key={!open && masked ? "locked" : "salary"}>
+      {open && (
+        <Layer key="panel" detail slide label="工资方案" close={back}>
+          <article
+            className="payPage"
+            ref={top}
+            onFocusCapture={(e) => {
+              const key = e.target.dataset.field;
+              if (key) focus.current = key;
+            }}
+          >
+            <header>
+              <button aria-label="返回" disabled={busy} onClick={back}>
+                <ArrowLeft />
+              </button>
+              <h2>{editing ? "工资设置" : "工资拆解"}</h2>
+              <EyeButton />
+            </header>
+            {masked ? (
+              <section className="paySection">
+                <strong className="payHero">****</strong>
+                <p>薪资已隐藏</p>
+                {profile && (
+                  <small>
+                    {profile.shifts
+                      .map(([a, b]) => clockTime(a) + "–" + clockTime(b))
+                      .join("　")}{" "}
+                    · {profile.payDay} 日发薪
+                  </small>
+                )}
+                <small>点右上角眼睛继续查看</small>
+              </section>
+            ) : discard ? (
+              <>
+                <p>放弃本次填写？已保存的方案不变。</p>
+                <button onClick={() => confirm(false)}>继续填写</button>
+                <button onClick={reset}>确认放弃</button>
+              </>
+            ) : (
+              <>
+                {editing ? (
+                  <fieldset disabled={busy}>
+                    {!kind && (
+                      <>
+                        <div className="payModes">
+                          {["直接填到手", "按税前试算"].map((t, i) => (
+                            <button
+                              key={t}
+                              aria-pressed={manual === (i === 0)}
+                              onClick={() => {
+                                change(0);
+                                update({ manual: i ? "" : "yes" });
+                              }}
+                            >
+                              {t}
+                            </button>
+                          ))}
+                        </div>
+                        {!manual && (
+                          <>
+                            <h3>
+                              第 {step + 1} 步 · {titles[step]}
+                            </h3>
+                            <small>共 3 步 · 人民币元</small>
+                            {titles.map(
+                              (title, i) =>
+                                i !== step &&
+                                (i < step || profile) && (
+                                  <button
+                                    className="payLine payLink"
+                                    key={title}
+                                    onClick={() => change(i)}
+                                    aria-label={title}
+                                  >
+                                    {title}
+                                    <span>
+                                      {i === 0
+                                        ? f.base || "待填"
+                                        : i === 1
+                                          ? {
+                                              Beijing: "北京",
+                                              Shanghai: "上海",
+                                              custom: "工资条",
+                                            }[f.city]
+                                          : f.start + "–" + f.end}{" "}
+                                      ›
+                                    </span>
+                                  </button>
+                                ),
+                            )}
+                          </>
+                        )}
+                      </>
+                    )}
+                    <div className="payStage">
+                      <AnimatePresence
+                        initial={false}
+                        mode="popLayout"
+                        custom={backward}
+                      >
+                        <motion.div
+                          key={kind ?? (manual ? "net" : step)}
+                          initial={{
+                            x: quiet || backward ? 0 : 16,
+                            opacity: 0,
+                          }}
+                          animate={{ x: 0, opacity: 1 }}
+                          variants={{
+                            leave: (back: boolean) => ({
+                              x: quiet || !back ? 0 : 16,
+                              opacity: 0,
+                              transition: {
+                                duration: quiet ? 0.08 : 0.21,
+                                ease: [0.32, 0.72, 0, 1],
+                              },
+                            }),
+                          }}
+                          exit="leave"
+                          transition={{
+                            duration: quiet ? 0.08 : backward ? 0.21 : 0.28,
+                            ease: [0.32, 0.72, 0, 1],
+                          }}
+                        >
+                          <StepContent>
+                            {editor ??
+                              (manual ? (
+                                <>
+                                  {field("net", "税后到手")}
+                                  <small>手填 · 不推算税，人民币元</small>
+                                  {time}
+                                </>
+                              ) : (
+                                [income, benefits, time][step]
+                              ))}
+                          </StepContent>
+                        </motion.div>
+                      </AnimatePresence>
+                    </div>
+                    <div className="paySection">
+                      {saved && (
+                        <div className="payLine">
+                          原方案 · {index + 1} 月<b>{yuan(saved[index].net)}</b>
+                        </div>
+                      )}
+                      {result.rows && (
+                        <div className="payLine">
+                          {result.rows[index].events.some((e) => e.needsReview)
+                            ? "负差待核"
+                            : "预计到手"}{" "}
+                          · {index + 1} 月<b>{yuan(result.rows[index].net)}</b>
+                        </div>
+                      )}
+                      {(result.error || error) && (
+                        <p role="alert">{error || result.error}</p>
+                      )}
+                      {outdated && !manual && !f.verified && (
+                        <p>请先在缴费步骤核对历史模板</p>
+                      )}
+                      {!kind &&
+                        (conflict ? (
+                          <button onClick={reset}>重新读取</button>
+                        ) : next ? (
+                          <button
+                            className="primary"
+                            onClick={() => change(step + 1)}
+                          >
+                            下一步
+                          </button>
+                        ) : (
+                          <button
+                            className="primary"
+                            disabled={
+                              !result.profile ||
+                              (!manual && !!outdated && !f.verified)
+                            }
+                            onClick={save}
+                          >
+                            {busy ? "保存中" : "保存工资方案"}
+                          </button>
+                        ))}
+                      {!kind && pending && (
+                        <button onClick={() => confirm(true)}>放弃填写</button>
+                      )}
+                    </div>
+                  </fieldset>
+                ) : (
+                  <div className="payLine">
+                    <small role="status">
+                      {receipt ? "工资方案已保存" : "本机工资方案"}
+                    </small>
                     <button
-                      key={t}
-                      aria-pressed={manual === (i === 0)}
                       onClick={() => {
+                        edit({ source: profile, f: fields(profile) });
                         change(0);
-                        update({ manual: i ? "" : "yes" });
                       }}
                     >
-                      {t}
+                      调整工资
                     </button>
-                  ))}
-                </div>
-                {!manual && (
-                  <>
-                    <small>第 {step + 1} 步，共 3 步 · 人民币元</small>
-                    <div className="paySteps">
-                      {titles.map((t, i) => (
-                        <button
-                          key={t}
-                          aria-current={i === step ? "step" : undefined}
-                          onClick={() => change(i)}
-                        >
-                          {t}
-                        </button>
-                      ))}
-                    </div>
-                  </>
+                  </div>
                 )}
-                <motion.div
-                  key={manual ? "net" : step}
-                  initial={quiet ? false : { x: 16, opacity: 0 }}
-                  animate={{ x: 0, opacity: 1 }}
-                  transition={{ duration: 0.28, ease: [0.32, 0.72, 0, 1] }}
-                >
-                  {manual ? (
-                    <>
-                      {field("net", "税后到手")}
-                      <small>手填 · 不推算税，人民币元</small>
-                      {time}
-                    </>
-                  ) : (
-                    [income, benefits, time][step]
-                  )}
-                </motion.div>
-                <div className="paySection">
-                  {saved && (
-                    <div className="payLine">
-                      原方案 · {index + 1} 月<b>{yuan(saved[index].net)}</b>
-                    </div>
-                  )}
-                  {result.rows && (
-                    <div className="payLine">
-                      预计到手 · {index + 1} 月
-                      <b>{yuan(result.rows[index].net)}</b>
-                    </div>
-                  )}
-                  {(result.error || error) && (
-                    <p role="alert">{error || result.error}</p>
-                  )}
-                  {outdated && !manual && !f.verified && (
-                    <p>请先在缴费步骤核对历史模板</p>
-                  )}
-                  {conflict ? (
-                    <button onClick={reset}>重新读取</button>
-                  ) : next ? (
-                    <button
-                      className="primary"
-                      onClick={() => change(step + 1)}
-                    >
-                      下一步
-                    </button>
-                  ) : (
-                    <button
-                      className="primary"
-                      disabled={
-                        !result.profile ||
-                        (!manual && !!outdated && !f.verified)
-                      }
-                      onClick={save}
-                    >
-                      {busy ? "保存中" : "保存工资方案"}
-                    </button>
-                  )}
-                  {pending && (
-                    <button onClick={() => confirm(true)}>放弃填写</button>
-                  )}
-                </div>
-              </fieldset>
-            ) : (
-              <div className="payLine">
-                <small role="status">
-                  {receipt ? "工资方案已保存" : "本机工资方案"}
-                </small>
-                <button
-                  onClick={() => {
-                    edit({ source: profile, f: fields(profile) });
-                    change(0);
-                  }}
-                >
-                  调整工资
-                </button>
-              </div>
+                {!editing && saved && profile ? (
+                  <Breakdown
+                    profile={profile}
+                    rows={saved}
+                    year={year}
+                    index={index}
+                    select={select}
+                  />
+                ) : (
+                  result.rows && (
+                    <Breakdown
+                      profile={result.profile}
+                      rows={result.rows}
+                      year={year}
+                      index={index}
+                      select={select}
+                    />
+                  )
+                )}
+              </>
             )}
-            {!editing && saved && profile ? (
-              <Breakdown
-                profile={profile}
-                rows={saved}
-                year={year}
-                index={index}
-                select={select}
-              />
-            ) : (
-              result.rows && (
-                <Breakdown
-                  profile={result.profile}
-                  rows={result.rows}
-                  year={year}
-                  index={index}
-                  select={select}
-                />
-              )
-            )}
-          </>
-        )}
-      </article>
-    </Layer>
+          </article>
+        </Layer>
+      )}
+    </AnimatePresence>
   );
 }

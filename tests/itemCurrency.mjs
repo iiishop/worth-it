@@ -1,3 +1,4 @@
+import { reveal } from "./reveal.mjs";
 import { resale } from "./resale.mjs";
 import { chromium } from "playwright";
 import { preview } from "vite";
@@ -35,6 +36,7 @@ try {
   });
   const sent = fx.waitForRequest("**/rates.csv?base=USD*");
   await fx.goto(s.resolvedUrls.local[0]);
+  await reveal(fx);
   await fx.evaluate(() => (document.documentElement.style.fontSize = "200%"));
   await tap("记一物");
   const unit = fx.getByRole("button", { name: /^购入币种 / });
@@ -71,6 +73,7 @@ try {
   await tap("保存");
   await fx.locator(".editorHeader").waitFor({ state: "detached" });
   await fx.reload();
+  await reveal(fx);
   assert.equal(await fx.locator(".cardMetric").textContent(), "¥100.00/天");
   assert.equal(
     await fx.locator(".cardExchange").innerText(),
@@ -106,6 +109,7 @@ try {
     const click = (name) =>
       p.getByRole("button", { name, exact: true }).last().click();
     await p.goto(s.resolvedUrls.local[0]);
+    await reveal(p);
     await click("设置");
     const download = p.waitForEvent("download");
     await click("导出 JSON");
@@ -150,6 +154,7 @@ try {
     await click("确认替换本机数据");
     await p.locator(".sheet").waitFor({ state: "detached" });
     await p.reload();
+    await reveal(p);
     await p.locator(".card").first().click();
     await click("更新现价");
     const input = p.getByLabel(/现价 · 清空/);
@@ -171,6 +176,7 @@ try {
     await click("更新现价");
     assert.equal(await input.inputValue(), currency === "JPY" ? "15" : "15.00");
     await p.reload();
+    await reveal(p);
     await click("消耗");
     await click("改价");
     const paid = p.getByLabel("本次实付");
@@ -185,6 +191,7 @@ try {
       () => document.querySelectorAll(".batchMain").length === 2,
     );
     await p.reload();
+    await reveal(p);
     await click("设置");
     const out = p.waitForEvent("download");
     await click("导出 JSON");
@@ -223,6 +230,7 @@ try {
   const amounts = (selector) =>
     page.locator(selector).locator(".money .sr-only").allTextContents();
   await page.goto(s.resolvedUrls.local[0]);
+  await reveal(page);
   await press("设置");
   const out = page.waitForEvent("download");
   await press("导出 JSON");
@@ -267,6 +275,7 @@ try {
   await press("确认替换本机数据");
   await page.locator(".sheet").waitFor({ state: "detached" });
   await page.reload();
+  await reveal(page);
   await press("账本");
   await page.locator(".journal .entry").first().waitFor();
   assert.deepEqual(await amounts(".journal"), [

@@ -1,3 +1,4 @@
+import { reveal } from "./reveal.mjs";
 import { chromium } from "playwright";
 import { preview } from "vite";
 import assert from "node:assert/strict";
@@ -46,6 +47,7 @@ try {
       });
     });
     await p.goto(server.resolvedUrls.local[0]);
+    await reveal(p);
     await click("设置");
     if (large)
       await p.addStyleTag({ content: "html{font-size:200%!important}" });
@@ -79,6 +81,7 @@ try {
     }
     mode = "ok";
     await p.reload();
+    await reveal(p);
     await click("记一物");
     await p.locator("[name=name]").fill("合成");
     await click("购入币种 CNY");
@@ -109,6 +112,7 @@ try {
     await click("保存");
     await p.locator(".card").first().waitFor();
     await p.reload();
+    await reveal(p);
     await click("设置");
     if (large)
       await p.addStyleTag({ content: "html{font-size:200%!important}" });

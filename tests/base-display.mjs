@@ -1,3 +1,4 @@
+import { reveal } from "./reveal.mjs";
 // Empty v5 restores and quick-entry totals in every supported ledger currency.
 import { chromium } from "playwright";
 import { preview } from "vite";
@@ -23,6 +24,7 @@ try {
     };
     try {
       await page.goto(server.resolvedUrls.local[0]);
+      await reveal(page);
       await click("设置");
       const data = await snapshot();
       data.settings.baseCurrency = base;
@@ -34,11 +36,13 @@ try {
       await click("确认替换本机数据");
       await page.locator(".sheet").waitFor({ state: "detached" });
       await page.reload();
+      await reveal(page);
       await click("账本");
       for (const key of ["极速记一笔", "午餐", "2", "0", "记一笔"])
         await click(key);
       await page.locator(".journal .entry").waitFor();
       await page.reload();
+      await reveal(page);
       await click("账本");
       await page.locator(".journal .entry").waitFor();
       const journal = await page

@@ -42,6 +42,7 @@ export function Layer({
   children,
   close,
   detail = false,
+  slide = false,
   itemId,
   source,
   onEntered,
@@ -51,6 +52,7 @@ export function Layer({
   children: ReactNode;
   close: () => void;
   detail?: boolean;
+  slide?: boolean;
   itemId?: string;
   source?: string;
   onEntered?: () => void;
@@ -71,7 +73,9 @@ export function Layer({
     active: boolean;
   } | null>(null);
   const sheet = !detail;
-  useDetailFlight(panel, detail, quiet, y, onEntered);
+  const offset = quiet ? 0 : 16;
+  const ease = [0.32, 0.72, 0, 1] as const;
+  useDetailFlight(panel, detail && !slide, quiet, y, onEntered);
   useBack(close, present);
   useLayoutEffect(() => {
     if (!present) return;
@@ -175,14 +179,24 @@ export function Layer({
         ref={panel}
         className={sheet ? "sheet" : "detail"}
         style={{ y, borderRadius: sheet ? "24px 24px 0 0" : 0 }}
-        initial={sheet && !quiet && { y: "100%" }}
-        animate={sheet ? { y: 0 } : undefined}
-        exit={
-          sheet && !quiet
-            ? { y: "100%", transition: { duration: 0.2 } }
-            : undefined
+        initial={
+          slide ? { x: offset, opacity: 0 } : sheet && !quiet && { y: "100%" }
         }
-        transition={quiet ? fade : sheetSpring}
+        animate={slide ? { x: 0, opacity: 1 } : sheet ? { y: 0 } : undefined}
+        exit={
+          slide
+            ? {
+                x: offset,
+                opacity: 0,
+                transition: { duration: quiet ? 0.08 : 0.21, ease },
+              }
+            : sheet && !quiet
+              ? { y: "100%", transition: { duration: 0.2 } }
+              : undefined
+        }
+        transition={
+          quiet ? fade : slide ? { duration: 0.28, ease } : sheetSpring
+        }
         onScroll={(e) => {
           if (!sheet)
             e.currentTarget.toggleAttribute(

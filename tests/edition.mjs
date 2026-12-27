@@ -1,3 +1,4 @@
+import { reveal } from "./reveal.mjs";
 import { visual } from "./visual.mjs";
 import { chromium } from "playwright";
 import { preview } from "vite";
@@ -41,6 +42,7 @@ try {
       }
     };
     await page.goto(server.resolvedUrls.local[0]);
+    await reveal(page);
     await tap("记一物");
     await shot("create");
     await page.locator(".extra summary").tap();
@@ -157,6 +159,7 @@ try {
     });
     await tap("浅色");
     await page.reload();
+    await reveal(page);
     await tap("设置");
     assert.equal(
       await page

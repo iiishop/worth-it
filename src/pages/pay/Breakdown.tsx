@@ -4,7 +4,8 @@ import { formatMoney } from "../../domain/cost";
 import type { PayrollProfile } from "../../domain/payroll";
 import { forecast, periodLabel } from "./plan";
 import { pulse } from "../../services/haptics";
-export const yuan = (n: number) => "¥" + formatMoney(n);
+export const yuan = (n: number) =>
+  (n < 0 ? "−¥" : "¥") + formatMoney(Math.abs(n));
 type Rows = ReturnType<typeof forecast>;
 function Curve({
   rows,
@@ -37,10 +38,7 @@ function Curve({
   return (
     <>
       <small className="payLine">
-        预计实发 · 元{" "}
-        <span>
-          {yuan(lo)} — {yuan(hi)}
-        </span>
+        预计实发 · 元 <span>{yuan(lo)}</span> — <span>{yuan(hi)}</span>
       </small>
       <svg
         className="payChart"
@@ -147,13 +145,20 @@ export function Breakdown({
     .map(contribution);
   const personalFund =
     funds.reduce((sum, v) => sum + v.employee, 0) * r.events.length;
+  const review = r.events.some((e) => e.needsReview);
+  const paidPerformance =
+    profile.pay.performanceTaxMode === "post_tax_net"
+      ? profile.pay.performance * r.events.length
+      : 0;
   const steps: [string, number][] = [
-    ["税前应发", r.gross],
+    ["税前应发", r.gross - paidPerformance],
     ["个人五险一金", -r.personal],
     ["当月累计预扣", -r.withheld],
     ["奖金税", -r.bonusTax],
+    ["税后绩效", paidPerformance],
     ["税后代扣", -profile.pay.postTax * r.events.length],
   ];
+  const scale = Math.max(1, r.gross, r.gross - r.net);
   let balance = 0;
   return (
     <section
@@ -182,8 +187,20 @@ export function Breakdown({
           <ChevronRight />
         </button>
       </div>
-      <small>{manual ? "手填 · 不推算税" : "预计实发 · 全年按同薪试算"}</small>
-      <strong className="payHero">
+      <small>
+        {manual
+          ? "手填 · 不推算税"
+          : review
+            ? "负差待核 · 不计作收入"
+            : "预计实发 · 全年按同薪试算"}
+      </small>
+      <strong
+        className="payHero"
+        style={{
+          fontSize:
+            "min(2rem, " + 154 / Math.max(8, yuan(r.net).length) + "cqi)",
+        }}
+      >
         {payment ? yuan(r.net) : "本月无发薪"}
       </strong>
       {r.events.map((e) => (
@@ -213,8 +230,17 @@ export function Breakdown({
           <details>
             <summary>逐月明细</summary>
             {rows.map((m, i) => (
-              <button className="payLine" key={i} onClick={() => choose(i)}>
-                {i + 1} 月 <span>{m.last ? yuan(m.net) : "无发薪"}</span>
+              <button
+                className="payLine"
+                key={i}
+                aria-current={index === i ? "true" : undefined}
+                onClick={() => choose(i)}
+              >
+                {i + 1} 月 {i === index ? "✓" : ""}
+                <span>
+                  {m.events.some((e) => e.needsReview) && "待核 "}
+                  {m.last ? yuan(m.net) : "无发薪"}
+                </span>
                 {m.last && (
                   <small>
                     预扣 {yuan(m.withheld)} · {m.rate}%
@@ -246,7 +272,7 @@ export function Breakdown({
                     <div className="payLine">
                       {name}
                       <b>
-                        {n < 0 ? "−" : ""}
+                        {n < 0 ? "−" : i && n ? "+" : ""}
                         {yuan(Math.abs(n))}
                       </b>
                     </div>
@@ -255,14 +281,11 @@ export function Breakdown({
                         style={{
                           marginLeft:
                             (100 * Math.max(0, balance - Math.max(n, 0))) /
-                              Math.max(1, r.gross) +
+                              scale +
                             "%",
                           width:
-                            Math.min(
-                              100,
-                              (100 * Math.abs(n)) / Math.max(1, r.gross),
-                            ) + "%",
-                          background: i ? "var(--rose)" : "var(--value)",
+                            Math.min(100, (100 * Math.abs(n)) / scale) + "%",
+                          background: n < 0 ? "var(--rose)" : "var(--value)",
                         }}
                       />
                     </div>
@@ -270,13 +293,13 @@ export function Breakdown({
                 );
               })}
               <div className="payLine">
-                实发到手<b>{yuan(r.net)}</b>
+                {review ? "负差待核" : "实发到手"}
+                <b>{yuan(r.net)}</b>
               </div>
               <div className="payRail">
                 <div
                   style={{
-                    width:
-                      (100 * Math.max(0, r.net)) / Math.max(1, r.gross) + "%",
+                    width: (100 * Math.max(0, r.net)) / scale + "%",
                   }}
                 />
               </div>

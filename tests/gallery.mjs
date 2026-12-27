@@ -1,3 +1,4 @@
+import { reveal } from "./reveal.mjs";
 import { seedGallery } from "./seedGallery.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
@@ -33,6 +34,7 @@ async function measure() {
 }
 try {
   await page.goto(server.resolvedUrls.local[0]);
+  await reveal(page);
   await page.locator(".dock").waitFor();
   await seed();
   const wide = await measure();
@@ -107,12 +109,14 @@ try {
     r.fulfill({ status: 403 }),
   );
   await page.reload();
+  await reveal(page);
   await card.nth(5).waitFor();
   await card.first().click({ button: "right" });
   await btn("查看物品详情").waitFor();
   await tap("完成");
   assert.equal(await page.locator(".detail").count(), 0);
   await page.reload();
+  await reveal(page);
   await card.nth(5).waitFor();
   const widths = [320, 360, 390, 412];
   for (const width of widths)

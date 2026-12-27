@@ -1,3 +1,4 @@
+import { reveal } from "./reveal.mjs";
 import { reviewShares } from "./positionReview.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
@@ -63,6 +64,7 @@ try {
     try {
       await installMarketBridge(page);
       await page.goto(server.resolvedUrls.local[0]);
+      await reveal(page);
       await click("统计");
       await click("净资产视角");
       assert.equal(await button("统计筛选").count(), 0);
@@ -179,6 +181,7 @@ try {
       await click("设置");
       await toggle.click();
       await page.reload();
+      await reveal(page);
       await click("统计");
       assert.equal(await button("净资产视角").count(), 0);
       await click("设置");

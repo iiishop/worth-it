@@ -51,7 +51,16 @@ export function fields(p = initialPlan()) {
     offset: String(p.monthOffset),
     move: p.move,
     auto: p.autoPost ? "yes" : "",
-    city: "custom",
+    city:
+      p.contributionSource ??
+      (pay.contributions.some(
+        (c) =>
+          c.kind === "fund" &&
+          c.min === cityReferences.Beijing.fund.min &&
+          c.max === cityReferences.Beijing.fund.max,
+      )
+        ? "Beijing"
+        : "custom"),
   };
   for (const key of Object.keys(extras) as (keyof typeof extras)[])
     f[key] = amount(pay.special[key]);
@@ -71,11 +80,7 @@ export function template(f: Fields, city: string) {
     for (const suffix of ["Self", "Unit", "Base", "Actual"]) {
       const key = k + suffix;
       next[f.city + key] = f[key] ?? "";
-      next[key] =
-        f[city + key] ??
-        f["custom" + key] ??
-        (f.city === "custom" ? f[key] : "") ??
-        "";
+      next[key] = f[city + key] ?? f["custom" + key] ?? f[key] ?? "";
     }
   }
   if (city === "Shanghai") {
@@ -95,7 +100,10 @@ function money(s: string | undefined, label: string) {
 }
 export function build(f: Fields, source = initialPlan()) {
   const p = structuredClone(source);
-  p.shifts = schedule(f.start, f.end, f.break ? [f.from, f.to] : undefined);
+  // A compact lunch editor cannot reconstruct arbitrary imported intervals.
+  const original = fields(source);
+  if (["start", "end", "break", "from", "to"].some((k) => f[k] !== original[k]))
+    p.shifts = schedule(f.start, f.end, f.break ? [f.from, f.to] : undefined);
   if (!f.days) throw Error("至少选择一个工作日");
   p.calendar.weekdays = f.days.split("").map(Number);
   p.cutoff = Number(f.cutoff);
@@ -108,9 +116,13 @@ export function build(f: Fields, source = initialPlan()) {
     if (!p.manualNet) throw Error("请填写税后到手金额");
     p.pay = initialPlan().pay;
     delete p.annual;
+    delete p.contributionSource;
     return p;
   }
   delete p.manualNet;
+  if (f.city === "Beijing" || f.city === "Shanghai")
+    p.contributionSource = f.city;
+  else delete p.contributionSource;
   const a = p.pay;
   a.base = money(f.base, "税前月薪");
   if (!a.base) throw Error("请填写税前月薪");
@@ -163,6 +175,14 @@ export function build(f: Fields, source = initialPlan()) {
       if ([employee, employer].some((v) => v && (v < low || v > high)))
         throw Error("北京公积金参考比例为 5% 至 12%");
       Object.assign(r, { min, max });
+    }
+    if (
+      kind === "fund" &&
+      original.city === "Beijing" &&
+      f.city !== "Beijing"
+    ) {
+      delete r.min;
+      delete r.max;
     }
     contribution(r);
     a.contributions.push(r);

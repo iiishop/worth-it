@@ -1,3 +1,4 @@
+import { reveal } from "./reveal.mjs";
 import { chromium } from "playwright";
 import { preview } from "vite";
 import assert from "node:assert/strict";
@@ -187,6 +188,7 @@ try {
       };
     });
     await page.goto(server.resolvedUrls.local[0]);
+    await reveal(page);
     const field = (n) =>
       page.locator(".layer:not([inert]) input[name=" + n + "]");
     const click = (name) =>
@@ -275,6 +277,7 @@ try {
           .first()
           .waitFor();
         await page.reload();
+        await reveal(page);
         await click("账本");
         await page.locator(".journal").waitFor();
         assert.deepEqual(await prices(), []);
@@ -283,6 +286,7 @@ try {
           sessionStorage.removeItem("coldAcknowledged"),
         );
         await page.reload();
+        await reveal(page);
       }
       await replace(0, ["-¥17.80"], "订单金额");
       assert.equal(await field("paid").inputValue(), "17.80");
@@ -306,6 +310,7 @@ try {
       await click("记一笔");
       await page.locator(".sheet").waitFor({ state: "detached" });
       await page.reload();
+      await reveal(page);
       await click("账本");
       await click("选择月份");
       await click("2026-02");
@@ -409,6 +414,7 @@ try {
         // A hidden editor can conceal a committed row. Check the live
         // ledger again in a fresh document with the same IndexedDB.
         await page.reload();
+        await reveal(page);
         await click("账本");
         await page.locator(".journal").waitFor();
         assert.equal(await page.locator(".entry").count(), 0);
@@ -426,6 +432,7 @@ try {
       await click("记一笔");
       await page.locator(".sheet").waitFor({ state: "detached" });
       await page.reload();
+      await reveal(page);
       await click("账本");
       await click("选择月份");
       await click("2026-02");
@@ -618,6 +625,7 @@ try {
       await click("保存现价");
       await page.getByRole("button", { name: "更新现价" }).waitFor();
       await page.reload();
+      await reveal(page);
       await page.locator(".card").click();
       await page
         .locator(".priceTrend output")

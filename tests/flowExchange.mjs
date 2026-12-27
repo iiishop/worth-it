@@ -1,3 +1,4 @@
+import { reveal } from "./reveal.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { chromium } from "playwright";
@@ -39,6 +40,7 @@ async function roundTrip(quick, target) {
       route.abort(),
     );
     await page.goto(server.resolvedUrls.local[0]);
+    await reveal(page);
     if (quick) {
       await click("账本");
       await click("极速记一笔");
@@ -86,7 +88,7 @@ async function roundTrip(quick, target) {
     );
     await button("撤销").waitFor();
     await page.reload();
-    if (target === 1) await click("显示薪资");
+    await reveal(page);
     await click("账本");
     await page.locator(".entry").waitFor();
     assert.equal(await page.locator(".entry").count(), 1);
@@ -169,9 +171,11 @@ async function staleFlow() {
       page.getByRole("button", { name, exact: true }).last().click();
     context.setDefaultTimeout(5000);
     await draft.goto(server.resolvedUrls.local[0]);
+    await reveal(draft);
     for (const label of ["账本", "极速记一笔", "入账", "5"])
       await click(draft, label);
     await settings.goto(server.resolvedUrls.local[0]);
+    await reveal(settings);
     await click(settings, "设置");
     await click(settings, "主币种 CNY");
     await settings.locator(".fxOption").filter({ hasText: "USD" }).click();

@@ -1,3 +1,4 @@
+import { reveal } from "./reveal.mjs";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { chromium } from "playwright";
@@ -135,6 +136,7 @@ try {
       r.fulfill({ status: 403 }),
     );
     await page.goto(server.resolvedUrls.local[0]);
+    await reveal(page);
     await page.locator(".dock").waitFor();
     await seedGallery(page, 40, true);
     const detail = page.locator(".detail");

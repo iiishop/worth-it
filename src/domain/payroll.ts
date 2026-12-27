@@ -34,6 +34,7 @@ export const profileSchema = z.strictObject({
   id: z.string().min(1),
   revision: z.int().positive(),
   pay: pay.omit({ date: true, actualTax: true, bonus: true }),
+  contributionSource: z.enum(["Beijing", "Shanghai"]).optional(),
   manualNet: z.int().nonnegative().optional(),
   annual: z
     .strictObject({

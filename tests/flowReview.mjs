@@ -1,3 +1,4 @@
+import { reveal } from "./reveal.mjs";
 import { chromium } from "playwright";
 import { preview } from "vite";
 import assert from "node:assert/strict";
@@ -28,6 +29,7 @@ async function scenario(width, height, reducedMotion, run) {
       run === reviewForeign ? mockRate : (route) => route.abort(),
     );
     await page.goto(url);
+    await reveal(page);
     await run(page, click, btn, shot);
   } finally {
     await page.close();

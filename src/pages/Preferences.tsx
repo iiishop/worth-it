@@ -34,7 +34,8 @@ type Props = {
   data: Snapshot;
   manage: (on: boolean) => void;
   removed: (id: string) => void;
-  restored: (sensitive: boolean) => void;
+  restoredCount?: number;
+  restored: (count: number) => void;
   drafts: number;
   undo: boolean;
   view: () => void;
@@ -215,6 +216,7 @@ export function Preferences({
   drafts,
   undo,
   removed,
+  restoredCount,
   restored,
   view,
 }: Props) {
@@ -223,7 +225,7 @@ export function Preferences({
     [message, tell] = useState(""),
     [error, fail] = useState(""),
     [busy, progress] = useState(""),
-    [count, done] = useState<number>();
+    [count, done] = useState<number | undefined>(restoredCount);
   useEffect(() => {
     if (message) {
       const timer = setTimeout(() => tell(""), 2400);
@@ -375,7 +377,7 @@ export function Preferences({
     void run("正在恢复，请勿关闭", async () => {
       await library.importBackup(file.json);
       setHaptics(file.settings.hapticsEnabled);
-      restored(file.containsSalary);
+      restored(file.itemCount);
       set(undefined);
       done(file.itemCount);
       return "";
