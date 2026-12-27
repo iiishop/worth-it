@@ -840,13 +840,16 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                 </>,
               ])}
             />
-            {tab === "物品" && !slice && (
-              <Add
-                label={drafts.current.has("") ? "继续填写" : "记一物"}
-                short={() => editor()}
-                long={startQuick}
-              />
-            )}
+            <AnimatePresence initial={false}>
+              {tab === "物品" && !slice && (
+                <Add
+                  key="add"
+                  label={drafts.current.has("") ? "继续填写" : "记一物"}
+                  short={() => editor()}
+                  long={startQuick}
+                />
+              )}
+            </AnimatePresence>
           </div>
         </main>
         {item && gain?.id === item.id && !draft && (

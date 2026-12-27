@@ -1801,7 +1801,6 @@ main[data-rose="true"] {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 14px;
   z-index: 2;
 }
 .dock .nav,
@@ -3076,8 +3075,13 @@ main .feedback:not(:empty) {
 .dock .nav button[aria-pressed="true"] svg {
   fill: color-mix(in srgb, var(--accent) 38%, transparent);
 }
+.dock .add:disabled {
+  pointer-events: none;
+}
 .dock .nav .pill {
-  inset: 0;
+  inset: 4px auto 4px 4px;
+  pointer-events: none;
+  z-index: 0;
   box-shadow:
     inset 0 1px var(--rim),
     0 2px 9px var(--halo-a);

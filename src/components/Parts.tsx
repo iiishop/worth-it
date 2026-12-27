@@ -155,6 +155,22 @@ export function Choice({
         aria-label={label}
         className={style}
       >
+        {style === "nav" && (
+          <motion.span
+            key={quiet ? `slider-${value}` : "slider"}
+            aria-hidden
+            className="pill"
+            initial={false}
+            animate={{
+              x: `${options.findIndex(([id]) => id === value) * 100}%`,
+            }}
+            transition={quiet ? { duration: 0 } : controlSpring}
+            style={{
+              width: `calc((100% - 8px) / ${options.length})`,
+              borderRadius: 32,
+            }}
+          />
+        )}
         {options.map(([id, content, title]) => (
           <button
             type="button"
@@ -172,7 +188,7 @@ export function Choice({
                   (parent.clientWidth - button.offsetWidth) / 2;
             }}
           >
-            {id === value && (
+            {style !== "nav" && id === value && (
               <motion.span
                 className="pill"
                 layoutId={quiet ? undefined : "pill"}
