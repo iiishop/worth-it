@@ -131,8 +131,9 @@ final class PaddleOcr {
     }
     // DB probability map -> 8-connected components. Expand the shrunken
     // text regions by area/perimeter before cropping original pixels.
-    void scan(Bitmap src, OcrTiles.Strip strip, int full, JSArray lines, Runnable check)
+    int scan(Bitmap src, OcrTiles.Strip strip, int full, JSArray lines, Runnable check)
         throws Exception {
+        int votes = 0;
         int W = src.getWidth(), H = src.getHeight();
         double scale = Math.min(1, (double) DETECTOR_LIMIT / Math.max(W, H));
         int w = Math.max(1, (int) Math.round(W * scale / 32)) * 32,
@@ -175,11 +176,13 @@ final class PaddleOcr {
             int y0 = Math.max(0, (int) Math.round((t - pad) * H / h)),
                 y1 = Math.min(H, (int) Math.round((b + pad) * H / h));
             Bitmap crop = Bitmap.createBitmap(src, x0, y0, x1 - x0, y1 - y0);
+            int direction = 0;
             Word word;
             try {
                 if (crop.getHeight() > 1.5 * crop.getWidth()) {
                     Word a = rotated(crop, -90), d = rotated(crop, 90);
                     word = a.confidence > d.confidence ? a : d;
+                    direction = word == a ? -1 : 1;
                 } else
                     word = read(crop);
             } finally {
@@ -195,7 +198,9 @@ final class PaddleOcr {
                     .put("y", (strip.start() + y0 * (double) (strip.end() - strip.start()) / H) / full)
                     .put("width", (x1 - x0) / (double) W)
                     .put("height", (y1 - y0) * (double) (strip.end() - strip.start()) / H / full);
+            votes += direction;
             lines.put(new JSObject().put("text", word.text).put("box", box));
         }
+        return votes;
     }
 }

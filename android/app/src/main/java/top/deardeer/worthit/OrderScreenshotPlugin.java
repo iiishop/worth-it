@@ -252,9 +252,10 @@ public class OrderScreenshotPlugin extends Plugin {
                 code = "OCR_ENGINE";
                 if (engine == null) engine = new PaddleOcr(getContext().getAssets());
                 int height = image.height;
+                int[] votes = {0};
                 image.visit((part, strip) -> {
                     check();
-                    engine.scan(part, strip, height, lines, this::check);
+                    votes[0] += engine.scan(part, strip, height, lines, this::check);
                 });
                 check();
                 // Never let a label disguise a failed text recognition task.
@@ -272,6 +273,7 @@ public class OrderScreenshotPlugin extends Plugin {
                     .put("code", lines.length() == 0 ? "NO_TEXT" : "OK")
                     .put("elapsedMs", android.os.SystemClock.elapsedRealtime() - started);
                 call.resolve(new JSObject().put("lines", lines).put("imageLabels", labels)
+                    .put("rotation", Math.abs(votes[0]) * 2 > lines.length() ? Integer.signum(votes[0]) * 90 : 0)
                     .put("imageWidth", image.width).put("imageHeight", height).put("diagnostics", diagnostics));
             } catch (Exception | LinkageError failure) {
                 if (failure instanceof java.io.IOException && image != null && engine != null) code = "OCR_DECODE";

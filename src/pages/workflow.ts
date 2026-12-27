@@ -666,3 +666,60 @@ export function applyScan(
   };
   return next;
 }
+
+type ScanResult =
+  import("../services/orderScreenshotTypes").OrderScreenshotParseResult;
+type ScanCandidate = import("../services/orderScreenshotTypes").OrderCandidate;
+
+// A product can share the order date, but never inherit its total or a
+// neighbouring item's price, currency, review or thumbnail.
+export function scanChoice(
+  result: ScanResult,
+  item: ScanCandidate,
+): ScanResult {
+  return {
+    ...result,
+    ...item,
+    name: item.name,
+    priceCurrency: item.priceCurrency,
+    purchaseDate: item.purchaseDate ?? result.purchaseDate,
+    occurredTime: item.occurredTime ?? result.occurredTime,
+    evidence: item.evidence,
+    fieldReviews: item.fieldReviews,
+    skuSpec: item.skuSpec ?? null,
+    reviewReason: item.purchasePriceCents === null ? "payment" : null,
+    thumbnailCropBox: null,
+    reviewCropBox: undefined,
+    orderTotalCents: undefined,
+    titleTruncated: false,
+    modelHints: [],
+    suggestedCategoryId: null,
+  };
+}
+
+export function confirmScanPrice(d: Draft, result: ScanResult): Draft {
+  if (
+    d.base ||
+    d.manual.has("paid") ||
+    !d.scan ||
+    result.purchasePriceCents === null ||
+    result.fieldReviews?.some((r) => r.field === "purchasePriceCents") ||
+    (result.priceCurrency && result.priceCurrency !== d.currency)
+  )
+    return d;
+  const value = screenshotPrice(
+    { ...result, priceCurrency: d.currency },
+    d.currency,
+  );
+  if (value === null) return d;
+  const paid = amount(value, d.currency);
+  return {
+    ...d,
+    paid,
+    scan: {
+      ...d.scan,
+      fields: { ...d.scan.fields, paid },
+      applied: [...new Set<ScanKey>([...d.scan.applied, "paid"])],
+    },
+  };
+}

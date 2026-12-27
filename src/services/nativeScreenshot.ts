@@ -11,7 +11,7 @@ export type ScreenshotInput = (
 export interface ScreenshotEngine {
   recognizeText(input: ScreenshotInput): Promise<
     OcrResult & {
-      diagnostics?: { stage: string; code: string; elapsedMs?: number };
+      rotation?: -90 | 0 | 90;
     }
   >;
   cancelRecognition?(input: { requestId: string }): Promise<void>;

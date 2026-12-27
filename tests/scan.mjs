@@ -167,7 +167,7 @@ try {
                           rows ?? [
                             "京东",
                             "合成耳机…",
-                            "实付款 ¥88",
+                            "实付款 CNY 88",
                             "共" + quantity + "件",
                             "下单时间 2026-01-01",
                           ]
@@ -258,7 +258,7 @@ try {
         await field("time").waitFor();
       }
       for (const label of ["消费金额", "支付金额"]) {
-        await replace(0, ["-¥17.80"], label);
+        await replace(0, ["-17.80元"], label);
         assert.equal(await field("paid").inputValue(), "", label);
         await page.getByText(/付款待核对/).waitFor();
         assert.doesNotMatch(
@@ -288,10 +288,10 @@ try {
         await page.reload();
         await reveal(page);
       }
-      await replace(0, ["-¥17.80"], "订单金额");
+      await replace(0, ["-17.80元"], "订单金额");
       assert.equal(await field("paid").inputValue(), "17.80");
       await field("name").fill("手填午餐");
-      await replace(1, ["-¥17.80"], "支付金额");
+      await replace(1, ["-17.80元"], "支付金额");
       await page.getByText(/请确认实付金额/).waitFor();
       assert.equal(await field("paid").inputValue(), "");
       await replace(2, []);
@@ -304,7 +304,7 @@ try {
         .first()
         .waitFor();
       await field("paid").fill("17.80");
-      await replace(3, ["-¥19.00"]);
+      await replace(3, ["-19.00元"]);
       await page.getByText(/本地离线 · 付款记录/).waitFor();
       assert.equal(await field("paid").inputValue(), "17.80");
       await click("记一笔");
@@ -335,7 +335,7 @@ try {
         window.jobs[0](false, 1, [
           "账单详情",
           "当前状态 支付成功",
-          "实付 ¥25",
+          "实付 CNY 25",
           "付款时间 2026-02-03 12:15",
         ]),
       );
@@ -379,7 +379,7 @@ try {
                 "支付宝",
                 "账单详情",
                 ...status,
-                "实付 ¥18.50",
+                "实付 CNY 18.50",
                 "商户全称",
                 "示例咖啡店",
                 "付款时间 2026-02-03 09:05",
@@ -460,7 +460,7 @@ try {
                 "微信支付",
                 "账单详情",
                 "当前状态 支付成功",
-                "-18.50",
+                "-18.50元",
                 "商户全称",
                 "示例咖啡店",
                 "付款时间：2026年2月3日 09:05:30",
@@ -470,7 +470,7 @@ try {
                 "店铺：示例餐厅",
                 "招牌牛肉面 ×1",
                 "优惠 ¥5",
-                "实付 ¥22.50",
+                "实付 CNY 22.50",
                 "下单时间",
                 "2026-02-03 12:15",
               ],
@@ -611,7 +611,7 @@ try {
       await picker.setInputFiles(screenshot);
       await page.waitForFunction(() => window.jobs.length === 5);
       await page.evaluate(() =>
-        window.jobs[4](false, 1, ["京东", "合成商品", "到手价 ¥12.80"]),
+        window.jobs[4](false, 1, ["京东", "合成商品", "到手价 CNY 12.80"]),
       );
       await page.getByText(/截图识别 · 请核对价格/).waitFor();
       await page.evaluate(() => window.jobs[3](false));
@@ -644,7 +644,7 @@ try {
       await page.waitForFunction(() => window.jobs.length === 1);
       await click("停止识别");
       await page.evaluate(() =>
-        window.jobs[0](false, 1, ["京东", "旧商品", "实付款 ¥88"]),
+        window.jobs[0](false, 1, ["京东", "旧商品", "实付款 CNY 88"]),
       );
       assert.equal(await field("paid").inputValue(), "");
       assert.deepEqual(errors, []);
@@ -688,7 +688,7 @@ try {
           "合成手机 vivo X200",
           "蓝色 ×1",
           "共1件",
-          "实付款 ¥88",
+          "实付款 CNY 88",
         ]),
       );
       await page.locator(".preview img").waitFor();
@@ -736,7 +736,12 @@ try {
         await page.waitForFunction((n) => window.jobs.length > n, n);
         await page.evaluate(
           ({ n, title, parts }) =>
-            window.jobs[n](false, 1, ["京东", title, ...parts, "实付款 ¥88"]),
+            window.jobs[n](false, 1, [
+              "京东",
+              title,
+              ...parts,
+              "实付款 CNY 88",
+            ]),
           { n, title, parts },
         );
         await page

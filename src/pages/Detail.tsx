@@ -33,7 +33,15 @@ import { historyForItem } from "../domain/priceHistory";
 import { isDurable } from "../domain/model";
 import { PriceTrendChart } from "../components/PriceTrendChart";
 import { MilestoneProgress } from "../components/MilestoneProgress";
-import { ocrInput, scanFailure } from "../services/photo";
+import { ScanReview, SourceFields } from "./Scanner";
+import { scanChoice } from "./workflow";
+import type { OrderScreenshotParseResult as Parsed } from "../services/orderScreenshotTypes";
+import {
+  uprightSource,
+  normalizeOcr,
+  ocrInput,
+  scanFailure,
+} from "../services/photo";
 import { recognizeText } from "../services/nativeScreenshot";
 import { parseOrderScreenshot } from "../services/orderScreenshotParser";
 import { pulse } from "../services/haptics";
@@ -100,6 +108,11 @@ export function Detail({
   openEditor,
   write,
 }: Props) {
+  const [review, reviewing] = useState<{
+    url: string;
+    result: Parsed;
+    index?: number;
+  }>();
   const [quick, change] = useState<{
     base: ItemRecord;
     tags?: string[];
@@ -142,6 +155,7 @@ export function Detail({
         candidate?.source ?? (price ? "manual" : undefined),
       )
     ) {
+      reviewing(undefined);
       change(undefined);
       if (candidate) report("现价已更新");
     }
@@ -167,6 +181,7 @@ export function Detail({
   const panel = useRef<HTMLDivElement>(null);
   const autoPending = useRef(!hasDraft);
   function stop() {
+    reviewing(undefined);
     autoPending.current = false;
     request.current?.abort();
     report("");
@@ -189,7 +204,7 @@ export function Detail({
   function back() {
     if (busy) return;
     if (more) menu(false);
-    else if (quick) change(undefined);
+    else if (quick) stop();
     else if (d) set(undefined);
     else {
       stop();
@@ -250,6 +265,24 @@ export function Detail({
       if (!task.signal.aborted) loading(false);
     }
   }
+  function previewScan(url: string, result: Parsed, index?: number) {
+    const value = screenshotPrice(result, item.currency);
+    reviewing({ url, result, index });
+    if (value === null || (result.candidates?.length && index === undefined)) {
+      change(undefined);
+      report(
+        result.candidates?.length && index === undefined
+          ? "请选择对应商品"
+          : "未识别到明确价格或币种不符，请手动改价",
+      );
+    } else {
+      report("");
+      change({
+        base: item,
+        candidate: { value, at: Date.now(), source: "screenshot_ocr" },
+      });
+    }
+  }
   async function scan(file: File) {
     stop();
     const task = new AbortController();
@@ -261,16 +294,9 @@ export function Detail({
       const result = await recognizeText({ dataUrl }, undefined, task.signal);
       if (task.signal.aborted) return;
       if (!result) throw { code: "OCR_BRIDGE" };
-      const value = screenshotPrice(
-        parseOrderScreenshot(result),
-        item.currency,
-      );
-      if (value === null) report("未识别到明确价格或币种不符，请手动改价");
-      else
-        change({
-          base: item,
-          candidate: { value, at: Date.now(), source: "screenshot_ocr" },
-        });
+      const url = await uprightSource(dataUrl, result);
+      if (!task.signal.aborted)
+        previewScan(url, parseOrderScreenshot(normalizeOcr(result)));
     } catch (error) {
       if (!task.signal.aborted) report(scanFailure(error));
     } finally {
@@ -528,6 +554,26 @@ export function Detail({
                   {notice}
                 </small>
               )}
+              {review && !reading && !d && (
+                <div>
+                  <ScanReview
+                    url={review.url}
+                    result={review.result}
+                    index={review.index}
+                    currency={item.currency}
+                    select={(c, i) => {
+                      pulse();
+                      previewScan(review.url, scanChoice(review.result, c), i);
+                    }}
+                  />
+                  {!review.result.fieldReviews?.length && (
+                    <SourceFields
+                      url={review.url}
+                      boxes={review.result.evidence?.sourceBoxes}
+                    />
+                  )}
+                </div>
+              )}
               {!quick ? (
                 <div className="row wrap">
                   <button
@@ -630,7 +676,7 @@ export function Detail({
                     </label>
                   )}
                   <div className="between">
-                    <button onClick={() => change(undefined)}>取消</button>
+                    <button onClick={stop}>取消</button>
                     <button
                       className="primary"
                       disabled={

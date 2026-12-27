@@ -6,9 +6,18 @@ import { Choice, Money } from "../components/Parts";
 import { Unit } from "../components/Exchange";
 import { type HoldingRecord } from "../domain/holdings";
 import { decimal } from "../domain/currency";
-import { ocrInput, scanFailure } from "../services/photo";
+import {
+  uprightSource,
+  normalizeOcr,
+  ocrInput,
+  scanFailure,
+} from "../services/photo";
 import { recognizeText } from "../services/nativeScreenshot";
-import { parseHoldingScreenshot } from "../services/holdingScreenshotParser";
+import { SourceFields } from "./Scanner";
+import {
+  parseHoldingScreenshot,
+  type HoldingCandidate,
+} from "../services/holdingScreenshotParser";
 import { pulse } from "../services/haptics";
 import {
   unit,
@@ -40,7 +49,10 @@ export function PositionForm({
   const [rows, set] = useState<Draft[]>(() =>
     old || mode === "手动填写" ? [draft(old)] : [],
   );
-  const [fromScan, source] = useState(false);
+  const [fromScan, source] = useState<{
+    url: string;
+    rows: Map<string, HoldingCandidate>;
+  }>();
   const [error, warn] = useState(""),
     [scanning, scan] = useState(false),
     [busy, lock] = useState(false);
@@ -83,11 +95,17 @@ export function PositionForm({
       const result = await recognizeText({ dataUrl }, undefined, task.signal);
       if (ticket !== job.current) return;
       if (!result) throw { code: "OCR_BRIDGE" };
-      const clues = parseHoldingScreenshot(result);
+      const url = await uprightSource(dataUrl, result);
+      if (ticket !== job.current) return;
+      const clues = parseHoldingScreenshot(normalizeOcr(result));
       if (!clues?.length)
         return warn("未读到持仓，请在 Android 上换图或手动填写");
-      source(true);
-      set(clues.map((c) => draft(undefined, c)));
+      const next = clues.map((c) => draft(undefined, c));
+      source({
+        url,
+        rows: new Map(next.map((d, i) => [d.id, clues[i]])),
+      });
+      set(next);
       pulse();
     } catch (error) {
       if (ticket === job.current) warn(scanFailure(error));
@@ -203,6 +221,7 @@ export function PositionForm({
       {!!rows.length && (
         <div ref={group}>
           {rows.map((d, i) => {
+            const clue = fromScan?.rows.get(d.id);
             const failure = failures.get(d.id);
             const issue =
               failure instanceof PositionError &&
@@ -268,6 +287,23 @@ export function PositionForm({
                     {!decimal.safeParse(d.shares).success && "· 待补份额 "}
                     {d.avgCost ? "" : "· 缺成本，不计算盈亏"}
                   </label>
+                )}
+                {clue && fromScan && (
+                  <div>
+                    {clue.marketValue && (
+                      <small>
+                        原图市值 · {clue.currency} {clue.marketValue}
+                      </small>
+                    )}
+                    {clue.reviewNotes?.map((note) => (
+                      <small key={note}>{note}</small>
+                    ))}
+                    <SourceFields
+                      url={fromScan.url}
+                      boxes={clue.sourceBoxes}
+                      label={"核对第 " + (i + 1) + " 行来源"}
+                    />
+                  </div>
                 )}
                 {failure && !issue && (
                   <em role="alert" tabIndex={-1}>

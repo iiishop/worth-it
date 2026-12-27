@@ -77,7 +77,7 @@ function receiptPage(texts: string[], rejected: boolean) {
       status.test(intro));
   const app =
     texts[0] &&
-    (heading ||
+    ((heading && (!first.startsWith("支付") || pageTitle)) ||
       ((pageTitle || takeout) &&
         /^\p{L}+$/u.test(first) &&
         !merchant.test(first) &&

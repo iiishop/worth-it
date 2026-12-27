@@ -8,7 +8,7 @@ export function thumbnailRegion(
   width: number,
   height: number,
   box: NormalizedBox,
-  mode: RecognitionMode,
+  _mode: RecognitionMode,
 ): Square | null {
   const { x, y, width: w, height: h } = box;
   if (
@@ -21,12 +21,11 @@ export function thumbnailRegion(
     y + h > 1.000001
   )
     return null;
-  if (mode === "order_screenshot" && (x + w > 0.39 || w < 0.1 || y >= 0.75))
-    return null;
+
   const a = width * w,
     b = height * h;
   const size = Math.floor(Math.min(a, b));
-  if (size < 40 || Math.max(a, b) > size * 1.25) return null;
+  if (size < 1 || Math.max(a, b) > size * 1.25) return null;
   return {
     x: Math.round(x * width + (a - size) / 2),
     y: Math.round(y * height + (b - size) / 2),

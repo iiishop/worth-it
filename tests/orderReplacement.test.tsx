@@ -17,7 +17,7 @@ function sample(rows: string[]): OcrResult {
   return {
     imageWidth: 480,
     imageHeight: 800,
-    lines: ["京东", ...rows, "实付款 ¥88", "下单时间 2026-01-01"].map(
+    lines: ["京东", ...rows, "实付款 CNY 88", "下单时间 2026-01-01"].map(
       (text, i) => ({
         text,
         box: { x: 0.32, y: 0.12 + i * 0.05, width: 0.52, height: 0.026 },

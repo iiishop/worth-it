@@ -85,3 +85,48 @@ export async function photoCover(url: string) {
   );
   return compress(new Blob([bytes], { type: url.slice(5, url.indexOf(";")) }));
 }
+
+// A CTC decoder may remove the separator between a fixed-width civil date
+// and a 24-hour clock. Restore only that boundary without changing digits.
+type Capture = import("./orderScreenshotTypes").OcrResult & {
+  rotation?: -90 | 0 | 90;
+};
+export async function uprightSource(url: string, raw: Capture) {
+  if (!raw.rotation) return url;
+  const image = new Image();
+  image.src = url;
+  await image.decode();
+  const canvas = document.createElement("canvas");
+  canvas.width = image.naturalHeight;
+  canvas.height = image.naturalWidth;
+  const ctx = canvas.getContext("2d")!;
+  ctx.translate(canvas.width / 2, canvas.height / 2);
+  ctx.rotate((raw.rotation * Math.PI) / 180);
+  ctx.drawImage(image, -canvas.height / 2, -canvas.width / 2);
+  return canvas.toDataURL();
+}
+export function normalizeOcr(raw: Capture) {
+  const { rotation, ...frame } = raw;
+  function orient({ x, y, width, height }: Capture["lines"][number]["box"]) {
+    return {
+      x: rotation === 90 ? Math.max(0, 1 - y - height) : y,
+      y: rotation === 90 ? x : Math.max(0, 1 - x - width),
+      width: height,
+      height: width,
+    };
+  }
+
+  return {
+    ...frame,
+    imageWidth: rotation ? raw.imageHeight : raw.imageWidth,
+    imageHeight: rotation ? raw.imageWidth : raw.imageHeight,
+    lines: raw.lines.map((line) => ({
+      ...line,
+      box: rotation ? orient(line.box) : line.box,
+      text: line.text.replace(
+        /(?<!\d)(\d{4}[-./]\d{2}[-./]\d{2})(?=(?:[01]\d|2[0-3]):[0-5]\d(?!\d))/gu,
+        "$1 ",
+      ),
+    })),
+  };
+}

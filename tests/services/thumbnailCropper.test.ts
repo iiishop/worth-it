@@ -10,11 +10,11 @@ const region = { x: 40, y: 600, size: 240 };
 const source = "data:image/png;base64,AA==";
 afterEach(() => vi.unstubAllGlobals());
 
-it("fails closed on missing anchors, footer ads, non-square and invalid bounds", async () => {
+it("fails closed on missing anchors,  non-square and invalid bounds", async () => {
   expect(thumbnailRegion(1000, 2000, box, "order_screenshot")).toEqual(region);
   for (const patch of [
-    { y: 0.8 },
-    { x: 0.5 },
+    { y: 0.9 },
+    { x: 0.8 },
     { height: 0.3 },
     { y: -1 },
     { x: NaN },
@@ -27,6 +27,9 @@ it("fails closed on missing anchors, footer ads, non-square and invalid bounds",
   expect(
     thumbnailRegion(1000, 2000, { ...box, x: 0.5 }, "product_photo"),
   ).toEqual({ ...region, x: 500 });
+  expect(
+    thumbnailRegion(1000, 2000, { ...box, x: 0.5, y: 0.8 }, "order_screenshot"),
+  ).toEqual({ ...region, x: 500, y: 1600 });
   expect(await cropThumbnail(source, null)).toBeNull();
   expect(await cropThumbnail("https://example.invalid/", box)).toBeNull();
   expect(await cropThumbnail(source, box)).toBeNull();
