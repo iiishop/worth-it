@@ -272,6 +272,12 @@ export function Detail({
     index?: number,
     base = result,
   ) {
+    if (result.nonTransaction) {
+      change(undefined);
+      reviewing(undefined);
+      report("帮助或示例页面，请点「截图识别」换图");
+      return;
+    }
     const value = screenshotPrice(result, item.currency);
     reviewing({
       url,

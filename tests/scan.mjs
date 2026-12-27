@@ -7,6 +7,8 @@ const browser = await chromium.launch();
 try {
   for (const [width, height, swap, refund] of [
     ...["人民币", "日元", "USD"].map((unit) => [390, 844, "units", unit]),
+    [320, 480, "due"],
+    [320, 480, "help"],
     [320, 480, "choose"],
     [320, 480, "debit"],
     [360, 780, "debit"],
@@ -194,6 +196,42 @@ try {
       page.locator(".layer:not([inert]) input[name=" + n + "]");
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).last().click();
+    if (swap === "due" || swap === "help") {
+      await page.waitForFunction(() => window.jobs.length === 1);
+      await page.evaluate(
+        (rows) => window.jobs[0](false, 1, rows),
+        swap === "due"
+          ? [
+              "订单详情",
+              "等待买家付款",
+              "青岚方盘",
+              "应付 73 元",
+              "下单时间 2026-05-01",
+            ]
+          : ["常见问题", "示例：实付 32 元", "请打开订单页查看"],
+      );
+      if (swap === "due") {
+        await page.getByText(/应付 73\.00/).waitFor({ timeout: 4000 });
+        assert.equal(await field("name").inputValue(), "青岚方盘");
+      } else {
+        await page.getByText(/帮助或示例/).waitFor({ timeout: 4000 });
+        assert.ok(
+          await page
+            .getByRole("button", { name: "换图", exact: true })
+            .isVisible(),
+        );
+        assert.equal(await page.locator(".scanReview").count(), 0);
+      }
+      assert.equal(await field("paid").inputValue(), "");
+      assert.equal(
+        await page.getByRole("button", { name: /^确认 [A-Z]{3}/ }).count(),
+        0,
+      );
+      assert.deepEqual(errors, []);
+      await page.close();
+      console.log(swap, "guard passed");
+      continue;
+    }
     if (swap === "choose") {
       await page.waitForFunction(() => window.jobs.length === 1);
       await page.evaluate(() =>
@@ -429,7 +467,7 @@ try {
           { index, status },
         );
         await page
-          .getByText(index ? /请确认实付金额/ : /本地离线 · 支付宝/)
+          .getByText(index ? /未填入实付金额/ : /本地离线 · 支付宝/)
           .waitFor();
       }
       await bill(0, "支付成功");

@@ -216,6 +216,11 @@ export function Scanner({
       const raw = normalizeOcr(inputResult);
       const privateBoxes = Array.from(privateRows(raw.lines), (r) => r.box);
       const original = parseOrderScreenshot(raw);
+      if (original.nonTransaction) {
+        stage((old) => old && { ...old, invalid: true });
+        tell("帮助或示例页面，请换一张交易截图");
+        return;
+      }
       const result =
         mode === "photo"
           ? parseOrderScreenshot({ ...raw, lines: [] })
@@ -301,6 +306,18 @@ export function Scanner({
             ? "发现多笔消费，请选择一笔"
             : "检测到多件商品，请选择一件",
         );
+        return;
+      }
+      const blocked = result.fieldReviews?.find((r) =>
+        ["unpaid", "partial_refund", "refunded", "ambiguous_unit"].includes(
+          r.code,
+        ),
+      );
+      if (blocked) {
+        set((old) => applyScan(old, result, undefined, null));
+        highlight(id);
+        tell("本地离线 · 未填入实付金额");
+        pulse("Warning", "scan");
         return;
       }
       if (result.reviewReason && !result.itemKind) {
@@ -912,7 +929,10 @@ export function ScanReview({
               ["原价", e.originalCents],
               ["优惠", e.discountCents],
               ["运费", e.shippingCents],
+              ["应付", e.dueCents],
+              ["原支付", e.originalPaidCents],
               ["退款", e.refundCents],
+              ["净额", e.netCents],
             ] as const
           )
             .flatMap(([key, v]) =>
