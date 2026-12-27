@@ -605,7 +605,7 @@ export class Library extends Dexie {
     });
   }
   async saveItem(value: ItemRecord | LocalInput<ItemRecord>) {
-    await this.transaction("rw", this.itemWriteTables, async () => {
+    return this.transaction("rw", this.itemWriteTables, async () => {
       const { baseCurrency } = await this.preferences();
       const row = itemSchema.parse(withBase(value, baseCurrency));
       if (!(await this.categories.get(row.categoryId)))
@@ -620,6 +620,7 @@ export class Library extends Dexie {
       if (flow) await this.cashFlows.put(flow);
       else if (old?.status === "sold")
         await this.cashFlows.delete(saleId(row.id));
+      return row;
     });
   }
   markConsumableFinished(id: string, date: string) {
