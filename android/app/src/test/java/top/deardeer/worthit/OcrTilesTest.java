@@ -4,6 +4,14 @@ import static org.junit.Assert.*;
 import org.junit.Test;
 
 public class OcrTilesTest {
+    @Test public void gapsReduceJointSupportWithoutDependingOnImageScale() {
+        float dense = PaddleOcr.proposalScore(80, 20, 4, .8f);
+        float sparse = PaddleOcr.proposalScore(40, 20, 4, .8f);
+        assertEquals(.8f, dense, .001f);
+        assertEquals(.4f, sparse, .001f);
+        assertEquals(sparse, PaddleOcr.proposalScore(160, 40, 8, .8f), .001f);
+    }
+
     @Test public void overlappingTilesHaveExactlyOneOwnerForEachPixel() {
         for (int h : new int[]{1800, 4097, 5550, 32768}) {
             int[] owners = new int[h];

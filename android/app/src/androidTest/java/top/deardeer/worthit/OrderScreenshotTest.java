@@ -130,6 +130,31 @@ public class OrderScreenshotTest {
                   return window.cold;
                 })()
                 """);
+            // A short real label and an identifier must never become a
+            // no-text cover just because image labelling was requested.
+            await(view, """
+                (() => {
+                  if (!window.privacyStarted) {
+                    window.privacyStarted = true;
+                    window.stage = "short text protection";
+                    const canvas = document.createElement("canvas");
+                    canvas.width = 640; canvas.height = 480;
+                    const ctx = canvas.getContext("2d");
+                    ctx.fillStyle = "white"; ctx.fillRect(0,0,640,480);
+                    ctx.fillStyle = "#555"; ctx.font = "48px sans-serif";
+                    ctx.fillText("地址", 80, 120);
+                    ctx.fillText("13800000000", 80, 260);
+                    window.Capacitor.Plugins.OrderScreenshot.recognizeText({
+                      dataUrl: canvas.toDataURL(), includeLabels: true
+                    }).then(r => {
+                      window.privacyOK = r.imageLabels.length === 0 &&
+                        r.lines.some(l => l.text === "地址") &&
+                        r.lines.some(l => l.text.replaceAll(" ","") === "13800000000");
+                    });
+                  }
+                  return window.privacyOK;
+                })()
+                """);
             // Synthetic, individually positioned columns must stay separate.
             await(view, """
                 (() => {

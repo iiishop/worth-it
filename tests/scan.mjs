@@ -7,6 +7,7 @@ const browser = await chromium.launch();
 try {
   for (const [width, height, swap, refund] of [
     ...["人民币", "日元", "USD"].map((unit) => [390, 844, "units", unit]),
+    [320, 480, "choose"],
     [320, 480, "debit"],
     [360, 780, "debit"],
     [390, 844, "debit"],
@@ -193,6 +194,45 @@ try {
       page.locator(".layer:not([inert]) input[name=" + n + "]");
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).last().click();
+    if (swap === "choose") {
+      await page.waitForFunction(() => window.jobs.length === 1);
+      await page.evaluate(() =>
+        window.jobs[0](
+          false,
+          1,
+          [
+            "支付成功",
+            "远山食堂",
+            "实付 ¥17.00",
+            "付款时间 2026-02-03 12:00",
+            "支付成功",
+            "星湖餐馆",
+            "实付 ¥26.00",
+            "付款时间 2026-02-04 12:15",
+          ],
+          0.09,
+        ),
+      );
+      const receipt = page.locator(".scanReceipt");
+      await page.getByRole("button", { name: /选择 2 ·/ }).click();
+      await click("确认 CNY 26.00");
+      const selected = page.getByRole("button", { name: /已选 2 ·/ });
+      assert.match(await selected.innerText(), /CNY 26.00/);
+      assert.doesNotMatch(
+        await page.locator(".scanReview").innerText(),
+        /币种或金额精度/,
+      );
+      await selected.click();
+      assert.equal(await field("paid").inputValue(), "26.00");
+      assert.match(await receipt.innerText(), /已确认/);
+      await page.getByRole("button", { name: /改选 1 ·/ }).click();
+      assert.equal(await field("paid").inputValue(), "");
+      await page.getByText("确认 CNY 17.00").waitFor();
+      assert.deepEqual(errors, []);
+      await page.close();
+      console.log("confirmed row and switch passed");
+      continue;
+    }
     if (swap === "units") {
       await page.waitForFunction(() => window.jobs.length === 1);
       await page.evaluate(
@@ -632,6 +672,28 @@ try {
         .filter({ hasText: "截图识别 · ¥12.80" })
         .waitFor();
       assert.equal(await page.locator(".valuePanel dd").innerText(), "—");
+      await picker.setInputFiles(screenshot);
+      await page.waitForFunction(() => window.jobs.length === 1);
+      await page.evaluate(() =>
+        window.jobs[0](false, 1, [
+          "支付成功",
+          "远山食堂",
+          "实付 ¥17.00",
+          "付款时间 2026-02-03 12:00",
+        ]),
+      );
+      const review = page.locator(".valuePanel .scanReview");
+      await review.waitFor();
+      assert.match(await review.innerText(), /更新现价/);
+      assert.equal(await page.locator(".valuePanel [role=status]").count(), 1);
+      for (const action of ["查看原图位置", "收起来源"]) {
+        await click(action);
+        assert(
+          await review.evaluate(
+            (el) => parseFloat(getComputedStyle(el).marginTop) >= 8,
+          ),
+        );
+      }
       await page.reload();
       await reveal(page);
       await click("记一物");

@@ -111,6 +111,7 @@ export function Detail({
   const [review, reviewing] = useState<{
     url: string;
     result: Parsed;
+    base: Parsed;
     index?: number;
   }>();
   const [quick, change] = useState<{
@@ -265,16 +266,30 @@ export function Detail({
       if (!task.signal.aborted) loading(false);
     }
   }
-  function previewScan(url: string, result: Parsed, index?: number) {
+  function previewScan(
+    url: string,
+    result: Parsed,
+    index?: number,
+    base = result,
+  ) {
     const value = screenshotPrice(result, item.currency);
-    reviewing({ url, result, index });
+    reviewing({
+      url,
+      result,
+      index,
+      base,
+    });
     if (value === null || (result.candidates?.length && index === undefined)) {
       change(undefined);
-      report(
-        result.candidates?.length && index === undefined
-          ? "请选择对应商品"
-          : "未识别到明确价格或币种不符，请手动改价",
-      );
+      const explained =
+        result.fieldReviews?.length ||
+        (result.priceCurrency &&
+          result.priceCurrency !== item.currency &&
+          result.purchasePriceCents !== null);
+      const action = item.sourceUrl ? "手动改价" : "更新现价";
+      if (result.candidates?.length && index === undefined)
+        report("请选择对应商品");
+      else report(explained ? "" : "未识别到明确价格，请点「" + action + "」");
     } else {
       report("");
       change({
@@ -559,11 +574,17 @@ export function Detail({
                   <ScanReview
                     url={review.url}
                     result={review.result}
+                    action={url ? "手动改价" : "更新现价"}
                     index={review.index}
                     currency={item.currency}
                     select={(c, i) => {
                       pulse();
-                      previewScan(review.url, scanChoice(review.result, c), i);
+                      previewScan(
+                        review.url,
+                        scanChoice(review.base, c),
+                        i,
+                        review.base,
+                      );
                     }}
                   />
                   {!review.result.fieldReviews?.length && (

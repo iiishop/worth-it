@@ -82,7 +82,11 @@ export function Scanner({
   }>();
   const [keep, retain] = useState(false);
   const [source, show] = useState<Source>(),
-    [candidate, stage] = useState<{ url: string; mode?: ScanMode }>(),
+    [candidate, stage] = useState<{
+      url: string;
+      mode?: ScanMode;
+      invalid?: boolean;
+    }>(),
     [cropSource, cropFrom] = useState<Source>(),
     [running, run] = useState(false),
     [message, tell] = useState(""),
@@ -327,7 +331,11 @@ export function Scanner({
       );
       if (!document.hidden) pulse("Success", "scan");
     } catch (error) {
-      if (id === ticket.current) tell(scanFailure(error));
+      if (id === ticket.current) {
+        if ((error as { code?: string })?.code === "OCR_DECODE")
+          stage((old) => old && { ...old, invalid: true });
+        tell(scanFailure(error));
+      }
     } finally {
       if (id === ticket.current) {
         clearTimeout(timer.current);
@@ -358,12 +366,17 @@ export function Scanner({
   const title =
     scan?.truncated && d.name === scan.fields.name && !d.manual.has("name");
   const waiting = inbox.waiting;
+  const localReview = useRef(false);
   const receipt = useRef<HTMLDivElement>(null);
   const offer = useRef<HTMLDivElement>(null);
   // The body scrolls below the header on tall screens. In compact mode
   // the sheet itself scrolls and the sticky header stays in normal flow.
   // Reveal the leading action without moving focus or interrupting typing.
   useLayoutEffect(() => {
+    if (localReview.current) {
+      localReview.current = false;
+      if (!running && !waiting) return;
+    }
     const body = (offer.current ?? receipt.current)?.closest<HTMLElement>(
       ".body",
     );
@@ -385,7 +398,7 @@ export function Scanner({
     const bottom = scroller.getBoundingClientRect().bottom - 6;
     if (field.top < top) scroller.scrollTop += field.top - top;
     else if (field.bottom > bottom) scroller.scrollTop += field.bottom - bottom;
-  }, [waiting, running, message]);
+  }, [waiting, running, message, review?.index]);
   return (
     <>
       {inbox.failed && (
@@ -517,6 +530,10 @@ export function Scanner({
                 {!running &&
                   !candidate &&
                   scan?.payment &&
+                  !(
+                    review?.base.candidates?.length &&
+                    review.index === undefined
+                  ) &&
                   !d.name.trim() &&
                   " · 请补充名称"}
               </strong>
@@ -533,9 +550,13 @@ export function Scanner({
                 <>
                   {candidate && (
                     <button
-                      onClick={() => start(candidate.url, candidate.mode)}
+                      onClick={() =>
+                        candidate.invalid
+                          ? pick(true)
+                          : start(candidate.url, candidate.mode)
+                      }
                     >
-                      重试识图
+                      {candidate.invalid ? "换图" : "重试识图"}
                     </button>
                   )}
                 </>
@@ -648,7 +669,12 @@ export function Scanner({
           result={review.current}
           currency={d.currency}
           index={review.index}
+          key={review.index}
+          confirmed={
+            !!d.paid && scan.fields.paid === d.paid && !d.manual.has("paid")
+          }
           select={(item, i) => {
+            localReview.current = true;
             const next = scanChoice(review.base, item);
             reviewing({ base: review.base, current: next, index: i });
             set((old) => applyScan(old, next));
@@ -662,6 +688,7 @@ export function Scanner({
           confirm={
             !d.paid && !d.manual.has("paid")
               ? () => {
+                  localReview.current = true;
                   set((old) => confirmScanPrice(old, review.current));
                   tell("本地离线 · 已确认币种与金额");
                   pulse();
@@ -757,6 +784,8 @@ export function ScanReview({
   index,
   select,
   confirm,
+  confirmed,
+  action,
 }: {
   url: string;
   result: Parsed;
@@ -764,9 +793,24 @@ export function ScanReview({
   index?: number;
   select: (item: OrderCandidate, i: number) => void;
   confirm?: () => void;
+  confirmed?: boolean;
+  action?: string;
 }) {
   const options = result.candidates;
-  const reviews = result.fieldReviews ?? [];
+  const reviews = (result.fieldReviews ?? []).filter(
+    (r) => !(confirmed && r.code === "ambiguous_currency"),
+  );
+  const selection = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (index !== undefined)
+      selection.current?.scrollIntoView?.({
+        block: "center",
+        behavior: "instant",
+      });
+  }, [index]);
+  const choosing = !!options?.length && index === undefined;
+  const chosen = index === undefined ? undefined : options?.[index];
+
   const e = result.evidence;
   const cents = result.purchasePriceCents;
   const unit = result.priceCurrency;
@@ -774,6 +818,8 @@ export function ScanReview({
   const value = cents === null ? undefined : fromHundredths(cents, currency);
   const canConfirm =
     confirm &&
+    !choosing &&
+    !confirmed &&
     !mismatch &&
     value !== undefined &&
     !reviews.some((r) => r.field === "purchasePriceCents");
@@ -782,49 +828,84 @@ export function ScanReview({
     !options?.length &&
     !mismatch &&
     !canConfirm &&
+    !(confirmed && result.fieldReviews?.length) &&
     !e?.arithmeticVerified
   )
     return null;
+  const option = (item: OrderCandidate, i: number) => {
+    const selected = i === index;
+    const code =
+      item.priceCurrency ?? (selected && confirmed ? currency : undefined);
+    const amount =
+      code && item.purchasePriceCents !== null
+        ? fromHundredths(item.purchasePriceCents, code)
+        : undefined;
+    return (
+      <button
+        type="button"
+        className="soft"
+        aria-pressed={selected}
+        onClick={() => {
+          if (!selected) select(item, i);
+        }}
+      >
+        {selected ? "已选" : choosing ? "选择" : "改选"} {i + 1} · {item.name}
+        {item.purchasePriceCents !== null &&
+          " · " +
+            (code ?? "待核币种") +
+            " " +
+            (code && amount !== undefined
+              ? formatCurrency(amount, code)
+              : formatCurrency(item.purchasePriceCents, "CNY"))}
+      </button>
+    );
+  };
   return (
-    <div
-      className="stack hint"
-      style={{ minWidth: 0, overflowWrap: "anywhere" }}
-    >
-      {options?.map((item, i) => (
-        <div key={i}>
-          <button
-            type="button"
-            className="soft"
-            aria-pressed={index === i}
-            onClick={() => select(item, i)}
-          >
-            {index === i ? "已选" : "选择"} {i + 1} · {item.name}
-            {item.purchasePriceCents !== null
-              ? " · " +
-                (item.priceCurrency ?? "待核币种") +
-                " " +
-                formatCurrency(item.purchasePriceCents, "CNY")
-              : ""}
-          </button>
-          <SourceFields
-            url={url}
-            boxes={item.sourceBoxes}
-            label={"核对第 " + (i + 1) + " 项来源"}
-          />
-        </div>
-      ))}
-      {reviews.map((r, i) => (
-        <div key={i}>
-          <small>{r.reason}</small>
-          <SourceFields url={url} boxes={r.sourceBoxes} />
-        </div>
-      ))}
-      {mismatch && (
-        <small>
-          原图为 {unit}，当前为 {currency}。请核对币种。
-        </small>
+    <div className="stack hint scanReview">
+      {!choosing &&
+        (chosen || reviews.length > 0 || mismatch || canConfirm) && (
+          <div className="stack" ref={selection}>
+            {chosen && index !== undefined && option(chosen, index)}
+            {reviews.map((r, i) => (
+              <div key={r.field + r.code + i}>
+                <small role={action && i === 0 ? "status" : undefined}>
+                  {r.reason}
+                  {i === 0 && action ? "。请点「" + action + "」" : ""}
+                </small>
+                <SourceFields url={url} boxes={r.sourceBoxes} />
+              </div>
+            ))}
+            {mismatch && !reviews.some((r) => r.field === "priceCurrency") && (
+              <small role="status">
+                原图为 {unit}，当前为 {currency}。
+                {action ? "请点「" + action + "」" : "请核对币种"}
+              </small>
+            )}
+            {canConfirm && (
+              <button type="button" className="soft" onClick={confirm}>
+                确认 {currency} {formatCurrency(value, currency)}
+              </button>
+            )}
+          </div>
+        )}
+      {chosen && index !== undefined && (
+        <SourceFields
+          key={index}
+          url={url}
+          boxes={chosen.sourceBoxes}
+          label={"核对第 " + (index + 1) + " 项来源"}
+        />
       )}
-      {e && (
+      {!chosen && confirmed && !!result.fieldReviews?.length && (
+        <SourceFields
+          url={url}
+          boxes={
+            result.evidence?.sourceBoxes ??
+            result.fieldReviews?.[0]?.sourceBoxes
+          }
+        />
+      )}
+      {!choosing && e && (
         <small>
           {(
             [
@@ -841,10 +922,21 @@ export function ScanReview({
           {e.arithmeticVerified ? "金额相符" : ""}
         </small>
       )}
-      {canConfirm && (
-        <button type="button" className="soft" onClick={confirm}>
-          确认 {currency} {formatCurrency(value, currency)}
-        </button>
+
+      {options?.map(
+        (item, i) =>
+          i !== index && (
+            <div key={i}>
+              {option(item, i)}
+              {choosing && (
+                <SourceFields
+                  url={url}
+                  boxes={item.sourceBoxes}
+                  label={"核对第 " + (i + 1) + " 项来源"}
+                />
+              )}
+            </div>
+          ),
       )}
     </div>
   );

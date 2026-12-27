@@ -2507,3 +2507,17 @@ html[data-theme="light"] .dock .nav .pill {
   transform-origin: left;
   transition: transform 0.18s;
 }
+
+.hint.scanReview {
+  margin-top: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.scanReview .soft {
+  max-width: 100%;
+  white-space: normal;
+}
+.scanReview [aria-pressed="true"] {
+  color: var(--accent);
+  box-shadow: inset 0 0 0 2px currentColor;
+}

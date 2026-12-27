@@ -129,6 +129,10 @@ final class PaddleOcr {
             tmp.recycle();
         }
     }
+    static float proposalScore(float mass, int width, int height, float recognition) {
+        return recognition * mass / (width * height);
+    }
+
     // DB probability map -> 8-connected components. Expand the shrunken
     // text regions by area/perimeter before cropping original pixels.
     int scan(Bitmap src, OcrTiles.Strip strip, int full, JSArray lines, Runnable check)
@@ -190,8 +194,28 @@ final class PaddleOcr {
                     crop.recycle();
             }
             check.run();
-            if (word.confidence < WORD_THRESHOLD || word.text.isEmpty())
+            // Score the whole unpadded proposal. The component mean alone
+            // ignores holes in textures and overstates detector confidence.
+            float confidence = proposalScore(sum, r - l, b - t, word.confidence);
+            if (word.text.isEmpty() || word.confidence < WORD_THRESHOLD)
                 continue;
+            if (confidence < WORD_THRESHOLD) {
+                // Before dropping a marginal proposal, verify it with less
+                // background. Keep even a single glyph if it is repeatable.
+                int insetX = (int) (pad * W / w / 2), insetY = (int) (pad * H / h / 2);
+                int x = Math.min(x0 + insetX, l * W / w);
+                int y = Math.min(y0 + insetY, t * H / h);
+                int right = Math.max(x1 - insetX, r * W / w);
+                int bottom = Math.max(y1 - insetY, b * H / h);
+                Bitmap inner = Bitmap.createBitmap(src, x, y, right - x, bottom - y);
+                try {
+                    Word second = direction == 0 ? read(inner) : rotated(inner, direction * 90);
+                    if (!second.text.equals(word.text) && second.confidence < WORD_THRESHOLD)
+                        continue;
+                } finally {
+                    if (inner != src) inner.recycle();
+                }
+            }
             JSObject box =
                 new JSObject()
                     .put("x", x0 / (double) W)

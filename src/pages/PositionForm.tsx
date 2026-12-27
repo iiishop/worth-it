@@ -159,6 +159,7 @@ export function PositionForm({
     lock(false);
   }
   const review = fromScan;
+  const selectedCount = rows.filter((d) => d.selected).length;
   return (
     <>
       {!rows.length && (
@@ -296,7 +297,14 @@ export function PositionForm({
                       </small>
                     )}
                     {clue.reviewNotes?.map((note) => (
-                      <small key={note}>{note}</small>
+                      <small key={note}>
+                        {note === "请核对持仓数量" &&
+                        !clue.shares &&
+                        decimal.safeParse(d.shares).success &&
+                        Number(d.shares) > 0
+                          ? "份额已手填"
+                          : note}
+                      </small>
                     ))}
                     <SourceFields
                       url={fromScan.url}
@@ -465,7 +473,7 @@ export function PositionForm({
       {!!rows.length && (
         <button
           className="primary"
-          disabled={busy || !rows.some((d) => d.selected)}
+          disabled={busy || !selectedCount}
           onClick={save}
         >
           {remove
@@ -473,7 +481,9 @@ export function PositionForm({
             : manual
               ? "保存收盘价"
               : review
-                ? "确认保存所选"
+                ? selectedCount
+                  ? "确认保存 " + selectedCount + " 项"
+                  : "请先勾选持仓"
                 : "保存持仓"}
         </button>
       )}
