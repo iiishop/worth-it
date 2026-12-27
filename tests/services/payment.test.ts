@@ -736,3 +736,73 @@ it.each([
     reviewReason: "payment",
   });
 });
+
+for (const key of ["消费金额", "支付金额", "付款金额"]) {
+  it.each([true, false])(
+    key + " reconciles independent debits across fields (wrapped %s)",
+    (wrapped) => {
+      const field = (label: string, amount: string) =>
+        wrapped ? [label, amount] : [label + " " + amount];
+      const nominal = field(key, "¥48.20");
+      const actual = field("实付", "¥31.49");
+      const debit = "-¥31.49";
+      const check = (expected: number | null, ...fields: string[]) => {
+        expect(
+          parse(
+            "支付成功",
+            "示例咖啡店",
+            ...fields,
+            "支付时间 2026-12-27 12:30",
+          ),
+          fields.join(" / "),
+        ).toMatchObject({
+          purchasePriceCents: expected,
+          reviewReason: expected === null ? "payment" : null,
+          storeName: "示例咖啡店",
+          purchaseDate: "2026-12-27",
+        });
+      };
+      check(null, debit, ...nominal, "优惠 ¥7.20");
+      check(null, ...nominal, debit);
+      check(null, ...nominal, "优惠 ¥7.20", debit);
+      check(null, debit, "-¥31.50", ...field(key, "¥31.49"));
+      check(null, debit, ...field("实付款", "¥48.20"));
+      check(null, debit, ...actual, "-¥31.50");
+      check(null, debit, ...actual, "已退款");
+      check(null, ...field("订单金额", "¥48.20"), "优惠 ¥7.20");
+      check(4820, ...nominal);
+      check(3149, debit, ...field(key, "¥31.49"), debit);
+      check(3149, ...nominal, ...actual);
+      check(3149, debit, ...nominal, ...actual);
+      check(3149, ...field(key, "-¥48.20"), ...actual);
+      check(3149, ...actual, ...field("优惠", "-¥7.20"));
+      check(3149, ...field("订单金额", "¥48.20"), debit);
+      check(3149, ...field("优惠", "-¥7.20"), debit);
+    },
+  );
+}
+
+it.each([
+  ["支付成功", "-¥18.50", "消费金额 ¥25"],
+  ["付款成功 -¥18.50", "实付 ¥25"],
+  ["支付金额 ¥25", "优惠：7.20元", "−18.50"],
+  ["实付 ¥25", "优惠", "-¥7.20", "-¥18.50"],
+])("keeps signed debit conflicts visible %j", (...fields) => {
+  expect(parse("微信支付", ...fields)).toMatchObject({
+    purchasePriceCents: null,
+    reviewReason: "payment",
+  });
+});
+
+it("keeps a detail count separate from its wrapped discount", () => {
+  expect(
+    parse("支付宝", "优惠(2项)", "-¥7.20", "-¥17.80", "订单金额 ¥25"),
+  ).toMatchObject({ purchasePriceCents: 1780, reviewReason: null });
+});
+
+it("does not silently choose between distinct unlabelled receipt totals", () => {
+  expect(parse("支付宝", "支付成功 ¥25", "-¥17.80")).toMatchObject({
+    purchasePriceCents: null,
+    reviewReason: "payment",
+  });
+});

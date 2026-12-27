@@ -143,31 +143,51 @@ const debit = /^[-−]\s*¥?\s*([\d,.]+)\s*元?$/;
 const excluded =
   /优惠|折扣|原价|退款|减免|立减|运费|余额|配送费|订单金额|商品金额|小计/;
 function settledAmount(clean: string[], takeout: boolean) {
-  const final = new Set<number>(),
-    nominal = new Set<number>(),
-    standalone = new Set<number>();
+  const actual = new Set<number>();
+  const nominal = new Set<number>();
+  const debits = new Set<number>();
+  const success = new Set<number>();
   let restricted = false;
-  for (const [i, text] of clean.entries()) {
+  for (let i = 0; i < clean.length; i++) {
+    const text = clean[i];
     if (!text) {
       restricted = true;
       continue;
     }
+
+    // A wrapped amount belongs to its label, even when it has a minus sign.
+    // An inline value closes the field and leaves the next debit independent.
     const label = text.match(totalLabel);
-    if (label) {
-      if (takeout && !label[1] && !label[2]) continue;
-      const raw = text.slice(label[0].length) || clean[i + 1] || "";
-      const cents = toFen(raw.match(money)?.[1]);
-      if (cents !== undefined) {
-        const tier = label[1] ? final : label[2] ? nominal : standalone;
-        tier.add(cents);
-      }
-    } else if (!takeout && !restricted && !excluded.test(clean[i - 1] ?? "")) {
-      const cents = toFen(text.match(debit)?.[1]);
-      if (cents !== undefined) standalone.add(cents);
+    const detail = !label && text.match(excluded);
+    if (detail) {
+      const suffix = text.slice(detail.index! + detail[0].length);
+      if (!/\d\s*元?$/.test(suffix) && money.test(clean[i + 1] ?? "")) i++;
+      continue;
     }
+
+    let raw = text;
+    let target = debits;
+    if (label) {
+      raw = text.slice(label[0].length);
+      if (!raw && money.test(clean[i + 1] ?? "")) raw = clean[++i];
+      if (label[1]) target = actual;
+      else if (label[2]) target = nominal;
+      else if (takeout) continue;
+      else if (!debit.test(raw)) target = success;
+    } else if (takeout || restricted || !debit.test(raw)) {
+      continue;
+    }
+    const cents = toFen(raw.match(money)?.[1]);
+    if (cents !== undefined) target.add(cents);
   }
-  const best = final.size ? final : nominal.size ? nominal : standalone;
-  return best.size === 1 ? [...best][0] : null;
+
+  // Actual payment supersedes nominal figures. Independent debits must
+  // agree with each other and with whichever labelled amount applies.
+  const candidates = new Set(
+    actual.size ? actual : nominal.size ? nominal : success,
+  );
+  for (const cents of debits) candidates.add(cents);
+  return candidates.size === 1 ? [...candidates][0] : null;
 }
 
 // Admit only merchant and dish slots. A wallet screenshot never falls back
