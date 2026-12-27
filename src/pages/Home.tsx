@@ -300,7 +300,10 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   const cache = stored?.cache.filter((r) => r.baseCurrency === base) ?? [];
   const item = data?.items.find((i) => i.id === id);
   const [restored, focusRestored] = useState<string>();
-  useBack(() => navigate("统计"), !privacy.masked && !!slice && !id && !draft);
+  useBack(
+    () => navigate("统计"),
+    !privacy.workspacePaused && !!slice && !id && !draft,
+  );
   useEffect(() => {
     if (
       data &&
@@ -333,13 +336,13 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   }
   const modal = assetLayer || !!flow || quick || !!draft || !!item || updating;
   useLayoutEffect(() => {
-    if (!modal || item || privacy.masked) return;
+    if (!modal || item || privacy.workspacePaused) return;
     const saved = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = saved;
     };
-  }, [modal, item, privacy.masked]);
+  }, [modal, item, privacy.workspacePaused]);
   useEffect(() => {
     if (id && !item && !busy && !draft) select(undefined);
   }, [id, item, busy, draft]);
@@ -706,8 +709,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   useEffect(() => {
     if (
       data &&
-      !privacy.open &&
-      !privacy.masked &&
+      !privacy.workspacePaused &&
       images.length &&
       !draft &&
       !flow &&
@@ -724,8 +726,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   }, [
     data,
     images,
-    privacy.open,
-    privacy.masked,
+    privacy.workspacePaused,
     draft,
     flow,
     quick,
@@ -793,7 +794,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       >
         <MotionConfig reducedMotion={quiet ? "always" : "never"}>
           <main
-            inert={privacy.open || (!privacy.masked && modal)}
+            inert={privacy.salaryActive || (!privacy.masked && modal)}
             data-rose={
               data.owners.find((o) => o.id === filter.owner)?.colorToken ===
               "rose"
@@ -812,7 +813,9 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                   key={receipts[0].key}
                   queue={receipts}
                   remove={remove}
-                  paused={modal || busy || tab === "设置"}
+                  paused={
+                    privacy.workspacePaused || modal || busy || tab === "设置"
+                  }
                   view={receipts[0].flow ? openFlow : open}
                   undoFlow={undoFlow}
                   undo={(row, change) => {
@@ -1039,7 +1042,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                 ])}
               />
               <AnimatePresence initial={false}>
-                {!privacy.masked && tab === "物品" && !slice && (
+                {!privacy.workspacePaused && tab === "物品" && !slice && (
                   <Add
                     key="add"
                     label={drafts.current.has("") ? "继续填写" : "记一物"}

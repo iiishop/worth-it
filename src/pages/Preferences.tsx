@@ -1,4 +1,4 @@
-import { SessionFile, useMasked } from "../components/PrivateSurface";
+import { SessionFile, useWorkspacePaused } from "../components/PrivateSurface";
 import { PayLink } from "./pay/Privacy";
 import { EyeButton } from "./pay/Privacy";
 import { ExchangeSettings } from "./ExchangeSettings";
@@ -129,8 +129,12 @@ type RowProps = {
   finish: (cancel: boolean) => void;
 };
 function CustomRow({ row, index, last, move, panel, finish }: RowProps) {
+  const paused = useWorkspacePaused();
   const controls = useDragControls(),
     quiet = useQuiet();
+  useLayoutEffect(() => {
+    if (paused) controls.cancel();
+  }, [controls, paused]);
   return (
     <Reorder.Item
       value={row.id}
@@ -254,16 +258,20 @@ export function Preferences({
   const target = deletion?.category;
   const affected = deletion?.itemIds.length ?? 0;
   const active = !!panel,
-    masked = useMasked();
+    paused = useWorkspacePaused();
   useLayoutEffect(() => {
+    if (paused) {
+      pending.current = undefined;
+      arrange(undefined);
+    }
     manage(active || !!busy);
-    if (!active || masked) return;
+    if (!active || paused) return;
     const old = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = old;
     };
-  }, [active, busy, manage, masked]);
+  }, [active, busy, manage, paused]);
   useEffect(
     () => () => {
       token.current++;

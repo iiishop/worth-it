@@ -1,4 +1,10 @@
-import { createContext, useContext, useLayoutEffect, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { flushSync } from "react-dom";
 import { motion } from "motion/react";
 import { Eye, EyeOff, ChevronRight } from "lucide-react";
@@ -9,10 +15,51 @@ import { clockTime } from "./plan";
 import "./pay.css";
 
 const key = "worthit:mask";
+function visibleEntry() {
+  for (const selector of ["main .payLink", "main .payEye"]) {
+    const entry = Array.from(
+      document.querySelectorAll<HTMLElement>(selector),
+    ).find((el) => el.getClientRects().length);
+    if (entry) return entry;
+  }
+}
 export function usePrivacyState(profile?: PayrollProfile) {
   // Revealing is a foreground capability. No persistent value can grant it.
   const [masked, setMasked] = useState(true);
-  const [open, show] = useState(false);
+  const [salary, show] = useState<"open" | "exiting" | "closed">("closed");
+  const salaryActive = salary !== "closed";
+  const workspacePaused = masked || salaryActive;
+  const suspendedFocus = useRef<HTMLElement | null>(null);
+  const wasSalary = useRef(false);
+  // Runs on Workspace after its surfaces and portals have reattached. Do
+  // not give focus back to an editor on a still-locked salary return.
+  useLayoutEffect(() => {
+    const returning = wasSalary.current && !salaryActive;
+    wasSalary.current = salaryActive;
+    if (salaryActive) return;
+    if (!workspacePaused) {
+      const target = suspendedFocus.current;
+      suspendedFocus.current = null;
+      if (
+        target?.isConnected &&
+        !target.closest("[inert]") &&
+        target.getClientRects().length
+      ) {
+        target.focus({ preventScroll: true });
+        return;
+      }
+      const dialog = Array.from(
+        document.querySelectorAll<HTMLElement>(".layer [role=dialog]"),
+      )
+        .reverse()
+        .find((el) => !el.closest("[inert]"));
+      if (dialog) {
+        dialog.focus({ preventScroll: true });
+        return;
+      }
+    }
+    if (returning) visibleEntry()?.focus({ preventScroll: true });
+  }, [workspacePaused, salaryActive]);
   const [pending, resume] = useState(false);
   const [generation, reset] = useState(0);
   function lock() {
@@ -25,9 +72,10 @@ export function usePrivacyState(profile?: PayrollProfile) {
     }
   }
   function restored() {
+    suspendedFocus.current = null;
     reset((n) => n + 1);
     resume(false);
-    show(false);
+    show("closed");
     lock();
   }
   useLayoutEffect(() => {
@@ -49,16 +97,21 @@ export function usePrivacyState(profile?: PayrollProfile) {
   }, []);
   return {
     generation,
+    workspacePaused,
+    suspendedFocus,
+    salaryActive,
     restored,
     profile,
     masked,
-    open,
+    open: salary === "open",
     pending,
     resume,
-    close: () => show(false),
+    close: () => show("exiting"),
+    exited: () =>
+      show((current) => (current === "exiting" ? "closed" : current)),
     openConfig: () => {
       pulse("Medium");
-      show(true);
+      show("open");
     },
     toggle: () => {
       pulse();

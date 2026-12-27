@@ -58,14 +58,6 @@ function SalaryBody({
   }, [present, masked]);
   return masked || redacted ? locked : children;
 }
-function visibleEntry() {
-  for (const selector of ["main .payLink", "main .payEye"]) {
-    const entry = Array.from(
-      document.querySelectorAll<HTMLElement>(selector),
-    ).find((el) => el.getClientRects().length);
-    if (entry) return entry;
-  }
-}
 export function Salary() {
   const {
     profile: stored,
@@ -74,6 +66,7 @@ export function Salary() {
     resume,
     pending,
     close,
+    exited,
   } = usePayroll();
   const [receipt, setReceipt] = useState<PayrollProfile>();
   const profile =
@@ -453,13 +446,13 @@ export function Salary() {
     </>
   );
   return (
-    <AnimatePresence>
+    <AnimatePresence onExitComplete={exited}>
       {open && (
         <Layer
           key="panel"
           detail
           slide
-          returnFocus={visibleEntry}
+          restoreFocus={false}
           label="工资方案"
           close={back}
         >

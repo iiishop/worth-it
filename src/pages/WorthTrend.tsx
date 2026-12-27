@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState } from "react";
 import { motion } from "motion/react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Choice, Money } from "../components/Parts";
@@ -37,8 +37,7 @@ export function WorthTrend({
   const [span, range] = useState("30"),
     [date, select] = useState("");
   const [switched, setSwitched] = useState(false);
-  const quiet = useQuiet(),
-    drag = useRef(false);
+  const quiet = useQuiet();
   const end = day(rows.at(-1)!);
   const points = rows.filter(
     (r) => span === "all" || end - day(r) < Number(span),
@@ -104,14 +103,12 @@ export function WorthTrend({
           role="img"
           aria-label={"净资产走势 · 已记录 " + points.length + " 天"}
           onPointerDown={(e) => {
-            drag.current = true;
             e.currentTarget.setPointerCapture(e.pointerId);
             seek(e);
           }}
           onPointerMove={(e) => {
-            if (drag.current) seek(e);
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) seek(e);
           }}
-          onLostPointerCapture={() => (drag.current = false)}
         >
           <defs>
             <linearGradient id="worthFade" x2="0" y2="1">

@@ -6,7 +6,7 @@ import {
   useRef,
   type ReactNode,
 } from "react";
-import { useMasked, usePrivatePortal } from "./PrivateSurface";
+import { useWorkspacePaused, usePrivatePortal } from "./PrivateSurface";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown } from "lucide-react";
 import { library } from "../data/library";
@@ -42,17 +42,17 @@ export function Sheet({
   children: ReactNode;
 }) {
   const portal = usePrivatePortal(),
-    masked = useMasked();
+    paused = useWorkspacePaused();
   const present = useIsPresent();
   useLayoutEffect(() => {
-    if (!present || masked) return;
+    if (!present || paused) return;
     const siblings = Array.from(document.body.children).filter(
       (el): el is HTMLElement =>
         el instanceof HTMLElement && el !== portal && !el.inert,
     );
     siblings.forEach((el) => (el.inert = true));
     return () => siblings.forEach((el) => (el.inert = false));
-  }, [present, masked, portal]);
+  }, [present, paused, portal]);
   return createPortal(
     <div className="fxPortal">
       <Layer label={label} close={close}>

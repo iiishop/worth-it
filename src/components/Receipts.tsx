@@ -362,6 +362,14 @@ function Notice({
   } | null>(null);
   const swiped = useRef(false);
   useLayoutEffect(() => {
+    if (paused && drag.current) {
+      drag.current = null;
+      swiped.current = true;
+      x.jump(0);
+      y.jump(0);
+    }
+  }, [paused, x, y]);
+  useLayoutEffect(() => {
     clock.seen = true;
     const observer = new IntersectionObserver(
       ([entry]) => see(entry.intersectionRatio >= 0.99),
