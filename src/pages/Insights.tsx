@@ -1,3 +1,4 @@
+import { EyeButton } from "./pay/Privacy";
 import { Assets, type AssetProps } from "./Assets";
 import { purchase } from "../domain/currency";
 import { Living } from "./Living";
@@ -276,6 +277,7 @@ export function Insights({
     <>
       <header className="pageHead">
         <h1>统计</h1>
+        <EyeButton />
         {view !== "assets" && (
           <button
             aria-label="统计筛选"

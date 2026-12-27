@@ -1,3 +1,5 @@
+import { PayLink } from "./pay/Privacy";
+import { EyeButton } from "./pay/Privacy";
 import { ExchangeSettings } from "./ExchangeSettings";
 import { UpdateSettings } from "./Updates";
 import { Owners } from "./Owners";
@@ -32,7 +34,7 @@ type Props = {
   data: Snapshot;
   manage: (on: boolean) => void;
   removed: (id: string) => void;
-  restored: () => void;
+  restored: (sensitive: boolean) => void;
   drafts: number;
   undo: boolean;
   view: () => void;
@@ -373,7 +375,7 @@ export function Preferences({
     void run("正在恢复，请勿关闭", async () => {
       await library.importBackup(file.json);
       setHaptics(file.settings.hapticsEnabled);
-      restored();
+      restored(file.containsSalary);
       set(undefined);
       done(file.itemCount);
       return "";
@@ -397,9 +399,11 @@ export function Preferences({
       <div inert={active || !!busy}>
         <header>
           <h1>设置</h1>
+          <EyeButton />
           <small className="versionSeal">记物 · 1.3.0</small>
         </header>
         <div className="stack preferences">
+          <PayLink />
           <ExchangeSettings
             key={settings.baseCurrency}
             base={settings.baseCurrency}

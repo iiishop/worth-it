@@ -1,0 +1,124 @@
+import { it, expect } from "vitest";
+import { projectMonth, profileSchema } from "../src/domain/payroll";
+import { computeLiveEarnings } from "../src/domain/cnCalendar";
+const basic = {
+  id: "primary",
+  revision: 1,
+  cutoff: 31,
+  payDay: 15,
+  monthOffset: 0,
+  move: "none",
+  autoPost: false,
+  calendar: {},
+  pay: { employer: "本单位", base: 0 },
+  shifts: [
+    [34200, 43200],
+    [48600, 66600],
+  ],
+};
+it("projects manual net without withholding and respects saved lunch", () => {
+  const profile = profileSchema.parse({ ...basic, manualNet: 1234567 });
+  const { net, withheld } = projectMonth(profile, "2026-04-01");
+  expect([net, withheld]).toEqual([1234567, 0]);
+  const at = (time: string) =>
+    computeLiveEarnings(
+      { ...profile, net },
+      profile.calendar,
+      Date.parse("2026-04-08T" + time + ":00+08:00"),
+    ).today;
+  expect(at("09:30")).toBe(0);
+  expect(at("12:00")).toBe(at("13:30"));
+  expect(at("18:30")).toBeGreaterThan(at("13:30"));
+  expect(at("18:30")).toBe(at("20:00"));
+});
+import { forecast, schedule } from "../src/pages/pay/plan";
+it("splits the annual payout once and shows the April bracket change", () => {
+  const p = profileSchema.parse({
+    ...basic,
+    annual: { month: 12, bonus: 3600000 },
+    pay: {
+      ...basic.pay,
+      base: 2000000,
+      special: { rent: 150000 },
+      eligible: true,
+      separateBonus: true,
+      contributions: [
+        {
+          kind: "fund",
+          base: 0,
+          employee: 0,
+          employer: 0,
+          actualEmployee: 300000,
+          deductible: true,
+        },
+      ],
+    },
+  });
+  const rows = forecast(p, 2026);
+  expect(rows[2]).toMatchObject({ net: 1668500, rate: 3 });
+  expect(rows[3]).toMatchObject({ net: 1626500, rate: 10, withheld: 73500 });
+  expect(rows.reduce((a, r) => a + r.withheld + r.bonusTax, 0)).toBe(1116000);
+  p.pay.separateBonus = false;
+  expect(forecast(p, 2026).at(-1)?.last?.paid).toBe(1548000);
+  p.pay.performanceTaxMode = "annual_bonus";
+  p.pay.performance = 10000;
+  expect(forecast(p, 2026)[0].gross).toBe(2000000);
+  expect(schedule("22:00", "06:00", ["01:00", "02:00"])).toEqual([
+    [79200, 3600],
+    [7200, 21600],
+  ]);
+  expect(() => schedule("09:00", "18:00", ["12:00", "19:00"])).toThrow();
+});
+import "fake-indexeddb/auto";
+import { Library } from "../src/data/library";
+import { initialPlan, savePlan, StalePlan } from "../src/pages/pay/plan";
+import { fields, build, template } from "../src/pages/pay/fields";
+it("commits only one competing edit and reloads authoritative hours", async () => {
+  const db = new Library("pay-plan"),
+    other = new Library("pay-plan");
+  await db.initialize();
+  const plan = build({
+    ...fields(),
+    net: "12345.67",
+    start: "09:30",
+    end: "18:30",
+  });
+  const original = await savePlan(db, undefined, plan);
+  const requests = await Promise.allSettled([
+    savePlan(db, original, { ...plan, payDay: 27 }),
+    savePlan(other, original, { ...plan, payDay: 28 }),
+  ]);
+  expect(requests.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+  expect(requests.find((r) => r.status === "rejected")?.reason).toBeInstanceOf(
+    StalePlan,
+  );
+  other.close();
+  db.close();
+  await db.open();
+  const saved = await db.profiles.get("primary");
+  expect(saved).toMatchObject({
+    revision: 2,
+    manualNet: 1234567,
+    shifts: basic.shifts,
+  });
+  expect(await db.payRuns.count()).toBe(0);
+  expect(await db.cashFlows.count()).toBe(0);
+  await db.delete();
+});
+it("keeps user rates, validates time and deduction conflicts", () => {
+  const f = {
+    ...fields(initialPlan()),
+    manual: "",
+    base: "20000",
+    pensionSelf: "7",
+    fundSelf: "8",
+    fundUnit: "12",
+    common: "40000",
+  };
+  const sh = template(f, "Shanghai");
+  expect(sh.pensionSelf).toBe("7");
+  expect(forecast(build(template(f, "Beijing")), 2026)[1].fund).toEqual(726960);
+  expect(() => build({ ...f, rent: "500", mortgage: "500" })).toThrow(/房贷/);
+  expect(() => build({ ...f, days: "" })).toThrow(/工作日/);
+  expect(() => build({ ...f, base: "1.999" })).toThrow(/两位/);
+});

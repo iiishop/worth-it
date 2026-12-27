@@ -144,9 +144,11 @@ export async function recurringRecovery(browser, url) {
     { rule, pay, orphan },
   );
   await page.reload();
+  await button("显示薪资").click();
   await button("设置").click();
   await restore(backup);
   await page.reload();
+  await button("显示薪资").click();
   await (await cost()).getByText(expected, { exact: false }).first().waitFor();
   await page.close();
   console.log("offline recurring restore and FX recovery passed");

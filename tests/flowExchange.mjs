@@ -86,6 +86,7 @@ async function roundTrip(quick, target) {
     );
     await button("撤销").waitFor();
     await page.reload();
+    if (target === 1) await click("显示薪资");
     await click("账本");
     await page.locator(".entry").waitFor();
     assert.equal(await page.locator(".entry").count(), 1);

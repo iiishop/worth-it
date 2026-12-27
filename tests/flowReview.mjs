@@ -59,6 +59,7 @@ async function reviewUndo(page, click) {
     .filter({ hasText: "奖金" })
     .waitFor({ state: "detached" });
   await page.reload();
+  await click("显示薪资");
   await click("账本");
   await page.locator(".entry").filter({ hasText: "工资" }).waitFor();
   assert.equal(await page.locator(".balance .sr-only").innerText(), "¥1.00");
@@ -99,6 +100,7 @@ async function reviewForeign(page, click) {
   await click("记入账", "账本");
   await page.locator(".entry").waitFor();
   await page.reload();
+  await click("显示薪资");
   await click("账本");
   await page.locator(".entry").click();
   await page.getByText(/已锁定 · 1 USD = 7.25 CNY/).waitFor();
