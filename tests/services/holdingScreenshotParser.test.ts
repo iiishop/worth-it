@@ -129,9 +129,7 @@ it("drops account rows, unlabeled contacts, and split or masked identifiers", ()
       "Account AAPL 持仓 33",
       "证券代码 600777 姓 名 合成庚",
     ),
-  ).toEqual([
-    { market: "CN_A", symbol: "600888", shares: "25", avgCost: "9.99" },
-  ]);
+  ).toEqual([{ market: "CN_A", symbol: "600888" }]);
 });
 
 it.each(["0", "1,2", "-23", "1.2.3", "5%", "100万元", "1e9", "0.000"])(
@@ -386,8 +384,8 @@ it("reads joined quantity labels only outside private sections", () => {
       "600004合成丙持有300股",
     ),
   ).toEqual([
-    { market: "CN_A", symbol: "600002", shares: "100" },
-    { market: "CN_A", symbol: "600003", shares: "200" },
+    { market: "CN_A", symbol: "600002" },
+    { market: "CN_A", symbol: "600003" },
   ]);
 });
 
@@ -403,7 +401,7 @@ it("requires a clear quantity boundary and unit for unlabeled rows", () => {
       "电话 600003 200股",
     ),
   ).toEqual([
-    { market: "CN_A", symbol: "600519", shares: "100" },
+    { market: "CN_A", symbol: "600519" },
     { market: "US", symbol: "TSLA", shares: "100" },
   ]);
 });
@@ -418,17 +416,63 @@ it.each([
   "昨日持有",
   "已不再持有",
 ])("never presents %s as a current holding", (label) => {
-  expect(
+  const mixed = (first: string, last: string) =>
     parse(
       "我的持仓",
-      "600021合成甲持有200股",
+      first,
       "600022合成乙" + label + "100股",
       "600023 合成丙 " + label + " 300 股",
-      "600024 合成丁 持有 400 股",
-    ),
+      last,
+    );
+  const review = mixed("600021合成甲持有200股", "600024 合成丁 持有 400 股");
+  expect(review).toContainEqual({ market: "CN_A", symbol: "600021" });
+  expect(review).toContainEqual({ market: "CN_A", symbol: "600024" });
+  for (const row of review)
+    expect(row).toEqual({ market: "CN_A", symbol: row.symbol });
+  expect(
+    mixed("600021合成甲当前持有200股", "600024 合成丁 目前持有 400 股"),
   ).toEqual([
     { market: "CN_A", symbol: "600021", shares: "200" },
     { market: "CN_A", symbol: "600024", shares: "400" },
+  ]);
+});
+it("retains codes but never carries ambiguous quantities or costs into review", () => {
+  expect(parse("证券代码 600888", "上月", "持股数 25", "成本价 9.99")).toEqual([
+    { market: "CN_A", symbol: "600888" },
+  ]);
+  expect(
+    parse(
+      "600021合成甲持有200股",
+      "600022合成乙已卖出100股",
+      "600023合成丙已清仓300股",
+      "600024合成丁持有400股",
+    ),
+  ).toEqual([
+    { market: "CN_A", symbol: "600021" },
+    { market: "CN_A", symbol: "600024" },
+  ]);
+});
+it("accepts explicit name boundaries and direct quantity labels", () => {
+  expect(
+    parse(
+      "证券代码 600888 证券名称 合成丁",
+      "持股数 25",
+      "成本价 9.99",
+      "600002持有100股",
+      "600003 证券名称 合成乙 持有200股",
+      "600519 州茅台目前持有100股",
+    ),
+  ).toEqual([
+    {
+      market: "CN_A",
+      symbol: "600888",
+      name: "合成丁",
+      shares: "25",
+      avgCost: "9.99",
+    },
+    { market: "CN_A", symbol: "600002", shares: "100" },
+    { market: "CN_A", symbol: "600003", name: "合成乙", shares: "200" },
+    { market: "CN_A", symbol: "600519", shares: "100" },
   ]);
 });
 it("does not treat an English transaction as a position", () => {
@@ -568,4 +612,25 @@ describe("current quantity ownership", () => {
       ]),
     ).toEqual([["600032", "37"]]);
   });
+});
+
+it("binds a cost to its own scope even when there is no quantity after the qualifier", () => {
+  expect(
+    parse(
+      "证券代码 600888",
+      "上月",
+      "成本价 9.99",
+      "证券代码 600889",
+      "持有 25 股",
+      "上月",
+      "成本价 9.99",
+      "证券代码 600890",
+      "持有 25 股",
+      "成本价 9.99",
+    ),
+  ).toEqual([
+    { market: "CN_A", symbol: "600888" },
+    { market: "CN_A", symbol: "600889", shares: "25" },
+    { market: "CN_A", symbol: "600890", shares: "25", avgCost: "9.99" },
+  ]);
 });

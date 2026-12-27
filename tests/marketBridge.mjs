@@ -47,12 +47,14 @@ export async function installMarketBridge(page) {
             return { versionName: "1.3.0", versionCode: 4 };
           if (method === "recognizeText")
             return {
-              lines: [
-                "资金账号 12345678",
-                "证券代码证券名称 持仓数量 咸本价 最新价",
-                "600002 合成乙 100 10.00 11.00",
-                "600003 合成丙 10 -- 8.00",
-              ].map((text, i) => ({
+              lines: (
+                window.holdingLines ?? [
+                  "资金账号 12345678",
+                  "证券代码证券名称 持仓数量 咸本价 最新价",
+                  "600002 合成乙 100 10.00 11.00",
+                  "600003 合成丙 10 -- 8.00",
+                ]
+              ).map((text, i) => ({
                 text,
                 box: { x: 0, y: 40 * i, width: 300, height: 20 },
               })),

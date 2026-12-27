@@ -162,7 +162,7 @@ function unitCost(raw?: string) {
 // Only complete preceding fields establish the start of a bare label.
 // An unknown prefix might be historical, even on the previous line.
 function fieldBoundary(prefix: string) {
-  return /^(?:(?:证券|股票|基金)?名称[:\s]*[^\s]+\s+)?(?:(?:可用(?:数量)?|可卖数量|成本价|平均成本|现价|最新价|市值)[:\s]*[\d,.]+\s*(?:股|份|元)?\s*)*$/u.test(
+  return /^(?:(?:证券|股票|基金)?名称[:\s]*[^\s]+\s+)?(?:(?:可用(?:数量)?|可卖数量|成本价|平均成本|现价|最新价|市值|单位净值)[:\s]*[\d,.]+\s*(?:股|份|元)?\s*)*$/u.test(
     prefix.trimStart(),
   );
 }
@@ -173,26 +173,48 @@ interface PositionBlock {
   explicit: boolean;
 }
 
+// A list with an explicit current-period column selects that period.
+// Otherwise offer safe, unqualified codes for manual review only.
+class ReviewList {
+  hasCurrent = false;
+  unqualified = new Set<HoldingCandidate>();
+  rows: HoldingCandidate[] = [];
+
+  flush(result: HoldingCandidate[]) {
+    for (const row of this.rows) {
+      if (!this.hasCurrent || !this.unqualified.has(row)) result.push(row);
+    }
+    this.rows = [];
+    this.unqualified.clear();
+    this.hasCurrent = false;
+  }
+}
+
 function readBlock(
   { row, body, explicit }: PositionBlock,
   evidence: Set<string>,
+  list: ReviewList,
 ) {
   const text = body.join("\n").trim();
   const name = body[0].match(title)?.[1];
   if (name && nameToken.test(name)) row.name = name;
-  const cost = unitCost(text.match(costField)?.[1]);
-  if (cost) row.avgCost = cost;
+  const costMatch = text.match(costField);
+  let costStart = 0;
 
   let offset = 0;
   let invalid = false;
+  let ambiguous = false;
+  let currentLabel = false;
   for (const match of text.matchAll(field)) {
     const prefix = text.slice(offset, match.index);
     offset = match.index + match[0].length;
     const [, present, , amount, unit] = match;
     if (!present && !fieldBoundary(prefix)) {
-      invalid = true;
+      ambiguous = true;
       continue;
     }
+    if (costMatch && offset <= costMatch.index!) costStart = offset;
+    currentLabel ||= !!present;
     // A unitless amount must end the record or meet another field.
     // In particular whitespace cannot separate a number from its currency.
     const rest = text.slice(offset).trimStart();
@@ -205,9 +227,27 @@ function readBlock(
       invalid = true;
     else row.shares = value;
   }
+  // The cost may carry a different qualifier from the quantity.
+  if (
+    costMatch &&
+    !ambiguous &&
+    fieldBoundary(text.slice(costStart, costMatch.index) + " ")
+  ) {
+    const cost = unitCost(costMatch[1]);
+    if (cost) row.avgCost = cost;
+  }
+  if (ambiguous && !currentLabel) {
+    // The unknown prefix may qualify the cost too. Keep no guesses.
+    delete row.shares;
+    delete row.name;
+    if (!explicit) list.unqualified.add(row);
+    return row;
+  }
+  if (currentLabel && !invalid && row.shares) list.hasCurrent = true;
   if (invalid) {
     evidence.add("");
     delete row.shares;
+    delete row.avgCost;
   }
   const us = row.market === "US" && text.match(/^([\d,.]+)\s+shares$/i);
   if (us && decimal(us[1])) row.shares = us[1];
@@ -279,14 +319,15 @@ export function parseHoldingScreenshot({
     }
     return values;
   }
+  const list = new ReviewList();
   function record(row: HoldingCandidate) {
     if (row.shares) evidence(row).add(row.shares);
-    result.push(row);
+    list.rows.push(row);
   }
   let current: PositionBlock | undefined;
   function finish() {
     if (current) {
-      const row = readBlock(current, evidence(current.row));
+      const row = readBlock(current, evidence(current.row), list);
       if (row) record(row);
       current = undefined;
     }
@@ -304,6 +345,7 @@ export function parseHoldingScreenshot({
       // explicit instrument or column header can start a new section.
       privateSection ||= incompleteIdentity(text);
       finish();
+      list.flush(result);
       headers = undefined;
       continue;
     }
@@ -311,6 +353,7 @@ export function parseHoldingScreenshot({
       headers = tableHeaders(compact);
       if (headers) privateSection = false;
       finish();
+      list.flush(result);
       continue;
     }
     if (headers && /^[A-Z0-9]/.test(text)) {
@@ -324,6 +367,7 @@ export function parseHoldingScreenshot({
 
     if (excluded || isPrivateOrderText(text)) {
       finish();
+      list.flush(result);
       headers = undefined;
       continue;
     }
@@ -350,8 +394,12 @@ export function parseHoldingScreenshot({
     } else if (current) current.body.push(text);
   }
   finish();
+  list.flush(result);
   for (const row of result) {
-    if (evidence(row).size > 1) delete row.shares;
+    if (evidence(row).size > 1) {
+      delete row.shares;
+      delete row.avgCost;
+    }
   }
   return result;
 }

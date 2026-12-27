@@ -214,6 +214,49 @@ try {
       await click("删除持仓");
       await click("确认删除");
       await amount("¥120.00");
+      await page.evaluate(() => {
+        window.holdingLines = [
+          "我的持仓",
+          "600002合成甲持有100股",
+          "600003 合成乙持有200股",
+        ];
+      });
+      await click("截图离线识别");
+      await form.locator("input[type=file]").setInputFiles({
+        name: "synthetic.png",
+        mimeType: "image/png",
+        buffer: Buffer.from(png, "base64"),
+      });
+      await page.getByText(/核对 2/).waitFor();
+      const boxes = form.getByRole("checkbox");
+      const inputs = form.getByLabel("份额", { exact: true });
+      for (const [i, symbol] of ["600002", "600003"].entries()) {
+        assert.equal(
+          await form.getByLabel("代码", { exact: true }).nth(i).inputValue(),
+          symbol,
+        );
+        assert.equal(await boxes.nth(i).isChecked(), false);
+        assert.equal(await inputs.nth(i).inputValue(), "");
+        assert.equal(
+          await form
+            .getByLabel(/平均成本单价/)
+            .nth(i)
+            .inputValue(),
+          "",
+        );
+      }
+      assert.ok(await button("确认保存所选").isDisabled());
+      await boxes.first().check();
+      await click("确认保存所选");
+      await form
+        .getByRole("alert")
+        .filter({ hasText: "请输入大于零的份额" })
+        .waitFor();
+      assert.equal(await page.locator(".position").count(), 1);
+      await inputs.first().fill("100");
+      await click("确认保存所选");
+      await page.locator(".position").filter({ hasText: "600002" }).waitFor();
+      assert.equal(await page.locator(".position").count(), 2);
       await click("设置");
       await toggle.click();
       await click("统计");
