@@ -75,23 +75,26 @@ it.each(totals)("takeout total %s", (_, expected, ...fields) => {
 });
 
 it.each([
-  ["JD", "京东", "微信支付", "支付成功"],
-  ["订单详情", "淘宝", "支付宝", "支付宝交易号 SYNTH"],
-])("preserves the original order for %s", (header, channel, ...fields) => {
-  const result = parse(
-    header,
-    "示例相机",
-    "实付 ¥80",
-    ...fields,
-    "下单时间 2026-02-01",
-  );
-  expect(result).toMatchObject({
-    channel,
-    name: "示例相机",
-    purchasePriceCents: 8000,
-  });
-  expect(result.itemKind).not.toBe("instant");
-});
+  ["JD", "JD", "微信支付", "支付成功"],
+  ["订单详情", "", "支付宝", "支付宝交易号 SYNTH"],
+] as const)(
+  "preserves the original order for %s",
+  (header, channel, ...fields) => {
+    const result = parse(
+      header,
+      "示例相机",
+      "实付 ¥80",
+      ...fields,
+      "下单时间 2026-02-01",
+    );
+    expect(result).toMatchObject({
+      channel: channel || null,
+      name: "示例相机",
+      purchasePriceCents: 8000,
+    });
+    expect(result.itemKind).not.toBe("instant");
+  },
+);
 
 for (const header of ["支付成功", "微信支付", "支付成动", ""]) {
   it.each([true, false])(

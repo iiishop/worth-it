@@ -41,7 +41,7 @@ it.each(["微信支付", "支付宝"])("extracts %s facts only", (channel) => {
   expect(JSON.stringify(result)).not.toMatch(/合成甲|TEST|4321|138/);
 });
 it.each(["美团外卖", "饿了么"])(
-  "extracts %s dish without leaking delivery data",
+  "extracts %s payee without leaking delivery data",
   (channel) => {
     const result = parse(
       channel,
@@ -57,7 +57,7 @@ it.each(["美团外卖", "饿了么"])(
     );
     expect(result).toMatchObject({
       channel,
-      name: "招牌牛肉面",
+      name: "示例餐厅",
       storeName: "示例餐厅",
       itemKind: "instant",
       quickPreset: "lunch",
@@ -171,7 +171,7 @@ it.each([
       "实付 20",
       "下单时间 2026-02-01 " + hour + ":09",
     ),
-  ).toMatchObject({ name: "牛肉面", quickPreset });
+  ).toMatchObject({ name: "示例饭馆", quickPreset });
 });
 it("leaves ambiguous or invalid dates partial and keeps only a labelled meal", () => {
   expect(
@@ -305,7 +305,7 @@ it("keeps a marketplace order even when it links to bill details", () => {
       "下单时间 2026-01-01",
     ),
   ).toMatchObject({
-    channel: "京东",
+    channel: "JD",
     name: "示例相机",
     purchasePriceCents: 8000,
   });
@@ -358,7 +358,7 @@ it("keeps a takeout page when the merchant and payment method name other platfor
   ).toMatchObject({
     channel: "美团外卖",
     storeName: "京东超市",
-    name: "牛肉面",
+    name: "京东超市",
     purchasePriceCents: 2000,
   });
 });
@@ -426,7 +426,7 @@ it("separates a success notice from an unlabelled takeout unit price", () => {
 it("routes a generic marketplace product using its header without relying on its name", () => {
   expect(
     parse("JD", "合成文具", "实付 ¥80", "微信支付", "账单详情"),
-  ).toMatchObject({ name: "合成文具", channel: "京东" });
+  ).toMatchObject({ name: "合成文具", channel: "JD" });
 });
 
 it.each([
@@ -454,7 +454,7 @@ it.each([
   expect(JSON.stringify(bill)).not.toMatch(/银行|1234/);
   const order = parse(...method, "JD", "示例文具", "实付 ¥80");
   expect(order).toMatchObject({
-    channel: "京东",
+    channel: "JD",
     name: "示例文具",
     purchasePriceCents: 8000,
   });

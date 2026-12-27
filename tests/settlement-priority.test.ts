@@ -14,9 +14,19 @@ function check(rows: string[], expected: number | null) {
     lines: lines.reverse(),
   });
   expect(JSON.stringify(result)).not.toContain("1234");
-  expect(screenshotPrice(result, "CNY")).toBe(expected);
+  expect(result.purchasePriceCents).toBe(expected);
+  expect(screenshotPrice(result, "CNY")).toBeNull();
+  if (expected !== null)
+    expect(result.fieldReviews?.[0].code).toBe("ambiguous_currency");
+  expect(applyScan(startDraft("2026-12-25"), result).paid).toBe("");
+  const explicit = parseOrderScreenshot({
+    imageWidth: 480,
+    imageHeight: 800,
+    lines: lines.map((r) => ({ ...r, text: r.text.replace("¥", "CNY ") })),
+  });
+  expect(screenshotPrice(explicit, "CNY")).toBe(expected);
   expect(screenshotPrice(result, "JPY")).toBeNull();
-  expect(applyScan(startDraft("2026-12-25"), result).paid).toBe(
+  expect(applyScan(startDraft("2026-12-25"), explicit).paid).toBe(
     expected === null ? "" : (expected / 100).toFixed(2),
   );
   expect(result.reviewReason).toBe(expected === null ? "payment" : null);

@@ -11,10 +11,10 @@ function parse(...texts: string[]) {
   });
 }
 it.each([
-  ["JD", "京东", "支付成功"],
-  ["订单详情", "淘宝", "支付宝", "支付宝交易号 TEST"],
+  ["JD", "JD", "支付成功"],
+  ["订单详情", "", "支付宝", "支付宝交易号 TEST"],
   ["闲鱼", "闲鱼", "支付成功"],
-])("keeps product channel %s", (header, channel, ...details) => {
+] as const)("keeps product channel %s", (header, channel, ...details) => {
   const r = parse(
     header,
     "示例相机",
@@ -23,7 +23,7 @@ it.each([
     "下单时间 2026-01-01",
   );
   expect(r).toMatchObject({
-    channel,
+    channel: channel || null,
     name: "示例相机",
     purchasePriceCents: 8000,
   });

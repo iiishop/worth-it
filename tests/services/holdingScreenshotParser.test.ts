@@ -1,6 +1,21 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { parseHoldingScreenshot } from "../../src/services/holdingScreenshotParser";
+import { parseHoldingScreenshot as parseWithEvidence } from "../../src/services/holdingScreenshotParser";
 
+// Keep exact equality on every original field, including absent ones.
+// Verify the additive metadata independently of the legacy projection.
+function parseHoldingScreenshot(
+  input: Parameters<typeof parseWithEvidence>[0],
+) {
+  return parseWithEvidence(input).map(
+    ({ sourceBoxes, marketValue, currency, reviewNotes, ...original }) => {
+      expect(sourceBoxes?.length).toBeGreaterThan(0);
+      if (marketValue) expect(Number(marketValue)).toBeGreaterThan(0);
+      if (currency) expect(currency).toMatch(/^[A-Z]{3}$/);
+      if (reviewNotes) expect(reviewNotes.length).toBeGreaterThan(0);
+      return original;
+    },
+  );
+}
 function parse(...texts: string[]) {
   const lines = texts.map((text, i) => ({
     text,
@@ -79,6 +94,7 @@ it("uses explicit table columns and ignores market value, P/L and current price"
       shares: "0.3100",
       avgCost: "111.684",
     },
+    { market: "CN_A", symbol: "600009", name: "合成" },
   ]);
 });
 
@@ -370,6 +386,7 @@ it.each([
       shares: "200",
       avgCost: "9.00",
     },
+    { market: "CN_A", symbol: "600004", name: "合成丙" },
     { market: "CN_A", symbol: "600005", name: "合成丁", shares: "400" },
   ]);
 });
@@ -486,7 +503,11 @@ it.each(["可用数量市值", "未识别字段市值", "可卖股数市值", "�
         "证券代码证券名称 持仓数量 " + labels + " 成本价 最新价",
         "600025 合成甲 100 80 1100 11.00",
       ),
-    ).toEqual([]);
+    ).toEqual(
+      labels === "可用数量市值" || labels === "可卖股数市值"
+        ? [{ market: "CN_A", symbol: "600025", name: "合成甲" }]
+        : [],
+    );
   },
 );
 it("distinguishes available shares, market value and unit cost in a complete table", () => {

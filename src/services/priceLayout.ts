@@ -10,7 +10,7 @@ function adjacent(left: PriceCell, right: PriceCell) {
     b = right.sources[0];
   if (a === b || (!a.box.height && !b.box.height)) return true;
   const h = Math.max(a.box.height, b.box.height);
-  if (sameBaseline(a, b)) return b.box.x - a.box.x - a.box.width <= h;
+  if (sameBaseline(a, b)) return true;
   if (continuesValue(left, right)) return true;
   // A sparse share sheet may space aligned rows up to four line heights apart.
   return (
@@ -22,7 +22,7 @@ function adjacent(left: PriceCell, right: PriceCell) {
 // The layout accepts unsupported annotations too. A foreign amount still
 // owns its business role even if it cannot populate the target currency.
 const token =
-  /\([^()\d]+\)|[a-z]{3}(?:\/[a-z]{3})*|[\p{Script=Han}]{1,4}[元圆币镑]|円|元|\p{Sc}|\d[\d,.]*/giu;
+  /\([^()\d]+\)|(?:HK|US)\$|美金|[a-z]{3}(?:\/[a-z]{3})*|[\p{Script=Han}]{1,4}[元圆币镑]|円|元|\p{Sc}|\d[\d,.]*/giu;
 export function priceParts(value: string) {
   const text = value.replace(/^[:\s]*[-−]?/, "");
   const markers: string[] = [];
