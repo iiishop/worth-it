@@ -48,7 +48,8 @@ export function Scanner({
 }) {
   const [keep, retain] = useState(false);
   const [source, show] = useState<Source>(),
-    [preview, view] = useState(""),
+    [candidate, stage] = useState(""),
+    [cropSource, cropFrom] = useState<Source>(),
     [running, run] = useState(false),
     [message, tell] = useState(""),
     [choose, pick] = useState(false),
@@ -139,7 +140,7 @@ export function Scanner({
   }
   async function start(input: string | File, mode?: "order" | "photo") {
     stop();
-    retain(false);
+    stage("");
     pick(false);
     run(true);
     tell("正在本机识别");
@@ -148,9 +149,7 @@ export function Scanner({
     try {
       const dataUrl = typeof input === "string" ? input : await compress(input);
       if (id !== ticket.current) return;
-      set(clearScan);
-      view(dataUrl);
-      show(undefined);
+      stage(dataUrl);
       const raw = await recognizeText({ dataUrl });
       if (id !== ticket.current) return;
       if (!raw) throw Error();
@@ -177,6 +176,20 @@ export function Scanner({
             )
           : null;
       if (id !== ticket.current) return;
+      // A pending image can be previewed or retried without becoming
+      // the source of the accepted draft. Commit only after the last await.
+      if (
+        !result.reviewReason &&
+        !result.name &&
+        !result.channel &&
+        result.purchasePriceCents === null &&
+        !result.purchaseDate
+      ) {
+        tell("没认清，请重选图片或手动填写");
+        return;
+      }
+      stage("");
+      retain(false);
       show({
         url: dataUrl,
         w: raw.imageWidth,
@@ -191,16 +204,6 @@ export function Scanner({
             ? "金额归属不明，请核对单件实付"
             : "有多件商品，请核对单件实付",
         );
-        return;
-      }
-      if (
-        !mode &&
-        !result.name &&
-        !result.channel &&
-        result.purchasePriceCents === null &&
-        !result.purchaseDate
-      ) {
-        tell("没认清，请重选图片或手动填写");
         return;
       }
       const cover =
@@ -235,6 +238,7 @@ export function Scanner({
       clearTimeout(timer.current);
     };
   }, []);
+  const preview = running ? candidate : source?.url || candidate;
   const scan = d.scan;
   const native = Capacitor.getPlatform() === "android";
   const title =
@@ -371,8 +375,8 @@ export function Scanner({
                 <button onClick={stop}>停止识别</button>
               ) : (
                 <>
-                  {preview && !source && (
-                    <button onClick={() => start(preview)}>重试识图</button>
+                  {candidate && (
+                    <button onClick={() => start(candidate)}>重试识图</button>
                   )}
                 </>
               )}
@@ -460,7 +464,7 @@ export function Scanner({
       )}
       {source && (
         <div className="row wrap scanActions">
-          <button onClick={() => open("crop")}>
+          <button onClick={() => cropFrom(source)}>
             {d.image ? "微调裁剪" : "手动裁剪"}
           </button>
           <button onClick={replace}>重新换图</button>
@@ -472,14 +476,13 @@ export function Scanner({
         </div>
       )}
 
-      {modal === "crop" &&
-        source &&
+      {cropSource &&
         createPortal(
           <Crop
-            source={source}
+            source={cropSource}
             close={(image) => {
               if (image) set((old) => edit(old, { image }));
-              open("");
+              cropFrom(undefined);
             }}
           />,
           document.body,

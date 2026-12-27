@@ -22,10 +22,54 @@ const total = new RegExp(
   "(?:共计?|合计|总计|^)(" + numeral + ")(?:件|笔订单)(?!套|装)",
   "g",
 );
-const unit = new RegExp(
-  "(?:数量:?\\s*[×xX*]?|[×xX*])\\s*(" + numeral + ")(?=件|$|[,，;；\\s])",
+// A count has a syntactic role. A numeric model suffix or a dimension
+// inside a title is not an item count. A dedicated quantity column,
+// explicit label, unit price or variant can introduce a multiplier.
+const count = new RegExp(
+  "(数量:?\\s*[×xX*]?|[×xX*])\\s*(" +
+    numeral +
+    ")(?=件(?!套|装)|$|[,，;；\\s])",
   "g",
 );
+const standalone = /^(?:×|[xX*]\s*\d)\d*$/;
+const variant = /(?:规格|颜色|尺码|容量|已选|色|码|款|版|GB|TB|毫升|厘米|寸)$/i;
+function counts(text: string) {
+  const result: string[] = [];
+  for (const match of text.matchAll(count)) {
+    const before = text.slice(0, match.index).trimEnd();
+    const explicit = match[1].startsWith("数量");
+    const unitPrice = /(?:¥\s*[\d,.]+|[\d,.]+元)$/.test(before);
+    if (
+      explicit ||
+      !before ||
+      unitPrice ||
+      variant.test(before) ||
+      (match[1] === "×" && !/\d$/.test(before))
+    )
+      result.push(match[2]);
+  }
+  return result;
+}
+
+const merged = ["合并支付", "合并付款", "合单", "多件商品", "多笔订单"];
+function mergedPayment(rows: OcrLine[], start: number) {
+  let part = rows[start].text.replace(/\s/g, "");
+  for (let i = start; part; i++) {
+    if (merged.some((word) => part.includes(word))) return true;
+    const next = rows[i + 1];
+    if (
+      !next ||
+      !merged.some((word) => word.startsWith(part)) ||
+      !neighbours(rows[i], next)
+    )
+      break;
+    const fragment = next.text.replace(/\s/g, "");
+    if (!fragment) break;
+    part += fragment;
+  }
+  return false;
+}
+
 const single = (n: string) => n === "一" || Number(n) === 1;
 const prefix = /(?:共计?|合计|总计|数量:?|[×xX*])$/;
 const digits = new RegExp("^" + numeral + "(?:件|笔订单)?$");
@@ -69,6 +113,7 @@ function purchaseRows(boxes: OcrLine[]) {
 // constrain the whole purchase, not an additional product.
 export function reviewOrder(
   lines: OcrLine[],
+  mask: Set<OcrLine>,
   titles: OcrLine[],
   payments: Payment[],
 ): ReviewReason | null {
@@ -78,17 +123,29 @@ export function reviewOrder(
   );
   const products: { priced: boolean; counted: boolean }[] = [];
   let newTitle = false;
-  for (const row of purchaseRows(lines)) {
+  // Never reintroduce masked data into fields or combine fragments across
+  // a mask. A suppressed quantity column invalidates payment attribution.
+  const visible: OcrLine[] = [];
+  for (const line of lines) {
+    if (!mask.has(line)) {
+      visible.push(line);
+      continue;
+    }
+    if (standalone.test(line.text)) return "quantity";
+    visible.push({ box: line.box, text: "" });
+  }
+  const rows = purchaseRows(visible);
+  for (const [i, row] of rows.entries()) {
     const compact = row.text.replace(/\s/g, "");
-    if (/合并付|合单|多件商品|多笔订单/.test(compact)) return "products";
+    if (mergedPayment(rows, i)) return "products";
     for (const match of compact.matchAll(total))
       if (!single(match[1])) return "quantity";
     if (/数量:?$|×$/.test(compact)) return "quantity";
-    const quantities = Array.from(row.text.matchAll(unit));
-    if (quantities.some((m) => !single(m[1]))) return "quantity";
+    const priced = listPrices.has(row.box);
+    const quantities = counts(row.text);
+    if (quantities.some((n) => !single(n))) return "quantity";
     if (quantities.length > 1) return "products";
-    const counted = quantities.length === 1,
-      priced = listPrices.has(row.box);
+    const counted = quantities.length === 1;
     // A wrapped title without a second price or count is still one item.
     if (
       titleBoxes.has(row.box) &&
@@ -118,7 +175,7 @@ export function reviewOrder(
   if (
     winners.length > 1 ||
     winners[0]?.multiple ||
-    (!lines.some((row) => row.text.includes("闲鱼")) &&
+    (!visible.some((row) => row.text.includes("闲鱼")) &&
       payments.filter((p) => p.rank >= 4).length > 1)
   )
     return "payment";

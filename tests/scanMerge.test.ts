@@ -234,3 +234,52 @@ it("keeps payment tokens distinct from unit labels and ignores malformed prices"
     receipt(["京东", "合成耳机", "×", "1", "实付 ¥88"]).purchasePriceCents,
   ).toBe(8800);
 });
+
+it.each([
+  ["合并", "付款"],
+  ["合", "并", "支", "付"],
+  ["收货地址", "合并", "支付"],
+  ["合并支", "付"],
+  ["收货地址", "蓝色 x2"],
+  ["¥44 X2"],
+  ["型号 X200", "数量:2"],
+  ["规格 1920×1080", "¥44 ×2"],
+  ["合成手机 vivo X200", "蓝色 ×2"],
+])(
+  "does not use a payment shared across adjacent tokens %j",
+  (...parts: string[]) => {
+    const r = receipt(["京东", "合成耳机", ...parts, "实付款 ¥88"]);
+    expect(r.reviewReason).toBeTruthy();
+    expect(r).toMatchObject({
+      purchasePriceCents: null,
+      thumbnailCropBox: null,
+    });
+  },
+);
+it.each([
+  "合成手机 vivo X200 ¥99",
+  "相框尺寸 20 × 30",
+  "设备 3×4×5",
+  "工具 2件套",
+  "耳机型号 X200",
+])("keeps descriptive numbers in %s", (name) => {
+  expect(receipt(["京东", name, "共1件", "实付款 ¥88"])).toMatchObject({
+    reviewReason: null,
+    purchasePriceCents: 8800,
+  });
+});
+it("does not stitch a payment label across a mask or a distant group", () => {
+  expect(
+    receipt(["京东", "合成耳机", "合并", "收货地址", "付款", "实付 ¥88"])
+      .reviewReason,
+  ).toBeNull();
+  const r = parseOrderScreenshot({
+    imageWidth: 720,
+    imageHeight: 1600,
+    lines: ["合并", "支付", "实付款 ¥88"].map((text, i) => ({
+      text,
+      box: { x: 0.3, y: 0.1 + i * 0.32, width: 0.2, height: 0.02 },
+    })),
+  });
+  expect(r.reviewReason).toBeNull();
+});

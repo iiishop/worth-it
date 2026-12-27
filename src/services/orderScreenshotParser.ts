@@ -294,8 +294,10 @@ function orderLines(input: OcrResult) {
   );
   const cutoff = ordered.findIndex((row) => feed.test(row.text));
   const rows = cutoff < 0 ? ordered : ordered.slice(0, cutoff);
-  const blocked = privateRows(rows);
-  const scopeRows: OcrLine[] = [];
+  // Keep the original privacy boundary separate from the stricter
+  // allowlist for copying titles and deriving thumbnail coordinates.
+  const mask = privateRows(rows);
+  const blocked = new Set(mask);
   const cards = confirmedCards(rows, blocked);
   const slot = productSlot(rows, blocked);
   slot?.parts.forEach((row) => cards.add(row));
@@ -310,16 +312,6 @@ function orderLines(input: OcrResult) {
       restricted = true;
       continue;
     }
-    // A private section can contribute structural quantity markers but
-    // never free text, standalone payment digits or product titles.
-    if (
-      !restricted ||
-      cards.has(line) ||
-      /[×xX*]|数量|共计?|合计|总计|合并付|合单|多件商品|多笔订单|^\d{1,4}$|件$/.test(
-        text,
-      )
-    )
-      scopeRows.push(line);
     // A validated card admits its own rows only. Never reopen the rest
     // of the screenshot because a price or a platform label was found.
     if (!restricted || cards.has(line)) {
@@ -345,7 +337,7 @@ function orderLines(input: OcrResult) {
     channel ??= platformFact(ordered[cutoff].text);
     blocked.add(ordered[cutoff]);
   }
-  return { lines, factLines, channel, blocked, slot, scopeRows };
+  return { lines, factLines, channel, blocked, slot, rows, mask };
 }
 
 function summarizeLabels(input: OcrResult) {
@@ -372,7 +364,8 @@ export function parseOrderScreenshot(
     lines,
     factLines,
     channel: platform,
-    scopeRows,
+    rows,
+    mask,
     blocked,
     slot,
   } = orderLines(input);
@@ -398,7 +391,7 @@ export function parseOrderScreenshot(
   });
   const title =
     slot?.title ?? candidates.find((row) => row.box.x >= 0.22) ?? candidates[0];
-  const reviewReason = reviewOrder(scopeRows, candidates, payments);
+  const reviewReason = reviewOrder(rows, mask, candidates, payments);
   const purchasePriceCents = reviewReason ? null : price;
   const photo =
     !reviewReason &&
