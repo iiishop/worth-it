@@ -1,3 +1,5 @@
+import { reviewOrder, type Payment, readingOrder } from "./orderScope";
+import { productSlot, screenContent } from "./productSlot";
 import { day } from "../domain/model";
 import { toFen } from "./shareText";
 import { privateRows } from "./orderScreenshotPrivacy";
@@ -23,6 +25,9 @@ const categories: [OrderCategoryId, RegExp][] = [
   ["hobby", /手办|模型|盲盒|玩具|积木|潮玩|收藏|乐高/],
   ["digital", /手机|电脑|平板|相机|耳机|充电|快充|电源|CUKTEC|iPhone/i],
 ];
+export function categoryForName(name: string) {
+  return categories.find(([, re]) => re.test(name))?.[0];
+}
 const feed = /来拼小圈|品牌特卖|清仓.*折起|猜你喜欢|为你推荐/;
 const store = /店铺|旗舰店|专卖店|自营|京东自|超市|店$/;
 const date = /((?:19|20)\d{2})[-./年](\d{1,2})[-./月](\d{1,2})日?/;
@@ -73,6 +78,7 @@ function facts(lines: OcrLine[], channel: string | null) {
     channel === "淘宝" || channel === "天猫"
       ? ["创建时间", "付款时间", "下单时间", "支付时间"]
       : ["下单时间", "拼单时间", "付款时间", "支付时间", "创建时间"];
+  const payments: Payment[] = [];
   let priceRank = 0,
     dateRank = 0;
   let purchaseDate: string | null = null,
@@ -122,13 +128,22 @@ function facts(lines: OcrLine[], channel: string | null) {
             : key === "成交价" && channel === "闲鱼"
               ? 5
               : 4;
-      if (cents !== undefined && rank > priceRank) {
+      if (cents === undefined) continue;
+      payments.push({
+        box: lines[i].box,
+        rank,
+        multiple:
+          (field
+            .replace(/[-−]\s*¥[\d.,]+/g, "")
+            .match(/¥\s*[\d,.]+\s*元?|[\d,.]+\s*元/g)?.length ?? 0) > 1,
+      });
+      if (rank > priceRank) {
         purchasePriceCents = cents;
         priceRank = rank;
       }
     }
   }
-  return { purchaseDate, purchasePriceCents };
+  return { purchaseDate, purchasePriceCents, payments };
 }
 
 function inferBox(
@@ -136,9 +151,10 @@ function inferBox(
   title: OcrLine,
   nearby: OcrLine[],
   blocked: Set<OcrLine>,
+  anchored: boolean,
 ) {
   const { x, y, width: w, height: h } = title.box;
-  const width = Math.min(0.31, x - 0.06);
+  const width = Math.min(0.31, x - (anchored ? 0.05 : 0.06));
   const height = (width * input.imageWidth) / input.imageHeight;
   if (!(
     x >= 0.25 &&
@@ -160,17 +176,19 @@ function inferBox(
     )
       return null;
   }
-  const anchor = nearby.some(
-    ({ text, box }) =>
-      box.y >= y &&
-      box.y < y + height &&
-      box.x >= x - 0.05 &&
-      !discount.test(text) &&
-      (amount.test(text) ||
-        paid.test(text) ||
-        skuPrefix.test(text) ||
-        /套装|颜色|色|尺码|容量/.test(text)),
-  );
+  const anchor =
+    anchored ||
+    nearby.some(
+      ({ text, box }) =>
+        box.y >= y &&
+        box.y < y + height &&
+        box.x >= x - 0.05 &&
+        !discount.test(text) &&
+        (amount.test(text) ||
+          paid.test(text) ||
+          skuPrefix.test(text) ||
+          /套装|颜色|色|尺码|容量/.test(text)),
+    );
   return anchor ? { x: 0.03, y, width, height } : null;
 }
 
@@ -260,21 +278,29 @@ function platformFact(text: string) {
 const timeLabel = /^(?:下单|拼单|付款|支付|创建)时间/;
 
 function orderLines(input: OcrResult) {
-  const ordered = input.lines
-    .map(({ text, box }) => ({
-      text: text
-        .split("…")
-        .map((part) => part.normalize("NFKC"))
-        .join("…")
-        .trim()
-        .replace(trimEnd, ""),
-      box,
-    }))
-    .sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x);
+  const ordered = readingOrder(
+    input.lines
+      .filter(screenContent)
+      .map(({ text, box }) => ({
+        text: text
+          .split("…")
+          .map((part) => part.normalize("NFKC"))
+          .join("…")
+          .trim()
+          .replace(trimEnd, ""),
+        box,
+      }))
+      .sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x),
+  );
   const cutoff = ordered.findIndex((row) => feed.test(row.text));
   const rows = cutoff < 0 ? ordered : ordered.slice(0, cutoff);
-  const blocked = privateRows(rows);
+  // Keep the original privacy boundary separate from the stricter
+  // allowlist for copying titles and deriving thumbnail coordinates.
+  const mask = privateRows(rows);
+  const blocked = new Set(mask);
   const cards = confirmedCards(rows, blocked);
+  const slot = productSlot(rows, blocked);
+  slot?.parts.forEach((row) => cards.add(row));
   const lines: OcrLine[] = [];
   const factLines: OcrLine[] = [];
   let channel: string | null = null;
@@ -311,7 +337,7 @@ function orderLines(input: OcrResult) {
     channel ??= platformFact(ordered[cutoff].text);
     blocked.add(ordered[cutoff]);
   }
-  return { lines, factLines, channel, blocked };
+  return { lines, factLines, channel, blocked, slot, rows, mask };
 }
 
 function summarizeLabels(input: OcrResult) {
@@ -334,9 +360,22 @@ function summarizeLabels(input: OcrResult) {
 export function parseOrderScreenshot(
   input: OcrResult,
 ): OrderScreenshotParseResult {
-  const { lines, factLines, channel, blocked } = orderLines(input);
+  const {
+    lines,
+    factLines,
+    channel: platform,
+    rows,
+    mask,
+    blocked,
+    slot,
+  } = orderLines(input);
+  const channel = platform ?? (slot ? "拼多多" : null);
   const { imageLabels, visual } = summarizeLabels(input);
-  const { purchaseDate, purchasePriceCents } = facts(factLines, channel);
+  const {
+    purchaseDate,
+    purchasePriceCents: price,
+    payments,
+  } = facts(factLines, channel);
   const merchantIndex = lines.findIndex(({ text }) => store.test(text));
   const merchant = lines[merchantIndex];
   const candidates = lines.filter(({ text }, i) => {
@@ -350,8 +389,12 @@ export function parseOrderScreenshot(
       /[\p{Script=Han}a-z]{2}/iu.test(text)
     );
   });
-  const title = candidates.find((row) => row.box.x >= 0.22) ?? candidates[0];
+  const title =
+    slot?.title ?? candidates.find((row) => row.box.x >= 0.22) ?? candidates[0];
+  const reviewReason = reviewOrder(rows, mask, candidates, payments);
+  const purchasePriceCents = reviewReason ? null : price;
   const photo =
+    !reviewReason &&
     !channel &&
     purchasePriceCents === null &&
     !purchaseDate &&
@@ -360,10 +403,9 @@ export function parseOrderScreenshot(
   const name = photo
     ? (visual?.[1] ?? null)
     : title?.text.replace(amount, "").trim() || null;
-  const nearby = lines.slice(
-    lines.indexOf(title) + 1,
-    lines.indexOf(title) + 4,
-  );
+  const nearby = slot
+    ? []
+    : lines.slice(lines.indexOf(title) + 1, lines.indexOf(title) + 4);
   const next = title && nearby.find(({ box }) => box.x >= title.box.x - 0.05);
   const skuSpec =
     !photo &&
@@ -380,7 +422,14 @@ export function parseOrderScreenshot(
       : null;
   const titleTruncated = !!name && /(?:…|\.{2,})$/.test(name);
   const thumbnailCropBox =
-    title && channel ? inferBox(input, title, nearby, blocked) : null;
+    !reviewReason &&
+    title &&
+    (channel ||
+      (purchaseDate &&
+        purchasePriceCents !== null &&
+        factLines.some((row) => paid.test(row.text))))
+      ? inferBox(input, title, nearby, blocked, !!slot)
+      : null;
   const modelHints: string[] = [];
   if (titleTruncated && thumbnailCropBox) {
     const { x, y, width, height } = thumbnailCropBox;
@@ -397,16 +446,14 @@ export function parseOrderScreenshot(
         modelHints.push(text);
     }
   }
-  const matched = categories.find(([, re]) =>
-    re.test([name, skuSpec, ...modelHints].join(" ")),
-  );
-  const suggestedCategoryId =
-    matched?.[0] ?? visual?.[2] ?? (name ? "other" : null);
+  const matched = categoryForName([name, skuSpec, ...modelHints].join(" "));
+  const suggestedCategoryId = matched ?? visual?.[2] ?? (name ? "other" : null);
   const warnings: string[] = [];
   if (!name || purchasePriceCents === null || !purchaseDate || !channel)
     warnings.push("partial");
   if (titleTruncated) warnings.push("title_truncated");
   return {
+    reviewReason,
     recognitionMode: photo ? "product_photo" : "order_screenshot",
     imageLabels,
     name,
@@ -414,7 +461,7 @@ export function parseOrderScreenshot(
     purchasePriceCents,
     purchaseDate,
     channel,
-    storeName: photo ? null : (merchant?.text ?? null),
+    storeName: photo ? null : (slot?.store ?? merchant?.text ?? null),
     skuSpec,
     suggestedCategoryId,
     thumbnailCropBox,

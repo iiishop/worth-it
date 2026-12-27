@@ -31,6 +31,7 @@ const common = {
   ownerId: text,
   tags: z.array(z.string()).transform(normalizeTags),
   storeName: z.string().optional(),
+  objectClass: z.string().max(24).optional(),
   skuSpec: z.string().optional(),
   id: text,
   name: text,
@@ -90,6 +91,7 @@ export const downloadLanes = [1, 4, 8, 16] as const;
 export const stableVersion =
   /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 export const settingsSchema = z.strictObject({
+  themeMode: z.enum(["dark", "light", "system"]).catch("dark").default("dark"),
   hapticsEnabled: z.boolean(),
   currencySymbol: text,
   downloadLanes: z.literal(downloadLanes).default(16),

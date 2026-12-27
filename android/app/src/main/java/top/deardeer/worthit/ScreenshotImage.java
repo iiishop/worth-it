@@ -40,16 +40,8 @@ final class ScreenshotImage {
                 (context.getPackageName() + ".fileprovider").equalsIgnoreCase(uri.getHost())) {
                 throw new IOException();
             }
-            try (InputStream input = context.getContentResolver().openInputStream(uri);
-                 ByteArrayOutputStream output = new ByteArrayOutputStream()) {
-                if (input == null) throw new IOException();
-                byte[] chunk = new byte[16384];
-                int count;
-                while ((count = input.read(chunk)) > 0) {
-                    if (output.size() + count > MAX_BYTES) throw new IOException();
-                    output.write(chunk, 0, count);
-                }
-                bytes = output.toByteArray();
+            try (InputStream input = context.getContentResolver().openInputStream(uri)) {
+                return read(input);
             }
         } else {
             int comma = dataUrl.indexOf(',');
@@ -60,6 +52,22 @@ final class ScreenshotImage {
             bytes = Base64.decode(dataUrl.substring(comma + 1), Base64.DEFAULT);
         }
 
+        return decode(bytes);
+    }
+
+    static ScreenshotImage read(InputStream input) throws IOException {
+        if (input == null) throw new IOException();
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        byte[] chunk = new byte[16384];
+        int count;
+        while ((count = input.read(chunk)) > 0) {
+            if (output.size() + count > MAX_BYTES) throw new IOException();
+            output.write(chunk, 0, count);
+        }
+        return decode(output.toByteArray());
+    }
+
+    private static ScreenshotImage decode(byte[] bytes) throws IOException {
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inJustDecodeBounds = true;
         BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
@@ -89,7 +97,24 @@ final class ScreenshotImage {
             ? new ScreenshotImage(bitmap, h, w) : new ScreenshotImage(bitmap, w, h);
     }
 
+    String cameraJpeg() throws IOException {
+        int w = bitmap.getWidth(), h = bitmap.getHeight();
+        float scale = 1440f / Math.max(w, h);
+        if (scale >= 1) return jpeg();
+        Bitmap small = Bitmap.createScaledBitmap(bitmap, Math.max(1, Math.round(w * scale)),
+            Math.max(1, Math.round(h * scale)), true);
+        try {
+            return jpeg(small);
+        } finally {
+            small.recycle();
+        }
+    }
+
     String jpeg() throws IOException {
+        return jpeg(bitmap);
+    }
+
+    private static String jpeg(Bitmap bitmap) throws IOException {
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output) || output.size() > 3 * 1024 * 1024) {
             throw new IOException();

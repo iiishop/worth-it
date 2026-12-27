@@ -1,3 +1,4 @@
+import { objectClass } from "../data/categoryStats";
 import type { Library } from "../data/library";
 import { day, type ItemRecord } from "../domain/model";
 import { formatMoney } from "../domain/cost";
@@ -28,6 +29,17 @@ export function startDraft(
 ) {
   return {
     base,
+    ownerId: base?.ownerId ?? "self",
+    tags: base?.tags ?? [],
+    scan: undefined as Scan | undefined,
+    initial: {
+      date: today,
+      category,
+      channel: "其他",
+      paid: "",
+      name: "",
+      image: "",
+    },
     id: base?.id ?? crypto.randomUUID(),
     name: base?.name ?? "",
     category: base?.categoryId ?? category,
@@ -103,8 +115,19 @@ function switchSource(
     next.stamp = undefined;
   }
   if (!d.manual.has("image") && !d.image.startsWith("data:")) next.image = "";
-  if (mode !== "submit" && !d.base && !d.manual.has("name")) next.name = "";
-  if (mode !== "submit" && !d.base && !d.manual.has("channel"))
+  if (
+    mode !== "submit" &&
+    !d.base &&
+    !d.scan?.fields.name &&
+    !d.manual.has("name")
+  )
+    next.name = "";
+  if (
+    mode !== "submit" &&
+    !d.base &&
+    !d.scan?.fields.channel &&
+    !d.manual.has("channel")
+  )
     next.channel = "其他";
   return next;
 }
@@ -184,10 +207,11 @@ export function validate(draft: Draft, today: string) {
   const now = Math.max(Date.now(), (d.base?.updatedAt ?? 0) + 1);
   const item: ItemRecord = {
     id: d.id,
-    ownerId: d.base?.ownerId ?? "self",
-    tags: d.base?.tags ?? [],
-    storeName: d.base?.storeName,
-    skuSpec: d.base?.skuSpec,
+    ownerId: d.ownerId,
+    tags: d.tags,
+    objectClass: d.base ? d.base.objectClass : d.scan && objectClass(d.scan),
+    storeName: d.base ? d.base.storeName : d.scan?.storeName,
+    skuSpec: d.base ? d.base.skuSpec : d.scan?.skuSpec,
     name: d.name.trim(),
     categoryId: d.category,
     channel: d.channel,
@@ -244,4 +268,67 @@ function sameItem(a?: ItemRecord, b?: ItemRecord) {
       ? JSON.stringify(a.tags) === JSON.stringify(b.tags)
       : Reflect.get(a, key) === Reflect.get(b, key),
   );
+}
+
+type ScanKey = "name" | "paid" | "date" | "category" | "channel" | "image";
+type Scan = {
+  fields: Partial<Record<ScanKey, string>>;
+  applied: ScanKey[];
+  storeName?: string;
+  skuSpec?: string;
+  imageLabels: import("../services/orderScreenshotTypes").ImageLabel[];
+  modelHints: string[];
+  truncated: boolean;
+  photo: boolean;
+};
+export function clearScan(d: Draft): Draft {
+  const next = { ...d, scan: undefined };
+  for (const key of d.scan?.applied ?? []) {
+    if (!d.manual.has(key) && d[key] === d.scan?.fields[key])
+      next[key] = d.initial[key];
+  }
+  return next;
+}
+
+export function applyScan(
+  d: Draft,
+  result: import("../services/orderScreenshotTypes").OrderScreenshotParseResult,
+  image?: string,
+): Draft {
+  const fields: Scan["fields"] = {};
+  if (result.name) fields.name = result.name;
+  if (result.purchasePriceCents !== null)
+    fields.paid = amount(result.purchasePriceCents);
+  if (result.purchaseDate) fields.date = result.purchaseDate;
+  if (result.channel) fields.channel = result.channel;
+  if (result.suggestedCategoryId && result.suggestedCategoryId !== "other")
+    fields.category = result.suggestedCategoryId;
+  if (image) fields.image = image;
+  const next = clearScan(d);
+  const applied: ScanKey[] = [];
+  for (const key of Object.keys(fields) as ScanKey[]) {
+    if (
+      (key !== "image" &&
+        result.recognitionMode === "product_photo" &&
+        result.confidence < 0.8) ||
+      d.manual.has(key) ||
+      d.base ||
+      next[key] !== d.initial[key] ||
+      (key === "category" && next.category !== "other")
+    )
+      continue;
+    next[key] = fields[key]!;
+    applied.push(key);
+  }
+  next.scan = {
+    fields,
+    applied,
+    storeName: result.storeName ?? undefined,
+    skuSpec: result.skuSpec ?? undefined,
+    imageLabels: result.imageLabels,
+    modelHints: result.modelHints,
+    truncated: result.titleTruncated,
+    photo: result.recognitionMode === "product_photo",
+  };
+  return next;
 }
