@@ -49,7 +49,34 @@ function neighbours(left: OcrLine, right: OcrLine) {
   return gap <= Math.min(left.box.height, right.box.height);
 }
 
-function* segments(row: OcrLine[], grammar: Grammar) {
+// A footer can contain multiple controls and real settlement fields.
+// Only compact a continuous title, preserving the other cells for KV parsing.
+function* segments(row: OcrLine[], grammar: Grammar, footerRow: boolean) {
+  let start = 0;
+  if (footerRow) {
+    for (let i = 0; i < row.length;) {
+      const first = i++;
+      while (
+        i < row.length &&
+        neighbours(row[i - 1], row[i]) &&
+        !label(row[i].text, grammar.head)
+      )
+        i++;
+      const cells = row.slice(first, i);
+      const text = cells
+        .map((c) => c.text)
+        .join("")
+        .replace(/\s/g, "");
+      if (label(text, grammar.head) || !grammar.action(text)) continue;
+      if (start < first) yield* splitFields(row.slice(start, first), grammar);
+      yield { cells, text };
+      start = i;
+    }
+  }
+  if (start < row.length) yield* splitFields(row.slice(start), grammar);
+}
+
+function* splitFields(row: OcrLine[], grammar: Grammar) {
   let cells: OcrLine[] = [];
   let text = "";
   for (const cell of row) {
@@ -69,7 +96,10 @@ function* segments(row: OcrLine[], grammar: Grammar) {
           !title &&
           (grammar.action(token) ||
             grammar.action(text) ||
-            (!open && (grammar.startsField(token) || grammar.head.test(token))))
+            (!open &&
+              (grammar.startsField(token) ||
+                label(token, grammar.head) ||
+                (pending && !neighbours(last, cell)))))
         ) {
           yield { cells, text };
           cells = [];
@@ -93,6 +123,14 @@ export function follows(field: Field, next: Field) {
   return height === 0 || b.y - a.y - a.height <= 2 * height;
 }
 
+// A key may bind a distant value. Once bound, continuation belongs to
+// the value column, using the most recent source (also for inline KVs).
+export function continuesValue(field: Field, next: Field) {
+  const a = field.sources[field.sources.length - 1];
+  const b = next.sources[0];
+  return follows(field, next) && neighbours(a, b) && neighbours(b, a);
+}
+
 export function bindValue(
   field: Field,
   value: string,
@@ -114,7 +152,14 @@ export function receiptLayout(
   let previous: OcrLine | undefined;
   let detail = false;
   for (const baseline of baselines(rows)) {
-    for (const { cells, text } of segments(baseline, grammar)) {
+    const top = baseline[0].box;
+    const footerRow =
+      top.height > 0 &&
+      top.y > 0.78 &&
+      (fields.at(-1)?.zone === "footer" ||
+        (!!previous &&
+          top.y - previous.box.y - previous.box.height > 2 * top.height));
+    for (const { cells, text } of segments(baseline, grammar, footerRow)) {
       const [left, right] = cells;
       const masked = cells.some((line) => blocked.has(line));
       const last = fields.at(-1);
@@ -126,11 +171,7 @@ export function receiptLayout(
         ? left.box.y - previous.box.y - previous.box.height
         : 0;
       previous = left;
-      const footer =
-        !match &&
-        !pair &&
-        left.box.y > 0.78 &&
-        (gap > 2 * left.box.height || last?.zone === "footer");
+      const footer = !match && !pair && footerRow;
       if (
         last &&
         !footer &&

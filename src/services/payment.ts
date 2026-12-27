@@ -1,4 +1,10 @@
-import { follows, bindValue, receiptLayout, type Field } from "./receiptLayout";
+import {
+  continuesValue,
+  follows,
+  bindValue,
+  receiptLayout,
+  type Field,
+} from "./receiptLayout";
 import { recommendPaymentTags } from "./tagRecommender";
 import { day, type QuickPreset } from "../domain/model";
 import { isPrivateOrderText } from "./orderScreenshotPrivacy";
@@ -136,9 +142,40 @@ function statusValue(key: string, raw: string) {
   );
 }
 
-// Positive settlement facts survive even inside an annotation or a masked
-// line. Only join incomplete tokens, never remove a neighbouring field.
+// Build a read-only view for settlement only. Keep the original fields
+// intact so neither an individual veto nor a privacy boundary can be lost.
+function settlementRuns(fields: readonly Field[]) {
+  const runs = new Map<Field, string>();
+  let owner: Field | undefined;
+  let prior: Field | undefined;
+  let parts: string[] = [];
+  function close() {
+    if (owner && parts.length > 1) runs.set(owner, parts.join(""));
+    parts = [];
+    owner = undefined;
+  }
+  for (const f of fields) {
+    const word = compact(f.value);
+    const action = help.test(word) && !request.test(word);
+    const stop = f.guidance || contentSlot(f) || (f.key && !status.test(f.key));
+    if (stop || f.key || (prior && !continuesValue(prior, f))) close();
+    const openValue =
+      owner &&
+      status.test(owner.key) &&
+      (!/成功$/.test(owner.value) || /^\p{P}/u.test(word));
+    if (!stop && (!action || openValue)) {
+      owner ??= f;
+      parts.push(word);
+    }
+    if (action) close();
+    prior = f;
+  }
+  close();
+  return runs;
+}
+
 function vetoed(fields: Field[]) {
+  const runs = settlementRuns(fields);
   return fields.some((field, i) => {
     const { key, value } = field;
     if (refundSlot.test(key) || statusValue(key, value)) return true;
@@ -147,26 +184,34 @@ function vetoed(fields: Field[]) {
     if (refundEvent.test(text)) return true;
     if (field.guidance && !refundSlot.test(text)) return false;
     if (status.test(key)) text = text.replace(request, "");
+    const run = runs.get(field);
     if (
-      /(?:申请|原|未|待|已|原路|退|部分|全额)$/.test(text) ||
-      /^(?:退款|申请退款|原路退回)$/.test(text)
-    ) {
-      const next = fields[i + 1];
-      if (
-        next &&
-        follows(field, next) &&
-        !next.key &&
-        /^(?:成功|处理中|中|支付|付款|路|退|规则|到账时间说明|说明)/.test(
-          next.value,
-        )
-      )
-        text += compact(next.value);
-    }
+      run &&
+      (statusValue(key, run) ||
+        confirmed(run.replace(request, "")) ||
+        evidence.test(run.replace(request, "")))
+    )
+      return true;
     if (confirmed(text)) return true;
     if (help.test(text)) return false;
     if (evidence.test(text)) return true;
-    if (/^(?:退款|原路退回)$/.test(text) && fields[i - 1]?.value === "申请")
-      return false;
+    if (/^(?:退款|原路退回)$/.test(text)) {
+      const previous = fields[i - 1];
+      if (
+        previous &&
+        continuesValue(previous, field) &&
+        help.test(compact(previous.value) + text)
+      )
+        return false;
+      const next = fields[i + 1];
+      if (
+        next &&
+        !next.key &&
+        continuesValue(field, next) &&
+        help.test(text + compact(next.value))
+      )
+        return false;
+    }
     if (refund.test(text)) return true;
     return status.test(key) && /^(?:退[款回还])/.test(value);
   });
