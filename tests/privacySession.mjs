@@ -3,10 +3,49 @@ import { readFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import { preview } from "vite";
 import { reveal, background, pickWhileLocked } from "./reveal.mjs";
+import { installMarketBridge } from "./marketBridge.mjs";
+
+async function delayedProtection(browser) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await installMarketBridge(page);
+  await page.goto(server.resolvedUrls.local[0]);
+  await page.evaluate(() => {
+    const original = window.Capacitor.nativePromise;
+    window.Capacitor.nativePromise = (plugin, method, options) => {
+      if (plugin === "ScreenPrivacy" && method === "protect")
+        return new Promise((resolve) => (window.allowReveal = resolve));
+      return original(plugin, method, options);
+    };
+  });
+  await reveal(page);
+  await page.waitForFunction(() => !!window.allowReveal);
+  await locked(page);
+  await nativeLock(page);
+  await page.evaluate(() => window.allowReveal());
+  await page.waitForFunction(() => document.readyState === "complete");
+  await locked(page);
+  await page.close();
+}
 
 const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const browser = await chromium.launch();
 const button = (p, name) => p.getByRole("button", { name, exact: true }).last();
+async function nativeLock(page) {
+  // Android can lose focus while visibilityState is still visible. The
+  // acknowledgement must follow DOM redaction in the same JS call.
+  const state = await page.evaluate(() => {
+    const acknowledged = !window.dispatchEvent(
+      new Event("worthit:shield", { cancelable: true }),
+    );
+    return {
+      acknowledged,
+      visible: !document.hidden,
+      exposed: /5432|合成耳机|¥/.test(document.body.innerHTML),
+    };
+  });
+  assert.deepEqual(state, { acknowledged: true, visible: true, exposed: false });
+}
 const open = async (ctx) => {
   const page = await ctx.newPage();
   await page.goto(server.resolvedUrls.local[0]);
@@ -46,6 +85,7 @@ async function drafts(ctx, quick) {
   const initial = await values();
   assert.deepEqual(initial, quick ? ["5432"] : ["合成耳机", "5432.10"]);
   for (const lock of [
+    () => nativeLock(page),
     () => background(page),
     () => button(peer, "隐藏薪资").click(),
   ]) {
@@ -125,8 +165,20 @@ try {
     reducedMotion: "reduce",
   });
   ctx.setDefaultTimeout(5000);
+  await delayedProtection(browser);
   await drafts(ctx, false);
   await drafts(ctx, true);
+  const salary = await open(ctx);
+  await button(salary, "账本").click();
+  await salary.locator(".payLink:visible").first().click();
+  const amount = salary.getByLabel("税后到手", { exact: true });
+  await amount.fill("5432");
+  await nativeLock(salary);
+  await nativeLock(salary);
+  await salary.getByText("薪资已隐藏").waitFor();
+  await button(salary, "显示薪资").click();
+  assert.equal(await amount.inputValue(), "5432");
+  await salary.close();
   await restore(ctx);
   console.log(
     "Foreground and peer locks, picker cancellation, same-name retry and restore passed",

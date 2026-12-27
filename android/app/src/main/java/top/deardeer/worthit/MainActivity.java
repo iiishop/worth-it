@@ -2,6 +2,9 @@ package top.deardeer.worthit;
 
 import android.content.res.Configuration;
 import android.graphics.drawable.ColorDrawable;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.WebView;
 import com.getcapacitor.BridgeActivity;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -29,6 +32,7 @@ public class MainActivity extends BridgeActivity {
         // BridgeActivity creates the WebView in super.onCreate. Never repair a live database.
         if (firstLaunch.compareAndSet(true, false)) storageReady = IndexedDbWalRepair.repairBeforeWebView(this);
         registerPlugin(WindowTheme.class);
+        registerPlugin(ScreenPrivacy.class);
         registerPlugin(BackupFile.class);
         registerPlugin(AppUpdaterPlugin.class);
         registerPlugin(OrderScreenshotPlugin.class);
@@ -39,12 +43,95 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(state);
         getWindow().setBackgroundDrawable(backdrop);
         if (bridge == null) return;
+        shield = new View(this);
+        shield.setClickable(true);
+        shield.setVisibility(View.GONE);
+        addContentView(shield, new ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         appearance(getPreferences(0).getString("appearance", "dark"));
         if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false);
     }
 
+    private long captureGeneration;
+
+    boolean protectCapture() {
+        if (!resumed || !hasWindowFocus() || shield == null || shield.isShown()) return false;
+        captureGeneration++;
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        return true;
+    }
+
+    void masked() {
+        if (bridge == null || isDestroyed()) return;
+        bridge.getWebView().postVisualStateCallback(++captureGeneration,
+            new WebView.VisualStateCallback() {
+                @Override public void onComplete(long id) {
+                    if (id == captureGeneration && !isDestroyed())
+                        getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+                }
+            });
+    }
+
+    // Recents can display the live surface without pausing the WebView.
+    // Keep it rendering behind an opaque layer until a redacted frame is ready.
+    private View shield;
+    private long transition;
+    private boolean resumed;
+    private static final String LOCK =
+        "!window.dispatchEvent(new Event('worthit:shield',{cancelable:true}))";
+
+    private void cover() {
+        if (shield == null) return;
+        transition++;
+        shield.setVisibility(View.VISIBLE);
+        WebView web = bridge.getWebView();
+        web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        web.evaluateJavascript(LOCK, null);
+    }
+
+    private boolean returning(long id) {
+        return resumed && hasWindowFocus() && transition == id && !isDestroyed()
+            && shield != null && shield.getVisibility() == View.VISIBLE;
+    }
+
+    private void revealMaskedFrame(long id) {
+        if (!returning(id)) return;
+        WebView web = bridge.getWebView();
+        web.evaluateJavascript(LOCK, acknowledged -> {
+            if (!returning(id)) return;
+            if (!"true".equals(acknowledged)) {
+                // The activity can lose focus before React has mounted.
+                web.postDelayed(() -> revealMaskedFrame(id), 100);
+                return;
+            }
+            web.postVisualStateCallback(id, new WebView.VisualStateCallback() {
+                @Override public void onComplete(long requestId) {
+                    if (!returning(requestId)) return;
+                    web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+                    shield.setVisibility(View.GONE);
+                    masked();
+                }
+            });
+        });
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        cover();
+        super.onUserLeaveHint();
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        resumed = true;
+        revealMaskedFrame(transition);
+    }
+
     @Override
     public void onPause() {
+        resumed = false;
+        cover();
         super.onPause();
         IndexedDbWalRepair.syncLogsAsync(this);
     }
@@ -66,6 +153,7 @@ public class MainActivity extends BridgeActivity {
         int canvas = light ? 0xfff3f6fb : 0xff111318;
         android.view.Window window = getWindow();
         bridge.getWebView().setBackgroundColor(canvas);
+        if (shield != null) shield.setBackgroundColor(canvas);
         backdrop.setColor(canvas);
         androidx.core.view.WindowInsetsControllerCompat bars =
             androidx.core.view.WindowCompat.getInsetsController(window, window.getDecorView());
@@ -80,8 +168,12 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onWindowFocusChanged(boolean focused) {
+        if (!focused) cover();
         super.onWindowFocusChanged(focused);
-        if (focused && bridge != null) appearance(mode);
+        if (focused && bridge != null) {
+            appearance(mode);
+            revealMaskedFrame(transition);
+        }
     }
 
     @Override
