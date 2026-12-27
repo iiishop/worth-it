@@ -12,6 +12,7 @@ try {
     [412, 915, "debit"],
     [360, 780, "uncategorized"],
     [320, 480, "detached"],
+    [320, 480, "compact"],
     [320, 480, "payment"],
     [360, 780, "manual-refund", ["当前状态 支付成功（已退款）"]],
     [390, 844, "refund", ["当前状态 已退至原支付方式"]],
@@ -150,34 +151,35 @@ try {
           }
           if (method === "recognizeText")
             return new Promise((resolve) =>
-              // One blank line between related rows. A three-line gap denotes a separate section.
-              window.jobs.push((photo, quantity = 1, rows, pitch = 0.12) =>
-                resolve({
-                  imageWidth: 480,
-                  imageHeight: 800,
-                  imageLabels: photo
-                    ? [{ label: "Camera", confidence: 0.98 }]
-                    : [],
-                  lines: photo
-                    ? []
-                    : (
-                        rows ?? [
-                          "京东",
-                          "合成耳机…",
-                          "实付款 ¥88",
-                          "共" + quantity + "件",
-                          "下单时间 2026-01-01",
-                        ]
-                      ).map((text, i) => ({
-                        text,
-                        box: {
-                          x: 0.35,
-                          y: 0.1 + i * pitch,
-                          width: 0.45,
-                          height: 0.03,
-                        },
-                      })),
-                }),
+              // Match receiptSpacing.test.ts: a section break interrupts an otherwise regular column.
+              window.jobs.push(
+                (photo, quantity = 1, rows, pitch = 0.12, sectionGap = 0) =>
+                  resolve({
+                    imageWidth: 480,
+                    imageHeight: 800,
+                    imageLabels: photo
+                      ? [{ label: "Camera", confidence: 0.98 }]
+                      : [],
+                    lines: photo
+                      ? []
+                      : (
+                          rows ?? [
+                            "京东",
+                            "合成耳机…",
+                            "实付款 ¥88",
+                            "共" + quantity + "件",
+                            "下单时间 2026-01-01",
+                          ]
+                        ).map((text, i) => ({
+                          text,
+                          box: {
+                            x: 0.35,
+                            y: 0.1 + i * pitch + (i >= 5 ? sectionGap : 0),
+                            width: 0.45,
+                            height: 0.03,
+                          },
+                        })),
+                  }),
               ),
             );
           return {};
@@ -430,15 +432,16 @@ try {
       await page.close();
       continue;
     }
-    if (swap === "payment" || swap === "takeout" || swap === "detached") {
+    if (["payment", "takeout", "detached", "compact"].includes(swap)) {
       if (width === 320)
         await page.addStyleTag({ content: "html{font-size:200%!important}" });
       await page.waitForFunction(() => window.jobs?.length === 1);
       const coffee = swap !== "takeout";
       await page.evaluate(
-        ({ rows, pitch }) => window.jobs[0](false, 1, rows, pitch),
+        ({ rows, pitch, gap }) => window.jobs[0](false, 1, rows, pitch, gap),
         {
-          pitch: swap === "detached" ? 0.12 : 0.06,
+          pitch: swap === "compact" ? 0.06 : 0.12,
+          gap: swap === "detached" ? 0.06 : 0,
           rows: coffee
             ? [
                 "微信支付",
@@ -491,6 +494,7 @@ try {
           .getAttribute("aria-pressed"),
         "true",
       );
+      if (coffee) assert.equal(await field("name").inputValue(), "示例咖啡店");
       for (const rail of ["记录类型", "场景"]) {
         const selected = page.locator(
           '[aria-label="' + rail + '"] [aria-pressed=true]',
