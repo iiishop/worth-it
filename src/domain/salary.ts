@@ -149,12 +149,16 @@ export const pay = z.strictObject({
   special: special.prefault({}),
 });
 export type PayInput = z.input<typeof pay>;
-export interface Ytd {
+interface EmployerTotals {
   date: string;
   employer: string;
   balance: number;
   paid: number;
   relief: number;
+}
+export interface Ytd extends EmployerTotals {
+  // Keep the current employer at the top level for older saved payslips.
+  others?: EmployerTotals[];
   bonusUsed: boolean;
   housing?: "rent" | "mortgage";
 }
@@ -164,7 +168,13 @@ export function projectPay(value: PayInput, previous?: Ytd) {
     throw RangeError("请按实发日期顺序计算");
   const year = p.date.slice(0, 4);
   const annual = previous?.date.startsWith(year) ? previous : undefined;
-  const prior = annual?.employer === p.employer ? annual : undefined;
+  const accounts = new Map(annual?.others?.map((row) => [row.employer, row]));
+  if (annual) {
+    const { employer, date, balance, relief, paid } = annual;
+    accounts.set(employer, { employer, date, balance, relief, paid });
+  }
+  const prior = accounts.get(p.employer);
+  accounts.delete(p.employer);
   const months =
     Number(p.date.slice(5, 7)) -
     (prior
@@ -238,6 +248,7 @@ export function projectPay(value: PayInput, previous?: Ytd) {
     relief,
     paid,
     housing,
+    others: Array.from(accounts.values()),
     bonusUsed: !!(annual?.bonusUsed || separate),
   };
   return {

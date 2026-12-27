@@ -1,5 +1,5 @@
 import "fake-indexeddb/auto";
-import { periods } from "../src/domain/recurring";
+import { periods, currentDue } from "../src/domain/recurring";
 import { openingCost } from "../src/data/posting";
 import { cashFlowSummary } from "../src/domain/cashflow";
 import { planBase } from "../src/services/exchange";
@@ -428,4 +428,146 @@ it("restores a populated v5 IndexedDB ledger without losing prior manual salary 
     db.cashFlows.schema.indexes.find((i) => i.name === "periodKey")?.unique,
   ).toBe(true);
   await db.delete();
+});
+
+const monthly = {
+  ...rent,
+  firstDue: "2026-01-01",
+  currency: "CNY" as const,
+  shareBps: 10000,
+  amountMinor: 31000,
+  skip: [],
+};
+it("rejects unrepresentable next dates before replacing data and isolates an already stored bad rule", async () => {
+  const db = new Library("bad-interval");
+  await db.initialize();
+  await db.saveItem(item);
+  const valid = await db.exportBackup();
+  const broken = { ...monthly, unit: "days" as const, step: 9999999 };
+  for (const rule of [
+    broken,
+    { ...monthly, step: Number.MAX_SAFE_INTEGER },
+    { ...monthly, firstDue: "9999-12-31" },
+  ]) {
+    const v = JSON.parse(valid);
+    v.items = [];
+    v.engine.charges.push(rule);
+    const raw = JSON.stringify(v);
+    expect(() => db.previewBackup(raw)).toThrow();
+    await expect(db.importBackup(raw)).rejects.toThrow();
+    expect(await db.items.count()).toBe(1);
+  }
+  await db.charges.add(broken);
+  await db.initialize();
+  expect(await openingCost(db, monthly.firstDue)).toBeNull();
+  expect(await db.charges.get(broken.id)).toEqual(broken);
+  await db.importBackup(valid);
+  expect(await db.charges.count()).toBe(0);
+  await db.delete();
+});
+it("persists a pause across a backup while keeping the paid service and bimonthly anchors", async () => {
+  const db = new Library("pause-and-step");
+  await db.initialize();
+  await db.charges.add(monthly);
+  await scanDue(db, monthly.firstDue);
+  await db.charges.update(monthly.id, { active: false });
+  expect(await openingCost(db, "2026-01-15")).toBe(1000);
+  await scanDue(db, "2026-02-01");
+  await db.importBackup(await db.exportBackup());
+  await db.charges.update(monthly.id, { active: true });
+  await scanDue(db, "2026-03-01");
+  expect((await db.cashFlows.toArray()).map((f) => f.date)).toEqual([
+    "2026-01-01",
+    "2026-03-01",
+  ]);
+  expect(await openingCost(db, "2026-02-10")).toBe(0);
+  const bimonthly = {
+    ...monthly,
+    id: "double",
+    firstDue: "2026-01-31",
+    step: 2,
+  };
+  await db.charges.add(bimonthly);
+  await scanDue(db, "2026-03-31");
+  expect((await db.cashFlows.toArray()).map((f) => f.date).sort()).toEqual([
+    "2026-01-01",
+    "2026-01-31",
+    "2026-03-01",
+    "2026-03-31",
+  ]);
+  expect(dueDate(bimonthly, 4)).toBe("2026-09-30");
+  await db.delete();
+});
+it("keeps a partial refund proportional to its original locked share across base switches and restore", async () => {
+  const db = new Library("refund-lock"),
+    date = monthly.firstDue;
+  await db.initialize();
+  await db.charges.add(monthly);
+  await scanDue(db, date);
+  const v = JSON.parse(await db.exportBackup());
+  v.engine.postings[0].refund = 15500;
+  await db.importBackup(JSON.stringify(v));
+  expect(await openingCost(db, date)).toBe(500);
+  await (
+    await planBase(db, "USD", async () => ({ rate: "0.14", source: "fixture" }))
+  ).apply();
+  expect(await openingCost(db, date)).toBe(70);
+  await db.importBackup(await db.exportBackup());
+  expect(await openingCost(db, date)).toBe(70);
+  await (await planBase(db, "CNY")).apply();
+  expect(await openingCost(db, date)).toBe(500);
+  await db.delete();
+});
+it("reports unpriced active charges to the filtered ledger and recomputes after a cache fill", async () => {
+  const db = new Library("pending-ledger"),
+    date = monthly.firstDue;
+  await db.initialize();
+  await db.charges.add({ ...monthly, currency: "USD", tags: ["home"] });
+  const cost = async (owner = "", tag = "") =>
+    withFixedCosts(
+      0,
+      await db.postings.toArray(),
+      await db.cashFlows.toArray(),
+      date,
+      owner,
+      tag,
+      await db.charges.toArray(),
+    );
+  await scanDue(db, date);
+  expect(await cost()).toBeNull();
+  expect(await cost("partner")).toBe(0);
+  expect(await cost("self", "other")).toBe(0);
+  await db.fxCache.add({
+    date,
+    checkedOn: date,
+    rateToBase: "7",
+    currency: "USD",
+    baseCurrency: "CNY",
+  });
+  await scanDue(db, date);
+  expect(await cost("self", "home")).toBe(7000);
+  expect(await cost()).toBe(await openingCost(db, date));
+  await db.delete();
+});
+it("finds the same open service period at month ends, skipped dates and custom intervals", () => {
+  expect(currentDue(rent, "2024-01-30")).toBeUndefined();
+  expect(currentDue({ ...rent, active: false }, "2024-01-31")).toBeUndefined();
+  expect(currentDue(rent, "2024-03-01")).toBe("2024-02-29");
+  expect(currentDue(rent, "2024-04-10")).toBeUndefined();
+  expect(currentDue({ ...monthly, unit: "days", step: 10 }, "2026-01-24")).toBe(
+    "2026-01-21",
+  );
+  expect(
+    currentDue({ ...monthly, endInclusive: monthly.firstDue }, "2026-02-01"),
+  ).toBeUndefined();
+  expect(
+    withFixedCosts(0, [], [], "2026-01-24", "", "", [
+      { ...monthly, unit: "days", step: 9999999 },
+    ]),
+  ).toBeNull();
+  expect(
+    withFixedCosts(0, [], [], "2026-01-24", "", "", [
+      { ...monthly, active: false },
+    ]),
+  ).toBe(0);
 });

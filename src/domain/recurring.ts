@@ -5,7 +5,7 @@ import { day } from "./model";
 import { daysBetween, monthDay, plusDays } from "./civil";
 const id = z.string().min(1),
   money = z.int().nonnegative();
-export const chargeSchema = z
+const chargeFields = z
   .strictObject({
     id,
     name: id,
@@ -35,7 +35,15 @@ export const chargeSchema = z
       (!r.prices ||
         r.prices.every((p, i, a) => p.from > (i ? a[i - 1].from : r.firstDue))),
   );
-export type RecurringChargeRecord = z.infer<typeof chargeSchema>;
+export type RecurringChargeRecord = z.infer<typeof chargeFields>;
+export const chargeSchema = chargeFields.refine((rule) => {
+  // The range is half-open. The first service end must be a valid ISO day too.
+  try {
+    return dueDate(rule, 1) > rule.firstDue;
+  } catch {
+    return false;
+  }
+}, "下一期日期超出可记录范围");
 export const paySchema = z.strictObject({
   id,
   date: day,
@@ -52,23 +60,50 @@ const quote = z.strictObject({
   manual: z.boolean(),
 });
 export type Quote = z.infer<typeof quote>;
+function interval(rule: RecurringChargeRecord) {
+  if (rule.unit === "days")
+    return { days: z.int().positive().parse(rule.step) };
+  if (rule.unit === "week") return { days: 7 };
+  return {
+    months: { month: rule.step ?? 1, quarter: 3, halfYear: 6, year: 12 }[
+      rule.unit
+    ],
+  };
+}
 export function dueDate(rule: RecurringChargeRecord, index: number) {
   if (!Number.isSafeInteger(index) || index < 0) throw RangeError("无效期数");
   if (index === 0) return rule.firstDue;
-  if (rule.unit === "days" || rule.unit === "week")
-    return plusDays(
-      rule.firstDue,
-      index * (rule.unit === "week" ? 7 : z.int().positive().parse(rule.step)),
-    );
+  const { days, months } = interval(rule);
+  if (days !== undefined) return plusDays(rule.firstDue, index * days);
   return monthDay(
     rule.firstDue,
-    index * { month: 1, quarter: 3, halfYear: 6, year: 12 }[rule.unit],
+    index * months,
     rule.anchorDay ?? Number(rule.firstDue.slice(-2)),
   );
 }
+// Look up one service period in constant time for the live dashboard.
+export function currentDue(rule: RecurringChargeRecord, today: string) {
+  if (!rule.active || today < rule.firstDue) return;
+  const { days, months } = interval(rule);
+  const month = (d: string) =>
+    Number(d.slice(0, 4)) * 12 + Number(d.slice(5, 7));
+  const index = Math.floor(
+    days !== undefined
+      ? daysBetween(rule.firstDue, today) / days
+      : (month(today) - month(rule.firstDue)) / months,
+  );
+  const candidate = dueDate(rule, index);
+  const date = candidate > today ? dueDate(rule, index - 1) : candidate;
+  if (
+    (rule.endInclusive && date > rule.endInclusive) ||
+    rule.skip.includes(date)
+  )
+    return;
+  return date;
+}
 export function* periods(input: RecurringChargeRecord, through: string) {
   const rule = chargeSchema.parse(input);
-  if (!rule.active) return;
+
   const skip = new Set(rule.skip);
   let date = rule.firstDue;
   for (
@@ -80,7 +115,7 @@ export function* periods(input: RecurringChargeRecord, through: string) {
     const amountMinor =
       rule.prices?.filter((p) => p.from <= date).at(-1)?.amountMinor ??
       rule.amountMinor;
-    yield { date, end, skipped: skip.has(date), amountMinor };
+    yield { date, end, skipped: !rule.active || skip.has(date), amountMinor };
     date = end;
   }
 }

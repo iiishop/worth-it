@@ -8,7 +8,10 @@ import {
 } from "../domain/cashflow";
 import { convert, type Currency } from "../domain/currency";
 import {
+  chargeSchema,
+  currentDue,
   periods,
+  type RecurringChargeRecord,
   dailyLivingCost,
   periodKey,
   paySchema,
@@ -80,9 +83,17 @@ export function scanDue(db: Library, today: string, lookup?: Lookup) {
     const seen = new Set(await db.postings.toCollection().primaryKeys());
     const rows: Posting[] = [],
       flows: CashFlowRecord[] = [],
-      pending: string[] = [];
+      pending: string[] = [],
+      invalid: string[] = [];
     let missingToday = false;
     for (const r of await db.charges.toArray()) {
+      // Older versions could persist impossible dates. Leave the rule intact
+      // for repair and keep the rest of the library available.
+      if (!chargeSchema.safeParse(r).success) {
+        invalid.push(r.id);
+        missingToday = true;
+        continue;
+      }
       if (
         !(await db.owners.get(r.ownerId)) ||
         (r.categoryId && !(await db.categories.get(r.categoryId)))
@@ -177,7 +188,7 @@ export function scanDue(db: Library, today: string, lookup?: Lookup) {
     }
     await db.cashFlows.bulkAdd(flows);
     await db.postings.bulkAdd(rows);
-    return { added: rows.length, pending, missingToday };
+    return { added: rows.length, pending, invalid, missingToday };
   });
 }
 
@@ -189,8 +200,9 @@ export function openingCost(
   windowDays = 30,
 ) {
   return db.transaction("rw", [db.items, ...tables(db)], async () => {
-    const scan = await scanDue(db, today, lookup);
-    if (scan.missingToday) return null;
+    const { missingToday } = await scanDue(db, today, lookup);
+    if (missingToday) return null;
+
     const items = computeDailyLivingCost(
       await db.items.toArray(),
       windowDays,
@@ -211,7 +223,18 @@ export function withFixedCosts(
   today: string,
   owner = "",
   tag = "",
+  charges: RecurringChargeRecord[] = [],
 ) {
+  // Derive pending state from the same snapshot as the displayed cost. A
+  // previous scan result may already be stale after a restore or FX update.
+  const settled = new Set(rows.map((p) => p.periodKey));
+  for (const r of charges) {
+    if ((owner && owner !== r.ownerId) || (tag && !r.tags?.includes(tag)))
+      continue;
+    if (!chargeSchema.safeParse(r).success) return null;
+    const date = currentDue(r, today);
+    if (date && !settled.has(periodKey("charge", r.id, date))) return null;
+  }
   const flows = new Map(cash.map((f) => [f.periodKey, f]));
   const current: Posting[] = [];
   for (const p of rows) {
@@ -221,7 +244,16 @@ export function withFixedCosts(
     if (!flow) throw Error("周期流水缺失");
     if ((owner && flow.ownerId !== owner) || (tag && !flow.tags.includes(tag)))
       continue;
-    current.push({ ...p, amount: flowAmount(flow) });
+    const amount = flowAmount(flow);
+    // Refunds are recorded in the original base's minor units. Carry the
+    // refunded fraction to the new locked share without mutating history.
+    const refund = p.refund
+      ? Number(
+          (BigInt(p.refund) * BigInt(amount) * 2n + BigInt(p.amount)) /
+            (2n * BigInt(p.amount)),
+        )
+      : 0;
+    current.push({ ...p, amount, refund });
   }
   return dailyLivingCost(items, current, today);
 }

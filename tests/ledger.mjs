@@ -1,3 +1,4 @@
+import {recurringRecovery} from "./recurringRecovery.mjs"
 import { dock } from "./dock.mjs";
 import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
@@ -8,6 +9,7 @@ const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const url = server.resolvedUrls.local[0];
 const browser = await chromium.launch();
 try {
+  await recurringRecovery(browser,url)
   for (const [width, height] of [
     [320, 480],
     [360, 780],

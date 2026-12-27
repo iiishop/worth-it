@@ -112,6 +112,7 @@ export function Living({
       today,
       owner,
       tag,
+      data.charges,
     );
     spending = spendingSummary(items, today, { range });
     trend = spendingSummary(visible, today);
@@ -208,16 +209,22 @@ export function Living({
       <section className="sunrise">
         <h2>每日开机成本</h2>
         <div className="display">
-          <Money value={total} daily />
+          {total === null ? "待核" : <Money value={total} daily />}
         </div>
         <small>
           {start} — {today}
           <br />
-          {items.length
-            ? "在役好物按今天，消耗和日常按有效 " + daily.effectiveDays + " 天"
-            : "暂无记录"}
+          {total === null
+            ? "周期扣费待核，请检查汇率或扣费计划"
+            : items.length
+              ? "在役好物按今天，消耗和日常按有效 " +
+                daily.effectiveDays +
+                " 天"
+              : total
+                ? "周期扣费按服务天数分摊"
+                : "暂无记录"}
         </small>
-        {total !== daily.totalDailyLivingCents && (
+        {total !== null && total !== daily.totalDailyLivingCents && (
           <small>
             含周期扣费{" "}
             <Money value={total - daily.totalDailyLivingCents} daily /> ·

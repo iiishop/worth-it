@@ -169,3 +169,48 @@ it("rejects incompatible YTD housing claims and handles leap-year child eligibil
     "rent",
   );
 });
+it("retains each employer's balance across serialized A/B/A runs and shares only annual elections", () => {
+  const pay = { date: "2026-01-01", employer: "A", base: 1000000 };
+  const a = projectPay(pay);
+  const b = projectPay(
+    {
+      ...pay,
+      date: "2026-01-02",
+      employer: "B",
+      bonus: 50000,
+      eligible: true,
+      separateBonus: true,
+    },
+    a.ytd,
+  );
+  const again = projectPay(
+    { ...pay, date: "2026-01-03" },
+    JSON.parse(JSON.stringify(b.ytd)),
+  );
+  expect(again).toMatchObject({
+    taxable: 1500000,
+    withheld: 30000,
+    paid: 45000,
+    ytd: { bonusUsed: true },
+  });
+  const next = projectPay(
+    {
+      ...pay,
+      employer: "B",
+      date: "2026-02-01",
+      bonus: 100000,
+      eligible: true,
+      separateBonus: true,
+    },
+    again.ytd,
+  );
+  expect(next).toMatchObject({
+    fallback: true,
+    taxable: 1100000,
+    withheld: 18000,
+  });
+  expect(projectPay({ ...pay, date: "2027-01-01" }, next.ytd)).toMatchObject({
+    withheld: 15000,
+    ytd: { bonusUsed: false },
+  });
+});
