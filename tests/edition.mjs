@@ -43,7 +43,9 @@ try {
     await page.goto(server.resolvedUrls.local[0]);
     await tap("记一物");
     await shot("create");
+    await page.locator(".extra summary").tap();
     const channel = get("购买渠道 · 其他");
+    await channel.scrollIntoViewIfNeeded();
     if (width >= 360)
       assert(
         await channel.evaluate(
@@ -60,6 +62,7 @@ try {
     await field("paid").fill("7703.15");
     await field("current").fill("9243.78");
     await field("date").fill("2025-12-07");
+    await page.locator(".selectRow").last().tap();
     await tap("送女朋友");
     await page.getByLabel("自定义标签").fill("纪念");
     await tap("添加");
@@ -72,9 +75,9 @@ try {
     await page.locator(".card:visible").waitFor();
     assert.equal(await page.locator(".card").count(), 1);
     await shot("gift");
-    const amounts = page.locator(".passFigures .money");
+    const amounts = page.locator(".overview .money");
     assert.equal(
-      await amounts.first().locator(".sr-only").innerText(),
+      await amounts.last().locator(".sr-only").innerText(),
       "¥7,703.15",
     );
     assert.equal(await amounts.count(), 2);
@@ -98,21 +101,28 @@ try {
       );
     }
     assert.equal(await page.locator(".toast:visible").count(), 1);
-    await tap("切换归属");
+    await tap("筛选与排序");
     await tap("送女朋友");
+    await tap("应用");
     await tap("统计");
+    await tap("统计筛选");
     assert.equal(await get("送女朋友").getAttribute("aria-pressed"), "true");
     await tap("全部含已出退役");
     await tap("全部时间");
+    await tap("应用");
     await page.locator(".kpi").getByText("范围日均").waitFor();
+    await tap("统计筛选");
     await tap("全部");
+    await tap("应用");
     await page.locator(".kpi").getByText("全库日均").waitFor();
     await page.getByText(/热门标签 ·/).click();
     await page.locator(".ownerLine").filter({ hasText: "#纪念" }).click();
     await page.locator(".kpi").getByText("范围日均").waitFor();
     await tap("#纪念 ×");
+    await tap("统计筛选");
     await tap("送女朋友");
     await tap("在役物品");
+    await tap("应用");
     await page.getByText("2025 年", { exact: true }).first().click();
     await page.waitForTimeout(450);
     await page.waitForFunction(() => {
@@ -162,9 +172,11 @@ try {
     await shot("porcelain");
     await tap("筛选与排序");
     await tap("纪念");
+    await tap("应用");
     assert.equal(await page.locator(".card").count(), 1);
-    await tap("切换归属");
+    await tap("筛选与排序");
     await tap("我的");
+    await tap("应用");
     assert.equal(await page.locator(".card").count(), 0);
     await tap("清除筛选");
     await tap("设置");

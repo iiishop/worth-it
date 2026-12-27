@@ -18,7 +18,7 @@ function paint(light: boolean) {
   root.style.colorScheme = root.dataset.theme;
   document
     .querySelector('meta[name="theme-color"]')
-    ?.setAttribute("content", light ? "#F3F6FB" : "#111318");
+    ?.setAttribute("content", light ? "#F3F6FB" : "#090B10");
 }
 function useTheme(mode?: AppSettings["themeMode"], confirmed = false) {
   useLayoutEffect(() => {

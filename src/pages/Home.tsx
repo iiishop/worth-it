@@ -735,14 +735,6 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                   continued={!!savedQuick}
                   action={batch}
                   busy={busy}
-                  theme={() =>
-                    void prefs.save({
-                      themeMode:
-                        document.documentElement.dataset.theme === "light"
-                          ? "dark"
-                          : "light",
-                    })
-                  }
                   items={data.items}
                   categories={data.categories}
                   today={today}
@@ -868,6 +860,15 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
           <AnimatePresence>
             {item && (
               <Detail
+                source={
+                  tab !== "物品"
+                    ? "stats"
+                    : slice
+                      ? "slice"
+                      : kind === "consumable"
+                        ? "batches"
+                        : "home"
+                }
                 key={item.id}
                 items={data.items}
                 action={batch}

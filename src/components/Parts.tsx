@@ -64,10 +64,12 @@ export function Cover({
   category,
   image,
   preview = false,
+  anchor,
 }: {
   category: string;
   image?: string;
   preview?: boolean;
+  anchor?: string;
 }) {
   const quiet = useQuiet();
   const [failed, setFailed] = useState("");
@@ -77,6 +79,7 @@ export function Cover({
   return (
     <motion.span
       className="cover"
+      data-anchor={anchor}
       style={{
         background: has
           ? "var(--slot)"
@@ -423,4 +426,9 @@ export function Original({
       <ExternalLink size={16} />
     </a>
   );
+}
+
+export function chineseDate(day: string) {
+  const [y, m, d] = day.split("-");
+  return day ? y + "年" + Number(m) + "月" + Number(d) + "日" : "请选择日期";
 }

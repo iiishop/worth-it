@@ -1,6 +1,6 @@
 import { JournalDetail, type BatchAction } from "./Journal";
 import { Actions } from "../components/Actions";
-import { Labels, Tags } from "./Labels";
+import { Labels, Tags, Valuation } from "./Labels";
 import { parseAmount } from "../services/shareText";
 import { computeItemValuation } from "../domain/valuation";
 import { formatCurrency } from "../domain/currency";
@@ -30,7 +30,7 @@ import { compress } from "../services/photo";
 import { recognizeText } from "../services/nativeScreenshot";
 import { parseOrderScreenshot } from "../services/orderScreenshotParser";
 import { pulse } from "../services/haptics";
-import { useQuiet } from "../theme/motion";
+import { chineseDate } from "../components/Parts";
 import { Layer } from "../components/Layer";
 import {
   Badge,
@@ -52,6 +52,7 @@ import {
 } from "./workflow";
 
 type Props = {
+  source?: string;
   items: ItemRecord[];
   action: BatchAction;
   item: ItemRecord;
@@ -79,6 +80,7 @@ function Comparison({ item, today }: { item: ItemRecord; today: string }) {
   );
 }
 export function Detail({
+  source,
   items,
   action,
   item,
@@ -148,8 +150,7 @@ export function Detail({
   const request = useRef<AbortController | null>(null),
     timer = useRef<number>(0),
     copies = useRef(0);
-  const quiet = useQuiet(),
-    c = cost(item, today),
+  const c = cost(item, today),
     url = item.sourceUrl;
   const panel = useRef<HTMLDivElement>(null);
   const autoPending = useRef(!hasDraft);
@@ -285,25 +286,19 @@ export function Detail({
     ? { ...quick.base, currentPrice: candidate.value }
     : item;
   const estimated = computeItemValuation(value, today)?.estimatedDailyCostCents;
-  const detailTitle = useRef<HTMLHeadingElement>(null);
-  useLayoutEffect(() => {
-    const el = detailTitle.current?.closest<HTMLElement>(".detail");
-    if (!el) return;
-    const scroll = () =>
-      el.style.setProperty(
-        "--parallax",
-        quiet ? "0px" : Math.min(el.scrollTop * 0.22, 72) + "px",
-      );
-    scroll();
-    el.addEventListener("scroll", scroll);
-    return () => el.removeEventListener("scroll", scroll);
-  }, [quiet]);
   const compare = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (candidate) compare.current?.scrollIntoView({ block: "nearest" });
   }, [candidate]);
   return (
-    <Layer detail onEntered={entered} label="物品详情" close={back}>
+    <Layer
+      detail
+      source={source}
+      itemId={item.id}
+      onEntered={entered}
+      label="物品详情"
+      close={back}
+    >
       <div className="handle" />
       <header>
         <button aria-label="返回" onClick={back}>
@@ -354,9 +349,13 @@ export function Detail({
         </Actions>
       )}
       {item.itemKind !== "instant" && (
-        <Cover category={item.categoryId} image={item.imageDataUrl} />
+        <Cover
+          anchor="photo"
+          category={item.categoryId}
+          image={item.imageDataUrl}
+        />
       )}
-      <h1 ref={detailTitle} tabIndex={-1}>
+      <h1 data-anchor="title" tabIndex={-1}>
         {item.name}
       </h1>
       {!isDurable(item) ? (
@@ -371,46 +370,51 @@ export function Detail({
             {category} · {statuses[item.status]}
             <Badge {...c} />
           </div>
-          <div
-            className="assetValue"
-            data-gain={
-              value.purchasePrice > 0 &&
-              value.currentPrice !== undefined &&
-              value.currentPrice >= value.purchasePrice
-            }
-          >
-            <Labels item={value} today={today} detail />
-            <div className="dailyPair">
-              <div className="display">
-                <small>全额摊销日均 · 陪伴 {c.days} 天</small>
-                <ItemDaily {...c} />
-                {!c.days && <small>待生效</small>}
-              </div>
-              {value.status === "active" && (
-                <div>
-                  <small>{candidate ? "采用后 · " : ""}估算折旧日均</small>
-                  <Money
-                    daily
-                    value={
-                      estimated == null
-                        ? undefined
-                        : Math.sign(estimated) * Math.round(Math.abs(estimated))
-                    }
-                  />
-                  {estimated != null && estimated < 0 && (
-                    <small>现价高于购入价，尚未卖出</small>
-                  )}
-                </div>
+          <div className="dailyPair">
+            {" "}
+            <div className="display">
+              <small>
+                {item.status === "sold" ? "净日均" : "全额摊销日均"} · 陪伴{" "}
+                {c.days} 天
+              </small>
+              {c.days ? (
+                <span data-anchor="metric">
+                  <ItemDaily {...c} />
+                </span>
+              ) : (
+                <small>待生效</small>
               )}
             </div>
           </div>
+          <Labels item={item} />
+            <dl className="costFacts">
+              <dt>购入价</dt>
+              <dd>
+                <Money currency={item.currency} value={item.purchasePrice} />
+              </dd>
+              <dt>回血价</dt>
+              <dd>
+                <Money
+                  currency={
+                    item.status === "sold"
+                      ? (item.resaleCurrency ?? item.currency)
+                      : item.currency
+                  }
+                  value={item.status === "sold" ? item.resalePrice : undefined}
+                />
+              </dd>
+              <dt>净成本</dt>
+              <dd>
+                <Money value={c.net} />
+              </dd>
+            </dl>
           <MilestoneProgress
             item={value}
             today={today}
             currencySymbol={currencySymbol}
             baseCurrency={baseCurrency}
           />
-          <div className="tiles" data-edit={!!quick}>
+          <div className="reference" data-edit={!!quick}>
             <div className="valuePanel" ref={compare}>
               {isDurable(item) && (url || reading) && (
                 <button
@@ -430,9 +434,30 @@ export function Detail({
                   <Money currency={item.currency} value={item.currentPrice} />
                 </dd>
               </dl>
+              <Valuation item={value} today={today} />
+              {value.status === "active" && (
+                <div className="estimate">
+                  <small>{candidate ? "采用后 · " : ""}估算折旧日均</small>
+                  <Money
+                    daily
+                    value={
+                      estimated == null
+                        ? undefined
+                        : Math.sign(estimated) * Math.round(Math.abs(estimated))
+                    }
+                  />
+                  {estimated != null && estimated < 0 && (
+                    <small>现价高于购入价，尚未卖出</small>
+                  )}
+                </div>
+              )}
               {item.currentPriceUpdatedAt !== undefined && (
                 <small>
-                  更新于 {new Date(item.currentPriceUpdatedAt).toLocaleString()}
+                  更新于{" "}
+                  {new Date(item.currentPriceUpdatedAt).toLocaleString(
+                    "zh-CN",
+                    { dateStyle: "long", timeStyle: "short" },
+                  )}
                 </small>
               )}
               {url && <small>联网读取{item.channel}公开价</small>}
@@ -566,27 +591,6 @@ export function Detail({
                 </>
               )}
             </div>
-            <dl className="paper">
-              <dt>购入价</dt>
-              <dd>
-                <Money currency={item.currency} value={item.purchasePrice} />
-              </dd>
-              <dt>回血价</dt>
-              <dd>
-                <Money
-                  currency={
-                    item.status === "sold"
-                      ? (item.resaleCurrency ?? item.currency)
-                      : item.currency
-                  }
-                  value={item.status === "sold" ? item.resalePrice : undefined}
-                />
-              </dd>
-              <dt>净成本</dt>
-              <dd>
-                <Money value={c.net} />
-              </dd>
-            </dl>
           </div>
           {isDurable(item) && (
             <PriceTrendChart
@@ -596,14 +600,14 @@ export function Detail({
               purchasePriceCents={item.purchasePrice}
             />
           )}
-          <div className="paper provenance">
+          <div className="provenance">
             <dl>
               <dt>购买日期</dt>
-              <dd>{item.purchaseDate}</dd>
+              <dd>{chineseDate(item.purchaseDate)}</dd>
               {date && (
                 <>
                   <dt>{item.status === "sold" ? "售出日" : "退役日"}</dt>
-                  <dd>{date}</dd>
+                  <dd>{chineseDate(date)}</dd>
                 </>
               )}
               <dt>购买渠道</dt>

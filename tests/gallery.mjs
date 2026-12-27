@@ -1,0 +1,277 @@
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+import { preview } from "vite";
+const server = await preview({ preview: { port: 0, host: "127.0.0.1" } });
+
+const browser = await chromium.launch();
+const page = await browser.newPage({
+  isMobile: true,
+  hasTouch: true,
+  reducedMotion: "reduce",
+  viewport: { width: 412, height: 915 },
+});
+page.setDefaultTimeout(5000);
+const card = page.locator(".card");
+async function seed() {
+  await page.evaluate(async () => {
+    const db = await new Promise((resolve) => {
+      const r = indexedDB.open("WorthIt");
+      r.onsuccess = () => resolve(r.result);
+    });
+    const tx = db.transaction("items", "readwrite");
+    for (const [i, name] of [
+      "极简相机",
+      "满载全字段耳机",
+      "无图通勤包",
+      "退役键盘",
+      "手表",
+      "台灯",
+    ].entries()) {
+      tx.objectStore("items").put({
+        id: String(i),
+        name,
+        categoryId: i ? "home" : "digital",
+        purchasePrice: i === 4 ? 800 : i === 5 ? 0 : 400,
+        purchaseDate: new Date().toLocaleDateString("sv-SE"),
+        channel: "官网",
+        ...(i === 3
+          ? { retiredDate: new Date().toLocaleDateString("sv-SE") }
+          : {}),
+        status: i === 3 ? "retired" : i === 4 ? "sold" : "active",
+        ...(i === 4
+          ? {
+              soldDate: new Date().toLocaleDateString("sv-SE"),
+              resalePrice: 1000,
+            }
+          : {}),
+        itemKind: "durable",
+        isReceivedGift: i === 5,
+        ...(i === 5 ? { giftFrom: "家人" } : {}),
+        ownerId: i === 1 ? "partner" : "self",
+        tags: [],
+        createdAt: 1,
+        updatedAt: 1,
+        ...(i === 1
+          ? {
+              currentPrice: 116000,
+              tags: ["一", "二", "三", "四", "五"],
+              note: "备注示例",
+              sourceUrl: "https://example.invalid/",
+            }
+          : {}),
+      });
+    }
+    await new Promise((resolve) => (tx.oncomplete = resolve));
+    db.close();
+  });
+  await page.reload();
+  await card.nth(5).waitFor();
+}
+async function measure() {
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForTimeout(150);
+  return page.evaluate(() => {
+    const dock = document.querySelector(".dock").getBoundingClientRect().top;
+    const boxes = [...document.querySelectorAll(".card")].map((e) =>
+      e.getBoundingClientRect(),
+    );
+    return {
+      dock,
+      heights: boxes.map((b) => b.height),
+      bottom: boxes.at(-1).bottom,
+      visible: boxes.filter((b) => b.bottom <= dock).length,
+      cols: new Set(boxes.map((b) => b.left)).size,
+    };
+  });
+}
+try {
+  await page.goto(server.resolvedUrls.local[0]);
+  await page.locator(".dock").waitFor();
+  await seed();
+  const wide = await measure();
+  await page.setViewportSize({ width: 320, height: 680 });
+  const editPrice = async (value) => {
+    const tap = (name) =>
+      page.getByRole("button", { name, exact: true }).last().tap();
+    await card.first().tap();
+    await tap("编辑");
+    await page.locator('input[name="paid"]').fill(value);
+    await tap("保存");
+    await page.locator(".editorHeader").waitFor({ state: "detached" });
+    await tap("返回");
+    await page.locator(".detail").waitFor({ state: "detached" });
+  };
+  await editPrice("999999999.99");
+  const narrow = await measure();
+  assert.equal(
+    await card.first().locator(".cardMetric").textContent(),
+    "¥999999999.99/天",
+  );
+  await page.evaluate(() => (document.documentElement.style.fontSize = "200%"));
+  await page.locator(".gridlist[data-single]").waitFor();
+  await page.waitForTimeout(100);
+  assert.ok(
+    await card.first().evaluate((el) => {
+      const m = el.querySelector(".cardMetric").getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      return m.left >= box.left && m.right <= box.right;
+    }),
+  );
+  await page.evaluate(() => (document.documentElement.style.fontSize = "100%"));
+  await editPrice("4");
+  assert.equal(
+    await card.first().locator(".cardMetric").textContent(),
+    "¥4.00/天",
+  );
+  assert.equal(
+    await card.nth(4).locator(".cardMetric").textContent(),
+    "−¥2.00/天",
+  );
+  assert.equal(await card.nth(5).locator(".corner").textContent(), "受赠");
+  const restored = await measure();
+  console.log({ wide, narrow, restored });
+  assert.equal(wide.visible, 6);
+  assert.equal(narrow.cols, 1);
+  assert.equal(restored.cols, 2);
+  assert.deepEqual(narrow.heights, Array(6).fill(162));
+  const btn = (name) => page.getByRole("button", { name, exact: true }).last();
+  const tap = (name) => btn(name).tap();
+  await tap("搜索物品");
+  const search = page.getByRole("searchbox");
+  await search.fill("极简");
+  await search.press("Enter");
+  assert.equal(await card.count(), 1);
+  assert.match(await page.locator(".overview").innerText(), /1 件/);
+  await page.locator(".summaryLine").tap();
+  await page.route("https://example.invalid/**", (r) =>
+    r.fulfill({ status: 403 }),
+  );
+  await page.reload();
+  await card.nth(5).waitFor();
+  await card.first().click({ button: "right" });
+  await btn("查看物品详情").waitFor();
+  await tap("完成");
+  assert.equal(await page.locator(".detail").count(), 0);
+  await page.reload();
+  await card.nth(5).waitFor();
+  const widths = [320, 360, 390, 412];
+  for (const width of widths)
+    for (const theme of ["dark", "light"])
+      for (const scale of [100, 200]) {
+        const height = { 320: 680, 360: 780, 390: 844, 412: 915 }[width];
+        await page.setViewportSize({ width, height });
+        await page.evaluate(
+          ({ theme, scale }) => {
+            const root = document.documentElement;
+            root.dataset.theme = theme;
+            root.style.fontSize = scale + "%";
+            scrollTo(0, 0);
+          },
+          { theme, scale },
+        );
+        const shot = async (name) => {
+          await page.waitForTimeout(180);
+          const overflow = await page.evaluate(() =>
+            [
+              document.documentElement,
+              ...document.querySelectorAll(".sheet,.detail,.body"),
+            ]
+              .filter((e) => e.scrollWidth > e.clientWidth + 1)
+              .map((e) => e.className || "root"),
+          );
+          if (process.env.SCREENSHOTS)
+            await page.screenshot({
+              path:
+                process.env.SCREENSHOTS +
+                "/" +
+                width +
+                "-" +
+                theme +
+                "-" +
+                scale +
+                "-" +
+                name +
+                ".png",
+            });
+          assert.deepEqual(overflow, [], [width, scale, name].join(" "));
+        };
+        const box = await measure();
+        console.log(width, theme, scale, JSON.stringify(box));
+        await shot("home");
+        assert.equal(box.cols, scale === 200 ? 1 : 2);
+        assert.deepEqual(box.heights, Array(6).fill(scale === 200 ? 162 : 190));
+        if (scale === 100) assert.equal(box.visible, width === 412 ? 6 : 4);
+        assert.ok(
+          await card.evaluateAll((cards) =>
+            cards.every((c) => {
+              const rect = (s) => c.querySelector(s).getBoundingClientRect();
+              const m = rect(".cardMetric"),
+                b = rect(".cardFace"),
+                p = rect(".cardPhoto");
+              return (
+                m.bottom <= b.bottom &&
+                m.left >= b.left &&
+                m.right <= b.right &&
+                m.top >= rect(".cardSub").bottom - 1 &&
+                c.querySelectorAll(".corner").length <= 1 &&
+                Math.abs(p.width / p.height - (b.height === 190 ? 5 / 3 : 1)) <
+                  0.01
+              );
+            }),
+          ),
+        );
+        await card.nth(1).tap();
+        await page.locator('.detail[data-detail-id="1"]').waitFor();
+        await shot("detail");
+        for (const sel of [".detail", '.card[data-item-id="1"]'])
+          assert.deepEqual(
+            await page
+              .locator(sel)
+              .evaluate((el) =>
+                [el, ...el.querySelectorAll("[data-anchor]")]
+                  .map((e) => e.dataset.anchor)
+                  .filter(Boolean),
+              ),
+            ["surface", "photo", "title", "metric"],
+          );
+        assert.equal(await page.locator(".detail .tagPanel small").count(), 5);
+        await tap("返回");
+        await tap("统计");
+        await shot("stats");
+        await tap("统计筛选");
+        await tap("送女朋友");
+        await tap("取消");
+        assert.match(
+          await page.locator(".insights .scopeLine").innerText(),
+          /全部归属/,
+        );
+        await page.locator(".shareRow").first().tap();
+        await page.locator(".shareRow[aria-pressed=true]").waitFor();
+        await page
+          .locator(".insights section")
+          .first()
+          .locator(".rankRow")
+          .first()
+          .tap();
+        await tap("返回");
+        await page.locator(".shareRow[aria-pressed=true]").tap();
+        await tap("物品");
+        await tap("记一物");
+        await shot("add");
+        await tap("关闭");
+        await tap("筛选与排序");
+        await tap("送女朋友");
+        if (theme === "dark") await page.keyboard.press("Escape");
+        else await tap("取消");
+        assert.equal(await card.count(), 6);
+        await tap("筛选与排序");
+        await tap("送女朋友");
+        await tap("应用");
+        assert.equal(await card.count(), 1);
+        await page.locator(".summaryLine").tap();
+        assert.equal(await card.count(), 6);
+      }
+} finally {
+  await browser.close();
+  await server.close();
+}

@@ -497,7 +497,7 @@ try {
     }
     if (swap === "camera") {
       async function capture(accept) {
-        await click("订单截图 / 拍物识图");
+        await click("导入链接或图片");
         assert.equal(
           await page
             .locator(".actions input[type=file]:not([capture])")
