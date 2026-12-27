@@ -46,7 +46,7 @@ public class MainActivity extends BridgeActivity {
         shield = new View(this);
         shield.setElevation(1000f);
         shield.setClickable(true);
-        shield.setVisibility(View.GONE);
+        shield.setVisibility(View.INVISIBLE);
         addContentView(shield, new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         appearance(getPreferences(0).getString("appearance", "dark"));
@@ -55,32 +55,15 @@ public class MainActivity extends BridgeActivity {
 
     private final TaskPrivacy privacy = new TaskPrivacy(android.os.Build.VERSION.SDK_INT >= 29);
     private long captureGeneration;
-    private TaskCurtain curtain;
-
-    private void releaseCurtain() {
-        if (curtain != null) {
-            curtain.release();
-            curtain = null;
-        }
-    }
-
-    @Override
-    public void onDestroy() {
-        releaseCurtain();
-        super.onDestroy();
-    }
-
     private boolean canChangeCapture() {
         return privacy.canChangeCapture() && !isDestroyed() && shield != null
-            && shield.getVisibility() == View.GONE;
+            && shield.getVisibility() != View.VISIBLE;
     }
 
     boolean protectCapture() {
         if (!canChangeCapture()) return false;
         captureGeneration++;
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
-        if (android.os.Build.VERSION.SDK_INT >= 33 && curtain == null)
-            curtain = TaskCurtain.prepare(getWindow().getDecorView(), backdrop.getColor());
         return true;
     }
 
@@ -95,24 +78,30 @@ public class MainActivity extends BridgeActivity {
             });
     }
 
-    // Recents can display the live surface without pausing the WebView.
-    // Keep it rendering behind an opaque layer until a redacted frame is ready.
+    // The shield and WebView must share a window buffer: separately faded
+    // compositor layers can expose the previous frame during a Home transition.
     private View shield;
     private static final String LOCK =
         "!window.dispatchEvent(new Event('worthit:shield',{cancelable:true}))";
 
     private void cover() {
-        if (shield == null) return;
-        if (curtain != null) curtain.show(getWindow().getDecorView());
-        privacy.cover();
+        if (shield == null || !privacy.cover()) return;
         captureGeneration++;
-        shield.setVisibility(View.VISIBLE);
-        shield.bringToFront();
-        shield.invalidate();
-        getWindow().getDecorView().invalidate();
+        long id = privacy.transition();
         WebView web = bridge.getWebView();
+        shield.setVisibility(View.VISIBLE);
+        web.setVisibility(View.INVISIBLE);
         web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        web.evaluateJavascript(LOCK, null);
+
+        // Keep Chromium and React off the first solid frame's critical path.
+        // A stopped window may never commit. Both paths consume the same lock.
+        Runnable lock = () -> {
+            if (!isDestroyed() && privacy.takeLock(id)) web.evaluateJavascript(LOCK, null);
+        };
+        if (android.os.Build.VERSION.SDK_INT >= 29 && shield.isHardwareAccelerated())
+            shield.getViewTreeObserver().registerFrameCommitCallback(lock);
+        shield.postDelayed(lock, 80);
+        shield.invalidate();
     }
 
     private boolean returning(long id) {
@@ -121,20 +110,26 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void revealMaskedFrame(long id) {
-        if (!returning(id)) return;
+        if (isDestroyed() || shield == null || !privacy.beginReturn(id)) return;
         WebView web = bridge.getWebView();
+        web.setVisibility(View.VISIBLE);
+        requestMaskedFrame(id, web);
+    }
+
+    private void requestMaskedFrame(long id, WebView web) {
+        if (!returning(id)) return;
         web.evaluateJavascript(LOCK, acknowledged -> {
             if (!returning(id)) return;
             if (!"true".equals(acknowledged)) {
                 // The activity can lose focus before React has mounted.
-                web.postDelayed(() -> revealMaskedFrame(id), 100);
+                web.postDelayed(() -> requestMaskedFrame(id, web), 100);
                 return;
             }
             web.postVisualStateCallback(id, new WebView.VisualStateCallback() {
                 @Override public void onComplete(long requestId) {
                     if (!returning(requestId)) return;
-                    if (curtain != null) {
-                        // Keep both covers until the redacted frame is submitted.
+                    if (android.os.Build.VERSION.SDK_INT >= 29 && web.isHardwareAccelerated()) {
+                        // Keep the shield until the redacted frame is submitted.
                         web.getViewTreeObserver().registerFrameCommitCallback(
                             () -> finishReturn(requestId, web));
                         web.invalidate();
@@ -146,9 +141,8 @@ public class MainActivity extends BridgeActivity {
 
     private void finishReturn(long requestId, WebView web) {
         if (!returning(requestId) || !privacy.finish(requestId)) return;
-        releaseCurtain();
         web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
-        shield.setVisibility(View.GONE);
+        shield.setVisibility(View.INVISIBLE);
         masked();
     }
 
