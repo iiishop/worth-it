@@ -307,3 +307,138 @@ it("does not treat an aligned amount in a footer as a debit", () => {
     purchasePriceCents: 2800,
   });
 });
+
+const wallet = [
+  line("微信支付", 0.1, 0.08),
+  line("付款时间：2026-12-21 12:05", 0.1, 0.24),
+];
+const heading = [line("商户名称", 0.08, 0.32), line("星空工坊", 0.53, 0.32)];
+const review = {
+  storeName: "星空工坊",
+  purchaseDate: "2026-12-21",
+  purchasePriceCents: null,
+  reviewReason: "payment",
+};
+it.each([
+  "已退款",
+  "退款金额 ¥5",
+  "退款去向 银行卡尾号1234",
+  "未结算",
+  "支付失败",
+  "已部分退款",
+  "交易已撤销",
+])("separates the right-column fact %s from a merchant", (fact) => {
+  for (const y of [0.18, 0.65]) {
+    const r = scan(
+      ...[
+        ...wallet,
+        line("实付 ¥36", 0.1, y),
+        ...heading,
+        line(fact, 0.53, 0.36),
+        ...(y > 0.36 ? [line("退款帮助", 0.53, 0.4)] : []),
+      ].reverse(),
+    );
+    expect(r).toMatchObject(review);
+    expect(JSON.stringify(r)).not.toContain("1234");
+  }
+});
+it.each(["支付失败", "未结算", "已退款"])(
+  "preserves %s above help",
+  (state) => {
+    expect(
+      scan(
+        ...wallet,
+        line("实付 ¥36", 0.1, 0.18),
+        ...heading,
+        line("交易状态", 0.08, 0.44),
+        line(state, 0.55, 0.44),
+        line("退款帮助", 0.55, 0.48),
+      ),
+    ).toMatchObject(review);
+  },
+);
+it.each(["部分退款规则", "如何申请部分退款", "退款金额说明", "退款帮助"])(
+  "isolates guidance %s at the card edge and footer",
+  (help) => {
+    for (const [x, y] of [
+      [0.53, 0.36],
+      [0.4, 0.91],
+    ]) {
+      expect(
+        scan(
+          ...wallet,
+          line("实付 ¥36", 0.1, 0.18),
+          ...heading,
+          line(help, x, y),
+        ),
+      ).toMatchObject({
+        purchasePriceCents: 3600,
+        storeName: "星空工坊",
+        reviewReason: null,
+      });
+    }
+  },
+);
+it("keeps a three-line merchant and a counted item with refund language", () => {
+  expect(
+    scan(
+      line("美团外卖", 0.1, 0.08),
+      ...heading,
+      line("星云", 0.53, 0.36),
+      line("北岸", 0.53, 0.4),
+      line("退货退款流岚", 0.1, 0.46),
+      line("×1", 0.76, 0.46),
+      line("实付 ¥36", 0.1, 0.6),
+    ),
+  ).toMatchObject({
+    storeName: "星空工坊星云北岸",
+    name: "退货退款流岚",
+    purchasePriceCents: 3600,
+  });
+});
+it.each([
+  ["北岸公交", "transport"],
+  ["北岸便利", "daily"],
+  ["北岸食堂", "lunch"],
+  ["公交北岸", "transport"],
+  ["北岸便利公交", "other"],
+  ["北岸通勤", "transport"],
+  ["北岸纸巾", "daily"],
+  ["北岸星空", "other"],
+])("uses independent preset evidence for %s", (name, quickPreset) => {
+  expect(
+    scan(
+      ...wallet,
+      line("实付 ¥36", 0.1, 0.18),
+      line("商户名称：" + name, 0.1, 0.32),
+    ),
+  ).toMatchObject({ quickPreset, purchasePriceCents: 3600 });
+});
+
+it.each(["午后星空", "月票星空", "街边星空"])(
+  "does not infer a scene from incidental text in a seed receipt: %s",
+  (name) => {
+    expect(
+      scan(
+        ...wallet,
+        line("实付 ¥36", 0.1, 0.18),
+        line("商户名称：" + name, 0.1, 0.32),
+      ).quickPreset,
+    ).toBe("other");
+  },
+);
+it.each(["支付失败", "未结算", "已退款"])(
+  "does not ignore a status when help shares its baseline: %s",
+  (state) => {
+    expect(
+      scan(
+        ...wallet,
+        line("实付 ¥36", 0.1, 0.18),
+        ...heading,
+        line("交易状态", 0.08, 0.44),
+        line(state, 0.45, 0.44),
+        line("退款帮助", 0.76, 0.44),
+      ),
+    ).toMatchObject(review);
+  },
+);

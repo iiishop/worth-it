@@ -32,12 +32,19 @@ export function receiptLayout(
   rows: OcrLine[],
   blocked: ReadonlySet<OcrLine>,
   head: RegExp,
+  startsField: (text: string) => boolean,
 ) {
   const fields: Field[] = [];
   let column: OcrLine | undefined;
   let previous: OcrLine | undefined;
   let detail = false;
-  for (const group of baselines(rows)) {
+  // The first two cells can be a label and its value. A further
+  // independent action or fact on that baseline starts a new field.
+  for (const baseline of baselines(rows)) {
+    const boundary = baseline.findIndex(
+      (cell, index) => index >= 2 && startsField(cell.text),
+    );
+    const group = boundary < 0 ? baseline : baseline.slice(0, boundary);
     const [left, right] = group;
     const masked = group.some((line) => blocked.has(line));
     const last = fields.at(-1);
@@ -61,7 +68,8 @@ export function receiptLayout(
       column &&
       !/\d$/.test(last.value) &&
       gap < 1.25 * left.box.height &&
-      Math.abs(left.box.x - column.box.x) < 0.055
+      Math.abs(left.box.x - column.box.x) < 0.055 &&
+      !startsField(text)
     ) {
       last.value += text;
       last.masked ||= masked;
@@ -78,6 +86,15 @@ export function receiptLayout(
       zone: footer ? "footer" : detail ? "detail" : "hero",
       masked,
     });
+    for (const cell of baseline.slice(group.length)) {
+      column = undefined;
+      fields.push({
+        key: "",
+        value: cell.text,
+        zone: "detail",
+        masked: blocked.has(cell),
+      });
+    }
   }
   return fields;
 }

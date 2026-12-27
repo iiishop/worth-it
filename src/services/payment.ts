@@ -85,6 +85,18 @@ function compact(text: string) {
 
 const refundSlot = /^(?:退款|退回|退还)(?:金额|去向|状态|结果)/;
 
+// Apply the same boundaries to geometric continuation and text-only
+// labels. A standalone fact must keep its own mask and its own role.
+function startsField(raw: string) {
+  const text = compact(raw);
+  return (
+    help.test(text) ||
+    refund.test(text) ||
+    evidence.test(text) ||
+    (stateContext.test(text) && unsettled.test(text))
+  );
+}
+
 // A labelled value or counted line is content even when its name contains
 // a status phrase. A bare actor prefix, by contrast, can introduce a fact.
 function contentSlot({ key, value }: Field) {
@@ -118,7 +130,7 @@ function vetoed(fields: Field[]) {
       )
         text += compact(next.value);
     }
-    if (help.test(text) && !/已退|部分退款|全额退款/.test(text)) return false;
+    if (help.test(text)) return false;
     if (evidence.test(text)) return true;
     if (/^(?:退款|原路退回)$/.test(text) && fields[i - 1]?.value === "申请")
       return false;
@@ -200,18 +212,85 @@ function safeLabel(text: string) {
   );
 }
 
+// Seed transactions cover everyday services missing from the product
+// taxonomy. Keep them separate from OCR extraction and personal history.
+// Compare adjacent characters anywhere in the label, never single Han
+// characters or a required merchant suffix.
+type Scene = "coffee" | "transport" | "daily" | "meal";
+const examples: Record<Scene, string[]> = {
+  coffee: ["午后拿铁", "冰美式", "拿铁加浓", "热美式"],
+  transport: [
+    "城市公交月票",
+    "公交换乘地铁",
+    "地铁交通卡",
+    "公共交通出行",
+    "夜间打车",
+    "打车出行",
+  ],
+  daily: ["社区便利店", "便利零售", "生鲜超市", "超市采购"],
+  meal: [
+    "职工食堂午饭",
+    "学生食堂",
+    "餐厅晚餐",
+    "餐厅堂食",
+    "面馆早餐",
+    "小面馆",
+    "街边饭馆",
+    "饭馆聚餐",
+  ],
+};
+function features(text: string) {
+  return new Set(
+    Array.from(text.matchAll(/(?=(\p{Script=Han}{2}))/gu), (m) => m[1]),
+  );
+}
+// Accept only features supported by independent samples. One incidental
+// overlap (e.g. time of day) cannot become a category by itself.
+const profiles = (Object.keys(examples) as Scene[]).map((scene) => {
+  const counts = new Map<string, number>();
+  for (const example of examples[scene]) {
+    for (const token of features(example))
+      counts.set(token, (counts.get(token) ?? 0) + 1);
+  }
+  return { scene, counts };
+});
+const tagScenes: Partial<Record<string, Scene>> = {
+  咖啡: "coffee",
+  通勤: "transport",
+  日用囤货: "daily",
+  速食: "meal",
+};
+function classify(text: string, takeout: boolean) {
+  const scores = new Map<Scene, number>();
+  const tokens = features(text);
+  for (const profile of profiles) {
+    let score = 0;
+    for (const token of tokens)
+      if ((profile.counts.get(token) ?? 0) >= 2) score++;
+    scores.set(profile.scene, score);
+  }
+  // Prefer a direct recommendation over a single partial match.
+  for (const { tag, confidence } of recommendTags({ name: text })) {
+    const scene = tagScenes[tag];
+    if (scene)
+      scores.set(scene, scores.get(scene)! + (confidence === "high" ? 2 : 1));
+  }
+  if (takeout) scores.set("meal", scores.get("meal")! + 1);
+  const [best, second] = [...scores].sort((a, b) => b[1] - a[1]);
+  return best[1] > second[1] ? best[0] : undefined;
+}
 function scene(
   text: string,
   time: string | undefined,
   takeout: boolean,
 ): [QuickPreset, string[]] {
-  const tags = recommendTags({ name: text });
-  if (tags.some((t) => t.tag === "咖啡")) return ["coffee", ["咖啡"]];
-  if (/出行|交通|打车|地铁/.test(text)) return ["transport", ["交通"]];
-  if (/超市/.test(text)) return ["daily", ["商超"]];
-  if (takeout || /餐|饭|面馆/.test(text)) {
+  const preset = classify(text, takeout);
+  if (preset === "coffee") return [preset, ["咖啡"]];
+  if (preset === "transport") return [preset, ["交通"]];
+  if (preset === "daily") return [preset, ["商超"]];
+  if (preset === "meal") {
     const hour = Number(time?.slice(0, 2));
-    const preset =
+    const meal =
       hour < 10
         ? "breakfast"
         : hour < 15
@@ -219,7 +298,7 @@ function scene(
           : hour < 22
             ? "dinner"
             : "snack";
-    return [time ? preset : "other", takeout ? ["外卖", "餐饮"] : ["餐饮"]];
+    return [time ? meal : "other", takeout ? ["外卖", "餐饮"] : ["餐饮"]];
   }
   return ["other", []];
 }
@@ -235,20 +314,13 @@ export function parsePayment(
   blocked: ReadonlySet<OcrLine>,
   platformFact: PlatformFact,
 ): OrderScreenshotParseResult | null {
-  const fields = receiptLayout(rows, blocked, head);
+  const fields = receiptLayout(rows, blocked, head, startsField);
   // Text-only OCR may put a label on its own line. A new settlement
   // field always wins over an empty merchant or item slot.
   for (let i = 0; i < fields.length; i++) {
     const f = fields[i],
       next = fields[i + 1];
-    if (
-      !next ||
-      next.key ||
-      f.value ||
-      !f.key ||
-      refund.test(compact(next.value)) ||
-      (stateContext.test(next.value) && unsettled.test(next.value))
-    )
+    if (!next || next.key || f.value || !f.key || startsField(next.value))
       continue;
     if (
       merchant.test(f.key) ||
