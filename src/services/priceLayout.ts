@@ -18,7 +18,7 @@ function adjacent(left: PriceCell, right: PriceCell) {
 // Loose extraction is only used for locating price spans in mixed text.
 // Currency assignment always requires the complete value to parse.
 export const amount =
-  /(?:(?:[a-z]{2}\p{Sc}|[a-z]{3}|\p{Sc})\s*(\d[\d,.]*)|(\d[\d,.]*)\s*(?:[a-z]{3}\b|[日美港欧]?元|円|英镑|人民币|港币))/iu;
+  /(?:(?:[a-z]{2}\p{Sc}|[a-z]{3}|\p{Sc})\s*[+−-]?\s*(\d[\d,.]*)|(\d[\d,.]*)\s*(?:[a-z]{3}\b|[日美港欧]?元|円|英镑|人民币|港币))/iu;
 const token =
   /\([^()\d]+\)|(?:HK|US)\$|(?:CN|JP)¥|美金|[a-z]{3}(?:\/[a-z]{3})*|[\p{Script=Han}]{1,4}[元圆币镑]|円|元|\p{Sc}|\d[\d,.]*/giu;
 // Parenthetical descriptions are not currency tokens. Unknown currency
@@ -29,6 +29,10 @@ export function withoutNotes(value: string) {
     .replace(/\(([^()]+?)计价\)/g, "($1)")
     .replace(/\((?:[^()]*含|共|其中|免运费)[^()]*\)/g, "")
     .replace(/免运费/g, "")
+    .replace(
+      /\(\s*(?:≈|约合?|折合|approx(?:imately)?\.?)\s*[^()]*\d[^()]*\)/gi,
+      "",
+    )
     .replace(/\(([^()0-9]+)\)/g, (note, inside: string) => {
       const unit = inside.trim();
       // Keep ISO codes and monetary nouns even if unsupported. A
@@ -44,7 +48,12 @@ export function withoutNotes(value: string) {
     });
 }
 export function priceParts(value: string) {
-  const text = withoutNotes(value).replace(/^[:\s]*[-−]?/, "");
+  const text = withoutNotes(value)
+    .replace(/^[:\s]*[+−-]?\s*/, "")
+    .replace(
+      /^((?:[A-Z]{2})?\p{Sc}|[A-Z]{3}|[日美港欧]?元|人民币)\s*[+−-]\s*(?=\d)/iu,
+      "$1",
+    );
   const markers: string[] = [];
   let digits: string | undefined;
   let end = 0;
@@ -92,7 +101,7 @@ export function assemblePrices(cells: PriceCell[], role: RegExp) {
       !key &&
       open &&
       adjacent(open, cell) &&
-      (marker || (!hasNumber && number))
+      (marker || (!hasNumber && (number || /^[+−-]$/.test(cell.text))))
     ) {
       open.text += " " + cell.text;
       open.sources.push(...cell.sources);

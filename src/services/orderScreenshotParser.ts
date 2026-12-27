@@ -7,6 +7,7 @@ import type { BuiltInTag } from "../domain/tagTaxonomy";
 import { readDocument, safeLabel } from "./payment";
 import { orderMarker, reviewOrder, readingOrder } from "./orderScope";
 import {
+  detachedControls,
   flowingTitle,
   supportedBlocks,
   titleRun,
@@ -33,8 +34,8 @@ import type {
 
 import { annotate } from "./ocr/evidence";
 import {
+  financialLabel,
   keyPattern,
-  roleOf,
   refund,
   net,
   reversal,
@@ -120,16 +121,16 @@ const feed =
 
 const paid = new RegExp(
   [actual, current, offer, total, due].map((r) => r.source).join("|"),
-  "u",
+  "iu",
 );
 const discount = new RegExp(
   [original, benefit, shipping, refund, net, /挂牌/]
     .map((r) => r.source)
     .join("|"),
-  "u",
+  "iu",
 );
 const controls =
-  /商品(?:详情|信息)|单价|^数量|感谢使用|订单|配送|发货|预售|时间|支付|付款|收货|交易|物流|售后|评价|包邮|复制|^(?:电子)?小票(?:详情|明细)?$|成功|^详情$|状态|待付|未付|取消|关闭|币种|货币单位|拼单|渠道|平台|帮助|指南|说明/i;
+  /^(?:order|receipt|date)\b|已收货|商品(?:详情|信息)|单价|^数量|感谢使用|订单|配送|发货|预售|时间|支付|付款|收货|交易|物流|售后|评价|包邮|复制|^(?:电子)?小票(?:详情|明细)?$|成功|^详情$|状态|待付|未付|取消|关闭|币种|货币单位|拼单|渠道|平台|帮助|指南|说明/i;
 const skuPrefix =
   /^(?:数量\s*)?[×xX*]\s*\d+[,，\s]*|^(?:规格|颜色分类|已选|型号)[:\s]*/;
 const trimEnd = /[\s∨>›»]+$/;
@@ -307,7 +308,7 @@ function pageRows(input: OcrResult) {
     input.lines
       .filter(screenContent)
       .map(({ text, box }, i) => ({
-        text: text
+        text: financialLabel(text.trim())
           .split("…")
           .map((t) => t.normalize("NFKC"))
           .join("…")
@@ -425,11 +426,13 @@ function orderLines({
       (timeLabel.test(previous) && date.test(text)) ||
       (date.test(previous) && /^\d\d?:\d\d/.test(text)) ||
       part.markerOnly ||
+      /^[+−-]$/.test(text) ||
       ((wrappedLabel.test(previous) ||
         keyPattern.test(previous) ||
         reversal.test(previous) ||
         discount.test(previous) ||
-        priceParts(previous).markerOnly) &&
+        priceParts(previous).markerOnly ||
+        /^[+−-]$/.test(previous)) &&
         part.digits)
     )
       factLines.push(line);
@@ -546,38 +549,29 @@ function parseSingle(input: OcrResult): OrderScreenshotParseResult {
     payments,
   } = document;
   const merchant = merchantSources?.at(-1);
-  const merchantIndex = merchant ? lines.indexOf(merchant) : -1;
-  const totalIndex = lines.findIndex((r) => {
-    const key = r.text.match(keyPattern)?.[0] ?? "";
-    return (
-      ["basket", "total", "actual", "nominal"].includes(roleOf(key)) &&
-      (!completed.test(r.text) || /\d/.test(r.text))
-    );
-  });
-  const candidates = lines.filter(
-    ({ text }, i) =>
-      lines[i] !== masthead &&
-      !(i === 0 && rows[0] === lines[i] && blocked.has(rows[1])) &&
-      !(
-        i === 0 &&
-        totalIndex === 1 &&
-        lines.slice(2).some((r) => titleText(r.text))
-      ) &&
-      (totalIndex < 0 || i < totalIndex) &&
-      (i > merchantIndex || productLabel.test(text)) &&
-      (titleText(text) ||
-        (!merchant &&
-          !lines.slice(0, i).some((r) => titleText(r.text)) &&
-          /^[\p{L}\d]+$/u.test(text) &&
-          /\d/.test(text) &&
-          safeLabel(text) &&
-          lines[i + 1] &&
-          titleText(lines[i + 1].text) &&
-          lines[i + 1].box.y > lines[i].box.y &&
-          lines[i + 1].box.x <= lines[i].box.x + lines[i].box.height)) &&
-      !/^(?:商品|物品|产品)(?:名称|标题|名)?:?$/.test(text) &&
-      !bareDeclaration(lines[i - 1]?.text ?? ""),
-  );
+  // Exclude the footprints of bound fields, independently of whether
+  // the summary and seller are above, between or below product blocks.
+  const occupied = new Set(merchantSources);
+  const candidates = detachedControls(lines, document, titleText)
+    ? []
+    : lines.filter(
+        ({ text }, i) =>
+          lines[i] !== masthead &&
+          !(i === 0 && rows[0] === lines[i] && blocked.has(rows[1])) &&
+          !occupied.has(lines[i]) &&
+          (titleText(text) ||
+            (!merchant &&
+              !lines.slice(0, i).some((r) => titleText(r.text)) &&
+              /^[\p{L}\d]+$/u.test(text) &&
+              /\d/.test(text) &&
+              safeLabel(text) &&
+              lines[i + 1] &&
+              titleText(lines[i + 1].text) &&
+              lines[i + 1].box.y > lines[i].box.y &&
+              lines[i + 1].box.x <= lines[i].box.x + lines[i].box.height)) &&
+          !/^(?:商品|物品|产品)(?:名称|标题|名)?:?$/.test(text) &&
+          !bareDeclaration(lines[i - 1]?.text ?? ""),
+      );
   const first = candidates[0],
     second = candidates[1];
   // A separate heading above a supported item block. Two item slots or
@@ -587,6 +581,7 @@ function parseSingle(input: OcrResult): OrderScreenshotParseResult {
     first &&
     second &&
     !page.anchors.has(first) &&
+    !amount.test(first.text) &&
     !productLabel.test(first.text) &&
     !skuPrefix.test(second.text) &&
     lines
@@ -607,7 +602,7 @@ function parseSingle(input: OcrResult): OrderScreenshotParseResult {
         .some(
           (r) =>
             completed.test(r.text) ||
-            /订单详情|订单信息|发货|配送/.test(r.text),
+            /订单详情|订单记录|订单信息|发货|收货|配送/.test(r.text),
         )) &&
     second.box.y > first.box.y &&
     !/(?:色(?:\s|$)|^规格)/.test(second.text)

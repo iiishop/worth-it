@@ -8,6 +8,8 @@ import {
   completed,
   conditionalRows,
   due,
+  obligation,
+  merchantLabel,
   productPayment,
   documentUnit,
   keyPattern,
@@ -20,7 +22,29 @@ import {
 } from "./fields";
 import type { PaymentVeto } from "../payment";
 
-export const date = /((?:19|20)\d{2})[-./年](\d{1,2})[-./月](\d{1,2})日?(?!\d)/;
+// Parse calendar parts explicitly. Never ask Date.parse to guess a locale.
+const months = new Map<string, number>();
+for (const month of ["short", "long"] as const) {
+  const fmt = new Intl.DateTimeFormat("en", { month, timeZone: "UTC" });
+  for (let m = 0; m < 12; m++)
+    months.set(fmt.format(Date.UTC(2000, m, 1)).toLowerCase(), m + 1);
+}
+export const date =
+  /((?:19|20)\d{2})[-./年](\d{1,2})[-./月](\d{1,2})日?(?!\d)|\b(?:(\d{1,2})[\/.-](\d{1,2})|([a-z]+)\.?\s+(\d{1,2})|(\d{1,2})\s+([a-z]+)\.?)(?:[\/.-]|,?\s+)((?:19|20)\d{2})\b/i;
+function calendar(match: RegExpMatchArray) {
+  if (match[1]) return [match[1], match[2], match[3]];
+  if (match[4]) {
+    const a = Number(match[4]),
+      b = Number(match[5]);
+    if (a <= 12 && b <= 12 && a !== b) return;
+    return [
+      match[10],
+      ...(a > 12 ? [match[5], match[4]] : [match[4], match[5]]),
+    ];
+  }
+  const month = months.get((match[6] ?? match[9]).toLowerCase());
+  if (month) return [match[10], String(month), match[7] ?? match[8]];
+}
 function dates(rows: OcrLine[], visible: Set<OcrLine>) {
   const options = rows
     .flatMap((r, i) => {
@@ -31,6 +55,8 @@ function dates(rows: OcrLine[], visible: Set<OcrLine>) {
       );
       const match = text.match(date);
       if (!match) return [];
+      const parts = calendar(match);
+      if (!parts) return [];
       const prev = rows[i - 1],
         next = rows[i + 1];
       const prefix = text.slice(0, match.index).trim();
@@ -40,21 +66,23 @@ function dates(rows: OcrLine[], visible: Set<OcrLine>) {
           ? prev.text
           : "");
       if (
-        /预计|送达|发货|预售|促销|截止|配送|物流|有效期|到期|退款/.test(label)
+        /预计|送达|发货|预售|促销|截止|配送|物流|有效期|到期|退款|deliver|shipping|expiry|estimated|refund/i.test(
+          label,
+        )
       )
         return [];
-      const rank = /付款|支付/.test(label)
+      const rank = /付款|支付|paid|payment/i.test(label)
         ? 4
         : /成交|交易|消费|结算|结账|记账|收款/.test(label)
           ? 3
-          : /下单|拼单|购买|创建|开单|出票/.test(label)
+          : /下单|拼单|购买|创建|开单|出票|order/i.test(label)
             ? 2
             : 1;
       if (rank === 1 && prefix && !timestamp.test(prefix)) return [];
       const iso = [
-        match[1],
-        match[2].padStart(2, "0"),
-        match[3].padStart(2, "0"),
+        parts[0],
+        parts[1].padStart(2, "0"),
+        parts[2].padStart(2, "0"),
       ].join("-");
       if (!day.safeParse(iso).success) return [];
       const tail =
@@ -124,6 +152,40 @@ function limitations(
       }),
   );
 }
+// A financial description may precede one value. Require the whole
+// suffix to parse and reject additional numbers, percentages and units.
+// This is independent of the ranking of a field as a purchase price.
+function fieldAmount(
+  value: string,
+  role: Role,
+  receipt: boolean,
+  declared: boolean,
+  match: RegExpMatchArray | null,
+) {
+  const parsed = priceParts(value);
+  if (parsed.digits || role === "unlabelled") return parsed;
+  const evidence = [
+    "original",
+    "shipping",
+    "benefit",
+    "refund",
+    "net",
+    "due",
+  ].includes(role);
+  if (receipt && !evidence) return parsed;
+  if (
+    match &&
+    match.index &&
+    !/[\d\p{Sc}]/u.test(value.slice(0, match.index)) &&
+    !value.slice(match.index + match[0].length).trim()
+  )
+    return priceParts(match[0]);
+  if (evidence && declared && !/\b[A-Z]{3}\b/.test(value)) {
+    const scalar = value.match(/^[^\d\p{Sc}]+?\s+([+−-]?\s*\d[\d,.]*)$/u);
+    if (scalar) return priceParts(scalar[1]);
+  }
+  return parsed;
+}
 export function analyzeDocument(
   rows: OcrLine[],
   visible: Set<OcrLine>,
@@ -179,11 +241,23 @@ export function analyzeDocument(
           ? "nominal"
           : roleOf(key);
     const value = text.slice(key.length).replace(/^[:\s]+/, "");
-    const parts = priceParts(value);
     const match = value.match(amount);
+    const parts = fieldAmount(value, role, !!receipt, !!unit, match);
     const raw =
       parts.digits ??
-      (!receipt && tier[role] ? (match?.[1] ?? match?.[2]) : undefined);
+      (!receipt &&
+      [
+        "actual",
+        "basket",
+        "current",
+        "offer",
+        "nominal",
+        "total",
+        "due",
+        "unlabelled",
+      ].includes(role)
+        ? (match?.[1] ?? match?.[2])
+        : undefined);
     const cents = toFen(raw);
     const negative =
       /^[-−]/.test(value) || /[-−]\s*$/.test(value.slice(0, match?.index));
@@ -244,14 +318,26 @@ export function analyzeDocument(
   const paymentProof =
     settled ||
     observations.some((e) => e.role === "actual" || e.role === "basket");
-  const request = fields.find((f) => !f.masked && due.test(f.key + f.value));
+  const request =
+    observations.find((o) => o.role === "due") ??
+    fields.find((f) => !f.masked && due.test(f.key + f.value));
   const returned = observations.find(
     (e) =>
       e.role === "refund" &&
       !e.sources.some((s) => /(?:如何|申请|规则|指南|帮助)/.test(s.text)),
   );
+  const outstanding = rows.find(
+    (r) =>
+      visible.has(r) &&
+      !merchantLabel.test(r.text) &&
+      /^[a-z]/i.test(r.text) &&
+      obligation.test(r.text),
+  );
   const rejected =
     veto ??
+    (outstanding
+      ? { code: "unpaid" as const, sources: [outstanding] }
+      : undefined) ??
     (returned
       ? { code: "refunded" as const, sources: returned.sources }
       : request && !paymentProof
@@ -262,7 +348,9 @@ export function analyzeDocument(
   const winners = eligible.filter((e) => e.rank === best || e.signed);
   const first = winners[0];
   const conflict = winners.some((e) => e.cents !== first.cents);
-  const purchasePriceCents = conflict ? null : (first?.cents ?? null);
+  const unprovenTotal = !settled && first?.role === "total";
+  const purchasePriceCents =
+    conflict || unprovenTotal ? null : (first?.cents ?? null);
   const priceCurrency =
     !conflict &&
     interrupted < best &&

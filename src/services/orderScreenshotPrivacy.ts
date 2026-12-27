@@ -13,6 +13,7 @@ function compactText(text: string) {
 // thumbnail model hints. Never include the rejected value in diagnostics.
 export function isPrivateOrderText(text: string): boolean {
   const compact = compactText(text);
+  if (compact === "已收货") return false;
   // Also reject embedded numbers and long payment identifiers.
   if (/[\d*]{11,}|\d{3}\*{2,}\d{2}/.test(phonePart(compact))) return true;
   return [

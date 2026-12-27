@@ -196,7 +196,14 @@ it("keeps a unique date despite ambiguous geometry and a bare quantity", () => {
   });
   expect(
     parse("秒送", "台灯", "合计 ¥40", "下单时间 2026-09-01"),
-  ).toMatchObject({ suggestedCategoryId: "home", purchasePriceCents: 4000 });
+  ).toMatchObject({
+    suggestedCategoryId: "home",
+    purchasePriceCents: null,
+    evidence: { orderTotalCents: 4000 },
+  });
+  expect(
+    parse("台灯", "交易完成", "合计 40 元", "下单时间 2026-09-01"),
+  ).toMatchObject({ purchasePriceCents: 4000 });
 });
 
 it("sorts a shared row, ignores integer IDs, and accepts receipt decimals", () => {

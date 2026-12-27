@@ -1,5 +1,6 @@
 import { sameBaseline } from "./receiptLayout";
 import {
+  identityLabel,
   privateHolding,
   startsMetric,
   cardProperties,
@@ -25,8 +26,13 @@ export interface HoldingCandidate {
   sourceBoxes?: OcrLine["box"][];
 }
 
-const personal =
-  /账|帐|户名|客户|持有人|股东|投资者|用户名|会员|证件|实名|姓名|昵称|密码|证号|联系方式|手机|(?:account|client|user|email|owner|identity|name|id)[:#\d]|account|[＊*×•●@]/i;
+const personal = new RegExp(
+  identityLabel.source +
+    "|" +
+    /账|帐|户名|客户|持有人|股东|投资者|用户名|会员|证件|实名|姓名|昵称|密码|证号|联系方式|手机|(?:account|client|user|email|owner|identity|name|id)[:#\d]|account|[＊*×•●@]/
+      .source,
+  "i",
+);
 
 // Order OCR boxes geometrically. Only coalesce non-overlapping columns
 // on the same baseline, never two vertically adjacent values.
@@ -143,7 +149,10 @@ function cardIdentity(rows: ReturnType<typeof visualRows>, i: number) {
   if (!next || next.excluded || row.excluded) return;
   const line = row.line.normalize("NFKC").trim();
   const isSymbol = (text: string) => !!instrument(text, "");
-  const words = line.split(/\s+/);
+  const words = line
+    .replace(/^((?:(?:SH|SZ|BJ|HK)[.:-]?)?\d{5,6})(?=\p{L})/u, "$1 ")
+    .replace(/([\p{L})])(?<!SH|SZ|BJ|HK)(\d{5,6})$/u, "$1 $2")
+    .split(/\s+/);
   const second = next.line
     .normalize("NFKC")
     .trim()

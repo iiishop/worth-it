@@ -1,10 +1,14 @@
+import { isCurrencyMarker } from "../screenshotPrice";
 import type { OcrLine } from "../orderScreenshotTypes";
+export const identityLabel =
+  /(?:开户|持有|投资|交易|所有|委托|申请|联系|收件|收货|受益)人|(?:客户|用户|账户|资金|实|姓|户|会员|投资者)(?:名|姓名|称|号|代码)/;
 // An issuer name may contain a bank or a building. Use identity and
 // contact evidence here, leaving address heuristics to the order reader.
 export function privateHolding(text: string) {
   const compact = text.normalize("NFKC").replace(/[\s\p{Cf}]/gu, "");
   // Preserve separators between different numeric table columns.
   return (
+    identityLabel.test(compact) ||
     /\d{11,}/.test(text.normalize("NFKC")) ||
     /^1\d{10}$/.test(compact.replace(/[.\p{Pd}()]/gu, "")) ||
     /[账帐]户|[账帐]号|姓名|持有人|户名|股东代码|银行卡|卡号|尾号|客户号|证件|身份证|收货|地址|电话|手机|联系|邮箱|@|\d{3}[*×•]+\d{2}/u.test(
@@ -65,7 +69,7 @@ function measure(text: string) {
 export function cardProperties(body: string[], symbol: string) {
   const values = new Map<Role, string>([["symbol", symbol]]);
   for (let i = 0; i < body.length; i++) {
-    const line = body[i].trim();
+    const line = body[i].normalize("NFKC").trim();
     if (!line) continue;
     const cells = line.split("\t").map((c) =>
       c
@@ -87,9 +91,19 @@ export function cardProperties(body: string[], symbol: string) {
     }
     const key = measure(line);
     if (key?.role === "other") continue;
+    if (
+      !key &&
+      values.has("name") &&
+      values.size === 2 &&
+      /^\([\p{L}\d .-]+\)$/u.test(line)
+    ) {
+      values.set("name", values.get("name") + " " + line);
+      continue;
+    }
     if (!key || values.has(key.role)) return;
     const value = line
       .slice(key.text.length)
+      .replace(/^\s*\((?:元|股|份|[A-Z]{3})(?:\/[股份])?\)/, "")
       .replace(/^[:\s]*/, "")
       .replace(/\s+(股|份)$/, "$1");
     if (
@@ -231,15 +245,17 @@ function unpack(span: Column[], text: string) {
     .replace(/([股份]|\d)(?=(?:[A-Z]{3}|\p{Sc})\s*\d)/gu, "$1 ")
     .replace(/(\d)\s+(股|份|元)(?=\s|$)/g, "$1$2")
     .replace(/(\p{Sc}|[A-Z]{3})\s+(?=\d)/gu, (s, k) =>
-      code < 0 || k.length === 1 ? k : s,
+      code < 0 || isCurrencyMarker(k) ? k : s,
     )
     .split(/\s+/);
-  if (identity >= 0 && code >= 0 && words.length < span.length) {
-    const pair = words[Math.min(code, identity)];
-    const match = pair?.match(
-      code < identity ? /^(\d{5,6})(\p{L}.*)$/u : /^(.*\p{L})(\d{5,6})$/u,
+  if (identity >= 0 && code >= 0 && Math.abs(identity - code) === 1) {
+    // A name may span many tokens. Locate the code from the outer
+    // boundary of the identity pair, before coalescing name fragments.
+    const index = code < identity ? code : words.length - (span.length - code);
+    const match = words[index]?.match(
+      code < identity ? /^(\d{5,6})(\p{L}.*)$/u : /^(.*[\p{L})])(\d{5,6})$/u,
     );
-    if (match) words.splice(Math.min(code, identity), 1, match[1], match[2]);
+    if (match) words.splice(index, 1, match[1], match[2]);
   }
   if (words.length > span.length && identity >= 0) {
     const size = words.length - span.length + 1;
@@ -424,6 +440,47 @@ export interface RecordCells {
   fund: boolean;
   cells: OcrLine[];
 }
+// In a two-level table a single-level column can sit between the
+// upper and lower baselines. Reattach it by its unique horizontal slot.
+// Require a lower band in a stacked column, never consume a new record.
+function dataBands(
+  rows: Band[],
+  start: number,
+  levels: number,
+  cols: Column[],
+  stop: (row: Band) => boolean,
+) {
+  const bands = rows.slice(start, start + levels);
+  const next = rows[start + 2];
+  if (
+    levels !== 2 ||
+    !next ||
+    next.excluded ||
+    stop(next) ||
+    bands.some((b) => b.excluded || stop(b))
+  )
+    return { bands, used: levels };
+  const [top, middle] = bands;
+  const upper = cols.filter((c) => !c.level);
+  const lower = cols.filter((c) => c.level);
+  const single = upper.filter(
+    (c) =>
+      !lower.some((k) => Math.abs(k.x - c.x) < Math.max(k.width, c.width) / 2),
+  );
+  const middleOnly =
+    middle.cells.length &&
+    middle.cells.every((c) => single.includes(nearest(upper, c.box)!));
+  const stacked = next.cells.some(
+    (c) => !single.includes(nearest(upper, c.box)!),
+  );
+  const gap = next.cells[0]?.box.y - top.cells[0]?.box.y;
+  if (!middleOnly || !stacked || gap > 4 * Math.max(next.height, top.height))
+    return { bands, used: levels };
+  const cells = [...top.cells, ...middle.cells].sort(
+    (a, b) => a.box.x - b.box.x,
+  );
+  return { bands: [{ ...top, cells }, next], used: 3 };
+}
 export function readGrid(
   rows: Band[],
   start: number,
@@ -506,13 +563,47 @@ export function readGrid(
     return { records, end: start + matrix.length };
   }
   const header = headerTree(rows, start, stop);
-  const { cols } = header;
+  let { cols } = header;
+  // A stacked identity header can also describe a single delimited
+  // data cell. Require a complete name/code pair at that column.
+  const secondary = cols.filter((c) => c.level);
+  if (secondary.length === 1 && secondary[0].level === 1) {
+    const child = secondary[0];
+    const parent = cols.find(
+      (c) => !c.level && c.x === child.x && c.width === child.width,
+    );
+    const pair = parent && [parent, child];
+    if (
+      pair?.some((c) => c.role === "symbol") &&
+      pair.some((c) => c.role === "name") &&
+      rows[header.end]?.cells.some(
+        (r) =>
+          nearest(
+            cols.filter((c) => !c.level),
+            r.box,
+          ) === parent && unpack(pair, r.text),
+      )
+    ) {
+      cols = cols
+        .map((c) =>
+          pair.includes(c)
+            ? {
+                ...c,
+                level: 0,
+                x: c.x + (c === child ? c.width / 2 : 0),
+                width: c.width / 2,
+              }
+            : c,
+        )
+        .sort((a, b) => a.x - b.x);
+    }
+  }
   let end = header.end;
   if (!valid(cols)) return;
   const levels = Math.max(...cols.map((c) => c.level)) + 1;
   const fund = cols.some((c) => c.text.includes("基金"));
   while (end < rows.length) {
-    const bands = rows.slice(end, end + levels);
+    const { bands, used } = dataBands(rows, end, levels, cols, stop);
     if (
       bands.length !== levels ||
       bands.some(
@@ -526,7 +617,7 @@ export function readGrid(
     )
       break;
     if (bands.some((r) => r.excluded)) {
-      end += levels;
+      end += used;
       continue;
     }
     const values = new Map<Role, string>();
@@ -540,7 +631,7 @@ export function readGrid(
       for (const [k, v] of mapped) values.set(k, v);
     }
     const cells = bands.flatMap((r) => r.cells);
-    end += levels;
+    end += used;
     if (!values.has("symbol")) continue;
     const next = rows[end];
     if (

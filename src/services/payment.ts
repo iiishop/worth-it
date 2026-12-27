@@ -1,5 +1,6 @@
 import { analyzeDocument, debit } from "./ocr/document";
 import {
+  productLabel,
   obligation,
   completed,
   unsettled,
@@ -27,13 +28,12 @@ import type {
   OrderScreenshotParseResult,
 } from "./orderScreenshotTypes";
 
-const delivery =
-  /外卖|餐饮|配送费|餐盒费|^(?:主菜|菜品|餐品|餐厅|配送(?:中|完成|明细))/;
+const delivery = /外卖|餐饮|配送费|餐盒费|^(?:主菜|菜品|餐品|餐厅)/;
 const methodName = /^(?:\p{L}+支付|支付\p{L}+|\p{L}+钱包)$/u;
 const receiptHeader =
-  /^(?:电子小票|付款回单|消费明细|账单详情|(?:支付|付款)凭证|支付成功|付款成功|交易(?:成功|完成|详情))/;
+  /^receipt\b|^(?:电子小票|付款回单|消费明细|账单详情|(?:支付|付款)凭证|支付成功|付款成功|交易(?:成功|完成|详情))/i;
 const orderHeader =
-  /^(?:订单详情|订单信息|商品详情|商品信息|下单时间|拼单时间)/;
+  /^(?:order\b|订单详情|订单信息|订单记录|商品详情|商品信息|下单时间|拼单时间|已收货|待发货)/i;
 const paymentMethod = /^(?:支付|付款)方式[:\s]*/;
 const dish = /^(?:主菜品?|菜品(?:名称)?|商品名称)[:\s]*/;
 // Resolve the document before selecting an amount or a merchant.
@@ -44,12 +44,20 @@ function receiptPage(texts: string[], rejected: boolean) {
     .find((t) => paymentMethod.test(t))
     ?.replace(paymentMethod, "");
   const first = fields[0] ?? "";
+  const hasOrder = fields.some(
+    (t) => orderHeader.test(t) || productLabel.test(t),
+  );
+  const countedReceipt =
+    !fields.some(
+      (t) => productLabel.test(t) || /^(?:订单|商品|order)/i.test(t),
+    ) &&
+    fields.some((t) => merchant.test(t)) &&
+    fields.some((t) => quantity.test(t)) &&
+    fields.some((t) => receiptHeader.test(t) || /餐饮|餐厅|外卖/.test(t));
   const takeout =
-    (!fields.some((t) => /^(?:订单|商品)(?:详情|信息)/.test(t)) ||
-      fields.some((t) => /外卖|餐饮|菜品|餐品|餐盒/.test(t))) &&
-    (fields.some((t) => delivery.test(t)) ||
-      (fields.some((t) => merchant.test(t)) &&
-        fields.some((t) => quantity.test(t))));
+    countedReceipt ||
+    ((!hasOrder || fields.some((t) => /外卖|餐饮|菜品|餐品|餐盒/.test(t))) &&
+      fields.some((t) => delivery.test(t)));
   const header = fields.findIndex(
     (t) => receiptHeader.test(t) || orderHeader.test(t),
   );
@@ -59,8 +67,24 @@ function receiptPage(texts: string[], rejected: boolean) {
         t,
       ) || debit.test(t),
   );
+  const independent = fields.filter(
+    (t) =>
+      safeLabel(t) &&
+      !merchant.test(t) &&
+      !keyPattern.test(t) &&
+      !methodName.test(t) &&
+      !receiptHeader.test(t),
+  );
   const order =
     (header >= 0 && orderHeader.test(fields[header])) ||
+    fields.some((t) => productLabel.test(t)) ||
+    (!bill &&
+      (independent.length >= 2 ||
+        (independent.length > 0 &&
+          fields.some((t) =>
+            /^(?:店铺|卖家|销售方|商铺|store|seller|shop)/i.test(t),
+          ))) &&
+      !fields.some((t) => /凭证|账单|小票|交易详情|receipt/i.test(t))) ||
     (!bill &&
       header > 0 &&
       fields.slice(0, header).some((t) => totalLabel.test(t)));
@@ -319,6 +343,7 @@ const head = new RegExp(
   [merchant, dish, timestamp, status, totalLabel, paymentMethod]
     .map((re) => re.source)
     .join("|"),
+  "iu",
 );
 
 export function readDocument(
