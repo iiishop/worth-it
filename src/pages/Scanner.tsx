@@ -174,7 +174,7 @@ export function Scanner({
         mode === "photo"
           ? parseOrderScreenshot({ ...raw, lines: [] })
           : original;
-      const currency = d.base?.currency ?? d.baseCurrency;
+      const currency = d.currency;
       const price = screenshotPrice(result, currency);
       if (mode === "order" && original.recognitionMode === "product_photo") {
         result.recognitionMode = "order_screenshot";
@@ -268,7 +268,11 @@ export function Scanner({
     }
   }
   useLayoutEffect(() => {
-    cancelRef.current = cancelScan;
+    cancelRef.current = () => {
+      cancelScan();
+      stage(undefined);
+      tell("");
+    };
     if (inbox.initial) {
       void start(inbox.initial.dataUrl);
       inbox.release();

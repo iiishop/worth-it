@@ -5,7 +5,7 @@ import type { Library } from "../data/library";
 import { initializePrice, priceFields } from "../services/priceTracker";
 import { historyForItem } from "../domain/priceHistory";
 import { day, isDurable, sameItem, type ItemRecord } from "../domain/model";
-import { formatCurrency, type Currency } from "../domain/currency";
+import { convert, formatCurrency, type Currency } from "../domain/currency";
 import {
   extractShare,
   type LinkResult,
@@ -40,6 +40,8 @@ export function startDraft(
   const currency = base?.currency ?? baseCurrency;
   return {
     base,
+    currency,
+    quote: undefined as { rate: string; source: string } | undefined,
     baseCurrency,
     initialKind,
     kind: base?.itemKind ?? initialKind,
@@ -121,6 +123,28 @@ export function edit(d: Draft, patch: Partial<Draft>): Draft {
   };
 }
 
+// Keep manual input, but never relabel an imported price as another currency.
+export function selectCurrency(d: Draft, currency: Currency): Draft {
+  if (d.base || d.currency === currency) return d;
+  const next = edit(d, { currency, quote: undefined });
+  next.hints = d.share ? extractShare(d.share) : undefined;
+  if (!d.manual.has("current")) {
+    next.current = "";
+    next.stamp = undefined;
+  }
+  if (d.scan) {
+    const { paid, ...fields } = d.scan.fields;
+    if (!d.manual.has("paid") && paid === d.paid) next.paid = "";
+    next.scan = {
+      ...d.scan,
+      fields,
+      orderTotalCents: undefined,
+      applied: d.scan.applied.filter((key) => key !== "paid"),
+    };
+  }
+  return next;
+}
+
 // Intermediate typing never switches the source or makes a pending result valid.
 export function previewShare(d: Draft, request: number, share: string): Draft {
   return {
@@ -185,10 +209,7 @@ function fillEmpty(d: Draft): Draft {
       !d.current &&
       hints.currentPrice !== undefined
     ) {
-      next.current = amount(
-        hints.currentPrice,
-        d.base?.currency ?? d.baseCurrency,
-      );
+      next.current = amount(hints.currentPrice, d.currency);
       next.stamp = Date.now();
     }
     if (!d.manual.has("image") && !d.image && hints.imageUrl)
@@ -208,7 +229,7 @@ export function recognize(
   const url = preview.hints?.sourceUrl;
   if (!url) return preview;
   if (result?.sourceUrl && result.sourceUrl !== url) return d;
-  if (result && result.priceCurrency !== (d.base?.currency ?? d.baseCurrency))
+  if (result && result.priceCurrency !== d.currency)
     result = { ...result, currentPrice: undefined };
   const next = result
     ? { ...preview, hints: { ...result, sourceUrl: url } }
@@ -241,7 +262,7 @@ export function validate(draft: Draft, today: string) {
     unit === "JPY"
       ? "请填写范围内的非负整数日元"
       : "请填写非负金额，最多两位小数且不超出范围";
-  const currency = d.base?.currency ?? d.baseCurrency;
+  const currency = d.currency;
   const resaleCurrency =
     d.base?.status === "sold" ? (d.base.resaleCurrency ?? currency) : currency;
   const price = durable && d.gift ? 0 : parseAmount(d.paid, currency),
@@ -264,9 +285,12 @@ export function validate(draft: Draft, today: string) {
   if (durable && d.url && !publicUrl(d.url))
     errors.url = "请填写有效的公开商品链接";
   const now = Math.max(Date.now(), (d.base?.updatedAt ?? 0) + 1);
+  const rate =
+    d.base?.fxRateToBase ?? (currency === d.baseCurrency ? "1" : d.quote?.rate);
+  if (!rate) errors.currency = "请等待汇率更新";
   const item: ItemRecord = {
     currency,
-    fxRateToBase: d.base?.fxRateToBase ?? "1",
+    fxRateToBase: rate ?? "1",
     baseCurrency: d.base?.baseCurrency ?? d.baseCurrency,
     itemKind: d.kind,
     isReceivedGift: durable && d.gift,
@@ -317,6 +341,25 @@ export function validate(draft: Draft, today: string) {
           ? { status: "finished", finishedDate: d.end }
           : { status: "active" }),
   };
+  if (rate && currency !== item.baseCurrency) {
+    for (const [field, value] of [
+      ["paid", price],
+      ["current", current],
+      [
+        "refund",
+        d.status === "sold" && !d.unknown && resaleCurrency === currency
+          ? refund
+          : undefined,
+      ],
+    ] as const) {
+      if (value === undefined) continue;
+      try {
+        convert(value, item);
+      } catch {
+        errors[field] = "折算金额超出范围";
+      }
+    }
+  }
   if (isDurable(item) && !errors.date && !errors.current && !errors.paid) {
     const base = d.base;
     if (base) {
@@ -359,7 +402,12 @@ export function validate(draft: Draft, today: string) {
   return {
     item,
     errors,
-    preview: !errors.paid && !errors.date && !errors.end && !errors.refund,
+    preview:
+      !errors.currency &&
+      !errors.paid &&
+      !errors.date &&
+      !errors.end &&
+      !errors.refund,
   };
 }
 
@@ -415,11 +463,11 @@ export function applyScan(
   d: Draft,
   result: import("../services/orderScreenshotTypes").OrderScreenshotParseResult,
   image?: string,
-  priceMinor = screenshotPrice(result, d.base?.currency ?? d.baseCurrency),
+  priceMinor = screenshotPrice(result, d.currency),
 ): Draft {
   const fields: Scan["fields"] = {};
   if (result.name) fields.name = result.name;
-  const currency = d.base?.currency ?? d.baseCurrency;
+  const currency = d.currency;
   if (priceMinor !== null && result.priceCurrency === currency)
     fields.paid = amount(priceMinor, currency);
   if (result.purchaseDate) fields.date = result.purchaseDate;

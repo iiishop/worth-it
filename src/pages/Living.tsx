@@ -188,7 +188,13 @@ export function Living({
             </button>
           ))}
         {category &&
-          visible.map((i) => row(i, i.purchaseDate, i.purchasePrice))}
+          visible.map((i) =>
+            row(
+              i,
+              i.purchaseDate,
+              <Money currency={i.currency} value={i.purchasePrice} />,
+            ),
+          )}
       </section>
       <section className="sunrise">
         <h2>每日开机成本</h2>

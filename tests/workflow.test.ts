@@ -5,6 +5,7 @@ import { item } from "./item";
 import {
   adoptSource,
   startDraft,
+  selectCurrency,
   validate,
   edit,
   recognize,
@@ -284,4 +285,51 @@ it("reads whole yen on a restored JPY base and preserves separate resale units",
     resalePrice: 32050,
     fxRateToBase: "0.048",
   });
+});
+
+it("changes a new purchase unit without reusing imported amounts or losing manual edits", () => {
+  const today = "2026-01-02";
+  const draft = startDraft(today);
+  const imported = {
+    ...draft,
+    name: "合成",
+    paid: "5.00",
+    current: "8.00",
+    stamp: 1,
+    scan: {
+      fields: { paid: "5.00" },
+      applied: ["paid" as const],
+      orderTotalCents: 500,
+      payment: false,
+      suggestedTags: [],
+      imageLabels: [],
+      modelHints: [],
+      truncated: false,
+      photo: false,
+    },
+  };
+  const switched = selectCurrency(imported, "JPY");
+  expect(switched.paid).toBe("");
+  expect(switched.current).toBe("");
+  expect(switched.scan?.fields.paid).toBeUndefined();
+  expect(switched.scan?.orderTotalCents).toBeUndefined();
+  expect(validate(switched, today).errors.currency).toBeTruthy();
+  const manual = selectCurrency(
+    edit(imported, { paid: "20", current: "19" }),
+    "USD",
+  );
+  expect(manual).toMatchObject({ paid: "20", current: "19" });
+  const quoted = { ...manual, quote: { rate: "7", source: "缓存" } };
+  const saved = validate(quoted, today);
+  expect(saved.item).toMatchObject({
+    currency: "USD",
+    baseCurrency: "CNY",
+    fxRateToBase: "7",
+    purchasePrice: 2000,
+  });
+  expect(
+    validate({ ...quoted, paid: "90071992547409" }, today).errors.paid,
+  ).toBeTruthy();
+  const locked = startDraft(today, saved.item);
+  expect(selectCurrency(locked, "GBP")).toBe(locked);
 });

@@ -2,7 +2,8 @@ import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { motion, useInView } from "motion/react";
 import { Actions } from "../components/Actions";
 import { Cover, Display, Original } from "../components/Parts";
-import { cost, formatMoney } from "../domain/cost";
+import { cost } from "../domain/cost";
+import { currencyPrefix, formatCurrency } from "../domain/currency";
 import type { ItemRecord } from "../domain/model";
 import { pulse } from "../services/haptics";
 import { controlSpring, useQuiet } from "../theme/motion";
@@ -150,7 +151,7 @@ function Card({
   open: Props["open"];
   today: string;
 }) {
-  const { owners, currencySymbol } = useContext(Display);
+  const { owners, currencySymbol, baseCurrency } = useContext(Display);
   const owner = owners.find((o) => o.id === item.ownerId);
   const [actions, showActions] = useState(false);
   const held = useRef(false);
@@ -178,19 +179,26 @@ function Card({
   const duration = days
     ? (item.status === "active" ? "陪伴 " : "共用 ") + days + " 天"
     : "待生效";
+  const original =
+    item.status === "sold"
+      ? (item.resaleCurrency ?? item.currency)
+      : item.currency;
+  const prefix = currencyPrefix(baseCurrency, currencySymbol);
   const sub =
     price === undefined
       ? duration
       : (item.status === "sold" ? "回血 " : "现价 ") +
-        currencySymbol +
-        formatMoney(price)
+        currencyPrefix(original, currencySymbol) +
+        formatCurrency(price, original)
           .replace(/\.00$/, "")
           .replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   const metric = !days
     ? "待生效"
     : net > 0 && net < days
-      ? "< " + currencySymbol + "0.01"
-      : (daily < 0 ? "−" : "") + currencySymbol + formatMoney(Math.abs(daily));
+      ? "< " + prefix + formatCurrency(1, baseCurrency)
+      : (daily < 0 ? "−" : "") +
+        prefix +
+        formatCurrency(Math.abs(daily), baseCurrency);
   return (
     <motion.div
       className="cardPosition"

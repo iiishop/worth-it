@@ -47,6 +47,9 @@ async function seed(size = 6) {
       ...Array.from({ length: size - 6 }, (_, i) => "样品 " + i),
     ].entries()) {
       tx.objectStore("items").put({
+        currency: "CNY",
+        baseCurrency: "CNY",
+        fxRateToBase: "1",
         id: String(i),
         name,
         categoryId: i ? "home" : "digital",

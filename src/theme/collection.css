@@ -366,6 +366,20 @@ main {
 .body > .textAxis {
   flex: none;
 }
+.paidUnit {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+}
+.paidUnit select {
+  background: var(--selected);
+  padding-left: 10px;
+}
+.amountInput {
+  overflow-wrap: anywhere;
+}
 .amountInput label {
   text-align: center;
   display: block;

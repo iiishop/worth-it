@@ -11,10 +11,18 @@ import {
   ImagePlus,
   Store,
   ChevronLeft,
+  ChevronDown,
 } from "lucide-react";
 import { motion } from "motion/react";
 import { type CategoryRecord, type ItemRecord } from "../domain/model";
-import { formatCurrency, currencyPrefix } from "../domain/currency";
+import { refreshRate } from "../services/fxRates";
+import { library } from "../data/library";
+import {
+  currencies,
+  type Currency,
+  formatCurrency,
+  currencyPrefix,
+} from "../domain/currency";
 import { cost } from "../domain/cost";
 import { parseLink, extractShare } from "../services/linkParser";
 import { pulse } from "../services/haptics";
@@ -32,6 +40,7 @@ import {
 } from "../components/Parts";
 import { Layer } from "../components/Layer";
 import {
+  selectCurrency,
   adoptSource,
   previewShare,
   changesSource,
@@ -53,8 +62,7 @@ type Fields = {
 export function Settlement({ d, change, today, errors }: Fields) {
   const currency =
     (d.base?.status === "sold" ? d.base.resaleCurrency : undefined) ??
-    d.base?.currency ??
-    d.baseCurrency;
+    d.currency;
   const symbol = useContext(Display).currencySymbol;
   if (d.status === "active")
     return d.base && d.base.status !== "active" ? (
@@ -66,7 +74,7 @@ export function Settlement({ d, change, today, errors }: Fields) {
         <>
           {!d.unknown && (
             <label>
-              回血价
+              回血价 · {currency}
               <input
                 name="refund"
                 inputMode="decimal"
@@ -152,7 +160,40 @@ export function Editor({
     picture = useRef(0);
   const body = useRef<HTMLDivElement>(null);
   const paid = useRef<HTMLInputElement>(null);
-  const amount = d.kind === "durable" && d.gift ? "0.00" : d.paid;
+  const { currency, baseCurrency } = d;
+  const foreign = currency !== baseCurrency;
+  const pendingRate = foreign && !d.base && !d.quote;
+  const [rateFailed, failRate] = useState(false);
+  useLayoutEffect(() => {
+    if (!pendingRate || rateFailed) return;
+    let active = true;
+    refreshRate(library, { currency, baseCurrency }, { today })
+      .then((result) => {
+        if (!active) return;
+        const date = "date" in result && result.date;
+        const source =
+          result.status === "partial"
+            ? date
+              ? "缓存 " + chineseDate(date)
+              : "离线估算"
+            : date
+              ? chineseDate(date)
+              : "";
+        set((old) =>
+          old.currency === currency
+            ? { ...old, quote: { rate: result.rateToBase, source } }
+            : old,
+        );
+      })
+      .catch(() => {
+        if (active) failRate(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [pendingRate, rateFailed, currency, baseCurrency, today]);
+  const amount =
+    d.kind === "durable" && d.gift ? formatCurrency(0, currency) : d.paid;
   useLayoutEffect(() => {
     const input = paid.current;
     if (!input) return;
@@ -206,7 +247,7 @@ export function Editor({
     cancel();
     close(d.manual.size || d.share || d.scan ? d : undefined);
   }
-  const currency = d.base?.currency ?? d.baseCurrency;
+
   async function identify(text: string, typed = false) {
     stop();
     const n = sequence.current;
@@ -428,19 +469,71 @@ export function Editor({
               />
             )}
             <div className="amountInput">
-              <label>
-                实付金额 · {symbol}
-                <input
-                  name="paid"
-                  inputMode="decimal"
-                  placeholder={symbol + " 0.00"}
-                  disabled={d.kind === "durable" && d.gift}
-                  ref={paid}
-                  value={amount}
-                  onChange={(e) => change({ paid: e.target.value })}
-                />
-                <em>{errors.paid}</em>
-              </label>
+              <div className="paidUnit">
+                <label htmlFor="paid">
+                  实付金额
+                  {d.base || currency === "CNY"
+                    ? " · " + currencyPrefix(currency, symbol)
+                    : ""}
+                </label>
+                {!d.base && (
+                  <div className="status">
+                    <select
+                      name="currency"
+                      aria-label="实付币种"
+                      value={currency}
+                      onChange={(e) => {
+                        const code = e.target.value as Currency;
+                        stop();
+                        scanStop.current();
+                        loading(false);
+                        report("");
+                        failRate(false);
+                        set((old) => selectCurrency(old, code));
+                        pulse();
+                      }}
+                    >
+                      {currencies.map((code) => (
+                        <option key={code}>{code}</option>
+                      ))}
+                    </select>
+                    <ChevronDown size={16} />
+                  </div>
+                )}
+              </div>
+              <input
+                id="paid"
+                name="paid"
+                inputMode="decimal"
+                placeholder={
+                  currencyPrefix(currency, symbol) +
+                  " " +
+                  formatCurrency(0, currency)
+                }
+                disabled={d.kind === "durable" && d.gift}
+                ref={paid}
+                value={amount}
+                onChange={(e) => change({ paid: e.target.value })}
+              />
+              <em>{errors.paid}</em>
+              {foreign && (
+                <small role="status">
+                  {pendingRate ? (
+                    rateFailed ? (
+                      <button onClick={() => failRate(false)}>
+                        汇率读取失败，重试
+                      </button>
+                    ) : (
+                      "正在获取汇率…"
+                    )
+                  ) : (
+                    <>
+                      1 {currency} = {d.base?.fxRateToBase ?? d.quote?.rate}{" "}
+                      {baseCurrency} · {d.base ? "购入锁定" : d.quote?.source}
+                    </>
+                  )}
+                </small>
+              )}
             </div>
             {d.kind === "durable" && (
               <>
@@ -861,7 +954,7 @@ export function Editor({
             {d.kind === "durable" && (
               <>
                 <label>
-                  参考现价
+                  参考现价 · {currency}
                   <input
                     name="current"
                     inputMode="decimal"
@@ -992,7 +1085,7 @@ export function Editor({
               </div>
               <button
                 className="primary"
-                disabled={busy || photo === "正在压缩…"}
+                disabled={busy || pendingRate || photo === "正在压缩…"}
                 onClick={persist}
               >
                 {busy

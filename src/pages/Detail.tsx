@@ -387,27 +387,32 @@ export function Detail({
             </div>
           </div>
           <Labels item={item} />
-            <dl className="costFacts">
-              <dt>购入价</dt>
-              <dd>
-                <Money currency={item.currency} value={item.purchasePrice} />
-              </dd>
-              <dt>回血价</dt>
-              <dd>
-                <Money
-                  currency={
-                    item.status === "sold"
-                      ? (item.resaleCurrency ?? item.currency)
-                      : item.currency
-                  }
-                  value={item.status === "sold" ? item.resalePrice : undefined}
-                />
-              </dd>
-              <dt>净成本</dt>
-              <dd>
-                <Money value={c.net} />
-              </dd>
-            </dl>
+          <dl className="costFacts">
+            <dt>购入价</dt>
+            <dd>
+              <Money currency={item.currency} value={item.purchasePrice} />
+            </dd>
+            <dt>回血价</dt>
+            <dd>
+              <Money
+                currency={
+                  item.status === "sold"
+                    ? (item.resaleCurrency ?? item.currency)
+                    : item.currency
+                }
+                value={item.status === "sold" ? item.resalePrice : undefined}
+              />
+            </dd>
+            <dt>净成本</dt>
+            <dd>
+              <Money value={c.net} />
+            </dd>
+          </dl>
+          {item.currency !== baseCurrency && (
+            <small>
+              购入锁定 · 1 {item.currency} = {item.fxRateToBase} {baseCurrency}
+            </small>
+          )}
           <MilestoneProgress
             item={value}
             today={today}
