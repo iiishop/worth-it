@@ -139,6 +139,33 @@ try {
       await page.getByText(/核对 2/).waitFor();
       assert(!(await page.locator(".fxBody").innerText()).includes("12345678"));
       assert.equal(await page.evaluate(() => window.requests), 2);
+      const form = page.locator(".fxBody");
+      assert.equal(
+        await form.getByLabel("份额", { exact: true }).first().inputValue(),
+        "100",
+      );
+      assert.equal(
+        await form
+          .getByLabel(/平均成本单价/)
+          .first()
+          .inputValue(),
+        "10.00",
+      );
+      assert.equal(
+        await form
+          .getByLabel(/平均成本单价/)
+          .last()
+          .inputValue(),
+        "",
+      );
+      assert.equal(
+        await form
+          .getByLabel(/收盘价/)
+          .first()
+          .inputValue(),
+        "",
+      );
+      assert.equal(await page.locator(".position").count(), 1);
       await page.getByRole("checkbox").last().check();
       await page.locator(".sheet").evaluate((el) => (el.scrollTop = 0));
       await shot("review");

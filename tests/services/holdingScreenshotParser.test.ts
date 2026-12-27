@@ -331,3 +331,78 @@ it("accepts cost-only columns after delimited identity fields", () => {
     { market: "HK", symbol: "00700", name: "合成科技", avgCost: "30" },
   ]);
 });
+
+it.each([
+  "证券代码证券名称持仓数量成本价最新价",
+  "证券代码证券名称 持仓数量 咸本价 最新价",
+  "证券代码 证券名称持仓数量 成本价最新价",
+])("recovers joined Android headers without shifting prices: %s", (header) => {
+  const lines = [
+    [header],
+    ["600002", "合咸甲", "100", "10.00 11.00"],
+    ["600003", "合成乙", "200", "9.00", "8.00"],
+    ["600004", "合成丙", "300", "8.00"],
+    ["600005", "合成丁", "400", "--", "7.00"],
+    ["600006", "客户号", "500", "4.00", "3.00"],
+  ]
+    .flatMap((row, i) =>
+      row.map((text, j) => ({
+        text,
+        box: {
+          x: j * 0.19,
+          y: i * 0.14 + j * 0.002,
+          width: 0.16,
+          height: 0.05,
+        },
+      })),
+    )
+    .reverse();
+  expect(parseHoldingScreenshot({ lines })).toEqual([
+    {
+      market: "CN_A",
+      symbol: "600002",
+      name: "合咸甲",
+      shares: "100",
+      avgCost: "10.00",
+    },
+    {
+      market: "CN_A",
+      symbol: "600003",
+      name: "合成乙",
+      shares: "200",
+      avgCost: "9.00",
+    },
+    { market: "CN_A", symbol: "600005", name: "合成丁", shares: "400" },
+  ]);
+});
+
+it("reads joined quantity labels only outside private sections", () => {
+  expect(
+    parse(
+      "我的持仓",
+      "600002合成甲持有100股",
+      "600003 合成乙持有200股",
+      "资金账号：",
+      "600004合成丙持有300股",
+    ),
+  ).toEqual([
+    { market: "CN_A", symbol: "600002", shares: "100" },
+    { market: "CN_A", symbol: "600003", shares: "200" },
+  ]);
+});
+
+it("requires a clear quantity boundary and unit for unlabeled rows", () => {
+  expect(
+    parse(
+      "600002 100",
+      "600000100股",
+      "600519 州茅台100股",
+      "TSLA 100 shares",
+      "MSFT 25 120.00 135.00",
+      "电话 600003 200股",
+    ),
+  ).toEqual([
+    { market: "CN_A", symbol: "600519", shares: "100" },
+    { market: "US", symbol: "TSLA", shares: "100" },
+  ]);
+});

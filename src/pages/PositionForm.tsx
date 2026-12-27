@@ -297,6 +297,7 @@ export function PositionForm({
                       交易日
                       <input
                         type="date"
+                        required={manual || !!d.price}
                         max={endDate(d.market)}
                         value={d.date}
                         onChange={(e) => patch({ date: e.target.value })}
@@ -304,6 +305,7 @@ export function PositionForm({
                     </label>
                     {d.price && (
                       <small>
+                        {!d.date && "请填写已结束的交易日 · "}
                         新市值{" "}
                         <Money
                           currency={d.currency}

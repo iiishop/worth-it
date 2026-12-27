@@ -16,7 +16,30 @@ export async function resale(browser, url) {
   const rate = page.locator('input[name="refundRate"]');
   async function open() {
     await page.reload();
-    await page.locator(".card").click();
+    const card = page.locator(".card");
+    await card.waitFor();
+    // WebView text zoom enlarges glyphs independently of rem-sized boxes.
+    const zoom = await page.addStyleTag({
+      content: ".cardSub { font-size: 26px; line-height: 36px }",
+    });
+    await page.evaluate(
+      () =>
+        new Promise((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => done(true))),
+        ),
+    );
+    const visible = await card.locator(".cardSub").evaluate((el) => {
+      const sub = el.getBoundingClientRect();
+      const line = el.querySelector("span").getBoundingClientRect();
+      return (
+        line.bottom <= sub.bottom + 1 &&
+        line.top >= sub.top - 1 &&
+        line.right <= sub.right + 1
+      );
+    });
+    assert.ok(visible, "resale amount fits at 200% text zoom");
+    await zoom.evaluate((el) => el.remove());
+    await card.click();
     await click("编辑");
     await page.locator(".editorHeader").waitFor();
   }

@@ -184,7 +184,8 @@ main {
   width: max-content;
 }
 .cardSub {
-  height: 1.125rem;
+  /* Android text zoom can enlarge the line independently of rem lengths. */
+  line-height: 1.385;
   flex: none;
   position: relative;
 }
@@ -192,6 +193,7 @@ main {
   transform: scaleX(var(--day-fit, 1));
   transform-origin: left;
 }
+.cardSub:not([data-days]) span + span,
 .cardSub[data-days] span:first-child {
   position: absolute;
   visibility: hidden;

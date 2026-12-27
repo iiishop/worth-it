@@ -142,6 +142,24 @@ function fill(
   if (avgCost) row.avgCost ??= avgCost;
 }
 
+// ML Kit can return several adjacent headings as one line. Split only
+// fully recognized runs, keeping unknown columns in their original slot.
+function tableHeaders(text: string) {
+  if (!/^(证券|股票|基金)代码/.test(text)) return;
+  const cells = text.split(/\s+/).flatMap((part) => {
+    const labels = part.match(
+      /(?:证券|股票|基金)代码|(?:证券|股票|基金)?名称|持仓数量|持股数|持有份额|持仓份额|份额|[成咸]本价|成本均价|单位成本|平均成本|最新价|现价|市值|盈亏/g,
+    );
+    return labels?.join("") === part ? labels : [part];
+  });
+  if (
+    /^(证券|股票|基金)代码$/.test(cells[0]) &&
+    /^(证券|股票|基金)?名称$/.test(cells[1]) &&
+    cells.slice(2).some((c) => quantityHeader.test(c) || costHeader.test(c))
+  )
+    return cells.map((c) => (c === "咸本价" ? "成本价" : c));
+}
+
 // A missing column is ambiguous: never shift a current price into unit cost.
 function tableRow(headers: string[], cells: string[]) {
   if (cells.length !== headers.length) return;
@@ -180,19 +198,16 @@ export function parseHoldingScreenshot({
       headers = undefined;
       continue;
     }
-    const cells = text.split(/\s+/);
-    if (
-      /^(证券|股票|基金)代码$/.test(cells[0]) &&
-      /^(证券|股票|基金)?名称$/.test(cells[1]) &&
-      cells.slice(2).some((c) => quantityHeader.test(c) || costHeader.test(c))
-    ) {
+    const headings = tableHeaders(text);
+    if (headings) {
       privateSection = false;
-      headers = cells;
+      headers = headings;
       current = undefined;
       continue;
     }
     if (headers && /^[A-Z0-9]/.test(text)) {
       // Numeric columns are distinct. Joining the row would resemble a phone number.
+      const cells = text.split(/\s+/);
       if (cells.some(isPrivateOrderText)) continue;
       const row = tableRow(headers, cells);
       if (row) result.push(row);
@@ -203,6 +218,24 @@ export function parseHoldingScreenshot({
       current = undefined;
       headers = undefined;
       continue;
+    }
+    // Recover a complete joined position, after privacy checks. Never
+    // infer a security from bare numbers or carry its name into another row.
+    const joined = text.match(
+      /^(?:A股\s*)?(\d{6})(?!\d)\s*(?:[\p{Script=Han}]{1,16}[:\s]*)?([\d,.]+)股$/u,
+    );
+    const units =
+      joined ??
+      text.match(
+        /^([A-Z]{1,6})\s+(?:[A-Za-z]+\s+)?([\d,.]+)\s+(?:shares|SHARES)$/,
+      );
+    if (!privateSection && units) {
+      current = instrument(units[1], joined ? "A股" : "美股");
+      if (current && decimal(units[2])) {
+        fill(current, undefined, units[2]);
+        result.push(current);
+        continue;
+      }
     }
     const match = text.match(code);
     if (privateSection) {

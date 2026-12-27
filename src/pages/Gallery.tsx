@@ -129,6 +129,7 @@ export function Gallery({ items, today, open, source }: Props) {
     observer.observe(grid);
     if (grid.parentElement) observer.observe(grid.parentElement);
     values.forEach((v) => observer.observe(v));
+    grid.querySelectorAll(".cardSub span").forEach((v) => observer.observe(v));
     measure();
     return () => observer.disconnect();
   });
@@ -269,7 +270,9 @@ function Card({
           </span>
           <small className="cardSub">
             <span>{sub}</span>
-            {sub !== duration && <span>{duration}</span>}
+            {sub !== duration && item.status !== "sold" && (
+              <span>{duration}</span>
+            )}
           </small>
           {exchange && <span className="cardExchange">{exchange}</span>}
           <span className="metricLine">
