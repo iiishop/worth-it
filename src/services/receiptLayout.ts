@@ -116,7 +116,10 @@ function* splitFields(row: OcrLine[], grammar: Grammar) {
 
 // Text-only rows have zero height and preserve adjacency by input order.
 // A section gap ends an empty label's claim on the following baseline.
-export function follows(field: Field, next: Field) {
+export function follows(
+  field: Pick<Field, "sources">,
+  next: Pick<Field, "sources">,
+) {
   const a = field.sources[field.sources.length - 1].box;
   const b = next.sources[0].box;
   const height = Math.max(a.height, b.height);
@@ -125,7 +128,10 @@ export function follows(field: Field, next: Field) {
 
 // A key may bind a distant value. Once bound, continuation belongs to
 // the value column, using the most recent source (also for inline KVs).
-export function continuesValue(field: Field, next: Field) {
+export function continuesValue(
+  field: Pick<Field, "sources">,
+  next: Pick<Field, "sources">,
+) {
   const a = field.sources[field.sources.length - 1];
   const b = next.sources[0];
   return follows(field, next) && neighbours(a, b) && neighbours(b, a);

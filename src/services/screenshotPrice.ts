@@ -1,3 +1,4 @@
+import type { priceParts } from "./priceLayout";
 import { fromHundredths, type Currency } from "../domain/currency";
 import type {
   OcrResult,
@@ -12,18 +13,26 @@ type Price = Pick<
 // Inspect only the value of the winning field. An unknown annotation, a
 // second amount or two different units cannot supply reliable evidence.
 export function orderCurrency(
-  value: string,
+  { digits, markers }: ReturnType<typeof priceParts>,
   channel: string | null,
+  payment = false,
 ): Price["priceCurrency"] {
-  const match = value.trim().match(
-    /^[:\s]*(CNY|RMB|人民币|JPY|日元|日圆|日币|円)?\s*(¥)?\s*\d[\d,.]*\s*(CNY|RMB|人民币|元|JPY|日元|日圆|日币|円)?$/i,
-  );
-  if (!match) return;
-  const [, prefix, sign, suffix] = match;
-  const unit = (marker: string) =>
-    /^(JPY|日元|日圆|日币|円)$/i.test(marker) ? "JPY" : "CNY";
-  if (prefix && suffix && unit(prefix) !== unit(suffix)) return;
-  if (prefix || suffix) return unit(prefix || suffix);
+  if (!digits) return;
+  let currency: Price["priceCurrency"];
+  const sign = markers.includes("¥");
+  for (const marker of markers) {
+    if (marker === "¥") continue;
+    const unit = /^(JPY|日元|日圆|日币|円)$/.test(marker)
+      ? "JPY"
+      : /^(CNY|RMB|人民币|元)$/.test(marker)
+        ? "CNY"
+        : undefined;
+    if (!unit || (currency && currency !== unit)) return;
+    currency = unit;
+  }
+  if (currency) return currency;
+  if (payment && (sign || channel === "微信支付" || channel === "支付宝"))
+    return "CNY";
   if (sign && channel && /^(京东|淘宝|天猫|拼多多|闲鱼)$/.test(channel))
     return "CNY";
 }

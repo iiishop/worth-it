@@ -1,3 +1,5 @@
+import { assemblePrices, priceParts } from "./priceLayout";
+import { orderCurrency } from "./screenshotPrice";
 import {
   continuesValue,
   follows,
@@ -228,17 +230,31 @@ const excluded =
 // A detail can have trailing annotations. A count like "(2项)" alone
 // does not close the field and its amount may still wrap onto the next row.
 const inlineDetailAmount = /¥\s*[-−]?\s*\d|\d\.\d|\d\s*(?:元|$)/;
-function settledAmount(clean: string[], takeout: boolean) {
+function settledAmount(
+  clean: string[],
+  fields: Field[],
+  takeout: boolean,
+  channel: string | null,
+) {
+  const cells = assemblePrices(
+    clean.map((text, i) => ({ text, sources: fields[i].sources })),
+    totalLabel,
+  );
+  const values = cells.map((cell) => cell.text);
+
   // Keep evidence in the same tier as the value. Excluded or superseded
   // amounts cannot lend their unit to a settlement.
-  type Amount = { cents: number; marked: boolean };
+  type Amount = {
+    cents: number | null;
+    parts: ReturnType<typeof priceParts>;
+  };
   const actual: Amount[] = [];
   const nominal: Amount[] = [];
   const debits: Amount[] = [];
   const success: Amount[] = [];
   let restricted = false;
-  for (let i = 0; i < clean.length; i++) {
-    const text = clean[i];
+  for (let i = 0; i < values.length; i++) {
+    const text = values[i];
     if (!text) {
       restricted = true;
       continue;
@@ -250,7 +266,7 @@ function settledAmount(clean: string[], takeout: boolean) {
     const detail = !label && text.match(excluded);
     if (detail) {
       const suffix = text.slice(detail.index! + detail[0].length);
-      if (!inlineDetailAmount.test(suffix) && money.test(clean[i + 1] ?? ""))
+      if (!inlineDetailAmount.test(suffix) && money.test(values[i + 1] ?? ""))
         i++;
       continue;
     }
@@ -259,7 +275,7 @@ function settledAmount(clean: string[], takeout: boolean) {
     let target = debits;
     if (label) {
       raw = text.slice(label[0].length);
-      if (!raw && money.test(clean[i + 1] ?? "")) raw = clean[++i];
+
       if (label[1]) target = actual;
       else if (label[2]) target = nominal;
       else if (takeout) continue;
@@ -267,8 +283,10 @@ function settledAmount(clean: string[], takeout: boolean) {
     } else if (takeout || restricted || !debit.test(raw)) {
       continue;
     }
-    const cents = toFen(raw.match(money)?.[1]);
-    if (cents !== undefined) target.push({ cents, marked: /[¥元]/.test(raw) });
+    const parts = priceParts(raw);
+    const cents = toFen(parts.digits);
+    if (cents !== undefined || (label && (parts.markerOnly || parts.digits)))
+      target.push({ cents: cents ?? null, parts });
   }
 
   // Actual payment supersedes nominal figures. Independent debits must
@@ -276,9 +294,15 @@ function settledAmount(clean: string[], takeout: boolean) {
   const labelled = actual.length ? actual : nominal.length ? nominal : success;
   const candidates = [...labelled, ...debits];
   const selected = candidates[0];
-  return selected && candidates.every((row) => row.cents === selected.cents)
-    ? selected
-    : null;
+  if (!selected || candidates.some((row) => row.cents !== selected.cents))
+    return null;
+  const currencies = new Set(
+    candidates.map((row) => orderCurrency(row.parts, channel, true)),
+  );
+  return {
+    cents: selected.cents,
+    currency: currencies.size === 1 ? [...currencies][0] : undefined,
+  };
 }
 
 // Admit only merchant and dish slots. A wallet screenshot never falls back
@@ -367,13 +391,11 @@ export function parsePayment(
   const page = receiptPage(clean, platformFact, rejected);
   if (!page) return null;
   const { channel, takeout } = page;
-  const selected = rejected ? null : settledAmount(clean, takeout);
+  const selected = rejected
+    ? null
+    : settledAmount(clean, fields, takeout, channel);
   const purchasePriceCents = selected?.cents ?? null;
-  const priceCurrency =
-    selected &&
-    (selected.marked || channel === "微信支付" || channel === "支付宝")
-      ? "CNY"
-      : undefined;
+  const priceCurrency = selected?.currency;
   let storeName: string | null = null,
     name: string | null = null,
     purchaseDate: string | null = null,

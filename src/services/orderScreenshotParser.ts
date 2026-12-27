@@ -1,3 +1,4 @@
+import { assemblePrices, priceParts } from "./priceLayout";
 import { orderCurrency } from "./screenshotPrice";
 import { sameBaseline } from "./receiptLayout";
 import { recommendTags } from "./tagRecommender";
@@ -132,13 +133,14 @@ function priceFields(text: string) {
   return text.replace(/免运费/g, "").split(priceBoundary);
 }
 
-function facts(lines: OcrLine[], channel: string | null) {
+function facts(lines: OcrLine[], channel: string | null, rows: OcrLine[]) {
   const dates =
     channel === "淘宝" || channel === "天猫"
       ? ["创建时间", "付款时间", "下单时间", "支付时间"]
       : ["下单时间", "拼单时间", "付款时间", "支付时间", "创建时间"];
   const payments: Payment[] = [];
-  let priceCurrency: OrderScreenshotParseResult["priceCurrency"];
+  let selected: ReturnType<typeof priceParts> | undefined;
+  let unresolvedRank = 0;
   let priceRank = 0,
     dateRank = 0;
   let purchaseDate: string | null = null,
@@ -162,49 +164,78 @@ function facts(lines: OcrLine[], channel: string | null) {
       }
       continue;
     }
-    const prior = priceFields(previous).at(-1)!;
-    for (const field of priceFields(text)) {
-      if (discount.test(field)) continue;
-      const inline = field.match(paid);
-      const key = inline?.[0] ?? prior.match(wrappedLabel)?.[1];
-      const value = inline ? field.slice(inline[0].length) : field;
-      const m = value.match(amount);
-      const raw =
-        m?.[1] ?? m?.[2] ?? value.match(/^[:\s]*(\d[\d,.]*)\s*$/)?.[1];
-      if (
-        !raw ||
-        (!key && !m && !/^\d+\.\d\d$/.test(field)) ||
-        (!inline && discount.test(prior) && !amount.test(prior)) ||
-        /[-−]\s*$/.test(value.slice(0, m?.index))
-      )
-        continue;
-      const cents = toFen(raw);
-      const rank = !key
-        ? 1
-        : /合计|总计|应付/.test(key)
-          ? 2
-          : /到手/.test(key)
-            ? 3
-            : key === "成交价" && channel === "闲鱼"
-              ? 5
-              : 4;
-      if (cents === undefined) continue;
-      payments.push({
-        box: lines[i].box,
-        rank,
-        multiple:
-          (field
-            .replace(/[-−]\s*¥[\d.,]+/g, "")
-            .match(/¥\s*[\d,.]+\s*元?|[\d,.]+\s*元/g)?.length ?? 0) > 1,
-      });
-      if (rank > priceRank) {
-        purchasePriceCents = cents;
-        priceCurrency = orderCurrency(value, channel);
-        priceRank = rank;
-      }
+  }
+  // Keep rejected lines as opaque barriers. Geometry and identity survive
+  // filtering without making private text available to price extraction.
+  const allowed = new Set(lines);
+  const cells = rows.flatMap((row) =>
+    (allowed.has(row) && !date.test(row.text)
+      ? priceFields(row.text)
+      : [""]
+    ).map((text) => ({ text: text.trim(), sources: [row] })),
+  );
+  const role = new RegExp("^(?:" + paid.source + "|" + discount.source + ")");
+  for (const { text: field, sources } of assemblePrices(cells, role)) {
+    if (discount.test(field)) continue;
+    const key = field.match(paid)?.[0];
+    const value = key ? field.slice(key.length) : field;
+    const rank = !key
+      ? 1
+      : /合计|总计|应付/.test(key)
+        ? 2
+        : /到手/.test(key)
+          ? 3
+          : key === "成交价" && channel === "闲鱼"
+            ? 5
+            : 4;
+    // An interrupted label cannot certify a detached fallback amount.
+    // Keep the raw observation for review without assigning a currency.
+    if (key && !/\d/.test(value))
+      unresolvedRank = Math.max(unresolvedRank, rank);
+    const m = value.match(amount);
+    const parts = priceParts(value);
+    const raw = m?.[1] ?? m?.[2] ?? parts.digits;
+    const cents = toFen(raw);
+    if (
+      key &&
+      (parts.markerOnly || (raw && cents === undefined)) &&
+      rank >= priceRank
+    ) {
+      priceRank = rank;
+      purchasePriceCents = null;
+      selected = undefined;
+    }
+    if (
+      !raw ||
+      (!key && !m && !/^\d+\.\d\d$/.test(field)) ||
+      /^[:\s]*[-−]/.test(value) ||
+      /[-−]\s*$/.test(value.slice(0, m?.index))
+    )
+      continue;
+    if (cents === undefined) continue;
+    payments.push({
+      box: sources.find((l) => /\d/.test(l.text))!.box,
+      rank,
+      multiple:
+        (field
+          .replace(/[-−]\s*¥[\d.,]+/g, "")
+          .match(/¥\s*[\d,.]+\s*元?|[\d,.]+\s*元/g)?.length ?? 0) > 1,
+    });
+    if (rank > priceRank) {
+      purchasePriceCents = cents;
+      selected = parts;
+      priceRank = rank;
     }
   }
-  return { purchaseDate, purchasePriceCents, priceCurrency, payments };
+  return {
+    purchaseDate,
+    purchasePriceCents,
+    priceCurrency:
+      selected && unresolvedRank < priceRank
+        ? orderCurrency(selected, channel)
+        : undefined,
+    payments,
+  };
 }
 
 function inferBox(
@@ -548,7 +579,7 @@ export function parseOrderScreenshot(
     purchasePriceCents: price,
     priceCurrency,
     payments,
-  } = facts(factLines, channel);
+  } = facts(factLines, channel, rows);
   const merchantIndex = lines.findIndex(({ text }) => store.test(text));
   const merchant = lines[merchantIndex];
   const totalIndex = lines.findIndex((r) => paid.test(r.text));

@@ -5,6 +5,7 @@ const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const browser = await chromium.launch();
 try {
   for (const [width, height, swap, refund] of [
+    ...["人民币", "日元", "USD"].map((unit) => [390, 844, "units", unit]),
     [320, 480, "debit"],
     [360, 780, "debit"],
     [390, 844, "debit"],
@@ -186,6 +187,29 @@ try {
       page.locator(".layer:not([inert]) input[name=" + n + "]");
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).last().click();
+    if (swap === "units") {
+      await page.waitForFunction(() => window.jobs.length === 1);
+      await page.evaluate(
+        (unit) =>
+          window.jobs[0](false, 1, [
+            "京东",
+            "合成商品",
+            "实付款（" + unit + "）",
+            "¥38",
+          ]),
+        refund,
+      );
+      await page.waitForFunction(
+        () => document.querySelector("input[name=name]")?.value === "合成商品",
+      );
+      assert.equal(
+        await field("paid").inputValue(),
+        refund === "人民币" ? "38.00" : "",
+      );
+      assert.deepEqual(errors, []);
+      await page.close();
+      continue;
+    }
     if (swap === "debit") {
       const prices = () =>
         page.evaluate(
