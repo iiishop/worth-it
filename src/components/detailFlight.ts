@@ -32,7 +32,38 @@ function sourceFor(panel: HTMLElement) {
   return card?.querySelector<HTMLElement>('[data-anchor="surface"]') ?? card;
 }
 
-type Draw = (p: number, lift: number) => void;
+// Until 25% travel only the frozen source runs and photo are painted.
+// Their swept bounds grow monotonically from the card. Find the largest
+// prefix clear of every moving part, using geometry only at setup.
+const captionEnd = 0.25;
+type BoundsAt = (p: number, lift: number) => DOMRect;
+function clearUntil(box: DOMRect, paths: BoundsAt[], maxLift: number) {
+  const starts = paths.map((path) => path(0, 0));
+  const clear = (p: number) =>
+    paths.every((path, i) => {
+      const a = starts[i],
+        b = path(p, 0);
+      // A re-open can also cancel a drag while the panel returns to y=0.
+      const top = maxLift ? path(p, maxLift).top : b.top;
+      return (
+        Math.max(a.right, b.right) <= box.left ||
+        Math.min(a.left, b.left) >= box.right ||
+        Math.max(a.bottom, b.bottom) <= box.top ||
+        Math.min(a.top, top) >= box.bottom
+      );
+    });
+  if (clear(captionEnd)) return captionEnd;
+  let lo = 0,
+    hi = captionEnd;
+  for (let i = 0; i < 12; i++) {
+    const mid = (lo + hi) / 2;
+    if (clear(mid)) lo = mid;
+    else hi = mid;
+  }
+  return lo;
+}
+
+type Draw = (p: number, lift: number, hold: number) => void;
 function pair(
   from: HTMLElement,
   to: HTMLElement,
@@ -41,6 +72,7 @@ function pair(
   turn: number,
   sourceEdge: number,
   targetEdge: number,
+  paths: BoundsAt[],
 ): Draw {
   const a = from.getBoundingClientRect(),
     b = to.getBoundingClientRect();
@@ -120,7 +152,7 @@ function pair(
     for (const key of ["transform", "radius", "media", "alpha"])
       to.style.removeProperty("--flight-" + key);
   });
-  return (p, lift) => {
+  function project(p: number, lift: number) {
     // Above a horizontal card, lift first. Only spend the remaining
     // vertical clearance on widening the photo and sliding the text left.
     const lateral = photo || title ? clamp((p - turn) / (1 - turn)) : p;
@@ -130,6 +162,24 @@ function pair(
     const sx = photo
       ? mix(a.width / b.width, 1, lateral)
       : mix(ratio, 1, lateral);
+    const sy = photo ? mix(a.height / b.height, 1, lateral) : sx;
+    const shortScale = title
+      ? Math.min(available / a.width, sx / ratio)
+      : sx / ratio;
+    const lineY = y + lineOffset * shortScale * lateral;
+    return { lateral, x, y, available, sx, sy, shortScale, lineY };
+  }
+  paths.push((p, lift) => {
+    const { x, y, sx, sy, shortScale, lineY } = project(p, lift);
+    return photo
+      ? new DOMRect(x, y, b.width * sx, b.height * sy)
+      : new DOMRect(x, lineY, a.width * shortScale, a.height * shortScale);
+  });
+  return (p, lift) => {
+    const { lateral, x, y, available, sx, sy, shortScale, lineY } = project(
+      p,
+      lift,
+    );
     if (metric instanceof HTMLElement) {
       metric.style.setProperty(
         "--amount-offset",
@@ -137,7 +187,7 @@ function pair(
       );
     }
     stack?.style.setProperty("--flight-clearance", clearance * (1 - p) + "px");
-    const sy = photo ? mix(a.height / b.height, 1, lateral) : sx;
+
     to.style.setProperty(
       "--flight-transform",
       `translate3d(${x - b.x}px,${y - b.y + lift}px,0) scale(${sx},${sy})`,
@@ -156,10 +206,7 @@ function pair(
       const blend = title
         ? clamp((lateral - 0.58) / 0.37) * space
         : clamp((p - 0.32) / 0.46);
-      const shortScale = title
-        ? Math.min(available / a.width, sx / ratio)
-        : sx / ratio;
-      line.style.transform = `translate3d(${x}px,${y + lineOffset * shortScale * lateral}px,0) scale(${shortScale})`;
+      line.style.transform = `translate3d(${x}px,${lineY}px,0) scale(${shortScale})`;
       line.style.opacity = String(1 - blend);
       if (line.lastElementChild instanceof HTMLElement)
         line.lastElementChild.style.opacity = String(1 - clamp(p * 4));
@@ -168,13 +215,15 @@ function pair(
   };
 }
 
-function prepare(panel: HTMLElement, source: HTMLElement) {
+function prepare(panel: HTMLElement, source: HTMLElement, maxLift: number) {
   const layer = panel.parentElement!;
   const a = source.getBoundingClientRect(),
     b = panel.getBoundingClientRect();
   const radius = parseFloat(getComputedStyle(source).borderRadius) || 0;
   const clean: Array<() => void> = [];
   const tracks: Draw[] = [];
+  const paths: BoundsAt[] = [];
+  let reserve = 0;
   const pairs = new Map<string, { origin: HTMLElement; target: HTMLElement }>();
   for (const target of panel.querySelectorAll<HTMLElement>("[data-anchor]")) {
     const anchor = source.querySelector<HTMLElement>(
@@ -204,13 +253,15 @@ function prepare(panel: HTMLElement, source: HTMLElement) {
     if (overlap > 0 && clearance > 0) turn = overlap / (overlap + clearance);
   }
   for (const { origin, target } of pairs.values())
-    tracks.push(pair(origin, target, layer, clean, turn, a.right, b.right));
+    tracks.push(
+      pair(origin, target, layer, clean, turn, a.right, b.right, paths),
+    );
   // Keep the original button painted and focusable under an opaque surface.
   // Fade unmatched source parts above the shell, including scrolled-out pairs.
   const card = source.matches(".cardFace");
   if (card) {
     for (const part of source.querySelectorAll<HTMLElement>(
-      ".cardSub,.corner,.cardMetric,.title,.cover",
+      ".cardSub,.cardExchange,.corner,.cardMetric,.title,.cover",
     )) {
       const key = part.closest<HTMLElement>("[data-anchor]")?.dataset.anchor;
       if (key && pairs.get(key)?.origin === part) continue;
@@ -231,7 +282,9 @@ function prepare(panel: HTMLElement, source: HTMLElement) {
         position: "absolute",
         left: box.x + "px",
         top: box.y + "px",
-        width: box.width + "px",
+        width: style.width,
+        transform: style.transform,
+        transformOrigin: "0 0",
         height: box.height + "px",
         margin: "0",
         color: style.color,
@@ -243,31 +296,18 @@ function prepare(panel: HTMLElement, source: HTMLElement) {
         pointerEvents: "none",
       });
       layer.append(caption);
-      // A returning title can still cross the source image slot when
-      // the detail image has scrolled away. Wait for space at either edge.
-      const startTitle =
-        key === "photo" ? title?.origin.getBoundingClientRect() : null;
-      const endTitle =
-        key === "photo" ? title?.target.getBoundingClientRect() : null;
-      tracks.push((p) => {
-        let alpha = 1 - clamp(p * 4);
-        if (startTitle && endTitle) {
-          const gapX = mix(startTitle.left, endTitle.left, p) - box.right;
-          const gapY = mix(startTitle.top, endTitle.top, p) - box.bottom;
-          const gap = Math.max(gapX, gapY);
-          alpha = Math.min(
-            alpha,
-            clamp(
-              (2 * gap) /
-                Math.max(
-                  1,
-                  startTitle.left - box.right,
-                  startTitle.top - box.bottom,
-                ),
-            ),
-          );
-        }
-        caption.style.opacity = String(alpha);
+      const limit = clearUntil(box, paths, maxLift);
+      // Adjacent lines can have no free travel at all. Keep the anchors
+      // at their card endpoint for a short reversible crossfade in that case.
+      const fadeMs = 72;
+      const freeMs = fadeMs * Math.sqrt(limit / captionEnd);
+      reserve = Math.max(reserve, fadeMs - freeMs);
+      tracks.push((p, _, hold) => {
+        const elapsed = fadeMs * Math.sqrt(p / captionEnd);
+        const fraction = clamp((freeMs - elapsed + hold) / fadeMs);
+        caption.style.opacity = String(
+          fraction * fraction * (3 - 2 * fraction),
+        );
       });
       clean.push(() => caption.remove());
     }
@@ -277,7 +317,14 @@ function prepare(panel: HTMLElement, source: HTMLElement) {
   layer.prepend(shell);
   panel.dataset.flight = "";
   return {
-    draw(p: number, header: number, extras: number, lift: number) {
+    reserve,
+    draw(
+      p: number,
+      header: number,
+      extras: number,
+      lift: number,
+      hold: number,
+    ) {
       const w = mix(a.width, b.width, p),
         h = mix(a.height, b.height, p);
       const left = mix(a.x, b.x, p) - b.x,
@@ -288,7 +335,7 @@ function prepare(panel: HTMLElement, source: HTMLElement) {
       if (card)
         shell.style.setProperty("--card-tint", String(1 - clamp(p * 3)));
       else shell.style.opacity = String(clamp(p * 3));
-      for (const track of tracks) track(p, lift);
+      for (const track of tracks) track(p, lift, hold);
       panel.style.setProperty(
         "--header",
         String(header * clamp((p - 0.88) / 0.115)),
@@ -317,7 +364,12 @@ export function useDetailFlight(
   onEntered?: () => void,
 ) {
   const [present, remove] = usePresence(enabled);
-  const progress = useRef({ value: 0, header: 0, extras: 0 });
+  const progress = useRef({
+    value: 0,
+    header: 0,
+    extras: 0,
+    hold: undefined as number | undefined,
+  });
   const entered = useRef(onEntered);
   const exit = useRef(remove);
   useLayoutEffect(() => {
@@ -337,16 +389,27 @@ export function useDetailFlight(
       !drag.get()
     )
       return;
+    const offset = present ? drag.get() : 0;
     const shared =
       !quiet && source && visible(source.getBoundingClientRect())
-        ? prepare(panel, source)
+        ? prepare(panel, source, offset)
         : null;
     // AnimatePresence can revive the very same panel during a pull-back.
     // Bring the drag offset home on the same clock as the measured anchors.
-    const offset = present ? drag.get() : 0;
     const start = progress.current;
-    const delay = present ? 0 : 40 * start.extras;
-    const duration = quiet ? 80 : shared ? 320 + delay : 120;
+    const reserve = shared?.reserve ?? 0;
+    const initialHold = start.hold ?? reserve;
+    const delay = present ? initialHold : 40 * start.extras;
+    const travel = shared
+      ? !present && start.value === 0
+        ? 0
+        : 320
+      : quiet
+        ? 80
+        : 120;
+    const duration = shared
+      ? delay + travel + (present ? 0 : Math.max(0, reserve - initialHold))
+      : travel;
     let frame = 0;
     const time = performance.now();
     // Stop projecting stale geometry when the viewport changes mid-flight.
@@ -362,11 +425,12 @@ export function useDetailFlight(
     function draw(now: number) {
       const ms = Math.max(0, now - time);
       const done = ms >= duration;
-      const step = done
-        ? 1
-        : shared
-          ? spring(Math.max(0, ms - delay)) / spring(duration - delay)
-          : ms / duration;
+      const step =
+        done || !travel
+          ? 1
+          : shared
+            ? spring(Math.min(travel, Math.max(0, ms - delay))) / spring(travel)
+            : ms / duration;
       const value = mix(start.value, present ? 1 : 0, step);
       const fade = (v: number, offset: number) =>
         present
@@ -374,22 +438,31 @@ export function useDetailFlight(
           : v * (1 - clamp(ms / 110));
       const header = fade(start.header, 30),
         extras = fade(start.extras, 70);
-      progress.current = { value, header, extras };
+      const hold = present
+        ? Math.max(0, initialHold - ms)
+        : Math.min(reserve, initialHold + Math.max(0, ms - delay - travel));
+      progress.current = { value, header, extras, hold };
       const lift = offset * step;
       if (offset) drag.set(offset - lift);
       if (shared) {
-        shared.draw(value, header, extras, lift);
+        shared.draw(value, header, extras, lift, hold);
         main.style.opacity = String(1 - 0.6 * value);
       } else {
         layer.style.opacity = String(value);
         main.style.opacity = String(1 - 0.4 * value);
       }
       if (done) {
-        clear();
-        if (present) entered.current?.();
-        else {
-          layer.style.opacity = "0";
-          exit.current?.();
+        if (present) {
+          clear();
+          entered.current?.();
+        } else {
+          // Paint the complete card once before removing its projection.
+          window.removeEventListener("resize", settle);
+          frame = requestAnimationFrame(() => {
+            clear();
+            layer.style.opacity = "0";
+            exit.current?.();
+          });
         }
       } else frame = requestAnimationFrame(draw);
     }

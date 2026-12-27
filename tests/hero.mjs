@@ -4,6 +4,120 @@ import { chromium } from "playwright";
 import { preview } from "vite";
 import { seedGallery } from "./seedGallery.mjs";
 
+// Sample the painted text, including both the short run and the real amount.
+// Check each direction at the exact list position the user tapped.
+async function handoff(page, scale, id, top, scroll, reverse = false) {
+  const card = page.locator('.card[data-item-id="' + id + '"]');
+  await card.evaluate(
+    (el, y) => scrollBy(0, el.getBoundingClientRect().top - y),
+    top,
+  );
+  await page.waitForTimeout(180);
+  const actualTop = (await card.boundingBox()).y;
+  assert.ok(Math.abs(actualTop - top) < 1);
+  await page.evaluate(() => {
+    window.handoff = [];
+    function sample(t) {
+      const el = document.querySelector(".detail");
+      const layer = el?.parentElement;
+      if (el?.hasAttribute("data-flight")) {
+        const box = (n) => {
+          if (!n) return null;
+          const r = n.getBoundingClientRect();
+          return [r.x, r.y, r.right, r.bottom, +getComputedStyle(n).opacity];
+        };
+        const captions = {};
+        for (const n of layer.querySelectorAll("[data-caption]")) {
+          const key = n.classList[0];
+          captions[key] = box(n);
+        }
+        const amount = layer.querySelector(
+          ":scope > span:not([data-caption]):not([data-short-title])",
+        );
+        window.handoff.push({
+          t,
+          exit: layer.inert,
+          scroll: el.scrollTop,
+          captions,
+          amount: box(amount),
+          photo: box(el.querySelector("[data-flight-target].cover")),
+          fullTitle: box(el.querySelector("h1[data-flight-target] > span")),
+          title: box(layer.querySelector("[data-short-title]")),
+          target: box(
+            el.querySelector("[data-flight-target][data-anchor=metric]"),
+          ),
+        });
+      }
+      if (el || !window.handoff.length) requestAnimationFrame(sample);
+    }
+    requestAnimationFrame(sample);
+  });
+  await card.tap();
+  if (reverse)
+    await page.waitForFunction(
+      () =>
+        document.querySelector("[data-flight] .cover")?.getBoundingClientRect()
+          .top < 285,
+    );
+  else await page.waitForTimeout(450);
+  if (scroll === "touch") {
+    const c = await page.context().newCDPSession(page);
+    const swipe = (type, y) =>
+      c.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: y ? [{ x: 175, y }] : [],
+      });
+    await swipe("touchStart", 710);
+    for (let y = 690; y >= 290; y -= 20) {
+      await swipe("touchMove", y);
+      await page.waitForTimeout(22);
+    }
+    await page.waitForTimeout(250);
+    await swipe("touchEnd");
+    await c.detach();
+  } else if (scroll) {
+    await page.mouse.move(180, 530);
+    await page.mouse.wheel(0, scroll);
+  }
+  if (scroll) await page.waitForTimeout(300);
+  await page.keyboard.press("Escape");
+  await page.locator(".detail").waitFor({ state: "detached" });
+  const rows = await page.evaluate(() => window.handoff);
+  const returning = rows.filter((r) => r.exit);
+  const last = returning.at(-1);
+  const label = JSON.stringify({ scale, id, top, scroll, reverse });
+  assert.ok(last?.amount && last.target, label);
+  if (scroll === "touch" || scroll >= 380) {
+    assert.ok(last.captions.title && last.captions.cover && !last.title, label);
+  }
+  if (scroll === "touch")
+    assert.ok(last.scroll > 375 && last.scroll < 448, label);
+  else assert.equal(last.scroll, scroll, label);
+  assert.ok(last.captions.cardSub, label);
+  if (id === 25) assert.ok(last.captions.cardExchange, label);
+  for (const [name, rect] of Object.entries(last.captions)) {
+    assert.ok(rect[4] > 0.95, label + " late " + name);
+    assert.ok(
+      returning.some(
+        (r) => r.captions[name]?.[4] > 0 && r.captions[name][4] < 0.95,
+      ),
+      label + " missing fade " + name,
+    );
+  }
+  for (const r of rows)
+    for (const [name, c] of Object.entries(r.captions)) {
+      for (const m of [r.amount, r.title, r.target, r.photo, r.fullTitle]) {
+        if (!m || c[4] <= 0 || m[4] <= 0) continue;
+        const dx = Math.min(c[2], m[2]) - Math.max(c[0], m[0]);
+        const dy = Math.min(c[3], m[3]) - Math.max(c[1], m[1]);
+        assert.ok(
+          dx <= 0.5 || dy <= 0.5,
+          JSON.stringify({ label, name, c, m, dx, dy, scroll: r.scroll }),
+        );
+      }
+    }
+  return { scale, id, top, scroll, reverse, rows };
+}
 const server = await preview({ preview: { port: 0, host: "127.0.0.1" } });
 const browser = await chromium.launch();
 const viewport = { width: 390, height: 844 };
@@ -36,6 +150,24 @@ try {
         [theme, scale],
       );
       await page.waitForTimeout(450);
+      for (const [id, y, scroll, reverse] of scale === 100
+        ? [
+            [22, 320, 400],
+            [22, 320, "touch"],
+            [22, 320, 380],
+            [22, 320, 430],
+            [22, 320, 304],
+            [22, 510, 0],
+            [22, 510, 0, true],
+            [25, 320, 400],
+          ]
+        : [
+            [22, 320, 450],
+            [25, 320, 0],
+            [22, 510, 0, true],
+          ]) {
+        frames.push(await handoff(page, scale, id, y, scroll, reverse));
+      }
       for (const id of scale === 200 ? [22, 23, 14, 24] : [22, 23, 14]) {
         const card = page.locator('.card[data-item-id="' + id + '"]');
         await card.evaluate((el) =>

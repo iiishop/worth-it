@@ -34,9 +34,9 @@ export async function seedGallery(page, size = 6, hero = false) {
         ...Array.from({ length: size - 6 }, (_, i) => "样品 " + i),
       ].entries()) {
         tx.objectStore("items").put({
-          currency: "CNY",
+          currency: hero && i === 25 ? "USD" : "CNY",
           baseCurrency: "CNY",
-          fxRateToBase: "1",
+          fxRateToBase: hero && i === 25 ? "7.2" : "1",
           id: String(i),
           name:
             hero && i === 22
@@ -65,6 +65,9 @@ export async function seedGallery(page, size = 6, hero = false) {
           ...(i === 5 ? { giftFrom: "家人" } : {}),
           ownerId: i === 1 ? "partner" : "self",
           tags: [],
+          ...(hero && i === 25
+            ? { note: "合成外币物品的滚动测试。".repeat(12) }
+            : {}),
           createdAt: 1,
           updatedAt: 1,
           ...(i === 1 || (hero && i === 22)
