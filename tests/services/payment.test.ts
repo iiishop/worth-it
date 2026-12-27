@@ -234,3 +234,90 @@ it("rejects a split merchant reference and a private delivery suffix", () => {
   });
   expect(JSON.stringify(r)).not.toContain("合成");
 });
+
+it.each([
+  "待付款",
+  "未支付",
+  "交易已关闭",
+  "支付失败",
+  "订单已取消",
+  "付款失败",
+])("ignores totals on %s even after an amount", (status) => {
+  const r = parse(
+    "微信支付",
+    "账单详情",
+    "示例餐厅",
+    "实付 ¥36",
+    "付款时间 2026-02-01 12:50",
+    "当前状态",
+    status,
+  );
+  expect(r.purchasePriceCents).toBeNull();
+  expect(r.confidence).toBeLessThan(1);
+  expect(r.warnings).toContain("partial");
+});
+it("does not choose between conflicting final amounts", () => {
+  expect(
+    parse("支付宝", "付款金额 ¥25", "实付 ¥12", "订单实付 ¥20")
+      .purchasePriceCents,
+  ).toBeNull();
+  expect(parse("支付宝", "实付 ¥12", "实付 ¥12").purchasePriceCents).toBe(1200);
+});
+it("keeps wrapped actual totals ahead of nominal amounts", () => {
+  expect(
+    parse("饿了么", "支付金额 ¥35", "实付金额", "¥27.50").purchasePriceCents,
+  ).toBe(2750);
+  expect(
+    parse("美团外卖", "示例饭馆", "配送费", "¥4", "订单金额", "¥25")
+      .purchasePriceCents,
+  ).toBeNull();
+});
+it("keeps a wallet detail page with a transaction reference private", () => {
+  const r = parse(
+    "支付宝",
+    "账单详情",
+    "商户全称 示例餐厅",
+    "支付金额 ¥13",
+    "支付宝交易号 TEST",
+    "付款时间 2026-01-01 08:00",
+  );
+  expect(r).toMatchObject({
+    itemKind: "instant",
+    channel: "支付宝",
+    purchasePriceCents: 1300,
+  });
+  expect(JSON.stringify(r)).not.toContain("TEST");
+});
+it("does not mistake split order subtotals for wallet debits", () => {
+  expect(
+    parse("支付宝", "订单金额", "¥99", "优惠", "¥2").purchasePriceCents,
+  ).toBeNull();
+  expect(parse("微信支付", "支付金额 ¥1.234").purchasePriceCents).toBeNull();
+});
+it("keeps a marketplace order even when it links to bill details", () => {
+  expect(
+    parse(
+      "JD",
+      "示例相机",
+      "实付 ¥80",
+      "微信支付",
+      "账单详情",
+      "下单时间 2026-01-01",
+    ),
+  ).toMatchObject({
+    channel: "京东",
+    name: "示例相机",
+    purchasePriceCents: 8000,
+  });
+});
+it("does not use a merchant's marketplace name to reroute a failed wallet bill", () => {
+  expect(
+    parse(
+      "微信支付",
+      "账单详情",
+      "当前状态 支付失败",
+      "商户全称 京东超市",
+      "支付金额 ¥30",
+    ),
+  ).toMatchObject({ channel: "微信支付", purchasePriceCents: null });
+});

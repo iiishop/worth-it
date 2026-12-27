@@ -1,5 +1,5 @@
 import { day, type QuickPreset } from "../domain/model";
-import { isPrivateOrderText, privateRows } from "./orderScreenshotPrivacy";
+import { isPrivateOrderText } from "./orderScreenshotPrivacy";
 import type {
   OcrLine,
   OrderScreenshotParseResult,
@@ -16,6 +16,10 @@ const business =
 const dish = /^(?:主菜品?|菜品(?:名称)?|商品名称)[:\s]*/;
 const paid =
   /^(?:实付(?:款|金额)?|付款金额|支付金额|消费金额|订单实付|支付成功|付款成功)[:\s]*/;
+const unpaid =
+  /(?:未|待|等待|尚未)(?:支付|付款)|(?:支付|付款|交易|订单)(?:已)?(?:失败|关闭|取消|超时|未完成)|已取消|已关闭/;
+const notTotal =
+  /优惠|折扣|原价|退款|减免|立减|运费|余额|配送费|订单金额|商品金额|小计/;
 const timestamp = /^(?:下单|付款|支付|交易|创建)时间[:\s]*/;
 
 // Admit only merchant and dish slots. A wallet screenshot never falls back
@@ -56,21 +60,24 @@ function scene(
 
 export function parsePayment(
   rows: OcrLine[],
-  productOrder: boolean,
+  blocked: ReadonlySet<OcrLine>,
 ): OrderScreenshotParseResult | null {
   const texts = rows.map((row) => row.text);
   const platform = texts.find((t) => delivery.test(t))?.match(delivery)?.[0];
   const app = texts.find((t) => wallet.test(t))?.match(wallet)?.[0];
-  if (productOrder || (!platform && !app && !texts.some((t) => marker.test(t))))
-    return null;
+  if (!platform && !app && !texts.some((t) => marker.test(t))) return null;
   const channel = platform ?? app ?? null;
-  const blocked = privateRows(rows);
+
   const clean = rows.map((row) => (blocked.has(row) ? "" : row.text));
   let storeName: string | null = null,
     name: string | null = null,
     purchaseDate: string | null = null,
     occurredTime: string | undefined;
-  let explicit: number | undefined, standalone: number | undefined;
+  // Keep distinct values within each tier. A contradiction at the strongest
+  // tier requires confirmation, never a fallback to a lower-ranked price.
+  const actual = new Set<number>(),
+    labeledAmounts = new Set<number>(),
+    standalone = new Set<number>();
   let restricted = false;
   let timeRank = 0;
   for (const [index, text] of clean.entries()) {
@@ -109,14 +116,18 @@ export function parsePayment(
     }
     if (paid.test(text)) {
       const value = field(paid).match(/^[-−]?\s*¥?\s*([\d,.]+)\s*元?$/);
-      if (value) explicit ??= toFen(value[1]);
+      const cents = toFen(value?.[1]);
+      if (cents !== undefined)
+        (/^(?:订单)?实付/.test(text) ? actual : labeledAmounts).add(cents);
     } else if (
-      productOrder ||
-      (!restricted &&
-        !/优惠|折扣|原价|退款|减免|立减|运费|余额/.test(clean[index - 1] ?? ""))
+      !platform &&
+      !restricted &&
+      !notTotal.test(clean[index - 1] ?? "")
     ) {
+      // Takeout item prices and fees can occupy separate, unlabelled rows.
       const value = text.match(/^(?:[-−]\s*¥?|¥)\s*([\d,.]+)\s*元?$/);
-      if (value) standalone ??= toFen(value[1]);
+      const cents = toFen(value?.[1]);
+      if (cents !== undefined) standalone.add(cents);
     }
     const labeled = merchant.test(text);
     const candidate = labeled ? field(merchant) : text;
@@ -143,7 +154,15 @@ export function parsePayment(
     }
   }
   name ??= storeName;
-  const purchasePriceCents = explicit ?? standalone ?? null;
+  const amounts = actual.size
+    ? actual
+    : labeledAmounts.size
+      ? labeledAmounts
+      : standalone;
+  const purchasePriceCents =
+    amounts.size === 1 && !unpaid.test(texts.join("").replace(/\s/g, ""))
+      ? [...amounts][0]
+      : null;
   const [quickPreset, suggestedTags] = scene(
     [name, storeName].join(" "),
     occurredTime,

@@ -371,18 +371,20 @@ export function parseOrderScreenshot(
     slot,
   } = orderLines(input);
   const channel = platform ?? (slot ? "拼多多" : null);
-  const payment = parsePayment(
-    rows,
-    !!slot ||
-      rows.some(
-        ({ text }) =>
-          platformLabel.test(text) ||
-          /^(?:京东自营|淘宝订单|拼单时间|多多支付|再次拼单|感谢使用闲鱼)/.test(
-            text,
-          ),
-      ),
-  );
-  if (payment) return payment;
+  // The transaction reference is also present on Alipay's own bill page.
+  // Otherwise keep the platform and product slot resolved by orderLines.
+  const walletDetail =
+    !slot &&
+    /^(?:微信支付|支付宝)?账单详情/.test(
+      rows
+        .slice(0, 2)
+        .map(({ text }) => text)
+        .join(""),
+    );
+  if (!channel || walletDetail) {
+    const payment = parsePayment(rows, mask);
+    if (payment) return payment;
+  }
   const { imageLabels, visual } = summarizeLabels(input);
   const {
     purchaseDate,
