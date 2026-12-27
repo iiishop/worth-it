@@ -2,14 +2,15 @@ main .receipts.islands {
   bottom: calc(
     var(--bottom) + var(--dock-height, 68px) + var(--quick-inset, 0px) + 4px
   );
-  max-height: min(
+  --capacity: min(
     var(--quick-space, 100dvh),
     54dvh,
     calc(
       100dvh - var(--top) - var(--bottom) - var(--dock-height, 68px) -
-        var(--quick-inset, 0px) - 32px
+        var(--quick-inset, 0px) - 8px
     )
   );
+  max-height: var(--capacity);
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: none;
@@ -174,4 +175,32 @@ main .receipts:not(.islands) .toast {
 
 main[inert] .islands {
   display: none;
+}
+
+main .receipts.islands[data-expanded="true"] {
+  display: flex;
+  flex-direction: column;
+  height: min(var(--capacity), 18rem);
+  overflow: hidden;
+}
+.islands .stackTools {
+  flex: none;
+}
+.islands[data-expanded="true"] .islandList {
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin-inline: -10px;
+  padding-inline: 10px;
+  scrollbar-width: none;
+  align-content: start;
+  grid-auto-rows: max-content;
+}
+.islands .noticeText {
+  touch-action: inherit;
+  max-height: max(
+    2.6rem,
+    calc(var(--capacity) - var(--tools-height, 12px) - 94px)
+  );
+  overflow-y: auto;
+  overflow-wrap: anywhere;
 }

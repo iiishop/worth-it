@@ -56,6 +56,45 @@ function clockFor(r: Receipt) {
   return clock;
 }
 
+// Animate only presentation offsets. Neither scrolling nor the animation
+// itself should change the measured space available to the stack.
+type Placement = { top: number; height: number; animation?: Animation };
+function moveTo(
+  el: HTMLElement,
+  top: number,
+  previous: Placement | undefined,
+  quiet: boolean,
+): Placement {
+  const height = el.offsetHeight;
+  if (previous?.top === top && !quiet) return { ...previous, height };
+  const shift = previous?.animation
+    ? parseFloat(getComputedStyle(el).translate.split(" ")[1]) || 0
+    : 0;
+  previous?.animation?.cancel();
+  if (!previous || quiet || !el.animate) return { top, height };
+  const delta = previous.top + shift - top;
+  if (Math.abs(delta) < 1) return { top, height };
+  const reveal = Math.max(0, height - previous.height);
+  return {
+    top,
+    height,
+    animation: el.animate(
+      [
+        {
+          translate: "0 " + delta + "px",
+          clipPath: "inset(0 0 " + reveal + "px)",
+        },
+        { translate: "0 0", clipPath: "inset(0)" },
+      ],
+      {
+        duration: 380,
+        fill: "backwards",
+        easing: "cubic-bezier(.32,.1,.22,1)",
+      },
+    ),
+  };
+}
+
 export function Receipts(props: Props) {
   const { queue, paused } = props;
   const [page, setPage] = useState<number | null>(null);
@@ -63,6 +102,11 @@ export function Receipts(props: Props) {
   const pages = Math.ceil(queue.length / 3);
   const current = expanded ? Math.min(page, pages - 1) : 0;
   const stack = useRef<HTMLElement>(null);
+  const [held, setHeld] = useState(false);
+  const position = useRef<Placement | undefined>(undefined);
+  const wasExpanded = useRef(false);
+  const rows = useRef(new WeakMap<HTMLElement, Placement>());
+  const quiet = useQuiet();
   // A local undo pauses Home while the transaction settles. Keep the
   // remaining cards painted but inert, so the entire stack doesn't blink.
   const hidden = paused && !queue.some((r) => clocks.get(r)?.pending);
@@ -73,7 +117,20 @@ export function Receipts(props: Props) {
     const main = el.closest("main");
     const quick = main?.querySelector(".quickLink");
     const dock = main?.querySelector(".dock");
-    if (!main || !quick || !dock || hidden) return;
+    if (hidden) position.current = undefined;
+    if (held && !hidden) {
+      const moving = [
+        position.current,
+        ...Array.from(el.querySelectorAll<HTMLElement>(".islandSlot"), (slot) =>
+          rows.current.get(slot),
+        ),
+      ].flatMap((entry) =>
+        entry?.animation?.playState === "running" ? [entry.animation] : [],
+      );
+      moving.forEach((animation) => animation.pause());
+      return () => moving.forEach((animation) => animation.play());
+    }
+    if (!main || !dock || hidden) return;
     // When the quick button follows a short ledger, moving just above it
     // would cover the entries. Prefer the summary between the two toolbars.
     const summary = main.querySelector(".flowSummary");
@@ -82,55 +139,65 @@ export function Receipts(props: Props) {
       // scrollHeight includes animated transforms. Feeding it back into
       // docking can move the button between pointerdown and pointerup.
       const height = list.offsetTop + list.offsetHeight;
-      const box = quick.getBoundingClientRect();
+      const box = quick?.getBoundingClientRect();
       const bottom = dock.getBoundingClientRect().top;
-      const lift = bottom - box.top;
+      const axis = main.querySelector("section:not([hidden]) .textAxis");
+      const top = Math.max(0, axis?.getBoundingClientRect().bottom ?? 0);
+      const between =
+        box && box.height && box.top < bottom - 4 && box.bottom > top;
       const above =
-        box.top > bottom - box.bottom &&
-        lift > 0 &&
-        box.bottom > bottom - height;
+        between &&
+        box.top - top > bottom - box.bottom &&
+        (expanded || box.bottom > bottom - height);
+      let edge = above ? box.top : bottom;
+      const start = between && !above ? box.bottom : top;
       const summaryBox = summary?.getBoundingClientRect();
-      const room =
+      if (
+        !expanded &&
+        above &&
         summaryBox &&
-        summaryBox.bottom < bottom &&
-        summaryBox.top >= 0 &&
-        summaryBox.height >= height + 36;
-      const overSummary = above && room && summaryBox.bottom < box.top;
+        summaryBox.top >= top &&
+        summaryBox.bottom < edge &&
+        summaryBox.height >= height + 36
+      )
+        edge = summaryBox.bottom;
+      el.style.setProperty("--quick-inset", Math.ceil(bottom - edge) + "px");
       el.style.setProperty(
         "--quick-space",
-        !above && box.bottom > 0 && lift > 0
-          ? Math.floor(bottom - box.bottom - 4) + "px"
-          : "100dvh",
+        Math.floor(edge - start - 4) + "px",
       );
-      el.style.setProperty(
-        "--quick-inset",
-        (overSummary
-          ? Math.floor(bottom - summaryBox.bottom)
-          : above
-            ? Math.ceil(lift)
-            : 0) + "px",
+      el.style.setProperty("--tools-height", list.offsetTop + "px");
+
+      const last = position.current;
+      position.current = moveTo(
+        el,
+        el.offsetTop,
+        last,
+        quiet ||
+          (!expanded && !wasExpanded.current && last?.top !== el.offsetTop),
       );
+      wasExpanded.current = expanded;
+      for (const slot of list.querySelectorAll<HTMLElement>(".islandSlot")) {
+        const before = rows.current.get(slot);
+        rows.current.set(slot, moveTo(slot, slot.offsetTop, before, quiet));
+      }
     };
     place();
     const observer = new ResizeObserver(place);
     observer.observe(list);
     observer.observe(el);
     observer.observe(dock);
-    observer.observe(quick);
+    if (quick) observer.observe(quick);
     observer.observe(main);
     window.addEventListener("scroll", place, { passive: true });
     return () => {
       observer.disconnect();
       window.removeEventListener("scroll", place);
-      el.style.removeProperty("--quick-inset");
-      el.style.removeProperty("--quick-space");
     };
   });
   const [active, setActive] = useState(!document.hidden);
   const [hover, setHover] = useState(false);
-  const [held, setHeld] = useState(false);
   const [focus, setFocus] = useState(false);
-  const quiet = useQuiet();
   useLayoutEffect(() => {
     if (focus && !stack.current?.contains(document.activeElement))
       setFocus(false);
@@ -168,6 +235,7 @@ export function Receipts(props: Props) {
     <aside
       ref={stack}
       className="receipts islands"
+      data-expanded={expanded}
       aria-label="操作通知"
       hidden={hidden}
       inert={paused}
@@ -257,11 +325,28 @@ function Notice({
   const canView = r.view && !!queue[0].flow === !!r.flow;
   const clock = clockFor(r);
   const quiet = useQuiet();
-  const [compact, collapse] = useState(clock.compact);
+  const [compact, collapse] = useState(clock.compact && !expanded);
+  useLayoutEffect(() => {
+    if (expanded) clock.compact = false;
+    collapse(clock.compact);
+  }, [clock, expanded]);
   const [failed, fail] = useState(clock.failed);
   const [seconds, tick] = useState(Math.ceil(clock.left / 1000));
   const [visible, see] = useState(false);
   const receipt = useRef<HTMLDivElement>(null);
+  const text = useRef<HTMLSpanElement>(null);
+  const [scrollable, setScrollable] = useState(false);
+  useLayoutEffect(() => {
+    const body = text.current;
+    if (!body || typeof ResizeObserver === "undefined") return;
+    const measure = () =>
+      setScrollable(body.scrollHeight > body.clientHeight + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(body);
+    return () => observer.disconnect();
+  }, [compact, failed]);
+  const panY = expanded || scrollable;
   const x = useMotionValue(0),
     y = useMotionValue(0),
     opacity = useMotionValue(1);
@@ -380,7 +465,7 @@ function Notice({
     <motion.div
       className="islandSlot"
       initial={
-        !clock.seen
+        !clock.seen || expanded
           ? {
               opacity: 0,
               y: quiet ? 0 : index ? -24 * index : -18,
@@ -405,7 +490,7 @@ function Notice({
         {!compact && (
           <span
             className="grow"
-            style={{ touchAction: expanded ? "pan-y" : "none" }}
+            style={{ touchAction: panY ? "pan-y" : "none" }}
             onPointerDown={(e) => {
               if (!e.isPrimary || e.button !== 0 || closing.current) return;
               e.currentTarget.setPointerCapture(e.pointerId);
@@ -430,7 +515,7 @@ function Notice({
               }
               if (quiet) return;
               if (d.axis === "x") x.set(dx);
-              if (d.axis === "y" && !expanded) y.set(Math.min(0, dy));
+              if (d.axis === "y" && !panY) y.set(Math.min(0, dy));
             }}
             onLostPointerCapture={() => {
               if (drag.current) reset();
@@ -443,7 +528,7 @@ function Notice({
               const horizontal = d.axis === "x";
               const distance = horizontal
                 ? e.clientX - d.x
-                : expanded
+                : panY
                   ? 0
                   : Math.min(0, e.clientY - d.y);
               const size = horizontal
@@ -464,7 +549,11 @@ function Notice({
             }}
           >
             <Mark r={r} failed={failed} />
-            <span>
+            <span
+              ref={text}
+              tabIndex={scrollable ? 0 : undefined}
+              className="noticeText"
+            >
               {failed ? "操作失败，请核对后重试" : r.message}
               {!failed && r.flow && (
                 <>
@@ -479,9 +568,22 @@ function Notice({
             </span>
           </span>
         )}
+        {compact && expanded && (
+          <span className="noticeText grow">{r.message}</span>
+        )}
         {reversible && !failed && <small aria-hidden>{seconds} 秒</small>}
         {reversible && (
-          <button className="reverse" onClick={restore}>
+          <button
+            className="reverse"
+            onClick={restore}
+            aria-label={
+              expanded
+                ? (failed ? "重试" : "撤销") +
+                  " · " +
+                  (r.removed?.name ?? r.change?.after.name ?? r.message)
+                : undefined
+            }
+          >
             {failed
               ? "重试"
               : compact

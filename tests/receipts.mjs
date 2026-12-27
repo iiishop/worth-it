@@ -7,6 +7,11 @@ const browser = await chromium.launch();
 const dir = process.env.RECEIPT_VIDEO;
 async function scenario(width, height, theme) {
   const record = dir && width === 390;
+  const four = width === 390 || width === 412;
+  const single =
+    width === 320
+      ? "无线降噪蓝牙耳机旗舰版深空灰含充电盒及替换耳塞两套官方标配第二代支持多设备切换及无线充电升级版带保护套"
+      : "相机";
   const size = { width, height };
   const p = await browser.newPage({
     viewport: size,
@@ -69,9 +74,7 @@ async function scenario(width, height, theme) {
       (t) => (document.documentElement.dataset.theme = t),
       theme,
     );
-    for (const name of width === 390
-      ? ["相机", "耳机", "键盘", "手表"]
-      : ["相机"]) {
+    for (const name of four ? ["相机", "耳机", "键盘", "手表"] : [single]) {
       await tap("记一物");
       await p.locator(".sheet input[name=name]").fill(name);
       await p.locator(".sheet input[name=paid]").fill("129");
@@ -91,31 +94,104 @@ async function scenario(width, height, theme) {
     );
     await swipe(-150);
     await notice.waitFor({ state: "hidden" });
-    for (const name of width === 390
-      ? ["手表", "键盘", "耳机", "相机"]
-      : ["相机"]) {
+    for (const name of four ? ["手表", "键盘", "耳机", "相机"] : [single]) {
       await p.locator(".card").filter({ hasText: name }).tap();
       await tap("更多");
       await tap("删除");
       await notice.waitFor();
     }
     await layout();
-    if (width === 390) {
-      await tap("展开通知");
+    if (four) {
+      if (width === 412)
+        await p.evaluate(
+          () => (document.documentElement.style.fontSize = "200%"),
+        );
+      const hitTargets = async () => {
+        const targets = await p
+          .locator(".textAxis:visible button, .dock button, .quickLink:visible")
+          .evaluateAll((nodes) =>
+            nodes.flatMap((b) => {
+              const r = b.getBoundingClientRect(),
+                y = r.top + r.height / 2;
+              if (y <= 0 || y >= innerHeight) return [];
+              const hit = document.elementFromPoint(r.left + r.width / 2, y);
+              return hit?.closest(".islands") ? [b.innerText] : [];
+            }),
+          );
+        assert.deepEqual(targets, []);
+      };
+      if (width === 390) {
+        for (const action of ["展开通知", "收起通知", "展开通知"]) {
+          await p.evaluate(() => {
+            window.points = [];
+            function frame() {
+              const card = document.querySelector(".islandSlot");
+              window.points.push(card.getBoundingClientRect().top);
+              window.loop = requestAnimationFrame(frame);
+            }
+            frame();
+          });
+          await tap(action);
+          await p.waitForTimeout(460);
+          const ys = await p.evaluate(() => {
+            cancelAnimationFrame(window.loop);
+            return window.points;
+          });
+          const travel = Math.abs(ys.at(-1) - ys[0]);
+          const step = Math.max(
+            ...ys.slice(1).map((v, i) => Math.abs(v - ys[i])),
+          );
+          console.log(action, Math.round(travel), Math.round(step));
+          assert(travel > 0 && step < travel / 2, "continuous stack travel");
+        }
+      } else await tap("展开通知");
       await layout();
+      await hitTargets();
       assert.equal(await notice.locator(".toast").count(), 3);
+      const toolY = async () => (await btn("下一组").boundingBox()).y;
+      const anchor = await toolY();
       await tap("下一组");
       assert.match(await body.innerText(), /相机/);
+      assert(Math.abs((await toolY()) - anchor) < 1);
       await tap("下一组");
       await p.waitForTimeout(420);
-      await notice
-        .locator(".toast")
-        .filter({ hasText: "键盘" })
-        .getByText("撤销")
-        .tap();
+      assert(Math.abs((await toolY()) - anchor) < 1);
+      const undoNamed = (name) =>
+        notice.getByRole("button", { name: "撤销 · " + name, exact: true });
+      await undoNamed("键盘").tap();
       await p.locator(".card").filter({ hasText: "键盘" }).waitFor();
+      await layout();
+      await hitTargets();
+      if (width === 412) {
+        for (const name of ["手表", "耳机"]) {
+          await notice
+            .locator(".toast")
+            .filter({ hasText: name })
+            .getByRole("button", { name: "收起提示" })
+            .tap();
+          await p.waitForTimeout(280);
+        }
+        await tap("收起通知");
+        await tap("展开通知");
+        await layout();
+        await hitTargets();
+        for (const name of ["手表", "耳机"]) {
+          assert.match(
+            await undoNamed(name).locator("..").innerText(),
+            new RegExp(name),
+          );
+        }
+        if (dir)
+          await p.screenshot({ path: dir + "/" + theme + "-expanded.png" });
+        await undoNamed("耳机").tap();
+        await p.locator(".card").filter({ hasText: "耳机" }).waitFor();
+        assert.equal(
+          await p.locator(".card").filter({ hasText: "手表" }).count(),
+          0,
+        );
+      }
       await tap("收起通知");
-      await p.waitForTimeout(350);
+      await p.waitForTimeout(420);
     }
     if (width === 390) {
       const box = await body.boundingBox();
@@ -140,6 +216,42 @@ async function scenario(width, height, theme) {
     }
     await p.evaluate(() => (document.documentElement.style.fontSize = "200%"));
     await layout();
+    if (width === 320) {
+      const label = notice.locator(".noticeText");
+      const hitUndo = async () =>
+        assert(
+          await btn("撤销").evaluate((b) => {
+            const r = b.getBoundingClientRect();
+            return b.contains(
+              document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2),
+            );
+          }),
+        );
+      await hitUndo();
+      const r = await label.boundingBox();
+      for (let i = 0; i <= 12; i++) {
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: i ? "touchMove" : "touchStart",
+          touchPoints: [
+            { x: r.x + r.width / 2, y: r.y + r.height - 5 - i * 16 },
+          ],
+        });
+        await p.waitForTimeout(25);
+      }
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+      await p.waitForTimeout(460);
+      assert(
+        await label.evaluate(
+          (el) =>
+            el.scrollTop > 0 &&
+            el.scrollTop + el.clientHeight >= el.scrollHeight - 1,
+        ),
+      );
+      await hitUndo();
+    }
     if (dir) await p.screenshot({ path: dir + "/" + theme + width + ".png" });
     await tap(width === 390 ? "撤销删除" : "撤销");
     await p.locator(".card").first().waitFor();
@@ -150,9 +262,12 @@ async function scenario(width, height, theme) {
     await p.reload();
     await p
       .locator(".card")
-      .filter({ hasText: width === 390 ? "手表" : "相机" })
+      .filter({ hasText: width === 412 ? "耳机" : four ? "手表" : single })
       .waitFor();
-    assert.equal(await p.locator(".card").count(), width === 390 ? 2 : 1);
+    assert.equal(
+      await p.locator(".card").count(),
+      width === 412 ? 3 : four ? 2 : 1,
+    );
     console.log(width, theme, "ok");
   } finally {
     await p.close();
