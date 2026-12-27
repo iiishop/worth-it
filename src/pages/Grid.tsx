@@ -73,7 +73,7 @@ function Card({
   const held = useRef(false);
   const v = computeItemValuation(item, today),
     rate = v?.retentionRate,
-    win = !!v && v.priceDeltaCents >= 0;
+    win = rate != null && rate >= 100;
   const c = cost(item, today),
     quiet = useQuiet(),
     ref = useRef<HTMLButtonElement>(null),
@@ -125,7 +125,7 @@ function Card({
         {v && (
           <span className={"glassBadge " + (win ? "gain" : "")}>
             {win && <Sparkles size={12} />}
-            {win ? "买值了" : "折旧"}
+            {win ? "买值了" : rate == null ? "保值 —" : "保值"}
             {rate !== null && " " + Number(rate!.toFixed(1)) + "%"}
           </span>
         )}
@@ -149,7 +149,7 @@ function Card({
           </span>
           {v && (
             <span className={"delta " + (win ? "gain" : "")}>
-              {win ? "+" : "−"}
+              {v.priceDeltaCents > 0 ? "+" : v.priceDeltaCents < 0 ? "−" : ""}
               <Money value={Math.abs(v.priceDeltaCents)} />
             </span>
           )}

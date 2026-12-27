@@ -24,7 +24,7 @@ import { Insights, type Slice } from "./Insights";
 import { Preferences } from "./Preferences";
 import { useBack } from "../components/Layer";
 import { Choice, Display } from "../components/Parts";
-import { Receipts, type Receipt } from "../components/Receipts";
+import { GainReceipt, Receipts, type Receipt } from "../components/Receipts";
 import { Grid, matches } from "./Grid";
 import { Detail } from "./Detail";
 import { Editor } from "./Editor";
@@ -195,6 +195,12 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   const [updating, updates] = useState(false),
     [guard, protect] = useState<DOMRect>();
   const clear = useCallback(() => protect(undefined), []);
+  const [gain, celebrate] = useState<{ id: string; stamp: number }>();
+  // Opening the editor consumes the celebration, even if the user
+  // returns to the same item before the notice has timed out.
+  useEffect(() => {
+    celebrate(undefined);
+  }, [id, session]);
   const modal = !!draft || !!item || updating;
   useLayoutEffect(() => {
     if (!modal) return;
@@ -316,13 +322,17 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     return transact(
       () => commit(library, before, after),
       () => {
-        if (after)
+        if (
+          after &&
+          after.purchasePrice > 0 &&
+          after.currentPrice !== undefined &&
+          after.currentPrice >= after.purchasePrice &&
+          (before.currentPrice === undefined ||
+            before.currentPrice < before.purchasePrice)
+        ) {
+          celebrate({ id: after.id, stamp: after.updatedAt });
+        } else if (after)
           notify({
-            celebrate:
-              after.currentPrice !== undefined &&
-              after.currentPrice >= after.purchasePrice &&
-              (before.currentPrice === undefined ||
-                before.currentPrice < before.purchasePrice),
             message: matches(after, filter)
               ? "已更新"
               : "状态已更新，不在当前筛选中",
@@ -656,6 +666,9 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
             )}
           </div>
         </main>
+        {item && gain?.id === item.id && !draft && (
+          <GainReceipt key={gain.stamp} />
+        )}
         <div inert={!!draft}>
           <AnimatePresence>
             {item && (

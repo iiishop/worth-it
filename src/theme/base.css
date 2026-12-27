@@ -1891,25 +1891,11 @@ main .receipts {
   }
 }
 @media (max-width: 320px) {
-  main .receipts {
-    position: relative;
-    inset: auto;
-    margin-block: 12px;
-    z-index: 1;
-  }
   .toast .grow {
     flex-basis: 100%;
   }
   .toast {
     justify-content: flex-end;
-  }
-}
-@media (max-height: 560px) {
-  main .receipts {
-    position: relative;
-    inset: auto;
-    margin-block: 12px;
-    z-index: 1;
   }
 }
 .vaultHeader {
@@ -2248,12 +2234,43 @@ button:active:not(:disabled) {
 main > section:first-of-type {
   container-type: inline-size;
 }
-main.largeText .receipts {
-  position: relative;
-  inset: auto;
-  margin-block: 14px;
-  z-index: 1;
+.receipts .toast .grow {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
 }
+.gainNotice {
+  position: fixed;
+  z-index: 6;
+  bottom: calc(var(--bottom) + 84px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 32px);
+  pointer-events: none;
+  gap: 8px;
+  color: var(--value);
+}
+.filterMenu .sort {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 4.4rem), 1fr));
+  border-radius: 22px;
+  width: 100%;
+  min-width: 0;
+  flex-basis: 100%;
+}
+.categoryChannel {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.categoryChannel button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .largeText .toast .grow {
   flex-basis: 100%;
 }

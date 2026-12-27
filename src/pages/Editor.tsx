@@ -116,6 +116,7 @@ export function Editor({
   error,
 }: Props) {
   const [links, expand] = useState(false),
+    [channelMenu, showChannels] = useState(false),
     [coverMenu, showCover] = useState(false);
   const [d, set] = useState(draft),
     [submitted, submit] = useState(false),
@@ -636,7 +637,41 @@ export function Editor({
               </label>
             </div>
             <div>
-              分类{" "}
+              <div className="between categoryChannel">
+                <span>分类</span>
+                <button
+                  type="button"
+                  aria-label={"购买渠道 · " + d.channel}
+                  aria-haspopup="dialog"
+                  className="soft"
+                  onClick={() => {
+                    pulse();
+                    showChannels(true);
+                  }}
+                >
+                  <Store size={16} />
+                  渠道 · {d.channel} ⌄
+                </button>
+              </div>
+              {channelMenu && (
+                <Actions title="购买渠道" close={() => showChannels(false)}>
+                  <Choice
+                    label="渠道"
+                    options={channels.map((c) => [
+                      c,
+                      <>
+                        <Store size={16} />
+                        {c}
+                      </>,
+                    ])}
+                    value={d.channel}
+                    select={(channel) => {
+                      change({ channel });
+                      showChannels(false);
+                    }}
+                  />
+                </Actions>
+              )}
               {matched && (
                 <small role="status">已为你自动匹配分类 · {matched.name}</small>
               )}
@@ -662,22 +697,6 @@ export function Editor({
               />
             </div>
             <Tags {...recommendations} change={(tags) => change({ tags })} />
-            <div>
-              购买渠道
-              <Choice
-                label="渠道"
-                style="chips"
-                options={channels.map((c) => [
-                  c,
-                  <>
-                    <Store size={16} />
-                    {c}
-                  </>,
-                ])}
-                value={d.channel}
-                select={(channel) => change({ channel })}
-              />
-            </div>
             <div>
               状态
               <Choice

@@ -13,12 +13,8 @@ import {
   recognizeText,
   type SharedScreenshot,
 } from "../services/nativeScreenshot";
-import { screenContent } from "../services/productSlot";
 import { privateRows } from "../services/orderScreenshotPrivacy";
-import {
-  ambiguousOrder,
-  parseOrderScreenshot,
-} from "../services/orderScreenshotParser";
+import { parseOrderScreenshot } from "../services/orderScreenshotParser";
 import { cropThumbnail } from "../services/thumbnailCropper";
 import { pulse } from "../services/haptics";
 import { compress } from "../services/photo";
@@ -152,6 +148,7 @@ export function Scanner({
     try {
       const dataUrl = typeof input === "string" ? input : await compress(input);
       if (id !== ticket.current) return;
+      set(clearScan);
       view(dataUrl);
       show(undefined);
       const raw = await recognizeText({ dataUrl });
@@ -170,13 +167,8 @@ export function Scanner({
         result.imageLabels = [];
       }
       const photo = result.recognitionMode === "product_photo";
-      const multi = ambiguousOrder(
-        raw.lines.filter(screenContent).map((l) => l.text),
-      );
       const crop =
-        !multi &&
-        result.thumbnailCropBox &&
-        safe(result.thumbnailCropBox, privateBoxes)
+        result.thumbnailCropBox && safe(result.thumbnailCropBox, privateBoxes)
           ? await cropThumbnail(
               dataUrl,
               result.thumbnailCropBox,
@@ -192,9 +184,13 @@ export function Scanner({
         box: crop?.thumbnailCropBox,
         privateBoxes,
       });
-      if (multi) {
+      if (result.reviewReason) {
         set(clearScan);
-        tell("有多件商品，请核对单件实付");
+        tell(
+          result.reviewReason === "payment"
+            ? "金额归属不明，请核对单件实付"
+            : "有多件商品，请核对单件实付",
+        );
         return;
       }
       if (

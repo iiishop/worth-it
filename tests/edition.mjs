@@ -1,3 +1,4 @@
+import { visual } from "./visual.mjs";
 import { chromium } from "playwright";
 import { preview } from "vite";
 import { mkdir } from "node:fs/promises";
@@ -42,6 +43,18 @@ try {
     await page.goto(server.resolvedUrls.local[0]);
     await tap("记一物");
     await shot("create");
+    const channel = get("购买渠道 · 其他");
+    if (width >= 360)
+      assert(
+        await channel.evaluate(
+          (b) =>
+            b.getBoundingClientRect().bottom <=
+            b.closest(".body").getBoundingClientRect().bottom,
+        ),
+      );
+    await channel.tap();
+    await tap("京东");
+    await get("购买渠道 · 京东").waitFor();
     const field = (n) => page.locator(".sheet input[name=" + n + "]");
     await field("name").fill("合成相机");
     await field("paid").fill("600");
@@ -145,6 +158,7 @@ try {
       .getByText("家人", { exact: true })
       .first()
       .waitFor({ state: "hidden" });
+    await visual(page, width, shot);
     assert.deepEqual(errors, []);
     await page.close();
     console.log(

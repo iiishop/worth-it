@@ -34,6 +34,7 @@ it("anchors the JD cover to the product and preserves truncation", () => {
       "下单时间 2026年4月26日",
     ),
   ).toEqual({
+    reviewReason: null,
     recognitionMode: "order_screenshot",
     imageLabels: [],
     modelHints: [],

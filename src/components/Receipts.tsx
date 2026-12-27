@@ -9,7 +9,6 @@ export type Receipt = {
   message: string;
   removed?: ItemRecord;
   view?: string;
-  celebrate?: boolean;
 };
 type Props = {
   queue: Receipt[];
@@ -27,6 +26,17 @@ export function Receipts({ queue, paused, remove, view, undo }: Props) {
     [drag, touch] = useState(false),
     [failed, fail] = useState(false);
   const [active, setActive] = useState(!document.hidden);
+  const receipt = useRef<HTMLElement>(null);
+  const [visible, see] = useState(!r.removed);
+  useEffect(() => {
+    if (!r.removed || !receipt.current) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => see(entry.intersectionRatio >= 0.99),
+      { threshold: [0, 0.99] },
+    );
+    observer.observe(receipt.current);
+    return () => observer.disconnect();
+  }, [r]);
   const [seconds, tick] = useState(9);
   const time = useRef(r.removed ? 8500 : 2400);
   useEffect(() => {
@@ -43,7 +53,7 @@ export function Receipts({ queue, paused, remove, view, undo }: Props) {
     };
   }, []);
   useEffect(() => {
-    if (paused || !active || focus || drag || failed) return;
+    if (paused || !visible || !active || focus || drag || failed) return;
     const start = performance.now(),
       timer = setTimeout(() => remove(r), time.current);
     const clock = r.removed
@@ -63,7 +73,7 @@ export function Receipts({ queue, paused, remove, view, undo }: Props) {
       clearTimeout(timer);
       time.current -= performance.now() - start;
     };
-  }, [paused, active, focus, drag, failed, r, remove]);
+  }, [paused, visible, active, focus, drag, failed, r, remove]);
   function dismiss() {
     pulse();
     if (r.removed) {
@@ -80,6 +90,7 @@ export function Receipts({ queue, paused, remove, view, undo }: Props) {
   }
   return (
     <aside
+      ref={receipt}
       className="receipts"
       hidden={paused}
       onFocus={() => hold(true)}
@@ -115,9 +126,7 @@ export function Receipts({ queue, paused, remove, view, undo }: Props) {
           <motion.div
             role="status"
             className={
-              r.celebrate || r.message.startsWith("已保存")
-                ? "toast celebrate"
-                : "toast"
+              r.message.startsWith("已保存") ? "toast celebrate" : "toast"
             }
             style={{ x }}
             initial={quiet ? false : { y: 16, opacity: 0 }}
@@ -130,25 +139,13 @@ export function Receipts({ queue, paused, remove, view, undo }: Props) {
                 style={{
                   animation: "countdown 8.5s linear both",
                   animationPlayState:
-                    paused || !active || focus || drag || failed
+                    paused || !visible || !active || focus || drag || failed
                       ? "paused"
                       : "running",
                 }}
               />
             )}
-            {(r.celebrate || r.message.startsWith("已保存")) && !quiet && (
-              <span className="burst" aria-hidden>
-                {Array.from({ length: 12 }, (_, i) => (
-                  <i
-                    key={i}
-                    style={{
-                      rotate: i * 30 + "deg",
-                      background: "var(--plot-" + ((i % 7) + 1) + ")",
-                    }}
-                  />
-                ))}
-              </span>
-            )}
+            {r.message.startsWith("已保存") && !quiet && <Burst />}
             <motion.span
               className="grow"
               onPanStart={() => touch(true)}
@@ -191,5 +188,38 @@ export function Receipts({ queue, paused, remove, view, undo }: Props) {
         </>
       )}
     </aside>
+  );
+}
+
+function Burst() {
+  return (
+    <span className="burst" aria-hidden>
+      {Array.from({ length: 12 }, (_, i) => (
+        <i
+          key={i}
+          style={{
+            rotate: i * 30 + "deg",
+            background: "var(--plot-" + ((i % 7) + 1) + ")",
+          }}
+        />
+      ))}
+    </span>
+  );
+}
+
+export function GainReceipt() {
+  const quiet = useQuiet();
+  const [visible, show] = useState(true);
+  useEffect(() => {
+    const timer = setTimeout(() => show(false), 1800);
+    return () => clearTimeout(timer);
+  }, []);
+  if (!visible) return null;
+  return (
+    <div className="gainNotice toast celebrate" role="status">
+      {!quiet && <Burst />}
+      <Check size={16} />
+      买值了 · 现价已更新
+    </div>
   );
 }

@@ -18,6 +18,7 @@ export default defineConfig({
         "src/services/appUpdater.ts",
         "src/services/releaseHttp.ts",
         "src/services/orderScreenshotParser.ts",
+        "src/services/orderScope.ts",
         "src/services/orderScreenshotPrivacy.ts",
       ],
       thresholds: { 100: true },

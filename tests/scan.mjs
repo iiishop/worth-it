@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const browser = await chromium.launch();
 try {
-  for (const [width, height] of [
+  for (const [width, height, swap] of [
+    [390, 844, true],
     [360, 780],
     [390, 844],
     [412, 915],
@@ -122,7 +123,7 @@ try {
           }
           if (method === "recognizeText")
             return new Promise((resolve) =>
-              window.jobs.push((photo, quantity = 1) =>
+              window.jobs.push((photo, quantity = 1, rows) =>
                 resolve({
                   imageWidth: 480,
                   imageHeight: 800,
@@ -131,13 +132,15 @@ try {
                     : [],
                   lines: photo
                     ? []
-                    : [
-                        "京东",
-                        "合成耳机…",
-                        "实付款 ¥88",
-                        "共" + quantity + "件",
-                        "下单时间 2026-01-01",
-                      ].map((text, i) => ({
+                    : (
+                        rows ?? [
+                          "京东",
+                          "合成耳机…",
+                          "实付款 ¥88",
+                          "共" + quantity + "件",
+                          "下单时间 2026-01-01",
+                        ]
+                      ).map((text, i) => ({
                         text,
                         box: {
                           x: 0.35,
@@ -158,6 +161,48 @@ try {
       page.locator(".layer:not([inert]) input[name=" + n + "]");
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).last().click();
+    if (swap) {
+      const amount = field("paid"),
+        cover = page.locator(".preview img");
+      async function scan(n, title, ...parts) {
+        if (n) {
+          await page.evaluate((n) => window.sendImage("swap" + n), n);
+          await click("用于当前草稿");
+        }
+        await page.waitForFunction((n) => window.jobs.length > n, n);
+        await page.evaluate(
+          ({ n, title, parts }) =>
+            window.jobs[n](false, 1, ["京东", title, ...parts, "实付款 ¥88"]),
+          { n, title, parts },
+        );
+        await page
+          .getByText(/本地离线 · 订单|核对单件实付/)
+          .first()
+          .waitFor();
+      }
+      await scan(0, "合成餐具3件套", "蓝色 ×1", "共1件");
+      assert.equal(await field("name").inputValue(), "合成餐具3件套");
+      assert.equal(await amount.inputValue(), "88.00");
+      await cover.waitFor();
+      await scan(1, "合成耳机", "¥44 ×2");
+      assert.equal(await amount.inputValue(), "");
+      assert.equal(await cover.count(), 0);
+      await scan(2, "合成耳机", "蓝色 ×1");
+      await cover.waitFor();
+      assert.equal(await amount.inputValue(), "88.00");
+      await amount.fill("17");
+      await click("微调裁剪");
+      await click("放大");
+      await click("用作封面");
+      const manual = await cover.getAttribute("src");
+      await scan(3, "合成耳机", "蓝色 ×2");
+      assert.equal(await amount.inputValue(), "17");
+      assert.equal(await cover.getAttribute("src"), manual);
+      assert.deepEqual(errors, []);
+      console.log("automatic and manual image replacement passed");
+      await page.close();
+      continue;
+    }
     await field("paid").fill("17");
     await page.waitForFunction(() => window.jobs?.length === 1);
     await page.evaluate(() => window.jobs[0]());

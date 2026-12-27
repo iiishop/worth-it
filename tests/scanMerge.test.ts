@@ -51,7 +51,81 @@ it("blocks partial overlap with known private regions", () => {
   expect(safe(box, [{ ...box, x: 0.31 }])).toBe(true);
 });
 
-import { ambiguousOrder } from "../src/services/orderScreenshotParser";
+function receipt(rows: string[]) {
+  return parseOrderScreenshot({
+    imageWidth: 480,
+    imageHeight: 800,
+    lines: rows.map((text, i) => ({
+      text,
+      box: { x: 0.35, y: 0.1 + i * 0.055, width: 0.45, height: 0.03 },
+    })),
+  });
+}
+function ambiguousOrder(rows: string[]) {
+  return !!receipt(rows).reviewReason;
+}
+it.each([
+  ["¥44 ×2"],
+  ["蓝色 ×2"],
+  ["¥44 × 2"],
+  ["×", "2"],
+  ["数量：", "２"],
+  ["¥44", "×", "2"],
+  ["¥44 ×1", "合成键盘", "¥44 ×1"],
+  ["×1", "第二件商品", "×1"],
+  ["×2", "共1件"],
+  ["共2件", "×1"],
+  ["¥44", "合成键盘", "¥44"],
+  ["实付款 ¥44"],
+  ["×"],
+  ["合并付款"],
+])("blocks ambiguous item rows %j", (...parts: string[]) => {
+  const r = receipt([
+    "京东",
+    "合成耳机",
+    ...parts,
+    "实付款 ¥88",
+    "下单时间 2026-01-01",
+  ]);
+  expect(r.reviewReason).toBeTruthy();
+  expect(r.purchasePriceCents).toBeNull();
+  expect(r.thumbnailCropBox).toBeNull();
+});
+it.each(["合成餐具3件套", "合成耳机", "餐具三件套", "地毯 2×3米"])(
+  "keeps one purchased bundle %s",
+  (name) => {
+    const lines = ["京东", name, "蓝色 ×1", "共1件", "实付款 ¥88"];
+    const one = receipt(lines);
+    expect(one).toMatchObject({ name, purchasePriceCents: 8800 });
+    expect(one.reviewReason).toBeFalsy();
+    expect(one.thumbnailCropBox).not.toBeNull();
+    expect(receipt([...lines, "猜你喜欢", "×2", "实付款 ¥999"])).toEqual(one);
+  },
+);
+it("reassembles neighbouring quantity boxes in reading order", () => {
+  const line = (text: string, x: number, y: number) => ({
+    text,
+    box: { x, y, width: 0.08, height: 0.03 },
+  });
+  const read = (n: string) =>
+    parseOrderScreenshot({
+      imageWidth: 900,
+      imageHeight: 1600,
+      lines: [
+        line("京东", 0.1, 0.1),
+        line("合成耳机", 0.32, 0.2),
+        line("¥44", 0.71, 0.2),
+        line(n, 0.88, 0.245),
+        line("×", 0.8, 0.25),
+        line("实付款 ¥88", 0.42, 0.42),
+      ],
+    });
+  expect(read("2")).toMatchObject({
+    purchasePriceCents: null,
+    thumbnailCropBox: null,
+  });
+  expect(read("1").purchasePriceCents).toBe(8800);
+});
 import { clearScan } from "../src/pages/workflow";
 
 it.each([2, 9, 10, 11, 18, 19, 20, 100, 101, 110])(
@@ -135,4 +209,28 @@ it("anchors a two-line product under banners, a protected address and a short me
       { text: "联系人", box: { x: 0.06, y: 0.3, width: 0.1, height: 0.019 } },
     ]).thumbnailCropBox,
   ).toBeNull();
+});
+
+it("keeps payment tokens distinct from unit labels and ignores malformed prices", () => {
+  expect(receipt(["京东", "合成耳机", "实付 ¥88.00元"])).toMatchObject({
+    purchasePriceCents: 8800,
+    reviewReason: null,
+  });
+  expect(receipt(["京东", "合成耳机", "实付 ¥3.141"])).toMatchObject({
+    purchasePriceCents: null,
+  });
+  expect(
+    receipt(["京东", "合成耳机", "¥44 ×1 ¥44 ×1", "实付 ¥88"]).reviewReason,
+  ).toBe("products");
+  expect(
+    receipt(["京东", "合成耳机", "收货地址 合成路 ×2", "实付 ¥88"])
+      .purchasePriceCents,
+  ).toBe(8800);
+  expect(
+    receipt(["京东", "合成耳机", "×1", "共", "1", "件", "实付款", "88"])
+      .purchasePriceCents,
+  ).toBe(8800);
+  expect(
+    receipt(["京东", "合成耳机", "×", "1", "实付 ¥88"]).purchasePriceCents,
+  ).toBe(8800);
 });

@@ -82,11 +82,13 @@ export function Labels({
       )}
       {v && detail && (
         <small className="value">
-          {v.priceDeltaCents > 0
-            ? "买值了 · 省 "
-            : v.priceDeltaCents === 0
-              ? "持平 "
-              : "折旧 "}
+          {v.retentionRate === null
+            ? "保值 — · 差额 "
+            : v.priceDeltaCents > 0
+              ? "买值了 · 省 "
+              : v.priceDeltaCents === 0
+                ? "持平 "
+                : "折旧 "}
           <Money value={Math.abs(v.priceDeltaCents)} />{" "}
           {v.retentionRate !== null &&
             " · 保值 " + Number(v.retentionRate.toFixed(1)) + "%"}

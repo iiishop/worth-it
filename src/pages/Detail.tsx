@@ -295,6 +295,7 @@ export function Detail({
         <div
           className="assetValue"
           data-gain={
+            value.purchasePrice > 0 &&
             value.currentPrice !== undefined &&
             value.currentPrice >= value.purchasePrice
           }
