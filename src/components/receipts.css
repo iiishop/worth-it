@@ -183,6 +183,11 @@ main .receipts.islands[data-expanded="true"] {
   height: min(var(--capacity), 18rem);
   overflow: hidden;
 }
+/* Forward vertical swipes through the card to the scrollable list. */
+main .receipts.islands[data-expanded="true"] .island {
+  overflow: clip;
+  overscroll-behavior: auto;
+}
 .islands .stackTools {
   flex: none;
 }

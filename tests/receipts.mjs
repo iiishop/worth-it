@@ -45,6 +45,20 @@ async function scenario(width, height, theme) {
     });
     await p.waitForTimeout(420);
   }
+  async function scrollUp(r) {
+    for (let i = 0; i <= 12; i++) {
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: i ? "touchMove" : "touchStart",
+        touchPoints: [{ x: r.x + r.width / 2, y: r.y + r.height - 5 - i * 16 }],
+      });
+      await p.waitForTimeout(25);
+    }
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+    await p.waitForTimeout(460);
+  }
   async function layout() {
     await p.waitForTimeout(420);
     assert(
@@ -183,6 +197,24 @@ async function scenario(width, height, theme) {
         }
         if (dir)
           await p.screenshot({ path: dir + "/" + theme + "-expanded.png" });
+        await scrollUp(await body.boundingBox());
+        const list = notice.locator(".islandList");
+        assert(
+          await list.evaluate(
+            (el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 1,
+          ),
+          "touch scrolling reaches the last action",
+        );
+        assert(
+          await undoNamed("相机").evaluate((b) => {
+            const r = b.getBoundingClientRect();
+            return b.contains(
+              document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2),
+            );
+          }),
+        );
+        if (dir)
+          await p.screenshot({ path: dir + "/" + theme + "-scrolled.png" });
         await undoNamed("耳机").tap();
         await p.locator(".card").filter({ hasText: "耳机" }).waitFor();
         assert.equal(
@@ -229,20 +261,7 @@ async function scenario(width, height, theme) {
         );
       await hitUndo();
       const r = await label.boundingBox();
-      for (let i = 0; i <= 12; i++) {
-        await cdp.send("Input.dispatchTouchEvent", {
-          type: i ? "touchMove" : "touchStart",
-          touchPoints: [
-            { x: r.x + r.width / 2, y: r.y + r.height - 5 - i * 16 },
-          ],
-        });
-        await p.waitForTimeout(25);
-      }
-      await cdp.send("Input.dispatchTouchEvent", {
-        type: "touchEnd",
-        touchPoints: [],
-      });
-      await p.waitForTimeout(460);
+      await scrollUp(r);
       assert(
         await label.evaluate(
           (el) =>
