@@ -47,6 +47,9 @@ export function orderCurrency({
   markers,
 }: ReturnType<typeof priceParts>): Currency | undefined {
   if (!digits) return;
+  return explicitUnit(markers);
+}
+export function explicitUnit(markers: string[]): Currency | undefined {
   let unit: Currency | undefined;
   for (const m of markers) {
     if (m === "¥" || m === "$") continue;

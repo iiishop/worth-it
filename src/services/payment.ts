@@ -1,3 +1,4 @@
+import { entities as extractEntities } from "./ocr/entities";
 import { annotate } from "./ocr/evidence";
 import { analyzeDocument, debit } from "./ocr/document";
 import {
@@ -32,7 +33,7 @@ import type {
 const delivery = /外卖|餐饮|配送费|餐盒费|^(?:主菜|菜品|餐品|餐厅)/;
 const methodName = /^(?:\p{L}+支付|支付\p{L}+|\p{L}+钱包)$/u;
 const receiptHeader =
-  /^receipt\b|^(?:电子小票|付款回单|消费明细|账单详情|(?:支付|付款)凭证|支付成功|付款成功|交易(?:成功|完成|详情))/i;
+  /^receipt\b|^(?:电子小票|付款回单|消费明细|消费凭证|交易凭证|账单详情|(?:支付|付款)凭证|支付成功|付款成功|交易(?:成功|完成|详情))/i;
 const orderHeader =
   /^(?:order\b|订单详情|订单信息|订单记录|商品详情|商品信息|下单时间|拼单时间|已收货|待发货)/i;
 const paymentMethod = /^(?:支付|付款)方式[:\s]*/;
@@ -224,7 +225,15 @@ function settlementRuns(fields: readonly Field[]) {
     const word = compact(f.value);
     const action = help.test(word) && !request.test(word);
     const stop = f.guidance || contentSlot(f) || (f.key && !status.test(f.key));
-    if (stop || f.key || (prior && !continuesValue(prior, f))) close();
+    // A self-contained reversal starts its own event. Its previous
+    // heading is not evidence of the veto.
+    if (
+      stop ||
+      f.key ||
+      (prior && !continuesValue(prior, f)) ||
+      (reversal.test(word) && /\d/.test(word))
+    )
+      close();
     const openValue =
       owner &&
       status.test(owner.key) &&
@@ -427,14 +436,16 @@ export function readDocument(
     (f) =>
       !f.masked && merchant.test(f.key) && contentSlot(f) && safeLabel(f.value),
   );
-  const merchantName = explicitStore?.value;
+  const layout = extractEntities(document, blocked, safeLabel, explicitStore);
+  const merchantName = layout.merchant?.value;
   return {
     document,
     clean,
     fields,
     explicitStore,
     merchantName,
-    merchantSources: explicitStore?.sources,
+    layout,
+    merchantSources: layout.merchant?.sources,
   };
 }
 
@@ -444,12 +455,17 @@ export function projectReceipt(
 ) {
   const { document, clean, fields, explicitStore } = context;
   const { rejected, purchaseDate, occurredTime, priceCurrency } = document;
-  const page = receiptContext(clean, !!rejected, entities);
+  const layout = context.layout;
+  if (layout.product) return;
+  const page = document.receiptTable
+    ? { channel: null, takeout: false }
+    : receiptContext(clean, !!rejected, entities);
   if (!page) return;
   const blockedLabels = new Set(rejected?.sources);
   const { channel, takeout } = page;
   const businessContext =
     takeout ||
+    document.observations.some((o) => o.role === "refund") ||
     clean.some((t) => receiptHeader.test(t)) ||
     document.observations.some(
       (o) =>
@@ -520,6 +536,7 @@ export function projectReceipt(
     )
       storeName = candidate;
   }
+  if (!explicitStore && layout.merchant) storeName = layout.merchant.value;
   name = storeName ?? name;
   const [quickPreset, suggestedTags] = scene(
     name,

@@ -21,6 +21,7 @@ export function sources(rows: OcrLine[]) {
 export function annotate(
   result: OrderScreenshotParseResult,
   document: DocumentFacts,
+  offers = false,
 ) {
   const reviews: FieldReview[] = [];
   const {
@@ -58,19 +59,24 @@ export function annotate(
   const paid = result.purchasePriceCents ?? result.orderTotalCents;
   const selected = obs.filter((o) => o.cents === paid);
   const target = veto
-    ? (charge ?? requested ?? read("total"))
+    ? (charge ?? requested ?? read("total") ?? read("refund"))
     : selected.filter((o) => o.rank).sort((a, b) => b.rank - a.rank)[0];
   if (veto && !result.priceCurrency) result.priceCurrency = target?.unit;
   const prices = selected.flatMap((o) => o.sources);
   const states = veto?.sources ?? [];
   const paymentStatus = veto
     ? veto.code
-    : paid != null && (document.settled || document.charge)
+    : document.settled || (paid != null && document.charge)
       ? "paid"
       : "unknown";
   const evidence: OrderEvidence = {
     paymentStatus,
-    sourceBoxes: sources([...obs.flatMap((o) => o.sources), ...states]),
+    sourceBoxes: sources([
+      ...obs.flatMap((o) => o.sources),
+      ...states,
+      ...document.incomplete,
+      ...document.completionSources,
+    ]),
   };
   const gross = read("original"),
     saving = read("benefit"),
@@ -106,7 +112,7 @@ export function annotate(
       if (difference > 0) evidence.paymentStatus = "partial_refund";
     }
   }
-  if (paymentStatus === "paid") evidence.paidCents = paid;
+  if (paymentStatus === "paid" && paid != null) evidence.paidCents = paid;
   function reject(code: FieldReview["code"], reason: string, lines: OcrLine[]) {
     reviews.push({
       field: "purchasePriceCents",
@@ -138,11 +144,15 @@ export function annotate(
       installments,
     );
   } else if (result.reviewReason) {
-    const multi = result.reviewReason !== "payment";
+    const multi = !offers && result.reviewReason !== "payment";
     reviews.push({
       field: "purchasePriceCents",
       code: multi ? "unallocated" : "conflict",
-      reason: multi ? "整单金额不能直接分配给单件" : "付款金额缺失或有冲突",
+      reason: offers
+        ? "有多个商品报价，请选择对应商品"
+        : multi
+          ? "整单金额不能直接分配给单件"
+          : "付款金额缺失或有冲突",
       sourceBoxes: evidence.sourceBoxes,
     });
   }
@@ -208,6 +218,6 @@ export function annotate(
       ),
     });
   if (reviews.length) result.fieldReviews = reviews;
-  if (obs.length || veto) result.evidence = evidence;
+  if (obs.length || veto || document.settled) result.evidence = evidence;
   return result;
 }

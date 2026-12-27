@@ -15,6 +15,7 @@ import {
   productSlots,
   productCandidates,
   cardPayments,
+  quoteOptions,
   screenContent,
   unitAmount,
   counter,
@@ -619,6 +620,7 @@ function parseSingle(input: OcrResult): OrderScreenshotParseResult {
   const ambiguous =
     !channel && candidates.some((r) => r !== first && sameBaseline(r, first));
   const title =
+    context.layout.product ??
     labelled ??
     anchored ??
     (ambiguous ? undefined : (supported ?? candidates[0]));
@@ -628,7 +630,10 @@ function parseSingle(input: OcrResult): OrderScreenshotParseResult {
     heading && page.cards.has(heading)
       ? heading.text.match(/^([A-Za-z]+)\s+\p{L}+$/u)?.[1]
       : undefined;
-  const basket = cardPayments(rows, document, titleText);
+  const quotes = quoteOptions(document, titleText);
+  const basket = quotes
+    ? { items: quotes, total: undefined, currency: undefined }
+    : cardPayments(rows, document, titleText);
   const independent =
     !!labelled ||
     (!!title &&
@@ -661,11 +666,13 @@ function parseSingle(input: OcrResult): OrderScreenshotParseResult {
     lines.length <= 3;
   let name = photo
     ? (visual?.[1] ?? null)
-    : title?.text
+    : (context.layout.productText ??
+      (title?.text
         .replace(productLabel, "")
         .replace(/^(?:\[[^\]]+\]\s*)+/, "")
         .replace(amount, "")
-        .trim() || null;
+        .trim() ||
+        null));
   const nearby = title
     ? lines.slice(lines.indexOf(title) + 1, lines.indexOf(title) + 4)
     : [];
@@ -677,6 +684,7 @@ function parseSingle(input: OcrResult): OrderScreenshotParseResult {
     );
   const continuation =
     name &&
+    !context.layout.variant &&
     title &&
     !input.lines.some((r) => r.box === title.box && /[∨>›»]\s*$/.test(r.text))
       ? titleRun(title, nearby, candidates, page.anchors, skuPrefix)
@@ -684,7 +692,8 @@ function parseSingle(input: OcrResult): OrderScreenshotParseResult {
   const last = continuation.at(-1);
   const spec = last ? nearby.find((r) => skuPrefix.test(r.text)) : next;
   const skuSpec =
-    !photo &&
+    context.layout.variant?.text ??
+    (!photo &&
     title &&
     spec &&
     spec.box.y - (last ?? title).box.y <= (last ? 4 : 3) * title.box.height &&
@@ -697,7 +706,7 @@ function parseSingle(input: OcrResult): OrderScreenshotParseResult {
           .replace(/[【】\][\s]+$/g, "")
           .replace(/^【/, "")
           .trim() || null
-      : null;
+      : null);
   for (const part of continuation) {
     if (!isPrivateOrderText(name + part.text)) name += " " + part.text;
   }
@@ -760,15 +769,16 @@ function parseSingle(input: OcrResult): OrderScreenshotParseResult {
         : {}),
       recognitionMode: photo ? "product_photo" : "order_screenshot",
       imageLabels,
-      name,
+      name: quotes ? null : name,
       titleTruncated,
       priceCurrency: basket ? basket.currency : priceCurrency,
       purchasePriceCents,
       purchaseDate,
       channel,
-      storeName: photo
-        ? null
-        : merchantName || headingRow?.text || headingName || null,
+      storeName:
+        photo || quotes
+          ? null
+          : merchantName || headingRow?.text || headingName || null,
       skuSpec,
       suggestedCategoryId,
       thumbnailCropBox,
@@ -785,6 +795,7 @@ function parseSingle(input: OcrResult): OrderScreenshotParseResult {
       sourceEngine: "ocr",
     },
     document,
+    !!quotes,
   );
   if (reviewReason === "products" || reviewReason === "quantity")
     result.candidates = basket

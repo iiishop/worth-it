@@ -14,13 +14,13 @@ export const current =
   /\b(?:current\s+price|price|now)\b|(?:当前|即时|现在|现售)(?:售价|价格?|卖价)|现价|(?<![原促])售价/iu;
 export const offer = /(?:活动|促销|折后|券后|优惠|特惠)价|到手价?/;
 export const original =
-  /\b(?:subtotal|items|original\s+price)\b|(?:商品|货品|订单|餐品|菜品|明细|消费)(?:原价|总价|总额|合计|金[额額]|小计)|折前(?:总价|金额|价)?|原价|划线价|原?标价|挂牌价|吊牌价|门市价|零售价|市场价|小计/iu;
+  /\b(?:subtotal|items|original\s+price)\b|(?:商品|货品|订单|餐品|菜品|明细|消费)(?:原价|总价|总额|合计|金[额額]|小计)|折前(?:总价|金额|价)?|原价|划线价|原?标价|挂牌价|吊牌价|门市价|零售价|市场价|定价|标示价格?|小计/iu;
 export const benefit =
-  /\b(?:discount|coupon|promo|savings)\b|(?:支付|商家|店铺|平台|会员)?(?:优惠(?!价)券?|红包|折扣)(?:金额|合计)?|满减|共减|已减|(?:\p{Script=Han}+)?抵扣|立减|减免/iu;
+  /\b(?:discount|coupon|promo|savings)\b|(?:支付|商家|店铺|平台|会员)?(?:优惠(?!价)券?|红包|折扣)(?:金额|合计)?|抵用(?:金额|券)?|满减|共减|已减|(?:\p{Script=Han}+)?抵扣|立减|减免/iu;
 export const shipping =
   /\b(?:shipping|delivery|postage|freight)(?:\s+fee)?\b|(?:餐盒|包装|配送|打包|物流|派送|送货|运输|运|快递|邮)费/iu;
 export const net =
-  /\bnet(?:\s+paid)?\b|(?:退款后|扣?退后)(?:净额|实付)|实付净额|实际承担|退款后(?:实付|支付|金额)|净(?:支出|额)/iu;
+  /\bnet(?:\s+paid)?\b|(?:退款后|扣?退后)(?:净额|实付)|实付净额|实际承担|最终支出|退款后(?:实付|支付|金额)|净(?:支出|额)/iu;
 // Keep the event, amount and settlement state separate. A status must
 // stand on its own or belong to an explicit status/result field. A future
 // consequence of a payment cannot certify that it has happened.
@@ -77,7 +77,7 @@ export const unsettled = new RegExp(
   "iu",
 );
 export const merchantLabel =
-  /^(?:merchant|seller|store|shop|payee)(?:\s+name)?\b[:\s]*|^(?:交易对方|门店|店名|商铺|商店|餐厅|消费商户|交易商户|收款门店|收款商家|收款单位|店铺|商家|商户|卖家|卖方|销售方|收款方|收款商户)(?:全称|名称)?(?:[:\s]+|$|(?=[A-Za-z\d]))/iu;
+  /^(?:merchant|seller|store|shop|payee)(?:\s+name)?\b[:\s]*|^(?:商户|商家|店铺|收款商户|收款商家)(?:全称|名称)(?=\p{L})|^(?:交易对方|门店|店名|商铺|商店|餐厅|消费商户|交易商户|收款门店|收款商家|收款单位|店铺|商家|商户|卖家|卖方|销售方|收款方|收款商户)(?:全称|名称)?(?:[:\s]+|$|(?=[A-Za-z\d]))/iu;
 export const productLabel =
   /^(?:product|item)(?:\s+name)?\b[:\s]*|^(?:商品|物品|产品)(?:名称|名|标题)?(?:[:\s]+|$)/iu;
 export const declaration =
@@ -152,7 +152,7 @@ export function perUnit(text: string) {
 
 // A single field stream for order ranking, review evidence and receipt
 // amounts. Barriers are represented by empty cells, never filtered out.
-export const productPayment = /(?:单品|商品)(?:已付|实付|已支付)(?:金额)?/;
+export const productPayment = /(?:单品|单件|商品)(?:已付|实付|已支付)(?:金额)?/;
 export const summary = /(?:合计|总计)(?:已付|实付|已支付)(?:金额)?/;
 const roles = {
   net,
@@ -169,7 +169,7 @@ const roles = {
   offer,
   total,
   success: /(?:支付|付款)成功/,
-  other: /余额|挂牌/,
+  other: /余额|挂牌|历史(?:最低|最高)(?:价)?/,
 };
 export const settlementLabel = new RegExp(
   "^(?:" +
@@ -236,12 +236,23 @@ export function conditionalRows(rows: OcrLine[], masked: ReadonlySet<OcrLine>) {
 }
 // Consume a whole role at a time, so an embedded stem is never split
 // again (e.g. the paid suffix of a net amount).
-function spans(row: OcrLine, allowed: boolean) {
+// An explicit sum separates components even if the OCR engine
+// returned a single box. Do not split a unary sign on an amount.
+function components(text: string) {
+  const terms = text.split(/(?<=[\d元円])\s*\+\s*(?=\p{L})/u);
+  if (terms.length < 2) return [text];
+  return terms.map((t) =>
+    t
+      .replace(/^(餐品|菜品|商品|货品)(?=[:\s\d])/, "$1小计")
+      .replace(/^(配送|打包|包装|运输)(?=[:\s\d])/, "$1费"),
+  );
+}
+function spans(row: OcrLine, allowed: boolean, fragment: string) {
   const text =
     allowed &&
     !/(?:如何|怎么|可|支持|点击).*申请(?:退|返)/.test(row.text) &&
     !/^(?:含|包含|已含|其中含)[^\d]+$/.test(row.text)
-      ? withoutNotes(row.text).replace(/^\D+?\(\d+项\)/, (m) =>
+      ? withoutNotes(fragment).replace(/^\D+?\(\d+项\)/, (m) =>
           m.slice(0, m.indexOf("(")),
         )
       : "";
@@ -259,10 +270,13 @@ function spans(row: OcrLine, allowed: boolean) {
 export function monetaryRows(
   rows: OcrLine[],
   allowed: (r: OcrLine) => boolean,
+  fragment: (r: OcrLine) => string,
 ) {
   const cells: PriceCell[] = [];
   const predicate = new RegExp("^" + credited.source);
-  for (const cell of rows.flatMap((r) => spans(r, allowed(r)))) {
+  for (const cell of rows.flatMap((r) =>
+    components(fragment(r)).flatMap((t) => spans(r, allowed(r), t)),
+  )) {
     const previous = cells.at(-1);
     if (
       previous &&

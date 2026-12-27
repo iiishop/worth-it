@@ -3,10 +3,16 @@ import { day } from "../../domain/model";
 import { itemRows } from "../productSlot";
 import { baselines, linked, sameBaseline, type Field } from "../receiptLayout";
 import { amount, priceParts } from "../priceLayout";
-import { isCurrencyMarker, orderCurrency } from "../screenshotPrice";
+import {
+  isCurrencyMarker,
+  orderCurrency,
+  explicitUnit,
+} from "../screenshotPrice";
 import { toFen } from "../shareText";
 import {
   completed,
+  refundSubject,
+  actual,
   declaration,
   conditionalRows,
   due,
@@ -47,6 +53,34 @@ function calendar(match: RegExpMatchArray) {
   const month = months.get((match[6] ?? match[9]).toLowerCase());
   if (month) return [match[10], String(month), match[7] ?? match[8]];
 }
+// The date and the amount can be two independent fields in one event.
+// Keep the box intact so that privacy and review coordinates agree.
+export function datePrefix(text: string) {
+  const index = text.search(date);
+  if (index <= 0) return;
+  const prefix = text.slice(0, index);
+  if (
+    !/\s{2,}$/.test(prefix) ||
+    timestamp.test(prefix) ||
+    /送达|发货|截止|预售|配送|有效|到期|物流|预计|退款|退回|时间|日期/.test(
+      prefix,
+    )
+  )
+    return;
+  return prefix.trim();
+}
+function financialFragment(row: OcrLine) {
+  const text = row.text,
+    match = text.match(date);
+  if (!match) return text;
+  const after = text
+    .slice(match.index! + match[0].length)
+    .replace(/^[T\s]*(?:\d{1,2}:\d{2}(?::\d{2})?)?\s*/, "");
+  const before = text.slice(0, match.index).trim();
+  return [before, after]
+    .filter((t) => keyPattern.test(t) && !timestamp.test(t))
+    .join(" ");
+}
 function dates(rows: OcrLine[], visible: Set<OcrLine>) {
   const options = rows
     .flatMap((r, i) => {
@@ -61,8 +95,11 @@ function dates(rows: OcrLine[], visible: Set<OcrLine>) {
       if (!parts) return [];
       const prev = rows[i - 1],
         next = rows[i + 1];
-      const prefix = text.slice(0, match.index).trim();
+      const fragment = financialFragment(r);
+      if (refundSubject.test(fragment)) return [];
+      const prefix = datePrefix(text) ? "" : text.slice(0, match.index).trim();
       const label =
+        (actual.test(fragment) ? fragment : "") ||
         prefix ||
         (prev && visible.has(prev) && linked(prev, r) && !date.test(prev.text)
           ? prev.text
@@ -211,7 +248,8 @@ export function analyzeDocument(
       !itemCells.has(r) &&
       !conditional.has(r) &&
       (visible.has(r) || (!masked.has(r) && !!priceParts(r.text).digits)) &&
-      !date.test(r.text),
+      (!date.test(r.text) || !!financialFragment(r)),
+    financialFragment,
   );
   const singleItem =
     rows.filter((r) => visible.has(r) && productPayment.test(r.text)).length ===
@@ -224,12 +262,13 @@ export function analyzeDocument(
     ),
   );
   const principal = prominentQuote([...visible], cells);
-  const settled = fields.some(
+  const completion = fields.filter(
     (f) =>
       !f.masked &&
       !f.sources.some((r) => conditional.has(r)) &&
       completed.test(f.key + f.value),
   );
+  const settled = completion.length > 0;
   // Occupancy is a property of the source boxes, not of the chosen
   // price. Losing bids and incomplete fields cannot become titles.
   const consumed = new Set([...blocked, ...conditional, ...itemCells]);
@@ -330,7 +369,13 @@ export function analyzeDocument(
         sources,
         rank,
         cents,
-        unit: currency,
+        unit:
+          currency ??
+          (cents === undefined && !/\d/.test(value)
+            ? explicitUnit(
+                parts.markers.length || !unit ? parts.markers : [unit],
+              )
+            : undefined),
         markers: parts.markers,
         signed,
         hasValue: !!value,
@@ -341,6 +386,27 @@ export function analyzeDocument(
       },
     ];
   });
+  // A subtotal in an itemized receipt precedes deductions and a
+  // separate collected amount. A bare total is never proof of payment.
+  const subtotal = entries.filter((e) => e.role === "total");
+  const collected = entries.find(
+    (e) => e.role === "actual" && e.key.startsWith("实收"),
+  );
+  const receiptTable = !!collected && table.size > 0;
+  if (
+    receiptTable &&
+    subtotal.length === 1 &&
+    !entries.some((e) => e.role === "original") &&
+    entries.some(
+      (e) =>
+        e.role === "benefit" &&
+        entries.indexOf(e) > entries.indexOf(subtotal[0]) &&
+        entries.indexOf(e) < entries.indexOf(collected),
+    )
+  ) {
+    subtotal[0].role = "original";
+    subtotal[0].rank = 0;
+  }
   const observations = entries.flatMap((e) =>
     e.cents === undefined ? [] : [{ ...e, cents: e.cents }],
   );
@@ -405,7 +471,7 @@ export function analyzeDocument(
     conflict || unprovenTotal ? null : (first?.cents ?? null);
   const priceCurrency =
     !conflict &&
-    interrupted < best &&
+    (interrupted < best || (settled && first?.cents === undefined)) &&
     winners.every((e) => e.unit === first.unit)
       ? first?.unit
       : undefined;
@@ -426,12 +492,19 @@ export function analyzeDocument(
   const limits = first
     ? limitations(rows, visible, first.sources)
     : [...visible].filter((r) => perUnit(r.text));
+  const completionSources = completion.flatMap((f) => f.sources);
+  const incomplete = winners
+    .filter((e) => e.cents === undefined)
+    .flatMap((e) => e.sources);
   return {
+    completionSources,
+    incomplete,
     ...dates(rows, visible),
     unit,
     visible: [...visible],
     bands,
     table,
+    receiptTable,
     consumed,
     observations,
     orderTotal,

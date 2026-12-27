@@ -64,8 +64,8 @@ function measure(text: string) {
     .sort((a, b) => b.text.length - a.text.length)[0];
 }
 
-// A single key/value per line can use the same column schema as a
-// transposed grid. A line with multiple measures belongs to the card reader.
+// A mini-grid has a row of keys followed by a row of values. In
+// contrast, independently labelled cells each own their entire suffix.
 export function cardProperties(body: string[], symbol: string) {
   const values = new Map<Role, string>([["symbol", symbol]]);
   for (let i = 0; i < body.length; i++) {
@@ -89,6 +89,24 @@ export function cardProperties(body: string[], symbol: string) {
       i++;
       continue;
     }
+    if (
+      cells.length > 1 &&
+      heads.every((h, j) => h && h.text.length < cells[j].length)
+    ) {
+      for (const [j, key] of heads.entries()) {
+        if (key.role === "other") continue;
+        const value = propertyValue(cells[j], key.text);
+        if (
+          !value ||
+          values.has(key.role) ||
+          key.role === "symbol" ||
+          key.role === "name"
+        )
+          return;
+        values.set(key.role, value);
+      }
+      continue;
+    }
     const key = measure(line);
     if (key?.role === "other") continue;
     if (
@@ -101,23 +119,29 @@ export function cardProperties(body: string[], symbol: string) {
       continue;
     }
     if (!key || values.has(key.role)) return;
-    const value = line
-      .slice(key.text.length)
-      .replace(/^\s*\((?:元|股|份|[A-Z]{3})(?:\/[股份])?\)/, "")
-      .replace(/^[:\s]*/, "")
-      .replace(/\s+(股|份)$/, "$1");
-    if (
-      !value ||
-      value
-        .split(/\s+/)
-        .slice(1)
-        .some((t) => measure(t))
-    )
-      return;
+    const value = propertyValue(line, key.text);
+    if (!value) return;
     if (key.role === "name" && !/^(?:证券|基金|股票)/.test(key.text)) return;
     values.set(key.role, value);
   }
   if (values.has("name") && values.size > 2) return values;
+}
+
+function propertyValue(line: string, label: string) {
+  const value = line
+    .slice(label.length)
+    .replace(/^\s*\((?:元|股|份|[A-Z]{3})(?:\/[股份])?\)/, "")
+    .replace(/^[:\s]*/, "")
+    .replace(/\s+(股|份)$/, "$1");
+  if (
+    !value ||
+    value
+      .split(/\s+/)
+      .slice(1)
+      .some((t) => measure(t))
+  )
+    return;
+  return value;
 }
 
 // Recover a damaged measure label only inside header parsing. Compare
@@ -410,6 +434,17 @@ function headerTree(rows: Band[], start: number, stop: (row: Band) => boolean) {
         i++;
       branches[i].children.push(child);
     }
+    // A category over a code denotes the display name only when the
+    // column has a single code child in a stacked record.
+    for (const { parent, children } of branches) {
+      if (
+        children.length === 1 &&
+        children[0].role === "symbol" &&
+        /^(?:证券|股票|基金|标的)$/.test(parent.text) &&
+        !leaves.some((c) => c.role === "name")
+      )
+        parent.role = "name";
+    }
     const merged = branches.flatMap((b) =>
       b.children.length ? b.children : [b.parent],
     );
@@ -532,8 +567,50 @@ export function readGrid(
   }
   if (valid(vertical)) {
     const symbols = matrix[vertical.findIndex((c) => c.role === "symbol")];
+    const metricCount = matrix.length;
     const anchors = symbols.map((cell) => cell.box);
     const positioned = new Set(anchors.map((b) => b.x)).size === symbols.length;
+    // A corner caption has no measure. Accept an implicit name row
+    // only when every instrument has its own header along the same
+    // column axis. Multiple text fragments can share that column.
+    const corner = rows[start - 1];
+    if (
+      positioned &&
+      !vertical.some((c) => c.role === "name") &&
+      corner &&
+      !corner.excluded &&
+      !stop(corner) &&
+      !privateHolding(rows[start - 2]?.line ?? "") &&
+      corner.cells.length > symbols.length
+    ) {
+      const [caption, ...names] = corner.cells;
+      const gap = first.cells[0].box.y - caption.box.y;
+      const adjacent =
+        gap > 0 && gap <= 4 * Math.max(corner.height, first.height);
+      const headings = names.map((c) => nearest(anchors, c.box));
+      if (
+        adjacent &&
+        !columns([caption], 0).length &&
+        Math.abs(caption.box.x - first.cells[0].box.x) <=
+          Math.max(caption.box.width, first.cells[0].box.width) &&
+        anchors.every((box) => headings.includes(box)) &&
+        names.every(
+          (c, j) =>
+            headings[j] &&
+            !privateHolding(c.text) &&
+            /\p{L}/u.test(c.text) &&
+            !startsMetric(c.text),
+        )
+      ) {
+        vertical.push({
+          role: "name",
+          level: 0,
+          text: caption.text,
+          ...caption.box,
+        });
+        matrix.push(names);
+      }
+    }
     for (const [j, symbol] of symbols.entries()) {
       const cells: OcrLine[] = [];
       const values = new Map<Role, string>();
@@ -560,7 +637,7 @@ export function readGrid(
         cells,
       });
     }
-    return { records, end: start + matrix.length };
+    return { records, end: start + metricCount };
   }
   const header = headerTree(rows, start, stop);
   let { cols } = header;

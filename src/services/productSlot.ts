@@ -1,3 +1,4 @@
+import { columnPeer } from "./ocr/spatial";
 import type { DocumentFacts } from "./ocr/document";
 import {
   actual,
@@ -232,6 +233,82 @@ export function detachedControls(
       (r) => r.box.x + r.box.width >= box.x && r.box.x <= box.x + box.width,
     )
   );
+}
+
+// Parallel quotes are independent offers. Require a one-to-one set
+// of local titles and current prices, with no transaction or periodic
+// qualifiers. They never inherit the unit or amount of another card.
+export function quoteOptions(
+  doc: DocumentFacts,
+  title: (s: string) => boolean,
+) {
+  if (
+    doc.rejected ||
+    doc.settled ||
+    doc.limits.length ||
+    doc.charge ||
+    doc.orderTotal !== undefined
+  )
+    return;
+  const { bands } = doc;
+  // Count roles, not successful numeric observations. A missing number
+  // is still a separate offer and must not select its neighbour.
+  const row = bands.findIndex(
+    (b) =>
+      b.length > 1 &&
+      b.every((r) => current.test(r.text) && doc.visible.includes(r)),
+  );
+  if (row < 1) return;
+  const keys = bands[row];
+  const observations = keys.map((k) =>
+    doc.observations.find((o) => o.role === "current" && o.sources.includes(k)),
+  );
+  const valuesAbove = observations.some((o) =>
+    o?.sources.some((r) => bands[row - 1].includes(r)),
+  );
+  const headings = bands[row - (valuesAbove ? 2 : 1)];
+  if (!headings || headings.length !== keys.length) return;
+  const list: OrderCandidate[] = [];
+  const assigned = new Set<OcrLine>();
+  for (const [i, key] of keys.entries()) {
+    const q = observations[i];
+    const name = columnPeer(key, headings);
+    if (
+      !name ||
+      doc.consumed.has(name) ||
+      assigned.has(name) ||
+      !title(name.text) ||
+      isPrivateOrderText(name.text)
+    )
+      return;
+    assigned.add(name);
+    const price = q?.rank && !q.multiple ? q.cents : null;
+    const sourceBoxes = sources([name, ...(q?.sources ?? [key])]);
+    const item: OrderCandidate = {
+      name: name.text.replace(productLabel, "").trim(),
+      priceCurrency: q?.unit,
+      purchasePriceCents: price,
+      sourceBoxes,
+    };
+    if (price === null || !q?.unit)
+      item.fieldReviews = [
+        price === null
+          ? {
+              field: "purchasePriceCents",
+              code: "missing",
+              reason: "请核对该商品报价",
+              sourceBoxes,
+            }
+          : {
+              field: "priceCurrency",
+              code: "ambiguous_currency",
+              reason: "请核对该商品币种",
+              sourceBoxes,
+            },
+      ];
+    list.push(item);
+  }
+  return list;
 }
 
 export function cardPayments(

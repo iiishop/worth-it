@@ -30,6 +30,15 @@ function alignment(a: OcrLine["box"], b: OcrLine["box"]) {
   if (overlap <= 0 && delta > em) return;
   return delta / Math.max(em, Math.min(a.width, b.width), Number.EPSILON);
 }
+export function columnPeer(key: OcrLine, row: OcrLine[]) {
+  const matches = row
+    .flatMap((r) => {
+      const delta = alignment(key.box, r.box);
+      return delta === undefined ? [] : [{ delta, r }];
+    })
+    .sort((a, b) => a.delta - b.delta);
+  return matches[0]?.delta === matches[1]?.delta ? undefined : matches[0]?.r;
+}
 function verticalEdges(bands: Slot[][]) {
   const edges: Edge[] = [];
   for (const [i, row] of bands.entries()) {
@@ -122,6 +131,20 @@ export function bindPrices(
   // A vertical pair can compete with a wide horizontal one. Count
   // aligned pairs in both directions across adjacent bands. This keeps
   // mirrored, independent columns together even across a wide gutter.
+  // A number with a damaged unit still occupies its horizontal
+  // slot. Do not steal a neighbouring column's intact amount instead.
+  for (const row of bands)
+    for (const [i, key] of row.entries()) {
+      const next = row[i + 1];
+      if (
+        key.open &&
+        next &&
+        !next.open &&
+        !next.number &&
+        /\d/.test(next.cell.text)
+      )
+        key.open = false;
+    }
   const edges = verticalEdges(bands).filter(
     ({ from, to }) =>
       from.band < to.band || from.deduction || !/^[-−]/.test(to.cell.text),
