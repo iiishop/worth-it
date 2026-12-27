@@ -83,6 +83,18 @@ try {
         (e) => getComputedStyle(e).opacity === "1",
       ),
     );
+    await page.waitForFunction(() => {
+      const card = document.querySelector(".chargeTicket");
+      const stub = document.querySelector(".ticketStub button");
+      return (
+        card &&
+        stub &&
+        document.querySelectorAll(".ticketHead").length === 2 &&
+        stub.getBoundingClientRect().top >=
+          card.getBoundingClientRect().bottom &&
+        getComputedStyle(card.querySelector(":scope > div")).opacity === "1"
+      );
+    });
     if (process.env.SCREENSHOTS)
       await page.screenshot({
         path: process.env.SCREENSHOTS + "/" + width + "-tickets.png",

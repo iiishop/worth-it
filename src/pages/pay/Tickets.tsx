@@ -121,7 +121,7 @@ export function Tickets({
     return (
       <motion.button
         className="ticketHead"
-        layoutId={quiet ? undefined : "ticket-" + rule.id}
+        layout={quiet ? false : "position"}
         transition={cardExpandSpring}
         disabled={busy}
         onClick={() => {
@@ -181,169 +181,185 @@ export function Tickets({
             </section>
           ) : (
             <>
-              <article className="chargeTicket">
-                {header(current, true)}
-                <motion.div
-                  key={r.id}
-                  initial={quiet ? false : { opacity: 0, y: 12 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={quiet ? fade : cardExpandSpring}
-                >
-                  <div className="contract">
-                    <Money
-                      value={p?.amountMinor ?? r.amountMinor}
-                      currency={r.currency}
-                      iso
-                    />
-                    {p && (
-                      <small>
-                        {converted ? (
-                          <>
-                            约 <Money value={converted.amount} /> ·{" "}
-                            {converted.source}
-                          </>
-                        ) : (
-                          "汇率待补"
-                        )}
-                      </small>
-                    )}
-                  </div>
-                  <div className="tear">
-                    {p ? (
-                      <>
-                        <b>
-                          {p.date} {r.autoPost ? "自动记账" : "手动确认"}
-                        </b>
-                        <div>
-                          我付 {r.shareBps / 100}%{" "}
-                          {converted && (
-                            <>
-                              {" "}
-                              · <Money value={converted.mine} />
-                            </>
+              {[current, ...others].map((row, index) => {
+                const i = index - 1;
+                const front = index === 0;
+                return (
+                  <article
+                    key={row.rule.id}
+                    className={
+                      front
+                        ? "chargeTicket"
+                        : "ticketStub stub" + Math.min(i, 2)
+                    }
+                  >
+                    {i >= 2 &&
+                      (i === 2 ||
+                        others[i - 1].order.slice(0, 7) !==
+                          row.order.slice(0, 7)) && (
+                        <h3>
+                          {row.next?.date.slice(0, 7) ??
+                            (row.rule.active ? "已结束" : "已暂停")}
+                        </h3>
+                      )}
+                    {header(row, front)}
+                    {front && (
+                      <motion.div
+                        key={r.id}
+                        initial={quiet ? false : { opacity: 0, y: 12 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={quiet ? fade : cardExpandSpring}
+                      >
+                        <div className="contract">
+                          <Money
+                            value={p?.amountMinor ?? r.amountMinor}
+                            currency={r.currency}
+                            iso
+                          />
+                          {p && (
+                            <small>
+                              {converted ? (
+                                <>
+                                  约 <Money value={converted.amount} /> ·{" "}
+                                  {converted.source}
+                                </>
+                              ) : (
+                                "汇率待补"
+                              )}
+                            </small>
                           )}
                         </div>
-                        <small>
-                          覆盖 {p.date} 至 {plusDays(p.end, -1)}
-                          {converted && (
+                        <div className="tear">
+                          {p ? (
                             <>
-                              {" "}
-                              · 约 <Money value={converted.daily} daily />
+                              <b>
+                                {p.date} {r.autoPost ? "自动记账" : "手动确认"}
+                              </b>
+                              <div>
+                                我付 {r.shareBps / 100}%{" "}
+                                {converted && (
+                                  <>
+                                    {" "}
+                                    · <Money value={converted.mine} />
+                                  </>
+                                )}
+                              </div>
+                              <small>
+                                覆盖 {p.date} 至 {plusDays(p.end, -1)}
+                                {converted && (
+                                  <>
+                                    {" "}
+                                    · 约 <Money value={converted.daily} daily />
+                                  </>
+                                )}
+                              </small>
+                              {p.date <= today && (
+                                <>
+                                  {needRate && (
+                                    <label>
+                                      手动汇率（1 {r.currency} 折{" "}
+                                      {data.settings.baseCurrency}）
+                                      <input
+                                        inputMode="decimal"
+                                        value={rate}
+                                        onChange={(e) =>
+                                          setRate(e.target.value)
+                                        }
+                                      />
+                                    </label>
+                                  )}
+                                  <button
+                                    className="primary"
+                                    disabled={busy || !converted}
+                                    onClick={() =>
+                                      run(async () => {
+                                        posted([
+                                          await recordOne(
+                                            r,
+                                            p,
+                                            today,
+                                            data.settings.baseCurrency,
+                                            rate,
+                                          ),
+                                        ]);
+                                      })
+                                    }
+                                  >
+                                    记这一期
+                                  </button>
+                                </>
+                              )}
+                              <button
+                                className="soft"
+                                disabled={busy}
+                                onClick={() =>
+                                  confirmAction(
+                                    "确认跳过",
+                                    "跳过 " + p.date + "，本期不记账、不分摊。",
+                                    async () => {
+                                      const changed = {
+                                        ...r,
+                                        skip: [...r.skip, p.date],
+                                      };
+                                      await writePlan(
+                                        changed,
+                                        r,
+                                        today,
+                                        p.date,
+                                      );
+                                      skipped(changed, p.date);
+                                    },
+                                  )
+                                }
+                              >
+                                跳过 {p.date}
+                              </button>
                             </>
+                          ) : (
+                            <p>
+                              {r.active
+                                ? "计划已结束或日期待核"
+                                : "暂停后续提醒与记账"}
+                            </p>
                           )}
-                        </small>
-                        {p.date <= today && (
-                          <>
-                            {needRate && (
-                              <label>
-                                手动汇率（1 {r.currency} 折{" "}
-                                {data.settings.baseCurrency}）
-                                <input
-                                  inputMode="decimal"
-                                  value={rate}
-                                  onChange={(e) => setRate(e.target.value)}
-                                />
-                              </label>
-                            )}
-                            <button
-                              className="primary"
-                              disabled={busy || !converted}
-                              onClick={() =>
-                                run(async () => {
-                                  posted([
-                                    await recordOne(
-                                      r,
-                                      p,
-                                      today,
-                                      data.settings.baseCurrency,
-                                      rate,
-                                    ),
-                                  ]);
-                                })
-                              }
-                            >
-                              记这一期
+                          <div className="payLine">
+                            <button disabled={busy} onClick={() => add("", r)}>
+                              编辑计划
                             </button>
-                          </>
-                        )}
-                        <button
-                          className="soft"
-                          disabled={busy}
-                          onClick={() =>
-                            confirmAction(
-                              "确认跳过",
-                              "跳过 " + p.date + "，本期不记账、不分摊。",
-                              async () => {
-                                const changed = {
-                                  ...r,
-                                  skip: [...r.skip, p.date],
-                                };
-                                await writePlan(changed, r, today, p.date);
-                                skipped(changed, p.date);
-                              },
-                            )
-                          }
-                        >
-                          跳过 {p.date}
-                        </button>
-                      </>
-                    ) : (
-                      <p>
-                        {r.active
-                          ? "计划已结束或日期待核"
-                          : "暂停后续提醒与记账"}
-                      </p>
+                            <label>
+                              启用计划{" "}
+                              <input
+                                type="checkbox"
+                                role="switch"
+                                checked={r.active}
+                                disabled={busy}
+                                onChange={() =>
+                                  confirmAction(
+                                    "确认",
+                                    r.active
+                                      ? "暂停后续提醒和记账，已付服务仍按原期限分摊。"
+                                      : "从 " +
+                                          today +
+                                          " 恢复，暂停期间不补记。",
+                                    async () => {
+                                      await writePlan(
+                                        changeRenewal(r, !r.active, today),
+                                        r,
+                                        today,
+                                      );
+                                    },
+                                  )
+                                }
+                              />
+                            </label>
+                          </div>
+                          <small>只影响记物，不会取消商家续费。</small>
+                        </div>
+                      </motion.div>
                     )}
-                    <div className="payLine">
-                      <button disabled={busy} onClick={() => add("", r)}>
-                        编辑计划
-                      </button>
-                      <label>
-                        启用计划{" "}
-                        <input
-                          type="checkbox"
-                          role="switch"
-                          checked={r.active}
-                          disabled={busy}
-                          onChange={() =>
-                            confirmAction(
-                              "确认",
-                              r.active
-                                ? "暂停后续提醒和记账，已付服务仍按原期限分摊。"
-                                : "从 " + today + " 恢复，暂停期间不补记。",
-                              async () => {
-                                await writePlan(
-                                  changeRenewal(r, !r.active, today),
-                                  r,
-                                  today,
-                                );
-                              },
-                            )
-                          }
-                        />
-                      </label>
-                    </div>
-                    <small>只影响记物，不会取消商家续费。</small>
-                  </div>
-                </motion.div>
-              </article>
-              {others.map((row, i) => (
-                <div
-                  key={row.rule.id}
-                  className={"ticketStub stub" + Math.min(i, 2)}
-                >
-                  {i >= 2 &&
-                    (i === 2 ||
-                      others[i - 1].order.slice(0, 7) !==
-                        row.order.slice(0, 7)) && (
-                      <h3>
-                        {row.next?.date.slice(0, 7) ??
-                          (row.rule.active ? "已结束" : "已暂停")}
-                      </h3>
-                    )}
-                  {header(row, false)}
-                </div>
-              ))}
+                  </article>
+                );
+              })}
               {error && <em role="alert">{error}</em>}
               {history.length > 0 && (
                 <section className="ticketHistory">
