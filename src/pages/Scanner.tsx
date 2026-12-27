@@ -173,16 +173,16 @@ export function Scanner({
       if (id !== ticket.current) return;
       if (!raw) throw Error();
       const privateBoxes = Array.from(privateRows(raw.lines), (r) => r.box);
-      const context = await library.transaction(
-        "r",
-        library.balanceTables,
-        async () => ({
+      // Wallet lookup is optional. A failed lookup must not discard a valid
+      // replacement scan or retain suggestions from the previous image.
+      const context = await library
+        .transaction("r", library.balanceTables, async () => ({
           currency: d.currency,
           accounts: await library.accounts.toArray(),
           pots: await library.pots.toArray(),
           balances: await library.potBalances.toArray(),
-        }),
-      );
+        }))
+        .catch(() => undefined);
       if (id !== ticket.current) return;
       const original = parseOrderScreenshot(raw, context);
       const result =
