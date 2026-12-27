@@ -1,0 +1,170 @@
+import { useRef, useState, useEffect } from "react";
+import { RefreshCw } from "lucide-react";
+import { Sheet, Unit } from "../components/Exchange";
+import { library } from "../data/library";
+import { currencies, type Currency, type FxRecord } from "../domain/currency";
+import { planBase } from "../services/exchange";
+import { refreshRate, fallback } from "../services/fxRates";
+import { pulse } from "../services/haptics";
+
+export function ExchangeSettings({
+  base,
+  cache,
+  drafts,
+  tell,
+}: {
+  base: Currency;
+  cache: FxRecord[];
+  drafts: number;
+  tell: (message: string) => void;
+}) {
+  const [target, choose] = useState<Currency>();
+  const [plan, ready] = useState<Awaited<ReturnType<typeof planBase>>>();
+  const [error, fail] = useState("");
+  const [details, open] = useState(false);
+  const [busy, set] = useState<"refresh" | "saving">();
+  const token = useRef(0);
+  const lookup = useRef<AbortController | null>(null);
+  const others = currencies.filter((c) => c !== base);
+  const rows = cache.filter((r) => r.baseCurrency === base);
+  const latest = rows
+    .map((r) => r.checkedOn)
+    .sort()
+    .at(-1);
+  useEffect(
+    () => () => {
+      token.current++;
+      lookup.current?.abort();
+    },
+    [],
+  );
+  function cancel() {
+    if (busy === "saving") return;
+    token.current++;
+    lookup.current?.abort();
+    choose(undefined);
+    ready(undefined);
+    fail("");
+  }
+  async function preview(c: Currency) {
+    if (busy) return;
+    choose(c);
+    if (drafts) {
+      fail("请先保存或放弃草稿，再切换主币种");
+      return;
+    }
+    const id = ++token.current;
+    try {
+      lookup.current = new AbortController();
+      const p = await planBase(library, c, undefined, lookup.current.signal);
+      if (token.current === id) ready(p);
+    } catch {
+      if (token.current === id) fail("暂时无法统一换算，请更新汇率后重试");
+    }
+  }
+  async function apply() {
+    if (!plan || busy) return;
+    set("saving");
+    try {
+      await plan.apply();
+      choose(undefined);
+      ready(undefined);
+      pulse("Success");
+      tell("主币已切换 · 原币与历史锁值已保留");
+    } catch {
+      fail("记录已变化或无法写入，请取消后重试");
+      pulse("Warning");
+    } finally {
+      set(undefined);
+    }
+  }
+  async function refresh() {
+    if (busy) return;
+    set("refresh");
+    pulse();
+    tell("");
+    const id = ++token.current;
+    const results = await Promise.allSettled(
+      others.map((currency) =>
+        refreshRate(library, { currency, baseCurrency: base }, { force: true }),
+      ),
+    );
+    if (id !== token.current) return;
+    const ok = results.filter(
+      (r) => r.status === "fulfilled" && r.value.status === "ok",
+    ).length;
+    set(undefined);
+    pulse(ok === others.length ? "Success" : "Warning");
+    tell(
+      ok === others.length
+        ? "汇率已更新 · 已记金额不变"
+        : ok
+          ? ok + " 项已更新，" + (others.length - ok) + " 项沿用旧值 · 查看汇率"
+          : "暂时无法更新 · 沿用缓存或内置参考",
+    );
+  }
+  return (
+    <section className="paper stack fxPanel">
+      <h2>币种与汇率</h2>
+      <div inert={!!busy}>
+        <Unit full label="主币种" currency={base} select={preview} />
+      </div>
+      <div className="between">
+        <small>{latest ? "汇率更新于 " + latest : "暂无缓存 · 内置参考"}</small>
+        <button className="soft fxRefresh" disabled={!!busy} onClick={refresh}>
+          <RefreshCw size={16} />
+          {busy === "refresh" ? "正在更新" : "刷新汇率"}
+        </button>
+      </div>
+      <button className="between" onClick={() => open(true)}>
+        查看汇率 <small>Frankfurter / ECB ›</small>
+      </button>
+      {details && (
+        <Sheet label="汇率来源" close={() => open(false)}>
+          {others.map((c) => {
+            const row = rows.find((r) => r.currency === c);
+            return (
+              <div key={c}>
+                <b>
+                  1 {c} = {row?.rateToBase ?? fallback(c, base)} {base}
+                </b>
+                <br />
+                <small>
+                  {row
+                    ? "ECB " + row.date + " · 缓存 " + row.checkedOn
+                    : "内置参考"}
+                </small>
+              </div>
+            );
+          })}
+        </Sheet>
+      )}
+      {target && (
+        <Sheet label={"切换主币种 · " + target} close={cancel}>
+          <p>
+            新记录默认使用 {target}
+            。历史金额按原币换算，保留原锁值。旧快照仍按原单位显示。
+          </p>
+          {error ? (
+            <em>{error}</em>
+          ) : plan ? (
+            <>
+              <b>{plan.example || base + " → " + target}</b>
+              {plan.sources.map(([source, n]) => (
+                <small key={source}>
+                  {source} · {n} 笔
+                </small>
+              ))}
+              <small>确认后固定本次换算依据，刷新汇率不会改变已记金额。</small>
+              <button className="primary" disabled={!!busy} onClick={apply}>
+                {busy ? "正在应用" : "应用主币种"}
+              </button>
+            </>
+          ) : (
+            <p>正在核对历史汇率…</p>
+          )}
+        </Sheet>
+      )}
+    </section>
+  );
+}

@@ -1,3 +1,7 @@
+import { Rate, Unit, useDraftQuotes } from "../components/Exchange";
+import { locks } from "./workflow";
+import { resaleLock } from "../domain/currency";
+import { parseAmount } from "../services/shareText";
 import { Scenes, presets } from "./Quick";
 import { Actions } from "../components/Actions";
 import { OwnerChoice, Tags, useRecommendations } from "./Labels";
@@ -44,16 +48,16 @@ import {
 
 type Change = (patch: Partial<Draft>) => void;
 type Fields = {
+  sale?: import("../services/exchange").Quote;
   d: Draft;
   change: Change;
   today: string;
   errors: Record<string, string>;
 };
-export function Settlement({ d, change, today, errors }: Fields) {
-  const currency =
-    (d.base?.status === "sold" ? d.base.resaleCurrency : undefined) ??
-    d.base?.currency ??
-    d.baseCurrency;
+export function Settlement({ d, change, today, errors, sale }: Fields) {
+  const currency = d.resaleCurrency ?? d.currency;
+  const old = locks(d).sale;
+  const refund = parseAmount(d.refund, currency);
   const symbol = useContext(Display).currencySymbol;
   if (d.status === "active")
     return d.base && d.base.status !== "active" ? (
@@ -64,21 +68,44 @@ export function Settlement({ d, change, today, errors }: Fields) {
       {d.status === "sold" && (
         <>
           {!d.unknown && (
-            <label>
-              回血价
-              <input
-                name="refund"
-                inputMode="decimal"
-                value={d.refund}
-                placeholder={
-                  currencyPrefix(currency, symbol) +
-                  " " +
-                  formatCurrency(0, currency)
-                }
-                onChange={(e) => change({ refund: e.target.value })}
+            <>
+              <div className="fxInput">
+                <Unit
+                  label="回血币种"
+                  currency={currency}
+                  select={(resaleCurrency) => change({ resaleCurrency })}
+                />
+                <label>
+                  回血价
+                  <input
+                    name="refund"
+                    inputMode="decimal"
+                    value={d.refund}
+                    placeholder={
+                      currencyPrefix(currency, symbol) +
+                      " " +
+                      formatCurrency(0, currency)
+                    }
+                    onChange={(e) => change({ refund: e.target.value })}
+                  />
+                  <em>{errors.refund}</em>
+                </label>
+              </div>
+              <Rate
+                currency={currency}
+                base={d.baseCurrency}
+                sale
+                amount={refund}
+                reference={sale}
+                manual={d.manualSale}
+                locked={old && resaleLock(old)?.fxRateToBase}
+                apply={(manualSale) => change({ manualSale })}
               />
-              <em>{errors.refund}</em>
-            </label>
+              <small>
+                {currency === "JPY" && "日元不使用小数 · "}
+                确认后同步记入闲置回血
+              </small>
+            </>
           )}
           <label className="row">
             <input
@@ -152,11 +179,15 @@ export function Editor({
   const recommendations = useRecommendations(d);
   const matched = categories.find((c) => c.id === recommendations.category);
   const category = matched?.id ?? d.category;
+  const { purchase, sale } = useDraftQuotes(d);
   const {
     item,
     errors: all,
     preview,
-  } = validate({ ...d, category, tags: recommendations.tags }, today);
+  } = validate({ ...d, category, tags: recommendations.tags }, today, {
+    purchase: purchase?.rate,
+    sale: sale?.rate,
+  });
   const errors = submitted ? all : {};
   const change: Change = (patch) => set((old) => edit(old, patch));
   function stop() {
@@ -180,7 +211,7 @@ export function Editor({
     cancel();
     close(d.manual.size || d.share || d.scan ? d : undefined);
   }
-  const currency = d.base?.currency ?? d.baseCurrency;
+  const currency = d.currency;
   async function identify(text: string, typed = false) {
     stop();
     const n = sequence.current;
@@ -329,7 +360,7 @@ export function Editor({
   }, [discard]);
   const blocked = result?.status === "partial_blocked";
   const symbol = useContext(Display).currencySymbol;
-  const fields = { d, change, today, errors };
+  const fields = { sale, d, change, today, errors };
   const dirty = d.manual.size > 0 || !!d.share || !!d.scan;
   const computed = preview ? cost(item, today) : undefined;
   return (
@@ -721,27 +752,38 @@ export function Editor({
                 )}
               </>
             )}
-            <div className="pair">
-              <label>
-                {d.kind === "instant" ? "实付" : "购入价格"}
-                <input
-                  name="paid"
-                  inputMode="decimal"
-                  placeholder={
-                    currencyPrefix(currency, symbol) +
-                    " " +
-                    formatCurrency(0, currency)
-                  }
-                  disabled={d.kind === "durable" && d.gift}
-                  value={
-                    d.kind === "durable" && d.gift
-                      ? formatCurrency(0, currency)
-                      : d.paid
-                  }
-                  onChange={(e) => change({ paid: e.target.value })}
+            <div className="pair fxPurchase">
+              <div className="fxInput">
+                <Unit
+                  label="购入币种"
+                  currency={currency}
+                  select={(currency) => {
+                    cancel();
+                    loading(false);
+                    setPhoto("");
+                    change({ currency, hints: undefined });
+                  }}
                 />
-                <em>{errors.paid}</em>
-              </label>
+                <label>
+                  {d.kind === "instant" ? "实付" : "购入价格"}
+                  <input
+                    name="paid"
+                    inputMode="decimal"
+                    placeholder={
+                      currencyPrefix(currency, symbol) +
+                      " " +
+                      formatCurrency(0, currency)
+                    }
+                    disabled={d.kind === "durable" && d.gift}
+                    value={
+                      d.kind === "durable" && d.gift
+                        ? formatCurrency(0, currency)
+                        : d.paid
+                    }
+                    onChange={(e) => change({ paid: e.target.value })}
+                  />
+                </label>
+              </div>
               <label>
                 购买日期
                 <input
@@ -753,6 +795,28 @@ export function Editor({
                 <em>{errors.date}</em>
               </label>
             </div>
+            {errors.paid && <em>{errors.paid}</em>}
+            {currency === "JPY" && (
+              <small>
+                日元不使用小数{d.paid.includes(".") && " · 请改金额或换回原币"}
+              </small>
+            )}
+            {d.base && currency !== d.base.currency && (
+              <em>更改币种将按新单位记录金额并重建现价历史</em>
+            )}
+            <Rate
+              currency={currency}
+              base={d.baseCurrency}
+              amount={
+                d.gift && d.kind === "durable"
+                  ? 0
+                  : parseAmount(d.paid, currency)
+              }
+              manual={d.manualRate}
+              reference={purchase}
+              locked={locks(d).purchase?.fxRateToBase}
+              apply={(manualRate) => change({ manualRate })}
+            />
             <div>
               <div className="between categoryChannel">
                 <span>分类</span>

@@ -33,7 +33,16 @@ import {
 } from "../domain/currency";
 import { pulse } from "../services/haptics";
 import type { CategoryRecord } from "../domain/model";
-export const Display = createContext({
+export const Display = createContext<{
+  rates?: import("../domain/currency").Rates;
+  dates?: import("../domain/currency").Rates;
+  baseCurrency: Currency;
+  currencySymbol: string;
+  owners: import("../domain/model").OwnerRecord[];
+  categories: CategoryRecord[];
+}>({
+  rates: {} as import("../domain/currency").Rates,
+  dates: {} as import("../domain/currency").Rates,
   baseCurrency: "CNY" as Currency,
   currencySymbol: "¥",
   owners: [] as import("../domain/model").OwnerRecord[],
@@ -216,7 +225,7 @@ function Wheel({ value, text }: { value: number; text: string }) {
     const box = ref.current;
     if (
       !box?.closest(".money") ||
-      box.closest(".quick,.living,.journal,.batch")
+      box.closest(".quick:not(.quickIso),.living,.journal,.batch")
     )
       return;
     const digits = box.lastElementChild as HTMLElement;
@@ -327,7 +336,10 @@ export function Money({
   const text =
     (value < 0 ? "−" : "") +
     currencyPrefix(currency, currencySymbol) +
-    formatCurrency(Math.abs(value), currency).replace(/\B(?=(\d{3})+\.)/g, ",");
+    formatCurrency(Math.abs(value), currency).replace(
+      /\B(?=(\d{3})+(?:\.|$))/g,
+      ",",
+    );
   return (
     <strong className="money">
       <Wheel value={value} text={text} />

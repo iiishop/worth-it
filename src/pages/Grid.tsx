@@ -75,7 +75,7 @@ function Card({
 }) {
   const [actions, showActions] = useState(false);
   const held = useRef(false);
-  const v = computeItemValuation(item, today),
+  const v = computeItemValuation(item, today, useContext(Display).rates),
     rate = v?.retentionRate,
     win = rate != null && rate >= 100;
   const c = cost(item, today),
@@ -135,6 +135,14 @@ function Card({
             <span>{c.days ? "陪伴 " + c.days + " 天" : "待生效 · 0 天"}</span>
           </small>
           {item.status !== "active" && <small>{statuses[item.status]}</small>}
+          {item.currency !== item.baseCurrency && (
+            <small className="fxCard">
+              <Money currency={item.currency} value={item.purchasePrice} />{" "}
+              <span>
+                ≈ <Money value={purchase(item)} />
+              </span>
+            </small>
+          )}
           <span className="rate">
             <ItemDaily {...c} />
           </span>
@@ -211,7 +219,7 @@ export function Grid({
   );
   const [menu, setMenu] = useState(""),
     [keyword, find] = useState("");
-  const { owners } = useContext(Display);
+  const { owners, rates } = useContext(Display);
   const owner = owners.find((o) => o.id === f.owner);
   const openPanel = (id: string) => {
     setMenu((old) => (old === id ? "" : id));
@@ -296,11 +304,12 @@ export function Grid({
   );
   const retention = useMemo(() => {
     try {
-      return computePortfolioValuation(rows, today).overallRetentionRate;
+      return computePortfolioValuation(rows, today, "retention", rates)
+        .overallRetentionRate;
     } catch {
       return null;
     }
-  }, [rows, today]);
+  }, [rows, today, rates]);
   const filtered = f.category || f.status || f.tag || f.owner;
   return (
     <>

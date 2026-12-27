@@ -1,9 +1,15 @@
+import { useDraftQuotes } from "../components/Exchange";
 import { JournalDetail, type BatchAction } from "./Journal";
 import { Actions } from "../components/Actions";
 import { Labels, Tags } from "./Labels";
 import { parseAmount } from "../services/shareText";
 import { computeItemValuation } from "../domain/valuation";
-import { formatCurrency } from "../domain/currency";
+import {
+  formatCurrency,
+  purchase,
+  convert,
+  resaleLock,
+} from "../domain/currency";
 import { screenshotPrice } from "../services/screenshotPrice";
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -137,7 +143,12 @@ export function Detail({
       if (candidate) report("现价已更新");
     }
   }
-  const { currencySymbol, baseCurrency } = useContext(Display);
+  const {
+    currencySymbol,
+    baseCurrency,
+    rates = {},
+    dates = {},
+  } = useContext(Display);
   const screenshot = useRef<HTMLInputElement>(null);
   const [touched, touch] = useState(false);
   const [more, menu] = useState(false),
@@ -168,7 +179,8 @@ export function Detail({
     },
     [],
   );
-  const next = d && validate(d, today);
+  const { sale } = useDraftQuotes(d);
+  const next = d && validate(d, today, { sale: sale?.rate });
   useLayoutEffect(() => {
     if (d) panel.current?.scrollIntoView({ block: "nearest" });
   }, [!!d, next?.preview]);
@@ -284,7 +296,11 @@ export function Detail({
   const value = candidate
     ? { ...quick.base, currentPrice: candidate.value }
     : item;
-  const estimated = computeItemValuation(value, today)?.estimatedDailyCostCents;
+  const estimated = computeItemValuation(
+    value,
+    today,
+    rates,
+  )?.estimatedDailyCostCents;
   const detailTitle = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
     const el = detailTitle.current?.closest<HTMLElement>(".detail");
@@ -361,6 +377,11 @@ export function Detail({
       </h1>
       {!isDurable(item) ? (
         <>
+          {item.currency !== baseCurrency && (
+            <small className="fxAmount">
+              折合 <Money value={purchase(item)} /> · 已锁定 {item.fxRateToBase}
+            </small>
+          )}
           <JournalDetail {...{ item, today, action, items, busy }} />
           {error && <em>{error}</em>}
         </>
@@ -408,6 +429,7 @@ export function Detail({
             item={value}
             today={today}
             currencySymbol={currencySymbol}
+            marketRate={rates[item.currency]}
             baseCurrency={baseCurrency}
           />
           <div className="tiles" data-edit={!!quick}>
@@ -428,6 +450,20 @@ export function Detail({
                 <dt>参考现价</dt>
                 <dd>
                   <Money currency={item.currency} value={item.currentPrice} />
+                  {item.currentPrice !== undefined &&
+                    item.currency !== baseCurrency && (
+                      <small className="fxAmount">
+                        ≈{" "}
+                        <Money
+                          value={convert(item.currentPrice, {
+                            ...item,
+                            fxRateToBase:
+                              rates[item.currency] ?? item.fxRateToBase,
+                          })}
+                        />{" "}
+                        · {dates[item.currency] ?? "购入锁值"}
+                      </small>
+                    )}
                 </dd>
               </dl>
               {item.currentPriceUpdatedAt !== undefined && (
@@ -570,6 +606,16 @@ export function Detail({
               <dt>购入价</dt>
               <dd>
                 <Money currency={item.currency} value={item.purchasePrice} />
+                {item.currency !== baseCurrency && (
+                  <>
+                    <small className="fxAmount">
+                      ≈ <Money value={purchase(item)} />
+                    </small>
+                    <small>
+                      已锁定 · {item.purchaseDate} · {item.fxRateToBase}
+                    </small>
+                  </>
+                )}
               </dd>
               <dt>回血价</dt>
               <dd>
@@ -582,6 +628,22 @@ export function Detail({
                   value={item.status === "sold" ? item.resalePrice : undefined}
                 />
               </dd>
+              {item.status === "sold" &&
+                item.resalePrice !== undefined &&
+                resaleLock(item)?.currency !== baseCurrency && (
+                  <>
+                    <dt>回血折算</dt>
+                    <dd>
+                      <Money
+                        value={convert(item.resalePrice, resaleLock(item)!)}
+                      />
+                      <small>
+                        {" "}
+                        · {item.soldDate} · {resaleLock(item)?.fxRateToBase}
+                      </small>
+                    </dd>
+                  </>
+                )}
               <dt>净成本</dt>
               <dd>
                 <Money value={c.net} />
@@ -641,6 +703,7 @@ export function Detail({
             <div className="stack settlement" ref={panel}>
               <div className="stack settlementFields">
                 <Settlement
+                  sale={sale}
                   d={d}
                   change={(patch) => {
                     touch(true);

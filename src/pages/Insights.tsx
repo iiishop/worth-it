@@ -146,6 +146,11 @@ function Rows({
                   <Money currency={i.currency} value={i.purchasePrice} />
                 )}
               </span>
+              {i.currency !== i.baseCurrency && (
+                <small className="fxAmount">
+                  {i.currency} · 折合 <Money value={purchase(i)} />
+                </small>
+              )}
               {rank ? <Bar ratio={ratio} /> : <small>{i.purchaseDate}</small>}
             </span>
           </button>

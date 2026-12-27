@@ -72,7 +72,7 @@ export function Labels({
   detail?: boolean;
 }) {
   const owner = useContext(Display).owners.find((o) => o.id === item.ownerId);
-  const v = computeItemValuation(item, today);
+  const v = computeItemValuation(item, today, useContext(Display).rates);
   return (
     <>
       {item.isReceivedGift && (

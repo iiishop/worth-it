@@ -9,6 +9,7 @@ export const decimal = z
   .regex(/^(?:0|[1-9]\d{0,15})(?:\.\d{1,18})?$/)
   .regex(/[1-9]/);
 export const lockedFields = {
+  priorRates: z.partialRecord(currency, decimal).optional(),
   currency,
   fxRateToBase: decimal,
   baseCurrency: currency.default("CNY"),

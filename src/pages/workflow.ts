@@ -5,7 +5,13 @@ import type { Library } from "../data/library";
 import { initializePrice, priceFields } from "../services/priceTracker";
 import { historyForItem } from "../domain/priceHistory";
 import { day, isDurable, sameItem, type ItemRecord } from "../domain/model";
-import { formatCurrency, type Currency } from "../domain/currency";
+import {
+  convert,
+  decimal,
+  resaleLock,
+  formatCurrency,
+  type Currency,
+} from "../domain/currency";
 import {
   extractShare,
   type LinkResult,
@@ -41,6 +47,13 @@ export function startDraft(
   return {
     base,
     baseCurrency,
+    currency,
+    manualRate: undefined as string | undefined,
+    resaleCurrency:
+      base?.status === "sold"
+        ? (base.resaleCurrency ?? base.currency)
+        : undefined,
+    manualSale: undefined as string | undefined,
     initialKind,
     kind: base?.itemKind ?? initialKind,
     gift: base?.isReceivedGift ?? false,
@@ -100,6 +113,18 @@ export function startDraft(
 }
 export type Draft = ReturnType<typeof startDraft>;
 export function edit(d: Draft, patch: Partial<Draft>): Draft {
+  if (patch.currency && patch.currency !== d.currency) {
+    patch = {
+      manualRate: undefined,
+      ...(!d.resaleCurrency ? { manualSale: undefined } : {}),
+      ...patch,
+    };
+  }
+  if (
+    patch.resaleCurrency &&
+    patch.resaleCurrency !== (d.resaleCurrency ?? d.currency)
+  )
+    patch = { manualSale: undefined, ...patch };
   if (patch.kind && patch.kind !== d.kind) {
     patch = {
       status: "active",
@@ -185,10 +210,7 @@ function fillEmpty(d: Draft): Draft {
       !d.current &&
       hints.currentPrice !== undefined
     ) {
-      next.current = amount(
-        hints.currentPrice,
-        d.base?.currency ?? d.baseCurrency,
-      );
+      next.current = amount(hints.currentPrice, d.currency);
       next.stamp = Date.now();
     }
     if (!d.manual.has("image") && !d.image && hints.imageUrl)
@@ -208,7 +230,7 @@ export function recognize(
   const url = preview.hints?.sourceUrl;
   if (!url) return preview;
   if (result?.sourceUrl && result.sourceUrl !== url) return d;
-  if (result && result.priceCurrency !== (d.base?.currency ?? d.baseCurrency))
+  if (result && result.priceCurrency !== d.currency)
     result = { ...result, currentPrice: undefined };
   const next = result
     ? { ...preview, hints: { ...result, sourceUrl: url } }
@@ -229,7 +251,39 @@ export function changesSource(d: Draft) {
   return d.url !== d.source.url && (!d.url || !!publicUrl(d.url));
 }
 
-export function validate(draft: Draft, today: string) {
+export function locks(d: Draft) {
+  const old = d.base;
+  const purchase =
+    old?.currency === d.currency && old.purchaseDate === d.date
+      ? old
+      : undefined;
+  const sale =
+    old?.status === "sold" &&
+    old.resalePrice !== undefined &&
+    old.soldDate === d.end &&
+    (old.resaleCurrency ?? old.currency) === (d.resaleCurrency ?? d.currency)
+      ? old
+      : undefined;
+  return { purchase, sale };
+}
+export function converted(
+  value: number | undefined,
+  currency: Currency,
+  baseCurrency: Currency,
+  rate?: string,
+) {
+  if (value === undefined || !rate) return;
+  try {
+    return convert(value, { currency, baseCurrency, fxRateToBase: rate });
+  } catch {
+    return;
+  }
+}
+export function validate(
+  draft: Draft,
+  today: string,
+  quotes: { purchase?: string; sale?: string } = {},
+) {
   const durable = draft.kind === "durable",
     instant = draft.kind === "instant";
   const d =
@@ -241,32 +295,78 @@ export function validate(draft: Draft, today: string) {
     unit === "JPY"
       ? "请填写范围内的非负整数日元"
       : "请填写非负金额，最多两位小数且不超出范围";
-  const currency = d.base?.currency ?? d.baseCurrency;
-  const resaleCurrency =
-    d.base?.status === "sold" ? (d.base.resaleCurrency ?? currency) : currency;
+  const currency = d.currency;
+  const resaleCurrency = d.resaleCurrency ?? currency;
+  const existing = locks(d);
+  const rate =
+    currency === d.baseCurrency
+      ? "1"
+      : (d.manualRate ?? existing.purchase?.fxRateToBase ?? quotes.purchase);
+  const saleRate =
+    resaleCurrency === d.baseCurrency
+      ? "1"
+      : (d.manualSale ??
+        (existing.sale && resaleLock(existing.sale)?.fxRateToBase) ??
+        quotes.sale);
+
   const price = durable && d.gift ? 0 : parseAmount(d.paid, currency),
     current = durable ? parseAmount(d.current, currency) : undefined,
     refund = parseAmount(d.refund, resaleCurrency);
+  if (
+    price !== undefined &&
+    converted(price, currency, d.baseCurrency, rate) === undefined
+  )
+    errors.paid = "请检查本笔汇率与折算金额";
+  if (
+    d.status === "sold" &&
+    !d.unknown &&
+    refund !== undefined &&
+    (!saleRate ||
+      !decimal.safeParse(String(Number(saleRate))).success ||
+      converted(
+        refund,
+        resaleCurrency,
+        d.baseCurrency,
+        String(Number(saleRate)),
+      ) === undefined)
+  )
+    errors.refund = "请检查回血汇率与折算金额";
   if (instant && d.time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(d.time))
     errors.time = "请填写有效时间";
   if (instant && d.date > today) errors.date = "不能晚于今天";
   if (!d.name.trim()) errors.name = "请填写物品名称";
-  if (price === undefined) errors.paid = moneyError(currency);
+  if (
+    price === undefined ||
+    (currency === "JPY" && d.paid.includes(".") && !(durable && d.gift))
+  )
+    errors.paid = moneyError(currency);
   if (!day.safeParse(d.date).success) errors.date = "请填写有效购买日期";
   if (d.status !== "active") {
-    if (d.status === "sold" && !d.unknown && refund === undefined)
+    if (
+      d.status === "sold" &&
+      !d.unknown &&
+      (refund === undefined ||
+        (resaleCurrency === "JPY" && d.refund.includes(".")))
+    )
       errors.refund = moneyError(resaleCurrency);
     if (!day.safeParse(d.end).success || d.end < d.date || d.end > today)
       errors.end = "结束日须在购入日至今天之间";
   }
-  if (durable && d.current && current === undefined)
+  if (
+    durable &&
+    d.current &&
+    (current === undefined ||
+      (currency === "JPY" && d.current.includes(".")) ||
+      converted(current, currency, d.baseCurrency, rate) === undefined)
+  )
     errors.current = moneyError(currency);
   if (durable && d.url && !publicUrl(d.url))
     errors.url = "请填写有效的公开商品链接";
   const now = Math.max(Date.now(), (d.base?.updatedAt ?? 0) + 1);
   const item: ItemRecord = {
     currency,
-    fxRateToBase: d.base?.fxRateToBase ?? "1",
+    fxRateToBase: rate ?? "",
+    priorRates: d.manualRate ? undefined : existing.purchase?.priorRates,
     baseCurrency: d.base?.baseCurrency ?? d.baseCurrency,
     itemKind: d.kind,
     isReceivedGift: durable && d.gift,
@@ -304,12 +404,19 @@ export function validate(draft: Draft, today: string) {
           status: "sold",
           soldDate: d.end,
           resalePrice: d.unknown ? undefined : refund,
-          resaleCurrency:
-            d.base?.status === "sold" ? d.base.resaleCurrency : undefined,
-          resaleFxRateToBase:
-            !d.unknown && d.base?.status === "sold"
-              ? d.base.resaleFxRateToBase
-              : undefined,
+          resaleCurrency: d.resaleCurrency,
+          priorResaleRates:
+            d.unknown || d.manualSale
+              ? undefined
+              : existing.sale?.priorResaleRates,
+          resaleFxRateToBase: d.unknown
+            ? undefined
+            : existing.sale &&
+                !d.manualSale &&
+                existing.sale.currency === currency &&
+                existing.sale.fxRateToBase === rate
+              ? existing.sale.resaleFxRateToBase
+              : Number(saleRate),
         }
       : d.status === "retired"
         ? { status: "retired", retiredDate: d.end }
@@ -319,7 +426,7 @@ export function validate(draft: Draft, today: string) {
   };
   if (isDurable(item) && !errors.date && !errors.current && !errors.paid) {
     const base = d.base;
-    if (base) {
+    if (base && base.currency === currency) {
       if (item.sourceUrl === base.sourceUrl)
         item.lastPriceAutoCheckAt = base.lastPriceAutoCheckAt;
       // A backup may have been recorded in another time zone. A name or
@@ -415,11 +522,11 @@ export function applyScan(
   d: Draft,
   result: import("../services/orderScreenshotTypes").OrderScreenshotParseResult,
   image?: string,
-  priceMinor = screenshotPrice(result, d.base?.currency ?? d.baseCurrency),
+  priceMinor = screenshotPrice(result, d.currency),
 ): Draft {
   const fields: Scan["fields"] = {};
   if (result.name) fields.name = result.name;
-  const currency = d.base?.currency ?? d.baseCurrency;
+  const currency = d.currency;
   if (priceMinor !== null && result.priceCurrency === currency)
     fields.paid = amount(priceMinor, currency);
   if (result.purchaseDate) fields.date = result.purchaseDate;

@@ -1,0 +1,228 @@
+.fxPortal > .layer {
+  z-index: 100;
+}
+.fxBody.stack {
+  gap: 8px;
+  padding-bottom: 16px;
+  flex: none;
+  overflow-wrap: anywhere;
+}
+.fxOption,
+.fxChip,
+.fxBase,
+.fxLine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  font-variant-numeric: tabular-nums;
+}
+.fxOption {
+  padding: 0 16px;
+  border-radius: 16px;
+  color: var(--muted);
+}
+.fxOption b {
+  min-width: 5ch;
+  text-align: left;
+  color: var(--ink);
+}
+.fxOption[aria-pressed="true"],
+button.fxChip,
+.fxLine {
+  background: var(--selected);
+  color: var(--accent);
+  box-shadow: inset 0 1px var(--hairline);
+}
+.fxOption svg,
+.fxBase span {
+  margin-left: auto;
+}
+button.fxChip,
+.quick .fxReadout button.fxChip {
+  border-radius: 24px;
+  min-width: 64px;
+  padding: 0 10px;
+  gap: 4px;
+  color: var(--accent);
+  font-weight: 700;
+}
+.fxInput {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fxInput .fxChip {
+  align-self: end;
+  margin-bottom: 0;
+}
+.fxLine {
+  width: 100%;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  padding: 9px 12px;
+  border-radius: 16px;
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.fxLine small {
+  flex-basis: 100%;
+  color: inherit;
+}
+.fxLine .money {
+  font-size: 1rem;
+}
+.fxBase {
+  min-height: 56px;
+}
+.fxAmount,
+.fxLine .money {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.fxAmount {
+  display: block;
+  color: var(--accent);
+  font-size: 0.8125rem;
+}
+.fxPanel {
+  background:
+    linear-gradient(125deg, var(--halo-a), transparent 60%), var(--card);
+}
+.fxPanel .between {
+  flex-wrap: wrap;
+}
+.fxRefresh {
+  position: relative;
+  overflow: hidden;
+  gap: 8px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fxRefresh:disabled svg {
+    animation: fxTurn 0.9s linear infinite;
+  }
+  .fxRefresh:disabled:after {
+    content: "";
+    position: absolute;
+    inset: 0 72% 0 0;
+    background: linear-gradient(90deg, transparent, var(--rim), transparent);
+    animation: fxSweep 0.36s both;
+  }
+}
+@keyframes fxTurn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes fxSweep {
+  from {
+    transform: translateX(-110%);
+  }
+  to {
+    transform: translateX(370%);
+  }
+}
+.fxCard {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  font-size: 0.8rem;
+}
+.fxCard span,
+.fxCard .money {
+  white-space: nowrap;
+}
+.pair.fxPurchase {
+  align-items: flex-end;
+}
+.fxPurchase label {
+  display: flex;
+  flex-direction: column;
+}
+.fxInput label {
+  display: flex;
+  flex-direction: column;
+}
+.fxPanel .fxBase {
+  width: 100%;
+}
+.pair.fxPurchase > .fxInput {
+  flex: 2 1 14rem;
+}
+.pair.fxPurchase > label {
+  flex: 1 1 10rem;
+}
+.fxInput > label {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+.fxPurchase .fxInput,
+.settlementFields .fxInput {
+  align-items: flex-end;
+}
+
+.fxPanel .fxBase,
+.fxPanel .fxRefresh {
+  flex-direction: row;
+  align-items: center;
+}
+@media (max-width: 24em) {
+  .pair.fxPurchase {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .pair.fxPurchase > .fxInput,
+  .pair.fxPurchase > label {
+    flex: auto;
+  }
+}
+.quick .readout .money,
+.fxLine > span,
+.fxAmount,
+.fxCard > * {
+  max-width: 100%;
+  min-width: 0;
+}
+@media (max-height: 540px) {
+  .settlementFields.stack:has(.fxInput) {
+    gap: 7px;
+  }
+}
+.fxInput button.fxChip {
+  flex: none;
+  white-space: nowrap;
+}
+@media (min-width: 356px) {
+  .pair.fxPurchase {
+    flex-direction: row;
+    align-items: flex-end;
+  }
+  .pair.fxPurchase > .fxInput {
+    flex: 1.2 1 10.5rem;
+    flex-wrap: nowrap;
+  }
+  .pair.fxPurchase > label {
+    flex: 1 1 9rem;
+    min-width: 0;
+  }
+  .pair.fxPurchase .fxInput input {
+    padding-inline: 8px;
+    min-width: 0;
+  }
+}
+
+.quick .fxReadout {
+  min-height: 52px;
+  flex-direction: row;
+}
+.quick .fxReadout .readout {
+  display: contents;
+}
+.quick.quickIso .readout .money .wheel > [aria-hidden] {
+  white-space: nowrap;
+  max-width: none;
+}

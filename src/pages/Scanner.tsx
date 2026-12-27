@@ -174,7 +174,7 @@ export function Scanner({
         mode === "photo"
           ? parseOrderScreenshot({ ...raw, lines: [] })
           : original;
-      const currency = d.base?.currency ?? d.baseCurrency;
+      const currency = d.currency;
       const price = screenshotPrice(result, currency);
       if (mode === "order" && original.recognitionMode === "product_photo") {
         result.recognitionMode = "order_screenshot";
