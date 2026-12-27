@@ -20,16 +20,8 @@ MODELS = {
         "5f7217e0a89612e2f80d62f3c99a8bf5f7ae9cdc1ffd706be7dde07765627edf",
         "8e210ea5b7c34d8ba9ce00bc33ae3c316761c346f4c328f984ace3c7e64653a6",
     ),
-    "rec": (
-        "830ea228e20c2b30c4db9666066c48512f67a63f5b1a32d0d33dc9170040ce7d",
-        "d0b6047ebe2001e4eb137ee71dadcecffaf19bdbd334936a01e6382d4df449f6",
-    ),
 }
 FILES = {
-    "keys.txt": (
-        PADDLE + "/ppocr/utils/ppocr_keys_v1.txt",
-        "28b2362ad4ab2dc38769aa72feb535e3a9ddb3fd2a7585a05920e6393b1dc7f7",
-    ),
     "PaddleOCR-LICENSE": (
         PADDLE + "/LICENSE",
         "ff6311c56c1b22c9209c96cc8afc16da91c24ee55a15e14ebc46fe1960dbd856",
@@ -116,8 +108,8 @@ def bundle(output):
                 verify(kind, packed.read_bytes(), model_hash)
             )
     (output / "NOTICE").write_text(
-        "PaddleOCR ch_PP-OCRv4_det and ch_PP-OCRv4_rec, converted to ONNX with "
-        "INT8 weight storage by WorthIt. See PaddleOCR-LICENSE.\n"
+        "PaddleOCR ch_PP-OCRv4_det and PP-OCRv5_mobile_rec, converted to ONNX with "
+        "INT8 weight storage by WorthIt. See PaddleOCR-LICENSE and PaddleOCR-v5-LICENSE.\n"
         "ONNX Runtime 1.22.0. See ONNXRuntime-LICENSE and ONNXRuntime-ThirdPartyNotices.\n",
         encoding="utf-8",
     )

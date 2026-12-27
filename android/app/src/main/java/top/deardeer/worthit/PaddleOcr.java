@@ -31,7 +31,7 @@ final class PaddleOcr {
             for (String s; (s = br.readLine()) != null;) keys.add(s);
         }
         keys.add(" ");
-        if (keys.size() != 6625)
+        if (keys.size() != 18385)
             throw new IOException();
         try (OrtSession.SessionOptions opts = new OrtSession.SessionOptions()) {
             opts.setCPUArenaAllocator(false);
@@ -67,7 +67,7 @@ final class PaddleOcr {
         }
     }
 
-    // PP-OCRv4 expects BGR planes. The detector uses ImageNet normalization,
+    // PP-OCR expects BGR planes. The detector uses ImageNet normalization,
     // the recognizer uses [-1,1] with zero padding on the right.
     private float[] infer(Bitmap src, OrtSession net, int w, int h, int stride) throws Exception {
         Bitmap resized = Bitmap.createScaledBitmap(src, w, h, true);
@@ -100,8 +100,8 @@ final class PaddleOcr {
     // Greedy CTC: collapse repeats before dropping class zero (blank).
     private Word read(Bitmap crop) throws Exception {
         int width = Math.min(
-            1536, (int) Math.ceil((double) RECOGNIZER_HEIGHT * crop.getWidth() / crop.getHeight()));
-        float[] probs = infer(crop, rec, width, RECOGNIZER_HEIGHT, ((width + 7) / 8) * 8);
+            3200, (int) Math.ceil((double) RECOGNIZER_HEIGHT * crop.getWidth() / crop.getHeight()));
+        float[] probs = infer(crop, rec, width, RECOGNIZER_HEIGHT, Math.max(320, width));
         StringBuilder text = new StringBuilder();
         int last = -1, n = 0;
         float sum = 0;
