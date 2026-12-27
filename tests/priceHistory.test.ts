@@ -308,3 +308,44 @@ it("ignores non-durable records and permits an immediate reopen after cancellati
   expect((await first).status).toBe("cancelled");
   expect((await second).status).toBe("success");
 });
+
+it("rechecks cooldown after acquiring the cross-page lock", async () => {
+  const lock = vi.fn(async (_key: string, run: () => Promise<unknown>) => {
+    await library.items.update(item.id, { lastPriceAutoCheckAt: iso(now) });
+    return run();
+  });
+  vi.stubGlobal("navigator", { locks: { request: lock } });
+  expect(await maybeAutoRefreshPrice(item, now)).toEqual({
+    status: "skipped",
+    reason: "cooldown",
+  });
+  expect(lock).toHaveBeenCalledOnce();
+  expect(request).not.toHaveBeenCalled();
+});
+
+it.each(["manual", "screenshot_ocr", "auto_fetch"] as const)(
+  "preserves two old local days when adding a later %s observation",
+  async (source) => {
+    const old = {
+      ...item,
+      purchaseDate: "2024-02-28",
+      currentPrice: 40,
+      currentPriceUpdatedAt: Date.parse("2025-01-01T16:01:00Z"),
+      priceHistory: [
+        point(30, Date.parse("2025-01-01T15:59:00Z")),
+        point(40, Date.parse("2025-01-01T16:01:00Z")),
+      ],
+    };
+    await library.items.put(old);
+    if (source === "auto_fetch") {
+      request.mockResolvedValueOnce(product());
+      expect((await maybeAutoRefreshPrice(old, now)).status).toBe("success");
+    } else
+      expect((await recordPrice(old, 250, source, now)).status).toBe("success");
+    const saved = await library.items.get(item.id);
+    expect(saved?.priceHistory?.map((p) => p.priceCents)).toEqual([
+      500, 30, 40, 250,
+    ]);
+    expect(saved?.priceHistory?.at(-1)?.source).toBe(source);
+  },
+);

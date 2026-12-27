@@ -1,3 +1,4 @@
+import { cost } from "../src/domain/cost";
 import { expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { item } from "./item";
@@ -34,7 +35,7 @@ it("chooses a strictly lower target before rounding, including the leap day", ()
   });
   expect(
     milestone({ ...active, purchasePrice: 201 }, "2024-02-28"),
-  ).toMatchObject({ estimatedDate: "2024-02-29" });
+  ).toMatchObject({ estimatedDate: "2024-03-01", daysRemaining: 2 });
   expect(milestone({ ...active, purchasePrice: 20001 }, today)).toMatchObject({
     nextTargetCents: 10000,
     badgeCents: null,
@@ -116,4 +117,30 @@ it("excludes received gifts and non-durable kinds independently of the amount", 
     { ...active, isReceivedGift: true },
   ])
     expect(render(value)).toBe("");
+});
+
+it("uses elapsed calendar days for both purchase and depreciation countdowns", () => {
+  const row = { ...active, purchasePrice: 201, currentPrice: 100 };
+  for (const [date, daysRemaining] of [
+    ["2024-02-28", 2],
+    ["2024-02-29", 1],
+  ] as const) {
+    const result = milestone(row, date);
+    if (
+      result?.kind !== "active" ||
+      result.status !== "tracking" ||
+      !result.estimatedDate
+    )
+      throw Error("expected a target");
+    const reached = cost(row, result.estimatedDate);
+    expect(reached.net).toBeLessThanOrEqual(
+      reached.days * result.nextTargetCents,
+    );
+    expect(result).toMatchObject({
+      days: 1,
+      daysRemaining,
+      estimatedDate: "2024-03-01",
+      depreciation: { daysRemaining, nextTargetCents: 100 },
+    });
+  }
 });

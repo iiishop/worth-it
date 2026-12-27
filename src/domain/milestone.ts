@@ -7,7 +7,12 @@ const whole = ladder
   .filter((value) => value >= 100)
   .map((value) => value / 100);
 
-function stage(net: number, days: number, targets: number[]) {
+function stage(
+  net: number,
+  days: number,
+  targets: number[],
+  elapsedDays: number,
+) {
   const total = BigInt(net),
     elapsed = BigInt(days);
   const index = targets.findIndex((target) => BigInt(target) * elapsed < total);
@@ -39,7 +44,7 @@ function stage(net: number, days: number, targets: number[]) {
     status: "tracking",
     nextTargetCents,
     requiredDays,
-    daysRemaining: requiredDays - days,
+    daysRemaining: requiredDays - elapsedDays,
     progress,
   } as const;
 }
@@ -55,7 +60,10 @@ export function milestone(
   if (!days || item.status === "retired" || (item.status === "active" && !net))
     return null;
   const targets = fractionDigits === 0 ? whole : ladder;
-  const current = stage(net, days, targets);
+  // cost uses one as the divisor on both the purchase date and the next
+  // day. The countdown measures calendar days from the actual purchase.
+  const elapsedDays = today === item.purchaseDate ? 0 : days;
+  const current = stage(net, days, targets, elapsedDays);
   if (item.status === "sold")
     return {
       kind: "sold",
@@ -68,7 +76,7 @@ export function milestone(
     } as const;
   const quote = item.currentPrice;
   const depreciation =
-    quote === undefined ? null : stage(net - quote, days, targets);
+    quote === undefined ? null : stage(net - quote, days, targets, elapsedDays);
   const base = { kind: "active", days, depreciation, ...current } as const;
   if (base.status !== "tracking") return base;
   const targetResaleCents = Number(

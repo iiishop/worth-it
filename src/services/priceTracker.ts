@@ -73,7 +73,12 @@ export function maybeAutoRefreshPrice(
   now = Date.now(),
   signal?: AbortSignal,
 ) {
-  return refresh(item, true, now, signal);
+  // Hold the origin-wide lock through the cooldown write. A waiting page
+  // reads the committed row, or takes over if the first page cancelled.
+  const run = () => refresh(item, true, now, signal);
+  return navigator.locks
+    ? navigator.locks.request("worth-it:auto-price:" + item.id, run)
+    : run();
 }
 export function refreshPriceNow(
   item: Identity,

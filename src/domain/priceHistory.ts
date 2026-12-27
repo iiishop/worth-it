@@ -14,26 +14,34 @@ function chronological(a: PricePoint, b: PricePoint) {
   );
 }
 
+function observationDay(point: PricePoint) {
+  return point.source === "purchase"
+    ? "purchase"
+    : localDay(new Date(point.recordedAt));
+}
+
 export function appendPricePoint(
   history: readonly PricePoint[],
   point: PricePoint,
 ): PricePoint[] {
-  const days = new Map<string, PricePoint>();
-  for (const p of [...history, pricePointSchema.parse(point)].sort(
-    chronological,
-  )) {
-    // The purchase is a separate series even on the first observation day.
-    const key =
-      p.source === "purchase" ? "purchase" : localDay(new Date(p.recordedAt));
-    const prior = days.get(key);
-    days.set(
-      key,
-      prior?.priceCents === p.priceCents
-        ? { ...prior, recordedAt: p.recordedAt }
-        : p,
-    );
+  // Persisted observations were already deduplicated where they were made.
+  // In a different time zone several may now share a day. Only compare the
+  // incoming point with the newest matching observation, never merge old rows.
+  const incoming = pricePointSchema.parse(point);
+  const points = [...history].sort(chronological);
+  const key = observationDay(incoming);
+  let index = points.length - 1;
+  while (index >= 0 && observationDay(points[index]) !== key) index--;
+  if (index < 0) points.push(incoming);
+  else {
+    const prior = points[index];
+    if (chronological(prior, incoming) <= 0)
+      points[index] =
+        prior.priceCents === incoming.priceCents
+          ? { ...prior, recordedAt: incoming.recordedAt }
+          : incoming;
   }
-  const points = [...days.values()].sort(chronological);
+  points.sort(chronological);
   const prices = points.map((p) => p.priceCents);
   const min = prices.indexOf(Math.min(...prices)),
     max = prices.indexOf(Math.max(...prices));

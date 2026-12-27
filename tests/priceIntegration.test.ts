@@ -1,4 +1,5 @@
 import "fake-indexeddb/auto";
+import { historyForItem } from "../src/domain/priceHistory";
 import { expect, it } from "vitest";
 import { Library } from "../src/data/library";
 import { initializePrice } from "../src/services/priceTracker";
@@ -105,4 +106,53 @@ it("does not collapse imported observations from adjacent calendar days when jus
     today,
   ).item;
   expect(renamed.priceHistory).toEqual(history);
+});
+
+it("shows both restored Shanghai days and re-exports both after an editor price change", async () => {
+  const db = new Library("calendar");
+  await db.initialize();
+  try {
+    const raw = {
+      ...item,
+      currentPrice: 40,
+      currentPriceUpdatedAt: Date.parse("2025-01-01T16:01:00Z"),
+      priceHistory: [
+        {
+          source: "purchase" as const,
+          priceCents: 101,
+          recordedAt: "2024-02-27T16:00:00.000Z",
+        },
+        {
+          source: "manual" as const,
+          priceCents: 30,
+          recordedAt: "2025-01-01T15:59:00.000Z",
+        },
+        {
+          source: "manual" as const,
+          priceCents: 40,
+          recordedAt: "2025-01-01T16:01:00.000Z",
+        },
+      ],
+    };
+    await db.saveItem(raw);
+    await db.importBackup(await db.exportBackup());
+    const base = (await db.items.get(item.id))!;
+    expect(historyForItem(base).map((p) => p.priceCents)).toEqual([
+      101, 30, 40,
+    ]);
+    const next = validate(
+      edit(startDraft(today, base), { current: "0.60" }),
+      today,
+    );
+    expect(next.errors).toEqual({});
+    await commit(db, base, next.item);
+    const exported = JSON.parse(await db.exportBackup()).items[0];
+    expect(exported.priceHistory).toEqual([
+      expect.objectContaining({ source: "purchase", priceCents: 101 }),
+      ...raw.priceHistory.slice(1),
+      expect.objectContaining({ source: "manual", priceCents: 60 }),
+    ]);
+  } finally {
+    await db.delete();
+  }
 });

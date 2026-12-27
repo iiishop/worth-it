@@ -1,3 +1,4 @@
+import { priceWindows } from "./priceWindows.mjs";
 import { layout } from "./layout.mjs";
 import { recovery } from "./recovery.mjs";
 import { insights } from "./insights.mjs";
@@ -284,6 +285,7 @@ async function scenario(width, height, quiet) {
   await page.close();
 }
 try {
+  await priceWindows(browser, server.resolvedUrls.local[0]);
   await recovery(browser, server.resolvedUrls.local[0]);
   await sourceEdits(browser, server.resolvedUrls.local[0]);
   await sources(browser, server.resolvedUrls.local[0]);
