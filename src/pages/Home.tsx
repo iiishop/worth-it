@@ -229,6 +229,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   const [quick, showQuick] = useState(false),
     [savedQuick, remember] = useState<QuickDraft>();
   function startQuick() {
+    setShanghai(shanghaiDate(Date.now()));
     report("");
     remember(
       savedQuick ?? quickDraft(data!.items, data!.settings.baseCurrency),
@@ -1286,7 +1287,8 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                   <Quick
                     key={savedQuick.id}
                     initial={savedQuick}
-                    today={today}
+                    today={dayShanghai}
+                    refreshDay={setShanghai}
                     busy={busy}
                     error={error}
                     waiting={!!images.length}

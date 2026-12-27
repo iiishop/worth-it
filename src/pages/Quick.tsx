@@ -23,7 +23,7 @@ import { Choice, Money, Display } from "../components/Parts";
 import { useWorkspacePaused } from "../components/PrivateSurface";
 import { Layer, useBack } from "../components/Layer";
 import { OwnerChoice } from "./Labels";
-import { localDay } from "../domain/cost";
+import { shanghaiDate, shanghaiTime } from "../domain/civil";
 import { itemSchema, type ItemRecord, type QuickPreset } from "../domain/model";
 import { parseAmount } from "../services/shareText";
 import { pulse } from "../services/haptics";
@@ -194,7 +194,7 @@ export function quickDraft(
     currency: baseCurrency,
     manualRate: undefined as string | undefined,
     id: crypto.randomUUID(),
-    date: localDay(new Date()),
+    date: shanghaiDate(Date.now()),
     scene: undefined as QuickPreset | undefined,
     expression: "",
     note: "",
@@ -205,6 +205,7 @@ export type QuickDraft = ReturnType<typeof quickDraft>;
 export function Quick({
   initial,
   today,
+  refreshDay,
   busy,
   error,
   close,
@@ -214,6 +215,7 @@ export function Quick({
 }: {
   initial: QuickDraft;
   today: string;
+  refreshDay: (day: string) => void;
   busy: boolean;
   error: string;
   waiting: boolean;
@@ -337,18 +339,16 @@ export function Quick({
     );
   }
   function submit(rect: DOMRect) {
-    if (
-      problem ||
-      busy ||
-      amount === undefined ||
-      !rate ||
-      localDay(new Date()) !== today
-    )
+    if (problem || busy || amount === undefined || !rate) return;
+    const now = Date.now();
+    const current = shanghaiDate(now);
+    if (current !== today) {
+      refreshDay(current);
       return;
+    }
     const lock = { currency, baseCurrency, fxRateToBase: rate };
     if (!living) return saveFlow(makeFlow(d, amount, lock), rect);
     if (!d.scene) return;
-    const now = new Date();
     save(
       itemSchema.parse({
         ...lock,
@@ -358,7 +358,7 @@ export function Quick({
         quickPreset: d.scene,
         ownerId: d.ownerId,
         purchaseDate: d.date,
-        occurredTime: now.toTimeString().slice(0, 5),
+        occurredTime: shanghaiTime(now),
         purchasePrice: amount,
         channel: "其他",
         categoryId:
@@ -368,8 +368,8 @@ export function Quick({
         note: d.note || undefined,
         status: "active",
         tags: [],
-        createdAt: +now,
-        updatedAt: +now,
+        createdAt: now,
+        updatedAt: now,
       }),
       rect,
     );
@@ -464,7 +464,7 @@ export function Quick({
               (direction === "living"
                 ? "将记入账本"
                 : flowNames[d.selection[direction]]) +
-              " · " +
+              " · 上海 " +
               d.date}
         </small>
         {writing ? (

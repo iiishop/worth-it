@@ -1,7 +1,12 @@
 import "fake-indexeddb/auto";
 import { readFileSync } from "node:fs";
 import { bundled } from "../src/domain/holidayData";
-import { monthDay, plusDays } from "../src/domain/civil";
+import {
+  monthDay,
+  plusDays,
+  shanghaiDate,
+  shanghaiTime,
+} from "../src/domain/civil";
 import { it, expect, vi } from "vitest";
 import {
   resolveDay,
@@ -201,4 +206,16 @@ it("conserves residual fen over the entire month and crosses on the final second
   expect(computeDailyBreakEven(days[29], 1).at).toBe(
     at("18:00:00") + 26 * 86400000,
   );
+});
+
+it("rolls the journal date and clock together at Shanghai midnight", () => {
+  const midnight = Date.parse("2026-03-31T16:00:00Z");
+  expect([shanghaiDate(midnight - 1), shanghaiTime(midnight - 1)]).toEqual([
+    "2026-03-31",
+    "23:59",
+  ]);
+  expect([shanghaiDate(midnight), shanghaiTime(midnight)]).toEqual([
+    "2026-04-01",
+    "00:00",
+  ]);
 });

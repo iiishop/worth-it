@@ -66,6 +66,9 @@ export function FlowDetail({
         </div>
         <p>
           原币 <Money value={row.amountCents} currency={row.currency} />
+          {row.direction === "living" && (
+            <span className="flowShare">本人承担 {row.shareBps / 100}%</span>
+          )}
         </p>
         <small>
           已锁定 · 1 {row.currency} = {row.fxRateToBase} {row.baseCurrency}

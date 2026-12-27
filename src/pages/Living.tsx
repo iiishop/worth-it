@@ -261,14 +261,13 @@ export function Living({
                 daily.effectiveDays +
                 " 天"
               : total
-                ? "周期扣费按服务天数分摊"
+                ? null
                 : "暂无记录"}
         </small>
-        {total !== null && total !== daily.totalDailyLivingCents && (
+        {fixed !== null && fixed > 0 && (
           <small>
-            含周期扣费{" "}
-            <Money value={total - daily.totalDailyLivingCents} daily /> ·
-            按今日服务分摊
+            固定扣费 <Money value={fixed} daily />
+            ，按服务天数分摊
           </small>
         )}
         <div className="livingBar">
