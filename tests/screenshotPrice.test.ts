@@ -5,7 +5,8 @@ import { applyScan, startDraft } from "../src/pages/workflow";
 
 it.each([
   ["到手价 ¥15", "JPY", null],
-  ["到手价 ¥15", "CNY", 1500],
+  ["到手价 ¥15", "CNY", null],
+  ["到手价 CNY 15", "CNY", 1500],
   ["到手价 ¥15 JPY", "CNY", null],
   ["到手价 ¥15 JPY", "JPY", 15],
   ["到手价 ¥15.50 JPY", "JPY", null],
@@ -59,7 +60,7 @@ it("leaves ambiguous currency and unattached prices empty", () => {
   }
 });
 it.each(["微信支付", "支付宝", null])(
-  "retains an unsigned currency only for a known wallet debit %s",
+  "does not infer unsigned currency from a wallet debit %s",
   (channel) => {
     const order = receipt(
       ...(channel ? [channel] : []),
@@ -69,7 +70,8 @@ it.each(["微信支付", "支付宝", null])(
       "付款时间 2026-02-03 09:05:30",
     );
     expect(order.purchasePriceCents).toBe(1850);
-    expect(screenshotPrice(order, "CNY")).toBe(channel ? 1850 : null);
+    expect(screenshotPrice(order, "CNY")).toBeNull();
+    expect(order.fieldReviews?.[0].code).toBe("ambiguous_currency");
     expect(screenshotPrice(order, "JPY")).toBeNull();
   },
 );
@@ -98,7 +100,8 @@ it.each([
   ["实付 ¥15 日币", "JPY"],
   ["实付 CNY ¥15 JPY", undefined],
   ["实付 ¥15 KRW", undefined],
-  ["实付 ¥15 运费 ¥15 JPY", "CNY"],
+  ["实付 ¥15 运费 ¥15 JPY", undefined],
+  ["实付 CNY 15 运费 ¥15 JPY", "CNY"],
 ] as const)("binds the price to its own value slot %s", (text, expected) => {
   const result = receipt("京东", "合成商品", text);
   expect(result.purchasePriceCents).toBe(1500);

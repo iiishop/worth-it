@@ -56,7 +56,7 @@ it("拼单时间隔离", () =>
     ),
   ).toMatchObject({
     name: "纯棉短袖",
-    channel: "拼多多",
+    channel: null,
     purchasePriceCents: 8800,
     purchaseDate: "2026-04-02",
   }));

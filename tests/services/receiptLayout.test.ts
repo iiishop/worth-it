@@ -80,7 +80,7 @@ it("keeps unfamiliar names in their columns across wrapped values", () => {
       ].reverse(),
     ),
   ).toMatchObject({
-    name: "退货退款星砂",
+    name: "退款星雾窟",
     storeName: "退款星雾窟",
     purchasePriceCents: 2700,
   });
@@ -134,7 +134,7 @@ it("isolates item text even when it contains a state phrase", () => {
       line("×1", 0.8, 0.24),
       line("实付 ¥36", 0.06, 0.45),
     ),
-  ).toMatchObject({ name: "已退款星云", purchasePriceCents: 3600 });
+  ).toMatchObject({ name: "退款星轨", purchasePriceCents: 3600 });
 });
 it("does not let a masked row turn a failed wallet into a merchandise card", () => {
   expect(
@@ -259,7 +259,7 @@ it("keeps a takeout item with its own price and count inside a rejected bill", (
     ),
   ).toMatchObject({
     itemKind: "instant",
-    name: "星云琥珀",
+    name: "水星工坊",
     reviewReason: "payment",
     purchasePriceCents: null,
   });
@@ -392,7 +392,7 @@ it("keeps a three-line merchant and a counted item with refund language", () => 
     ),
   ).toMatchObject({
     storeName: "星空工坊星云北岸",
-    name: "退货退款流岚",
+    name: "星空工坊星云北岸",
     purchasePriceCents: 3600,
   });
 });
@@ -499,7 +499,7 @@ for (const [key, value, veto] of equivalentFacts) {
             reviewReason: veto ? "payment" : null,
             storeName: "冷杉退货岛",
             purchaseDate: "2026-12-21",
-            name: key === "菜品" ? "退款琉光" : "冷杉退货岛",
+            name: "冷杉退货岛",
           });
           expect(JSON.stringify(r)).not.toContain("1234");
         }

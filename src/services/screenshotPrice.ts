@@ -12,29 +12,49 @@ type Price = Pick<
 
 // Inspect only the value of the winning field. An unknown annotation, a
 // second amount or two different units cannot supply reliable evidence.
-export function orderCurrency(
-  { digits, markers }: ReturnType<typeof priceParts>,
-  channel: string | null,
-  payment = false,
-): Price["priceCurrency"] {
+const units = new Map<string, Currency>([
+  ["人民币", "CNY"],
+  ["元", "CNY"],
+  ["RMB", "CNY"],
+  ["CNY", "CNY"],
+  ["JPY", "JPY"],
+  ["日元", "JPY"],
+  ["日圆", "JPY"],
+  ["日币", "JPY"],
+  ["円", "JPY"],
+  ["USD", "USD"],
+  ["美元", "USD"],
+  ["美金", "USD"],
+  ["US$", "USD"],
+  ["HKD", "HKD"],
+  ["港币", "HKD"],
+  ["港元", "HKD"],
+  ["HK$", "HKD"],
+  ["GBP", "GBP"],
+  ["英镑", "GBP"],
+  ["£", "GBP"],
+  ["EUR", "EUR"],
+  ["欧元", "EUR"],
+  ["€", "EUR"],
+]);
+export function isCurrencyMarker(text: string) {
+  return units.has(text.toUpperCase()) || /^\p{Sc}$/u.test(text);
+}
+export function orderCurrency({
+  digits,
+  markers,
+}: ReturnType<typeof priceParts>): Currency | undefined {
   if (!digits) return;
-  let currency: Price["priceCurrency"];
-  const sign = markers.includes("¥");
-  for (const marker of markers) {
-    if (marker === "¥") continue;
-    const unit = /^(JPY|日元|日圆|日币|円)$/.test(marker)
-      ? "JPY"
-      : /^(CNY|RMB|人民币|元)$/.test(marker)
-        ? "CNY"
-        : undefined;
-    if (!unit || (currency && currency !== unit)) return;
-    currency = unit;
+  let unit: Currency | undefined;
+  for (const m of markers) {
+    if (m === "¥" || m === "$") continue;
+    const next = units.get(m);
+    if (!next || (unit && unit !== next)) return;
+    unit = next;
   }
-  if (currency) return currency;
-  if (payment && (sign || channel === "微信支付" || channel === "支付宝"))
-    return "CNY";
-  if (sign && channel && /^(京东|淘宝|天猫|拼多多|闲鱼)$/.test(channel))
-    return "CNY";
+  if (markers.includes("¥") && unit !== "JPY" && unit !== "CNY") return;
+  if (markers.includes("$") && unit !== "USD" && unit !== "HKD") return;
+  return unit;
 }
 
 export function screenshotPrice(order: Price, target: Currency): number | null;

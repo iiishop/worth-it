@@ -182,7 +182,6 @@ it("anchors a two-line product under banners, a protected address and a short me
     ["×1", 0.34, 0.85],
     ["顺丰包邮 正品险 7天价保", 0.376, 0.26],
     ["实付 ¥1888", 0.49, 0.4],
-    ["实付 ¥999", 0.975, 0.31],
   ] as const;
   const parse = (extra: typeof rows = []) =>
     parseOrderScreenshot({
@@ -194,26 +193,38 @@ it("anchors a two-line product under banners, a protected address and a short me
     text: text as string,
     box: { x: x as number, y: y as number, width: 0.42, height: 0.019 },
   }));
+  expect(
+    parse([
+      {
+        text: "实付 ¥999",
+        box: { x: 0.31, y: 0.975, width: 0.42, height: 0.019 },
+      },
+    ]),
+  ).toMatchObject({
+    reviewReason: "payment",
+    purchasePriceCents: null,
+    name: "合成手机 白色轻享版",
+  });
   const r = parse();
   expect(r).toMatchObject({
     name: "合成手机 白色轻享版",
     storeName: "vivo",
     purchasePriceCents: 188800,
-    channel: "拼多多",
+    channel: null,
     suggestedCategoryId: "digital",
-    thumbnailCropBox: { x: 0.03, y: 0.28 },
+    thumbnailCropBox: { x: 0.019, y: 0.28 },
   });
-  expect(r.thumbnailCropBox?.width).toBeCloseTo(0.21);
+  expect(r.thumbnailCropBox?.width).toBeCloseTo(0.222);
   expect(
     parse([
       { text: "微信支付", box: { x: 0.1, y: 0.6, width: 0.2, height: 0.02 } },
     ]),
   ).toMatchObject({
-    channel: "拼多多",
+    channel: null,
     name: r.name,
     thumbnailCropBox: r.thumbnailCropBox,
   });
-  expect(r.thumbnailCropBox?.height).toBeCloseTo(0.105);
+  expect(r.thumbnailCropBox?.height).toBeCloseTo(0.111);
   expect(
     parse([
       { text: "联系人", box: { x: 0.06, y: 0.3, width: 0.1, height: 0.019 } },
@@ -310,6 +321,12 @@ it.each(["微信支付", "支付宝付款", "多多支付", "京东支付"])(
   "does not confuse a payment method with payment scope: %s",
   (label) => {
     expect(receipt(["合成耳机", label, "实付款 ¥88"])).toMatchObject({
+      reviewReason: "payment",
+      purchasePriceCents: null,
+    });
+    expect(
+      receipt(["合成耳机", "付款方式", label, "实付款 ¥88"]),
+    ).toMatchObject({
       reviewReason: null,
       purchasePriceCents: 8800,
     });

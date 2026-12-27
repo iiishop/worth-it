@@ -1,6 +1,7 @@
+import { separateReceipts, reconcileColumn } from "./ocr/settlements";
 import { assemblePrices, priceParts } from "./priceLayout";
-import { orderCurrency } from "./screenshotPrice";
-import { sameBaseline } from "./receiptLayout";
+import { isCurrencyMarker, orderCurrency } from "./screenshotPrice";
+import { baselines } from "./receiptLayout";
 import { recommendTags } from "./tagRecommender";
 import type { BuiltInTag } from "../domain/tagTaxonomy";
 import { parsePayment } from "./payment";
@@ -10,10 +11,20 @@ import {
   type Payment,
   readingOrder,
 } from "./orderScope";
-import { productSlot, screenContent } from "./productSlot";
+import {
+  productSlots,
+  productCandidates,
+  screenContent,
+  unitAmount,
+  counter,
+} from "./productSlot";
 import { day } from "../domain/model";
 import { toFen } from "./shareText";
-import { privateRows } from "./orderScreenshotPrivacy";
+import {
+  privateRows,
+  isPrivateOrderText,
+  identityKey,
+} from "./orderScreenshotPrivacy";
 import type {
   OcrLine,
   OcrResult,
@@ -21,13 +32,7 @@ import type {
   OrderCategoryId,
 } from "./orderScreenshotTypes";
 
-const channels: [string, RegExp][] = [
-  ["闲鱼", /闲鱼|卖家昵称|成交价/],
-  ["拼多多", /拼多多|多多支付|拼单时间|来拼小圈/],
-  ["京东", /京东|秒送|\bJD\b/i],
-  ["天猫", /天猫/],
-  ["淘宝", /淘宝/],
-];
+import { annotate, original, benefit, shipping } from "./ocr/evidence";
 // Project canonical tags onto the smaller set of built-in category IDs.
 // All spelling, alias, accessory and negation rules belong to recommendTags.
 const categoryTags: [OrderCategoryId, BuiltInTag[]][] = [
@@ -88,15 +93,18 @@ export function categoryForName(name: string) {
     roots.some((tag) => tags.has(tag)),
   )?.[0];
 }
-const feed = /来拼小圈|品牌特卖|清仓.*折起|猜你喜欢|为你推荐/;
-const store = /店铺|旗舰店|专卖店|自营|京东自|超市|店$/;
+const feed =
+  /^(?:.*推荐|猜你喜欢|(?:相关|关联|相似)商品|.*特卖|清仓.*折起|来\p{L}+圈)$/u;
+const store = /^(?:店铺|商家|卖家)[:\s]|(?:店|自营|超市|自(?:…|\.{2,}))$/;
 const date = /((?:19|20)\d{2})[-./年](\d{1,2})[-./月](\d{1,2})日?/;
-const paid = /实付(?:款|金额)?|成交价|到手价?|合计|总计|应付/;
-const discount =
-  /(?:支付)?优惠|共减|原价|已减|挂牌|退款|立减|运费|商品总价|折扣|减免/;
+const paid = /实付(?:款|金额)?|成交价|到手价?|现价|当前价|售价|合计|总计|应付/;
+const discount = new RegExp(
+  [original, benefit, shipping, /挂牌|退款/].map((r) => r.source).join("|"),
+  "u",
+);
 const amount = /(?:¥\s*(\d[\d,.]*)|(\d[\d,.]*)\s*元)/;
 const controls =
-  /商品信息|感谢使用|订单|配送|发货|预售|时间|支付|付款|收货|交易|物流|售后|评价|包邮|复制|小票|成功|^详情$|^(京东|秒送|淘宝|天猫|拼多多|闲鱼|JD)$/i;
+  /商品(?:详情|信息)|单价|^数量|感谢使用|订单|配送|发货|预售|时间|支付|付款|收货|交易|物流|售后|评价|包邮|复制|小票|成功|^详情$|状态|待付|未付|取消|关闭|币种|货币单位|拼单|渠道|平台|帮助|指南|说明/i;
 const skuPrefix =
   /^(?:数量\s*)?[×xX*]\s*\d+[,，\s]*|^(?:规格|颜色分类|已选|型号)[:\s]*/;
 const trimEnd = /[\s∨>›»]+$/;
@@ -128,16 +136,24 @@ const objects: [RegExp, string, OrderCategoryId][] = [
 const wrappedLabel = new RegExp("^(" + paid.source + ")[:\\s()]*$");
 const priceBoundary = new RegExp(
   "(?=" + paid.source + "|" + discount.source + ")",
+  "u",
 );
 function priceFields(text: string) {
   return text.replace(/免运费/g, "").split(priceBoundary);
 }
 
 function facts(lines: OcrLine[], channel: string | null, rows: OcrLine[]) {
-  const dates =
-    channel === "淘宝" || channel === "天猫"
-      ? ["创建时间", "付款时间", "下单时间", "支付时间"]
-      : ["下单时间", "拼单时间", "付款时间", "支付时间", "创建时间"];
+  const dates = [
+    "付款时间",
+    "支付时间",
+    "付款日期",
+    "支付日期",
+    "下单时间",
+    "拼单时间",
+    "创建时间",
+    "购买日期",
+  ];
+  let occurredTime: string | undefined;
   const payments: Payment[] = [];
   let selected: ReturnType<typeof priceParts> | undefined;
   let unresolvedRank = 0;
@@ -161,6 +177,13 @@ function facts(lines: OcrLine[], channel: string | null, rows: OcrLine[]) {
       if (rank > dateRank && day.safeParse(iso).success) {
         dateRank = rank;
         purchaseDate = iso;
+        const time = (
+          text.slice(dm.index! + dm[0].length).trim() || lines[i + 1]?.text
+        )?.match(/^([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/);
+        occurredTime =
+          time && index >= 0
+            ? time[1].padStart(2, "0") + ":" + time[2]
+            : undefined;
       }
       continue;
     }
@@ -174,7 +197,10 @@ function facts(lines: OcrLine[], channel: string | null, rows: OcrLine[]) {
       : [""]
     ).map((text) => ({ text: text.trim(), sources: [row] })),
   );
-  const role = new RegExp("^(?:" + paid.source + "|" + discount.source + ")");
+  const role = new RegExp(
+    "^(?:" + paid.source + "|" + discount.source + ")",
+    "u",
+  );
   for (const { text: field, sources } of assemblePrices(cells, role)) {
     if (discount.test(field)) continue;
     const key = field.match(paid)?.[0];
@@ -185,9 +211,7 @@ function facts(lines: OcrLine[], channel: string | null, rows: OcrLine[]) {
         ? 2
         : /到手/.test(key)
           ? 3
-          : key === "成交价" && channel === "闲鱼"
-            ? 5
-            : 4;
+          : 4;
     // An interrupted label cannot certify a detached fallback amount.
     // Keep the raw observation for review without assigning a currency.
     if (key && !/\d/.test(value))
@@ -207,7 +231,7 @@ function facts(lines: OcrLine[], channel: string | null, rows: OcrLine[]) {
     }
     if (
       !raw ||
-      (!key && !m && !/^\d+\.\d\d$/.test(field)) ||
+      (!key && !m && !parts.markers.length && !/^\d+\.\d\d$/.test(field)) ||
       /^[:\s]*[-−]/.test(value) ||
       /[-−]\s*$/.test(value.slice(0, m?.index))
     )
@@ -229,10 +253,11 @@ function facts(lines: OcrLine[], channel: string | null, rows: OcrLine[]) {
   }
   return {
     purchaseDate,
+    occurredTime,
     purchasePriceCents,
     priceCurrency:
       selected && unresolvedRank < priceRank
-        ? orderCurrency(selected, channel)
+        ? orderCurrency(selected)
         : undefined,
     payments,
   };
@@ -246,14 +271,15 @@ function inferBox(
   anchored: boolean,
 ) {
   const { x, y, width: w, height: h } = title.box;
-  const width = Math.min(0.31, x - (anchored ? 0.05 : 0.06));
+  const em = (h * input.imageHeight) / input.imageWidth;
+  const margin = em / 2;
+  const width = x - 2 * margin;
   const height = (width * input.imageWidth) / input.imageHeight;
   if (!(
-    x >= 0.25 &&
-    x <= 0.48 &&
+    width >= 4 * em &&
     w > 0 &&
     w + x <= 1 &&
-    y >= 0.06 &&
+    y >= 0 &&
     y + height <= 1 &&
     height > h &&
     h > 0
@@ -261,8 +287,8 @@ function inferBox(
     return null;
   for (const { box } of blocked) {
     if (
-      box.x < 0.03 + width &&
-      box.x + box.width > 0.03 &&
+      box.x < margin + width &&
+      box.x + box.width > margin &&
       box.y < y + height &&
       box.y + box.height > y
     )
@@ -274,14 +300,14 @@ function inferBox(
       ({ text, box }) =>
         box.y >= y &&
         box.y < y + height &&
-        box.x >= x - 0.05 &&
+        box.x >= x - em &&
         !discount.test(text) &&
         (amount.test(text) ||
           paid.test(text) ||
           skuPrefix.test(text) ||
           /套装|颜色|色|尺码|容量/.test(text)),
     );
-  return anchor ? { x: 0.03, y, width, height } : null;
+  return anchor ? { x: margin, y, width, height } : null;
 }
 
 function itemSupport(text: string) {
@@ -293,10 +319,21 @@ function itemSupport(text: string) {
   );
 }
 
-const merchantHeading = /^(京东自营|京东超市)$|(?:官方旗舰店|官方专卖店)$/;
-const platformLabel = /^(闲鱼|京东|淘宝|天猫|拼多多)$/;
+const merchantHeading = /(?:自营|超市|旗舰店|专卖店)$/;
 const letters = /\p{L}{2}/u;
-
+function titleText(text: string) {
+  return (
+    letters.test(text) &&
+    !controls.test(text) &&
+    !store.test(text) &&
+    !paid.test(text) &&
+    !discount.test(text) &&
+    !date.test(text) &&
+    !skuPrefix.test(text) &&
+    !unitAmount.test(text) &&
+    !isCurrencyMarker(text)
+  );
+}
 // In a protected section admit only the card's own rows. A bare field
 // heading still owns its following value, even immediately above a total.
 function confirmedCards(
@@ -311,17 +348,7 @@ function confirmedCards(
       protectedBy = title;
       continue;
     }
-    if (
-      !protectedBy ||
-      /[×*]\s*\d/.test(title.text) ||
-      !letters.test(title.text) ||
-      controls.test(title.text) ||
-      store.test(title.text) ||
-      paid.test(title.text) ||
-      discount.test(title.text) ||
-      skuPrefix.test(title.text) ||
-      channels.some(([, re]) => re.test(title.text))
-    )
+    if (!protectedBy || /[×*]\s*\d/.test(title.text) || !titleText(title.text))
       continue;
     const before = rows[i - 1],
       next = rows[i + 1];
@@ -343,7 +370,7 @@ function confirmedCards(
       (open ||
         reference ||
         (!blocked.has(before) &&
-          platformFact(before.text) &&
+          /时间|支付|付款/.test(before.text) &&
           !/^订单(?:编)?号/.test(next.text)))
     )
       continue;
@@ -355,191 +382,146 @@ function confirmedCards(
   return confirmed;
 }
 
-// These markers may supply a fact but cannot authorize adjacent text.
-const markers: [string, RegExp][] = [
-  [
-    "拼多多",
-    /^(?:多多支付|\p{L}+拼单|来拼小圈|拼单时间(?:[:\s\d./年月日-]*))$/u,
-  ],
-  ["闲鱼", /^(?:感谢使用闲鱼|卖家昵称|成交价)/],
-  ["京东", /^(?:秒送|JD)$/i],
-];
-function platformFact(text: string) {
-  if (platformLabel.test(text)) return text;
-  return markers.find(([, pattern]) => pattern.test(text))?.[0] ?? null;
-}
-const timeLabel = /^(?:下单|拼单|付款|支付|创建)时间/;
-
-// Locate merchandise from the title and its right-hand price column.
-// A summary is corroboration only, never permission to ignore another count.
-function merchandise(rows: OcrLine[], mask: Set<OcrLine>, input: OcrResult) {
-  const clear = rows.filter((r) => !mask.has(r));
-  const summary = clear.some((r) => /商品总价.*共\s*[一1]\s*件/.test(r.text));
-  const market = rows.find((r) => /^\[企\].*集市$/.test(r.text));
-  const anchors = new Set<OcrLine>();
-  const poster = new Set<OcrLine>();
-  for (const title of clear) {
-    const { x, y, height } = title.box;
-    if (
-      x < 0.25 ||
-      x > 0.48 ||
-      !letters.test(title.text) ||
-      controls.test(title.text) ||
-      discount.test(title.text) ||
-      paid.test(title.text) ||
-      skuPrefix.test(title.text)
-    )
-      continue;
-    const h = (Math.min(0.31, x - 0.05) * input.imageWidth) / input.imageHeight;
-    // A title alone cannot claim the text to its left. Locate its price
-    // on the same baseline and corroborate with a count or summary.
-    const price = clear.find(
-      ({ box, text }) =>
-        box.x >= 0.65 &&
-        /^¥\s*\d/.test(text) &&
-        sameBaseline(title, { box, text }),
-    );
-    if (
-      !price ||
-      !(
-        summary ||
-        clear.some(
-          ({ box, text }) =>
-            box.x >= 0.65 &&
-            box.y >= y - height &&
-            box.y < y + h &&
-            /^[×xX*]\s*\d/.test(text),
-        )
-      )
-    )
-      continue;
-    anchors.add(title);
-    // The first text baseline is inset from the image edge. Test box
-    // overlap, including taller poster lines above that baseline.
-    const top = Math.min(y, price.box.y) - Math.max(height, price.box.height);
-    for (const r of clear) {
-      const b = r.box;
-      const overlap = Math.min(b.y + b.height, y + h) - Math.max(b.y, top);
-      if (
-        b.x + b.width <= x &&
-        overlap >= b.height / 2 &&
-        !orderMarker(r.text) &&
-        !platformFact(r.text) &&
-        !store.test(r.text)
-      )
-        poster.add(r);
-    }
-  }
-  // The market heading itself can be masked as an address. Only admit the
-  // geometrically confirmed title immediately under it, never the heading.
-  const marketTitle =
-    market &&
-    [...anchors].find(
-      (r) => r.box.y > market.box.y && r.box.y - market.box.y < 0.15,
-    );
-  return { anchors, poster, marketTitle };
-}
-
+const timeLabel = /^(?:下单|拼单|付款|支付|创建|购买)(?:时间|日期)/;
 function pageRows(input: OcrResult) {
   const ordered = readingOrder(
-    (input.lines.every((r) => !r.box?.height)
-      ? input.lines.map(({ text }, i) => ({
-          text,
-          box: {
-            x: 0,
-            y: 0.06 + (0.88 * i) / input.lines.length,
-            width: 0,
-            height: 0,
-          },
-        }))
-      : input.lines
-    )
-      .filter((row) => screenContent(row) || /^\[企\].*集市/.test(row.text))
-      .map(({ text, box }) => ({
+    input.lines
+      .filter(screenContent)
+      .map(({ text, box }, i) => ({
         text: text
           .split("…")
-          .map((part) => part.normalize("NFKC"))
+          .map((t) => t.normalize("NFKC"))
           .join("…")
           .trim()
           .replace(trimEnd, ""),
-        box,
+        box: box?.height
+          ? box
+          : { x: 0, y: i / input.lines.length, width: 0, height: 0 },
       }))
       .sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x),
   );
   const cutoff = ordered.findIndex((row) => feed.test(row.text));
   const content = cutoff < 0 ? ordered : ordered.slice(0, cutoff);
-  // Keep the original privacy boundary separate from the stricter
-  // allowlist for copying titles and deriving thumbnail coordinates.
   const mask = privateRows(content);
-  const { anchors, poster, marketTitle } = merchandise(content, mask, input);
+  for (const [i, row] of content.entries()) {
+    if (
+      identityKey(row.text) &&
+      content[i + 1] &&
+      !merchantHeading.test(content[i + 1].text) &&
+      !orderMarker(content[i + 1].text) &&
+      !timeLabel.test(content[i + 1].text) &&
+      !/[×xX*]\s*\d/.test(content[i + 1].text)
+    )
+      mask.add(content[i + 1]);
+  }
+  for (const band of baselines(content)) {
+    if (band.some((r) => mask.has(r))) for (const cell of band) mask.add(cell);
+  }
+  const clear = content.filter((r) => !mask.has(r));
+  const slots = productSlots(clear, (r) => titleText(r.text));
+  const anchors = new Set(slots.keys());
+  const poster = new Set<OcrLine>();
+  for (const [title, { price, count }] of slots) {
+    const { x, y, height } = title.box;
+    const bottom = count ? count.box.y + count.box.height : y + height;
+    for (const row of clear) {
+      const b = row.box;
+      if (
+        b.x + b.width <= x &&
+        b.y + b.height / 2 >= Math.min(y, price.box.y) - height &&
+        b.y < bottom &&
+        !orderMarker(row.text) &&
+        !store.test(row.text)
+      )
+        poster.add(row);
+    }
+  }
   const rows = content.filter((r) => !poster.has(r));
   const blocked = new Set(mask);
   const cards = confirmedCards(rows, blocked, anchors);
-  if (marketTitle) cards.add(marketTitle);
-  const slot = productSlot(rows, blocked);
-  slot?.parts.forEach((row) => cards.add(row));
-  return {
-    rows,
-    mask,
-    blocked,
-    cards,
-    slot,
-    anchors,
-    taobao: !!marketTitle,
-    footer: ordered[cutoff],
-  };
+  for (const [title, { count }] of slots) {
+    if (!count) continue;
+    const index = rows.indexOf(title);
+    const heading = rows[index - 1];
+    if (
+      heading &&
+      !mask.has(heading) &&
+      heading.box.x < title.box.x &&
+      heading.box.y + heading.box.height * 4 >= title.box.y &&
+      /^[a-zA-Z]+\s+\p{L}+$/u.test(heading.text)
+    )
+      cards.add(heading);
+    for (const row of rows.slice(index + 1, rows.indexOf(count))) {
+      if (
+        !mask.has(row) &&
+        Math.abs(row.box.x - title.box.x) < title.box.height &&
+        titleText(row.text)
+      )
+        cards.add(row);
+    }
+  }
+  if (cutoff >= 0) blocked.add(ordered[cutoff]);
+  return { rows, blocked, mask, cards, anchors };
 }
-
-function orderLines({
-  rows,
-  blocked,
-  cards,
-  footer,
-}: ReturnType<typeof pageRows>) {
-  const lines: OcrLine[] = [];
-  const factLines: OcrLine[] = [];
-  let channel: string | null = null;
+function orderLines({ rows, blocked, cards }: ReturnType<typeof pageRows>) {
+  const lines: OcrLine[] = [],
+    factLines: OcrLine[] = [];
   let restricted = false;
+  let channel: string | null = null;
   for (const [i, line] of rows.entries()) {
     const { text } = line;
-    channel ??= platformFact(text);
     if (blocked.has(line)) {
       restricted = true;
       continue;
     }
-    // A validated card admits its own rows only. Never reopen the rest
-    // of the screenshot because a price or a platform label was found.
     if (!restricted || cards.has(line)) {
-      if (!restricted || merchantHeading.test(text))
-        channel ??=
-          channels.find(([, pattern]) => pattern.test(text))?.[0] ?? null;
+      const source =
+        text.match(
+          /^(?:(?:购买)?(?:渠道|平台)[:\s]+|感谢使用)([\p{L}\d]+)$/u,
+        )?.[1] ?? text.match(/^([\p{L}]+)(?:自营|超市)$/u)?.[1];
+      if (source) channel ??= source;
       if (text) lines.push(line);
       factLines.push(line);
       continue;
     }
     const previous = rows[i - 1].text;
+    const part = priceParts(text);
     if (
       paid.test(text) ||
+      discount.test(text) ||
       amount.test(text) ||
       timeLabel.test(text) ||
       (timeLabel.test(previous) && date.test(text)) ||
-      (wrappedLabel.test(previous) && /^\d+(?:\.\d{1,2})?$/.test(text))
+      part.markerOnly ||
+      ((wrappedLabel.test(previous) || priceParts(previous).markerOnly) &&
+        part.digits)
     )
       factLines.push(line);
     blocked.add(line);
   }
-  if (footer) {
-    channel ??= platformFact(footer.text);
-    blocked.add(footer);
-  }
-  // A reference is a weak platform hint, never evidence of an order by itself.
+  // A standalone heading needs a distinct item row. Never copy one from a
+  // protected continuation or from the value of a payment-method label.
+  const first = lines.find(
+    (r, i) =>
+      !/^(?:付款|支付)方式/.test(r.text) &&
+      !/^(?:付款|支付)方式$/.test(lines[i - 1]?.text ?? ""),
+  );
   if (
     !channel &&
-    rows.some((row) => /^支付宝交易号/.test(row.text)) &&
-    (cards.size ||
-      lines.some((row) => /订单详情|商品总价|下单时间|规格/.test(row.text)))
-  )
-    channel = "淘宝";
+    first &&
+    rows.slice(0, rows.indexOf(first)).every((r) => !blocked.has(r)) &&
+    /^\p{L}+$/u.test(first.text) &&
+    titleText(first.text)
+  ) {
+    const next = lines[lines.indexOf(first) + 1];
+    if (
+      next &&
+      (titleText(next.text) || /订单详情|商品信息|评价/.test(next.text)) &&
+      !/^\p{L}*色/u.test(next.text) &&
+      !counter.test(next.text)
+    )
+      channel = first.text;
+  }
   return { lines, factLines, channel };
 }
 
@@ -563,19 +545,19 @@ function summarizeLabels(input: OcrResult) {
 export function parseOrderScreenshot(
   input: OcrResult,
 ): OrderScreenshotParseResult {
+  return separateReceipts(input, parseSingle) ?? parseSingle(input);
+}
+function parseSingle(input: OcrResult): OrderScreenshotParseResult {
   const page = pageRows(input);
-  const { rows, mask, blocked, slot } = page;
-  // A verified marketplace slot can contain a wallet link. A price and
-  // count alone also occur on takeout receipts, so keep their status veto.
-  if (!slot) {
-    const payment = parsePayment(rows, mask, platformFact);
-    if (payment) return payment;
-  }
-  const { lines, factLines, channel: platform } = orderLines(page);
-  const channel = platform ?? (page.taobao ? "淘宝" : slot ? "拼多多" : null);
+  const { rows, mask, blocked } = page;
+  reconcileColumn(rows, mask);
+  const { result: payment, rejected } = parsePayment(rows, mask);
+  if (payment) return annotate(payment, rows, mask, rejected);
+  const { lines, factLines, channel } = orderLines(page);
   const { imageLabels, visual } = summarizeLabels(input);
   const {
     purchaseDate,
+    occurredTime,
     purchasePriceCents: price,
     priceCurrency,
     payments,
@@ -583,24 +565,36 @@ export function parseOrderScreenshot(
   const merchantIndex = lines.findIndex(({ text }) => store.test(text));
   const merchant = lines[merchantIndex];
   const totalIndex = lines.findIndex((r) => paid.test(r.text));
-  const candidates = lines.filter(({ text, box }, i) => {
-    if (platformFact(text)) return false;
-    if (box.y > 0.85 || (totalIndex >= 0 && i > totalIndex)) return false;
-    if (i <= merchantIndex) return false;
-    return (
-      !controls.test(text) &&
-      !discount.test(text) &&
-      !paid.test(text) &&
-      !date.test(text) &&
-      !skuPrefix.test(text) &&
-      letters.test(text)
-    );
-  });
+  const candidates = lines.filter(
+    ({ text }, i) =>
+      text !== channel &&
+      !(i === 0 && rows[0] === lines[i] && blocked.has(rows[1])) &&
+      !(
+        i === 0 &&
+        totalIndex === 1 &&
+        lines.slice(2).some((r) => titleText(r.text))
+      ) &&
+      (totalIndex < 0 || i < totalIndex) &&
+      i > merchantIndex &&
+      titleText(text),
+  );
   const title =
-    slot?.title ??
     candidates.find((row) => page.anchors.has(row)) ??
-    candidates.find((row) => row.box.x >= 0.22) ??
+    candidates.find((r) =>
+      lines.some(
+        (l) =>
+          itemSupport(l.text) &&
+          Math.abs(l.box.x - r.box.x) < r.box.height &&
+          l.box.y > r.box.y,
+      ),
+    ) ??
     candidates[0];
+  const heading =
+    title && page.anchors.has(title) && lines[lines.indexOf(title) - 1];
+  const headingName =
+    heading && page.cards.has(heading)
+      ? heading.text.match(/^([A-Za-z]+)\s+\p{L}+$/u)?.[1]
+      : undefined;
   const reviewReason = reviewOrder(rows, mask, candidates, payments);
   const purchasePriceCents = reviewReason ? null : price;
   const photo =
@@ -610,22 +604,42 @@ export function parseOrderScreenshot(
     !purchaseDate &&
     !lines.some(({ text }) => /订单|下单|实付|小票/.test(text)) &&
     lines.length <= 3;
-  const name = photo
+  let name = photo
     ? (visual?.[1] ?? null)
-    : title?.text.replace(amount, "").trim() || null;
-  const nearby = slot
-    ? []
-    : lines.slice(lines.indexOf(title) + 1, lines.indexOf(title) + 4);
-  const next = title && nearby.find(({ box }) => box.x >= title.box.x - 0.05);
+    : title?.text
+        .replace(/^(?:商品|物品)(?:名称)?[:\s]+/, "")
+        .replace(/^(?:\[[^\]]+\]\s*)+/, "")
+        .replace(amount, "")
+        .trim() || null;
+  const nearby = lines.slice(
+    lines.indexOf(title) + 1,
+    lines.indexOf(title) + 4,
+  );
+  const next =
+    title &&
+    nearby.find(
+      ({ box, text }) =>
+        !unitAmount.test(text) && box.x >= title.box.x - title.box.height,
+    );
+  const wrap =
+    title &&
+    next &&
+    (page.anchors.has(title) || /^(?:商品|物品)名称[:\s]/.test(title.text)) &&
+    !/^(?:商品|物品)名称[:\s]/.test(next.text) &&
+    candidates.includes(next) &&
+    !page.anchors.has(next) &&
+    Math.abs(next.box.x - title.box.x) < title.box.height &&
+    next.box.y - title.box.y <= 2 * title.box.height;
+
   const skuSpec =
     !photo &&
+    !wrap &&
     title &&
-    channel !== "闲鱼" &&
     next &&
-    next.box.y - title.box.y < 0.09 &&
+    next.box.y - title.box.y <= 3 * title.box.height &&
     (skuPrefix.test(next.text) ||
       (candidates.includes(next) &&
-        Math.abs(next.box.x - title.box.x) < 0.06 &&
+        Math.abs(next.box.x - title.box.x) < title.box.height &&
         /[\d\s]|色|码/.test(next.text)))
       ? next.text
           .replace(skuPrefix, "")
@@ -633,20 +647,27 @@ export function parseOrderScreenshot(
           .replace(/^【/, "")
           .trim() || null
       : null;
+  if (
+    name &&
+    title &&
+    next &&
+    candidates.includes(next) &&
+    !page.anchors.has(next) &&
+    !skuSpec &&
+    Math.abs(next.box.x - title.box.x) < title.box.height &&
+    (wrap || next.box.y - title.box.y <= 1.5 * title.box.height) &&
+    !isPrivateOrderText(name + next.text)
+  )
+    name += " " + next.text;
   const titleTruncated = !!name && /(?:…|\.{2,})$/.test(name);
   const cue =
     title &&
     (channel ||
+      page.anchors.has(title) ||
       (purchaseDate &&
         price !== null &&
         factLines.some((row) => paid.test(row.text))))
-      ? inferBox(
-          input,
-          title,
-          nearby,
-          blocked,
-          !!slot || page.anchors.has(title),
-        )
+      ? inferBox(input, title, nearby, blocked, page.anchors.has(title))
       : null;
   const thumbnailCropBox = reviewReason ? null : cue;
   const actual = payments.filter((p) => p.rank >= 4);
@@ -674,7 +695,7 @@ export function parseOrderScreenshot(
           (row) =>
             row.box.x < title.box.x &&
             row.box.y < title.box.y &&
-            title.box.y - row.box.y < 0.06 &&
+            title.box.y - row.box.y <= 2 * title.box.height &&
             specification.test(row.text),
         )?.text
       : undefined;
@@ -686,38 +707,56 @@ export function parseOrderScreenshot(
   if (!name || purchasePriceCents === null || !purchaseDate || !channel)
     warnings.push("partial");
   if (titleTruncated) warnings.push("title_truncated");
-  return {
-    reviewReason,
-    ...(reviewReason && cue ? { reviewCropBox: cue } : {}),
-    ...(reviewReason &&
-    price !== null &&
-    actual.length === 1 &&
-    !actual[0].multiple
-      ? { orderTotalCents: price }
-      : {}),
-    recognitionMode: photo ? "product_photo" : "order_screenshot",
-    imageLabels,
-    name,
-    titleTruncated,
-    priceCurrency,
-    purchasePriceCents,
-    purchaseDate,
-    channel,
-    storeName: photo ? null : (slot?.store ?? merchant?.text ?? null),
-    skuSpec,
-    suggestedCategoryId,
-    thumbnailCropBox,
-    modelHints,
-    confidence: photo
-      ? (imageLabels[0]?.confidence ?? 0)
-      : [
-          !!name && !titleTruncated,
-          purchasePriceCents !== null,
-          !!purchaseDate,
-          !!channel,
-        ].filter(Boolean).length / 4,
-    warnings,
-    sourceEngine: "ocr",
-  };
+  const result = annotate(
+    {
+      reviewReason,
+      occurredTime,
+      ...(reviewReason && cue ? { reviewCropBox: cue } : {}),
+      ...(reviewReason &&
+      price !== null &&
+      actual.length === 1 &&
+      !actual[0].multiple
+        ? { orderTotalCents: price }
+        : {}),
+      recognitionMode: photo ? "product_photo" : "order_screenshot",
+      imageLabels,
+      name,
+      titleTruncated,
+      priceCurrency,
+      purchasePriceCents,
+      purchaseDate,
+      channel,
+      storeName: photo
+        ? null
+        : (merchant?.text.replace(/^(?:店铺|商家|卖家)[:\s]+/, "") ??
+          headingName ??
+          null),
+      skuSpec,
+      suggestedCategoryId,
+      thumbnailCropBox,
+      modelHints,
+      confidence: photo
+        ? (imageLabels[0]?.confidence ?? 0)
+        : [
+            !!name && !titleTruncated,
+            purchasePriceCents !== null,
+            !!purchaseDate,
+            !!channel,
+          ].filter(Boolean).length / 4,
+      warnings,
+      sourceEngine: "ocr",
+    },
+    rows,
+    new Set(rows.filter((r) => !factLines.includes(r))),
+    rejected,
+  );
+  if (reviewReason === "products" || reviewReason === "quantity")
+    result.candidates = productCandidates(
+      candidates,
+      lines,
+      result.orderTotalCents,
+      result.priceCurrency,
+    );
+  return result;
 }
 export { parseHoldingScreenshot } from "./holdingScreenshotParser";

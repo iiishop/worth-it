@@ -17,60 +17,81 @@ import type {
 } from "./orderScreenshotTypes";
 import { toFen } from "./shareText";
 
-const delivery = /^(美团外卖|饿了么)/;
-const wallet = /^(微信支付|支付宝)(?!交易号)/;
-const receiptHeader = /^(?:账单详情|支付成功|付款成功|交易详情)/;
+const delivery = /外卖|餐饮|配送费|餐盒费|^(?:主菜|菜品)/;
+const methodName = /^(?:\p{L}+支付|支付\p{L}+|\p{L}+钱包)$/u;
+const receiptHeader =
+  /^(?:账单详情|(?:支付|付款)凭证|支付成功|付款成功|交易详情)/;
 const orderHeader =
   /^(?:订单详情|订单信息|商品详情|商品信息|下单时间|拼单时间)/;
 const paymentMethod = /^(?:支付|付款)方式[:\s]*/;
 const merchant =
-  /^(?:商户全称|商户名称|商家名称|收款商家|收款方|商家|店铺名称|店铺|商户)[:\s]*/;
+  /^(?:商户全称|商户名称|商家名称|收款商家|收款商户|收款方|收款单位|商家|店铺名称|店铺|商户)[:\s]*/;
 const dish = /^(?:主菜品?|菜品(?:名称)?|商品名称)[:\s]*/;
-const timestamp = /^(?:下单|付款|支付|交易|创建)时间[:\s]*/;
+const timestamp = /^(?:下单|付款|支付|交易|创建)(?:时间|日期)[:\s]*/;
 
 // Resolve the document before selecting an amount or a merchant.
 // An order can link to a bill or name a wallet as its payment method.
-type PlatformFact = (text: string) => string | null;
-function receiptPage(
-  texts: string[],
-  platformFact: PlatformFact,
-  rejected: boolean,
-) {
-  // A method can identify the wallet on a cropped bill, but neither the
-  // label nor its value is a page header. Keep later order evidence visible.
-  const fields: string[] = [];
-  let method: string | undefined;
-  for (const text of texts) {
-    if (paymentMethod.test(text)) {
-      const methodName = text.replace(paymentMethod, "").match(wallet);
-      if (methodName) method = methodName[1];
-    } else fields.push(text);
-  }
-  const takeout = fields.find((t) => delivery.test(t));
-  if (takeout) return { channel: takeout.match(delivery)![1], takeout: true };
-  const header = fields.find(
-    (t) =>
-      platformFact(t) ||
-      orderHeader.test(t) ||
-      wallet.test(t) ||
-      receiptHeader.test(t),
+function receiptPage(texts: string[], rejected: boolean) {
+  const fields = texts.filter((t) => t && !paymentMethod.test(t));
+  const method = texts
+    .find((t) => paymentMethod.test(t))
+    ?.replace(paymentMethod, "");
+  const first = fields[0] ?? "";
+  const takeout =
+    fields.some((t) => delivery.test(t)) ||
+    (fields.some((t) => merchant.test(t)) &&
+      fields.some((t) => quantity.test(t)));
+  const header = fields.findIndex(
+    (t) => receiptHeader.test(t) || orderHeader.test(t),
   );
-  if (header && (platformFact(header) || orderHeader.test(header))) return null;
-  // A compressed screenshot can lose the page title. Status labels
-  // identify a bill whether OCR joins their values or wraps them.
-  const timed = fields.some((t) => /^(?:支付|付款|交易)时间/.test(t));
-  const billFields = fields.some(
+  const bill = fields.some(
     (t) =>
-      /^(?:(?:当前|交易|支付|付款)状态|商户全称|商户名称|支付金额|付款金额)/.test(
+      /^(?:(?:当前|交易|支付|付款)状态|商户全称|商户名称|收款|(?:支付|付款|消费)金额)/.test(
         t,
-      ) ||
-      ((method || timed) && debit.test(t)),
+      ) || debit.test(t),
   );
-  // A cropped rejection must not fall through to generic price extraction
-  // when the status was the only field on a masked row.
-  if (!header && !billFields && !rejected) return null;
-  const app = fields.find((t) => wallet.test(t));
-  return { channel: app?.match(wallet)?.[1] ?? method ?? null, takeout: false };
+  const order =
+    (header >= 0 && orderHeader.test(fields[header])) ||
+    (!bill &&
+      header > 0 &&
+      fields.slice(0, header).some((t) => totalLabel.test(t)));
+  if (
+    !takeout &&
+    (order || (!bill && header < 0 && !rejected && !methodName.test(first)))
+  )
+    return null;
+  // A document heading can identify a channel, a merchant value cannot.
+  const heading =
+    methodName.test(first) &&
+    !receiptHeader.test(first) &&
+    !totalLabel.test(first) &&
+    !timestamp.test(first) &&
+    !status.test(first);
+  const intro = fields[1];
+  const pageTitle =
+    !!intro &&
+    (receiptHeader.test(intro) ||
+      merchant.test(intro) ||
+      delivery.test(intro) ||
+      orderHeader.test(intro) ||
+      status.test(intro));
+  const app =
+    texts[0] &&
+    (heading ||
+      ((pageTitle || takeout) &&
+        /^\p{L}+$/u.test(first) &&
+        !merchant.test(first) &&
+        !receiptHeader.test(first) &&
+        !orderHeader.test(first) &&
+        !status.test(first) &&
+        !dish.test(first) &&
+        !confirmed(first)))
+      ? first
+      : null;
+  return {
+    channel: app ?? (method && methodName.test(method) ? method : null),
+    takeout,
+  };
 }
 
 // Refund fields are independent of the payment status and may follow the
@@ -177,9 +198,13 @@ function settlementRuns(fields: readonly Field[]) {
   return runs;
 }
 
-function vetoed(fields: Field[]) {
+export interface PaymentVeto {
+  code: "partial_refund" | "refunded" | "unpaid";
+  sources: OcrLine[];
+}
+function vetoed(fields: Field[]): PaymentVeto | undefined {
   const runs = settlementRuns(fields);
-  return fields.some((field, i) => {
+  const facts = fields.filter((field, i) => {
     const { key, value } = field;
     if (refundSlot.test(key) || statusValue(key, value)) return true;
     if (contentSlot(field)) return false;
@@ -218,25 +243,40 @@ function vetoed(fields: Field[]) {
     if (refund.test(text)) return true;
     return status.test(key) && /^(?:退[款回还])/.test(value);
   });
+  if (!facts.length) return;
+  // Classify only the predicates that vetoed settlement. Help and item
+  // names on this page must never change the reason. A masked predicate
+  // can veto but contributes neither text nor a source box.
+  const predicates = facts.map((f) =>
+    compact(
+      f.key +
+        (statusValue(f.key, f.value) ? f.value : (runs.get(f) ?? f.value)),
+    ).replace(request, ""),
+  );
+  const code = predicates.some((v) => /部分退/.test(v))
+    ? "partial_refund"
+    : predicates.some((v) => /退款|退[回还]|已退/.test(v))
+      ? "refunded"
+      : "unpaid";
+  return {
+    code,
+    sources: facts.filter((f) => !f.masked).flatMap((f) => f.sources),
+  };
 }
 
 // Each label is consumed once, including its immediately adjacent value.
 // The first capture identifies the final tier; the second is nominal.
 const totalLabel =
-  /^(?:((?:订单)?(?:实付|实际(?:支付|付款))(?:款|金额)?)|((?:支付|付款|消费)金额)|(?:支付|付款)成功)[:\s]*/;
+  /^(?:((?:订单)?(?:实付|实际(?:支付|付款))(?:款|金额)?)|((?:支付|付款|消费)?金额)|(?:支付|付款)成功)[:\s]*/;
 const money = /^[-−]?\s*¥?\s*([\d,.]+)\s*元?$/;
-const debit = /^[-−]\s*¥?\s*([\d,.]+)\s*元?$/;
+const debit =
+  /^[-−]\s*(?:[A-Z]{3}|(?:HK|US)?\p{Sc})?\s*[\d,.]+\s*(?:元|[A-Z]{3})?$/iu;
 const excluded =
   /优惠|折扣|原价|减免|立减|运费|余额|配送费|订单金额|商品金额|小计/;
 // A detail can have trailing annotations. A count like "(2项)" alone
 // does not close the field and its amount may still wrap onto the next row.
 const inlineDetailAmount = /¥\s*[-−]?\s*\d|\d\.\d|\d\s*(?:元|$)/;
-function settledAmount(
-  clean: string[],
-  fields: Field[],
-  takeout: boolean,
-  channel: string | null,
-) {
+function settledAmount(clean: string[], fields: Field[], takeout: boolean) {
   const cells = assemblePrices(
     clean.map((text, i) => ({ text, sources: fields[i].sources })),
     totalLabel,
@@ -304,9 +344,7 @@ function settledAmount(
   const selected = candidates[0];
   if (!selected || candidates.some((row) => row.cents !== selected.cents))
     return null;
-  const currencies = new Set(
-    candidates.map((row) => orderCurrency(row.parts, channel, true)),
-  );
+  const currencies = new Set(candidates.map((row) => orderCurrency(row.parts)));
   return {
     cents: selected.cents,
     currency: currencies.size === 1 ? [...currencies][0] : undefined,
@@ -359,8 +397,7 @@ const head = new RegExp(
 export function parsePayment(
   rows: OcrLine[],
   blocked: ReadonlySet<OcrLine>,
-  platformFact: PlatformFact,
-): OrderScreenshotParseResult | null {
+): { rejected?: PaymentVeto; result?: OrderScreenshotParseResult } {
   const fields = receiptLayout(rows, blocked, {
     head,
     startsField,
@@ -398,12 +435,10 @@ export function parsePayment(
   const clean = fields.map((f) =>
     f.masked || f.zone === "footer" ? "" : [f.key, f.value].join(" ").trim(),
   );
-  const page = receiptPage(clean, platformFact, rejected);
-  if (!page) return null;
+  const page = receiptPage(clean, !!rejected);
+  if (!page) return { rejected };
   const { channel, takeout } = page;
-  const selected = rejected
-    ? null
-    : settledAmount(clean, fields, takeout, channel);
+  const selected = rejected ? null : settledAmount(clean, fields, takeout);
   const purchasePriceCents = selected?.cents ?? null;
   const priceCurrency = selected?.currency;
   let storeName: string | null = null,
@@ -419,7 +454,7 @@ export function parsePayment(
 
     const rank = text.startsWith("创建")
       ? 1
-      : text.startsWith(takeout ? "下单" : "付款")
+      : /^(付款|支付)/.test(text)
         ? 3
         : 2;
     if (timestamp.test(text) && rank > timeRank) {
@@ -469,18 +504,20 @@ export function parsePayment(
         (!storeName &&
           !restricted &&
           zone === "hero" &&
-          !wallet.test(text) &&
+          text !== channel &&
           !delivery.test(text) &&
           !receiptHeader.test(text) &&
           !counted &&
           !refund.test(text) &&
           !help.test(text))) &&
       safeLabel(candidate) &&
-      (candidate.length >= 4 || /[a-z]/i.test(candidate))
+      (candidate.length >= 4 ||
+        /[a-z]/i.test(candidate) ||
+        (explicit && /^收款(?:商户|商家|单位)/.test(key)))
     )
       storeName = candidate;
   }
-  name ??= storeName;
+  name = storeName ?? name;
   const [quickPreset, suggestedTags] = scene(
     name,
     storeName,
@@ -491,26 +528,29 @@ export function parsePayment(
     [name, purchasePriceCents !== null, purchaseDate, channel].filter(Boolean)
       .length / 4;
   return {
-    recognitionMode: "order_screenshot",
-    reviewReason: purchasePriceCents === null ? "payment" : null,
-    sourceEngine: "ocr",
-    itemKind: "instant",
-    channel,
-    name,
-    storeName,
-    purchasePriceCents,
-    priceCurrency,
-    purchaseDate,
-    occurredTime,
-    quickPreset,
-    suggestedTags,
-    titleTruncated: false,
-    skuSpec: null,
-    thumbnailCropBox: null,
-    imageLabels: [],
-    modelHints: [],
-    suggestedCategoryId: "other",
-    confidence,
-    warnings: confidence === 1 ? [] : ["partial"],
+    rejected,
+    result: {
+      recognitionMode: "order_screenshot",
+      reviewReason: purchasePriceCents === null ? "payment" : null,
+      sourceEngine: "ocr",
+      itemKind: "instant",
+      channel,
+      name,
+      storeName,
+      purchasePriceCents,
+      priceCurrency,
+      purchaseDate,
+      occurredTime,
+      quickPreset,
+      suggestedTags,
+      titleTruncated: false,
+      skuSpec: null,
+      thumbnailCropBox: null,
+      imageLabels: [],
+      modelHints: [],
+      suggestedCategoryId: "other",
+      confidence,
+      warnings: confidence === 1 ? [] : ["partial"],
+    },
   };
 }
