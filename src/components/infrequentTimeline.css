@@ -1,0 +1,120 @@
+.usage-time {
+  min-width: 0;
+  color: var(--ink);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.usage-time header,
+.usage-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.usage-time header {
+  margin-top: 18px;
+  border-top: 1px solid var(--hairline);
+  padding-top: 12px;
+}
+.usage-time h3,
+.usage-time legend {
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+.usage-time p,
+.usage-time small {
+  color: var(--muted);
+  display: block;
+  margin: 4px 0;
+  font-size: 0.8125rem;
+}
+.usage-time strong {
+  display: block;
+  margin-top: 12px;
+}
+.usage-time svg {
+  width: 100%;
+  height: 48px;
+  color: var(--accent);
+}
+.usage-time button,
+.usage-time input {
+  min-height: 52px;
+  min-width: 0;
+  border-radius: 14px;
+  color: var(--accent);
+  padding: 6px;
+}
+.usage-controls {
+  margin: 14px 0;
+}
+.usage-controls > * {
+  flex: 1 1 6em;
+  min-width: 0;
+}
+.usage-controls label {
+  flex-basis: 10em;
+  align-self: flex-start;
+}
+.usage-controls input,
+.usage-controls button {
+  width: 100%;
+  background: var(--raised);
+}
+.usage-time button[aria-pressed="true"] {
+  background: var(--selected);
+}
+.usage-time .usage-primary {
+  background: var(--ui-action);
+  color: var(--on-brand);
+  width: 100%;
+  font-weight: 600;
+}
+.usage-time .usage-row {
+  position: relative;
+  width: 100%;
+  min-height: 66px;
+  padding: 10px 0 10px 22px;
+  text-align: left;
+  color: var(--ink);
+}
+.usage-row::before,
+.usage-row::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--hairline);
+}
+.usage-row::after {
+  top: 18px;
+  left: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--line);
+}
+.usage-time li:first-child .usage-row::after {
+  background: var(--accent);
+}
+.usage-time li:first-child .usage-row::before {
+  top: 20px;
+}
+.usage-time li:last-child .usage-row::before {
+  height: 20px;
+}
+.usage-time li:only-child .usage-row::before {
+  display: none;
+}
+.usage-time [role="alert"] {
+  color: var(--danger);
+}
+.usage-time :focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
