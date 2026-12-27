@@ -33,14 +33,9 @@ it.each([
       "durable",
       currency,
     );
-    expect(
-      applyScan(
-        draft,
-        { ...order, purchasePriceCents: price },
-        undefined,
-        currency,
-      ).paid,
-    ).toBe(expected === null ? "" : currency === "JPY" ? "15" : "15.00");
+    expect(applyScan(draft, order).paid).toBe(
+      expected === null ? "" : currency === "JPY" ? "15" : "15.00",
+    );
   },
 );
 it("leaves ambiguous currency and unattached prices empty", () => {
@@ -56,29 +51,70 @@ it("leaves ambiguous currency and unattached prices empty", () => {
       lines: [{ text, box: { x: 0.1, y: 0.2, width: 0.6, height: 0.04 } }],
     };
     expect(
-      screenshotPrice(raw, { purchasePriceCents: 1500, channel: null }, target),
+      screenshotPrice(raw, { purchasePriceCents: 1500 }, target),
     ).toBeNull();
     expect(
-      screenshotPrice(raw, { purchasePriceCents: null, channel: null }, target),
+      screenshotPrice(raw, { purchasePriceCents: null }, target),
     ).toBeNull();
   }
 });
 it.each(["微信支付", "支付宝", null])(
   "retains an unsigned currency only for a known wallet debit %s",
   (channel) => {
-    const raw = {
-      imageWidth: 480,
-      imageHeight: 800,
-      lines: [
-        { text: "-18.50", box: { x: 0.1, y: 0.1, width: 0.5, height: 0.05 } },
-      ],
-    };
-    const order = {
-      itemKind: "instant" as const,
-      channel,
-      purchasePriceCents: 1850,
-    };
-    expect(screenshotPrice(raw, order, "CNY")).toBe(channel ? 1850 : null);
-    expect(screenshotPrice(raw, order, "JPY")).toBeNull();
+    const order = receipt(
+      ...(channel ? [channel] : []),
+      "账单详情",
+      "当前状态 支付成功",
+      "-18.50",
+      "付款时间 2026-02-03 09:05:30",
+    );
+    expect(order.purchasePriceCents).toBe(1850);
+    expect(screenshotPrice(order, "CNY")).toBe(channel ? 1850 : null);
+    expect(screenshotPrice(order, "JPY")).toBeNull();
   },
 );
+
+function receipt(...rows: string[]) {
+  return parseOrderScreenshot({
+    imageWidth: 480,
+    imageHeight: 800,
+    lines: rows.map((text, i) => ({
+      text,
+      box: { x: 0.3, y: 0.1 + i * 0.055, width: 0.4, height: 0.03 },
+    })),
+  });
+}
+it.each(["支付金额 ¥15", "运费 ¥15", "-¥15"])(
+  "never borrows the unit of %s for an unmarked actual debit",
+  (other) => {
+    const result = receipt("账单详情", "当前状态 支付成功", other, "实付 15");
+    expect(result.purchasePriceCents).toBe(1500);
+    expect(screenshotPrice(result, "CNY")).toBeNull();
+  },
+);
+it.each([
+  ["实付 ¥15 JPY 运费 ¥15 CNY", "JPY"],
+  ["实付 ¥15 日圆", "JPY"],
+  ["实付 ¥15 日币", "JPY"],
+  ["实付 CNY ¥15 JPY", undefined],
+  ["实付 ¥15 KRW", undefined],
+  ["实付 ¥15 运费 ¥15 JPY", "CNY"],
+] as const)("binds the price to its own value slot %s", (text, expected) => {
+  const result = receipt("京东", "合成商品", text);
+  expect(result.purchasePriceCents).toBe(1500);
+  expect(result.priceCurrency).toBe(expected);
+  expect(screenshotPrice(result, "CNY")).toBe(expected === "CNY" ? 1500 : null);
+  expect(screenshotPrice(result, "JPY")).toBe(expected === "JPY" ? 15 : null);
+});
+it("does not consult the image after choosing the amount", () => {
+  const result = receipt("京东", "合成商品", "实付款", "¥15 JPY", "运费 ¥15");
+  const raw = {
+    imageWidth: 480,
+    imageHeight: 800,
+    get lines(): never {
+      throw Error("image revisited");
+    },
+  };
+  expect(screenshotPrice(raw, result, "JPY")).toBe(15);
+  expect(screenshotPrice(raw, result, "CNY")).toBeNull();
+});

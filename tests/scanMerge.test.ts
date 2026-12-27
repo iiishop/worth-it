@@ -15,6 +15,7 @@ const order = {
   name: "合成耳机",
   channel: "京东",
   purchasePriceCents: 0,
+  priceCurrency: "CNY" as const,
   purchaseDate: "2025-01-01",
 };
 it("releases values owned by a previous image without changing explicit edits", () => {

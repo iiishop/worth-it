@@ -47,12 +47,15 @@ function visualRows(lines: OcrLine[], blocked: Set<OcrLine>) {
 // label cannot stand in for the value of an unfinished identity field.
 function incompleteIdentity(text: string) {
   const fields = text.split(/[,，;；|]+/u);
-  let seen = 0;
   for (const field of fields) {
-    const tokens = field.match(/[\p{L}]+|\d+|[:#]|[^\s]/gu) ?? [];
+    // A contiguous label is one field regardless of how many identity
+    // words it contains. A split label with no clear boundary stays private.
+    if (!personal.test(field.replace(/\s/g, ""))) continue;
+    const tokens = field.match(/[\p{L}]+|\d+|[^\s]/gu)!;
+    let start = 0;
     for (const [index, label] of tokens.entries()) {
       if (!personal.test(label + ":")) continue;
-      seen++;
+      if (personal.test(tokens.slice(start, index).join(""))) return true;
       let next = index + 1;
       if (/^[:#]$/.test(tokens[next])) next++;
       const value = tokens[next];
@@ -74,15 +77,11 @@ function incompleteIdentity(text: string) {
         )
       )
         return true;
+      start = next + 1;
     }
+    if (personal.test(tokens.slice(start).join(""))) return true;
   }
-  // Any additional marker visible only after joining split glyphs is
-  // ambiguous. Do not let a different completed field clear it.
-  const compact = text.replace(/\s/g, "");
-  return (
-    !seen ||
-    [...compact.matchAll(new RegExp(personal.source, "gi"))].length > seen
-  );
+  return false;
 }
 const quantityHeader = /^(?:持仓数量|持股数|持有份额|持仓份额|份额)$/;
 const costHeader = /^(?:成本价|成本均价|单位成本|平均成本)$/;

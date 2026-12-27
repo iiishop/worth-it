@@ -1,3 +1,4 @@
+import { orderCurrency } from "./screenshotPrice";
 import { parsePayment } from "./payment";
 import {
   orderMarker,
@@ -85,6 +86,7 @@ function facts(lines: OcrLine[], channel: string | null) {
       ? ["创建时间", "付款时间", "下单时间", "支付时间"]
       : ["下单时间", "拼单时间", "付款时间", "支付时间", "创建时间"];
   const payments: Payment[] = [];
+  let priceCurrency: OrderScreenshotParseResult["priceCurrency"];
   let priceRank = 0,
     dateRank = 0;
   let purchaseDate: string | null = null,
@@ -145,11 +147,12 @@ function facts(lines: OcrLine[], channel: string | null) {
       });
       if (rank > priceRank) {
         purchasePriceCents = cents;
+        priceCurrency = orderCurrency(value, channel);
         priceRank = rank;
       }
     }
   }
-  return { purchaseDate, purchasePriceCents, payments };
+  return { purchaseDate, purchasePriceCents, priceCurrency, payments };
 }
 
 function inferBox(
@@ -479,6 +482,7 @@ export function parseOrderScreenshot(
   const {
     purchaseDate,
     purchasePriceCents: price,
+    priceCurrency,
     payments,
   } = facts(factLines, channel);
   const merchantIndex = lines.findIndex(({ text }) => store.test(text));
@@ -577,6 +581,7 @@ export function parseOrderScreenshot(
     imageLabels,
     name,
     titleTruncated,
+    priceCurrency,
     purchasePriceCents,
     purchaseDate,
     channel,

@@ -146,10 +146,13 @@ const excluded =
 // does not close the field and its amount may still wrap onto the next row.
 const inlineDetailAmount = /¥\s*[-−]?\s*\d|\d\.\d|\d\s*(?:元|$)/;
 function settledAmount(clean: string[], takeout: boolean) {
-  const actual = new Set<number>();
-  const nominal = new Set<number>();
-  const debits = new Set<number>();
-  const success = new Set<number>();
+  // Keep evidence in the same tier as the value. Excluded or superseded
+  // amounts cannot lend their unit to a settlement.
+  type Amount = { cents: number; marked: boolean };
+  const actual: Amount[] = [];
+  const nominal: Amount[] = [];
+  const debits: Amount[] = [];
+  const success: Amount[] = [];
   let restricted = false;
   for (let i = 0; i < clean.length; i++) {
     const text = clean[i];
@@ -182,16 +185,17 @@ function settledAmount(clean: string[], takeout: boolean) {
       continue;
     }
     const cents = toFen(raw.match(money)?.[1]);
-    if (cents !== undefined) target.add(cents);
+    if (cents !== undefined) target.push({ cents, marked: /[¥元]/.test(raw) });
   }
 
   // Actual payment supersedes nominal figures. Independent debits must
   // agree with each other and with whichever labelled amount applies.
-  const candidates = new Set(
-    actual.size ? actual : nominal.size ? nominal : success,
-  );
-  for (const cents of debits) candidates.add(cents);
-  return candidates.size === 1 ? [...candidates][0] : null;
+  const labelled = actual.length ? actual : nominal.length ? nominal : success;
+  const candidates = [...labelled, ...debits];
+  const selected = candidates[0];
+  return selected && candidates.every((row) => row.cents === selected.cents)
+    ? selected
+    : null;
 }
 
 // Admit only merchant and dish slots. A wallet screenshot never falls back
@@ -240,7 +244,13 @@ export function parsePayment(
   const page = receiptPage(clean, platformFact, rejected);
   if (!page) return null;
   const { channel, takeout } = page;
-  const purchasePriceCents = rejected ? null : settledAmount(clean, takeout);
+  const selected = rejected ? null : settledAmount(clean, takeout);
+  const purchasePriceCents = selected?.cents ?? null;
+  const priceCurrency =
+    selected &&
+    (selected.marked || channel === "微信支付" || channel === "支付宝")
+      ? "CNY"
+      : undefined;
   let storeName: string | null = null,
     name: string | null = null,
     purchaseDate: string | null = null,
@@ -322,6 +332,7 @@ export function parsePayment(
     name,
     storeName,
     purchasePriceCents,
+    priceCurrency,
     purchaseDate,
     occurredTime,
     quickPreset,

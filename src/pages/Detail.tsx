@@ -247,8 +247,7 @@ export function Detail({
       const result = await recognizeText({ dataUrl });
       if (task.signal.aborted) return;
       const value =
-        result &&
-        screenshotPrice(result, parseOrderScreenshot(result), item.currency);
+        result && screenshotPrice(parseOrderScreenshot(result), item.currency);
       if (value === null) report("未识别到明确价格或币种不符，请手动改价");
       else
         change({

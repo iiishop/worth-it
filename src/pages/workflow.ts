@@ -1,3 +1,4 @@
+import { screenshotPrice } from "../services/screenshotPrice";
 import { recommendItemKind } from "../domain/itemKind";
 import { objectClass } from "../data/categoryStats";
 import type { Library } from "../data/library";
@@ -414,15 +415,13 @@ export function applyScan(
   d: Draft,
   result: import("../services/orderScreenshotTypes").OrderScreenshotParseResult,
   image?: string,
-  scanCurrency: Currency = "CNY",
+  priceMinor = screenshotPrice(result, d.base?.currency ?? d.baseCurrency),
 ): Draft {
   const fields: Scan["fields"] = {};
   if (result.name) fields.name = result.name;
-  if (
-    result.purchasePriceCents !== null &&
-    scanCurrency === (d.base?.currency ?? d.baseCurrency)
-  )
-    fields.paid = amount(result.purchasePriceCents, scanCurrency);
+  const currency = d.base?.currency ?? d.baseCurrency;
+  if (priceMinor !== null && result.priceCurrency === currency)
+    fields.paid = amount(priceMinor, currency);
   if (result.purchaseDate) fields.date = result.purchaseDate;
   if (result.channel) fields.channel = result.channel;
   if (result.suggestedCategoryId && result.suggestedCategoryId !== "other")
@@ -457,7 +456,10 @@ export function applyScan(
     if (!next.manual.has("scene")) next.scene = result.quickPreset;
   }
   next.scan = {
-    orderTotalCents: result.orderTotalCents,
+    orderTotalCents:
+      currency === "CNY" && result.priceCurrency === currency
+        ? result.orderTotalCents
+        : undefined,
     payment: !!result.itemKind,
     suggestedTags: result.suggestedTags,
     fields,
