@@ -283,3 +283,25 @@ it("does not stitch a payment label across a mask or a distant group", () => {
   });
   expect(r.reviewReason).toBeNull();
 });
+
+// ML Kit can preserve the payment verb while corrupting its qualifier.
+// Unclassified payment scope is unsafe even if an amount is legible.
+it.each(["台井支付", "未知付款", "跨店支付"])(
+  "asks for confirmation for an unresolved payment label %s",
+  (label) => {
+    expect(receipt(["京东", "合成耳机", label, "实付款 ¥88"])).toMatchObject({
+      reviewReason: "payment",
+      purchasePriceCents: null,
+      thumbnailCropBox: null,
+    });
+  },
+);
+it.each(["微信支付", "支付宝付款", "多多支付", "京东支付"])(
+  "does not confuse a payment method with payment scope: %s",
+  (label) => {
+    expect(receipt(["合成耳机", label, "实付款 ¥88"])).toMatchObject({
+      reviewReason: null,
+      purchasePriceCents: 8800,
+    });
+  },
+);

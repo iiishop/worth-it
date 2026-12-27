@@ -52,6 +52,11 @@ function counts(text: string) {
 }
 
 const merged = ["合并支付", "合并付款", "合单", "多件商品", "多笔订单"];
+// An isolated payment qualifier can survive OCR only in part. Known
+// payment methods identify a channel, not the number of purchases.
+const paymentLabel = /^([\p{Script=Han}]{2,})(?:支付|付款)[:：]?$/u;
+const paymentMethod =
+  /^(?:微信|支付宝|多多|京东|云闪付|银联|银行卡|余额|现金|花呗|实际|在线)$/;
 function mergedPayment(rows: OcrLine[], start: number) {
   let part = rows[start].text.replace(/\s/g, "");
   for (let i = start; part; i++) {
@@ -138,6 +143,8 @@ export function reviewOrder(
   for (const [i, row] of rows.entries()) {
     const compact = row.text.replace(/\s/g, "");
     if (mergedPayment(rows, i)) return "products";
+    const label = paymentLabel.exec(compact);
+    if (label && !paymentMethod.test(label[1])) return "payment";
     for (const match of compact.matchAll(total))
       if (!single(match[1])) return "quantity";
     if (/数量:?$|×$/.test(compact)) return "quantity";
