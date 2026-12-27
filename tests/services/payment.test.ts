@@ -321,3 +321,110 @@ it("does not use a merchant's marketplace name to reroute a failed wallet bill",
     ),
   ).toMatchObject({ channel: "微信支付", purchasePriceCents: null });
 });
+it("keeps a cropped receipt private without borrowing a platform from a reference", () => {
+  const r = parse(
+    "商户全称",
+    "京东超市",
+    "支付金额 ¥42",
+    "支付宝交易号 SYNTH",
+    "付款时间 2026-02-04 11:08",
+  );
+  expect(r).toMatchObject({
+    itemKind: "instant",
+    channel: null,
+    storeName: "京东超市",
+    purchasePriceCents: 4200,
+    thumbnailCropBox: null,
+    skuSpec: null,
+  });
+  expect(JSON.stringify(r)).not.toContain("SYNTH");
+});
+it("does not infer an order from a bare transaction reference", () => {
+  const r = parse("支付宝交易号 SYNTH", "合成甲");
+  expect(r.channel).toBeNull();
+  expect(r.name).toBeNull();
+});
+it("keeps a takeout page when the merchant and payment method name other platforms", () => {
+  expect(
+    parse(
+      "美团外卖",
+      "订单详情",
+      "店铺 京东超市",
+      "菜品 牛肉面",
+      "支付方式 支付宝",
+      "实付 ¥20",
+      "下单时间 2026-01-01 12:00",
+    ),
+  ).toMatchObject({
+    channel: "美团外卖",
+    storeName: "京东超市",
+    name: "牛肉面",
+    purchasePriceCents: 2000,
+  });
+});
+it.each(["未结算", "已撤销", "已取消", "未成功", "交易失败"])(
+  "vetoes a wrapped takeout status %s despite success",
+  (status) => {
+    expect(
+      parse(
+        "饿了么",
+        "支付成功",
+        "实际支付金额 30",
+        "交易状态",
+        status,
+        "支付金额 ¥36",
+      ),
+    ).toMatchObject({ purchasePriceCents: null, warnings: ["partial"] });
+  },
+);
+it("keeps an amount tied to its own field and rejects unsigned item prices", () => {
+  expect(
+    parse("微信支付", "示例饭馆", "牛肉面 ×1", "¥20", "订单小计", "¥18")
+      .purchasePriceCents,
+  ).toBeNull();
+  expect(
+    parse(
+      "支付宝",
+      "支付成功",
+      "¥15",
+      "实际付款金额:",
+      "¥12",
+      "实付款 ¥12",
+      "商户单号",
+      "1234",
+    ).purchasePriceCents,
+  ).toBe(1200);
+  expect(
+    parse("微信支付", "支付金额 ¥23", "付款金额 ¥25", "-20.00")
+      .purchasePriceCents,
+  ).toBeNull();
+});
+it("does not turn an order payment entry into a wallet page", () => {
+  expect(
+    parse(
+      "订单详情",
+      "合成背包",
+      "支付方式",
+      "微信支付",
+      "实付 ¥81",
+      "账单详情",
+      "下单时间 2026-04-04",
+    ),
+  ).toMatchObject({
+    name: "合成背包",
+    purchasePriceCents: 8100,
+    channel: null,
+  });
+});
+it("separates a success notice from an unlabelled takeout unit price", () => {
+  expect(
+    parse("美团外卖", "支付成功", "¥20", "牛肉面 ×1").purchasePriceCents,
+  ).toBeNull();
+  expect(parse("微信支付", "支付成功", "¥15").purchasePriceCents).toBe(1500);
+  expect(parse("微信支付", "实付").purchasePriceCents).toBeNull();
+});
+it("routes a generic marketplace product using its header without relying on its name", () => {
+  expect(
+    parse("JD", "合成文具", "实付 ¥80", "微信支付", "账单详情"),
+  ).toMatchObject({ name: "合成文具", channel: "京东" });
+});

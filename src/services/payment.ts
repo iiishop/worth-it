@@ -6,21 +6,93 @@ import type {
 } from "./orderScreenshotTypes";
 import { toFen } from "./shareText";
 
-const delivery = /美团外卖|饿了么/;
-const wallet = /^(?:微信支付|支付宝)(?!交易号)/;
-const marker = /^(?:支付成功|账单详情|当前状态|商户全称|付款成功)/;
+const delivery = /^(美团外卖|饿了么)/;
+const wallet = /^(微信支付|支付宝)(?!交易号)/;
+const receiptHeader = /^(?:账单详情|支付成功|付款成功|交易详情)/;
+const orderHeader =
+  /^(?:订单详情|订单信息|商品详情|商品信息|下单时间|拼单时间|支付方式|付款方式)/;
 const merchant =
   /^(?:商户全称|商户名称|商家名称|收款商家|收款方|商家|店铺名称|店铺|商户)[:\s]*/;
+const merchantField = new RegExp(merchant.source + "$");
 const business =
   /(?:公司|商行|商店|店|餐厅|食堂|厨房|餐饮|茶饮|饭馆|咖啡|面馆|超市|便利|商场|出行|打车|地铁|公交|交通|出租车|奶茶|汉堡|快餐|小吃|烘焙)(?:\([^()]+\))?$/;
 const dish = /^(?:主菜品?|菜品(?:名称)?|商品名称)[:\s]*/;
-const paid =
-  /^(?:实付(?:款|金额)?|付款金额|支付金额|消费金额|订单实付|支付成功|付款成功)[:\s]*/;
-const unpaid =
-  /(?:未|待|等待|尚未)(?:支付|付款)|(?:支付|付款|交易|订单)(?:已)?(?:失败|关闭|取消|超时|未完成)|已取消|已关闭/;
-const notTotal =
-  /优惠|折扣|原价|退款|减免|立减|运费|余额|配送费|订单金额|商品金额|小计/;
 const timestamp = /^(?:下单|付款|支付|交易|创建)时间[:\s]*/;
+
+// Resolve the document independently of money and of the merchant value.
+// An order can link to a bill or name a wallet as its payment method.
+type PlatformFact = (text: string) => string | null;
+function receiptPage(texts: string[], platformFact: PlatformFact) {
+  // A wrapped merchant value is never a page heading.
+  const fields = texts.filter(
+    (_, i) => !merchantField.test(texts[i - 1] ?? ""),
+  );
+  const takeout = fields.find((t) => delivery.test(t));
+  if (takeout) return { channel: takeout.match(delivery)![1], takeout: true };
+  const header = fields.find(
+    (t) =>
+      platformFact(t) ||
+      orderHeader.test(t) ||
+      wallet.test(t) ||
+      receiptHeader.test(t),
+  );
+  if (header && (platformFact(header) || orderHeader.test(header))) return null;
+  const billFields = fields.some((t) =>
+    /^(?:当前状态|交易状态|商户全称|商户名称|支付金额|付款金额)/.test(t),
+  );
+  if (!header && !billFields) return null;
+  const app = fields.find((t) => wallet.test(t));
+  return { channel: app?.match(wallet)?.[1] ?? null, takeout: false };
+}
+
+// Status labels can be split from their values. Inspect each status locally
+// so a merchant or a different field cannot complete a status phrase.
+const statusLabel = /^(?:当前|交易|支付|付款|订单)?状态:?/;
+const unsettled =
+  /^(?:(?:支付|付款|交易|订单|结算)?(?:已|尚)?(?:失败|关闭|取消|撤销|超时|未成功|未完成|未结算|未支付|未付款|不成功)|(?:等待|待|未)(?:支付|付款|结算))/;
+function vetoed(texts: string[]) {
+  // A standalone value and the suffix of a status label have identical meaning.
+  return texts.some((text) =>
+    unsettled.test(text.replace(/\s/g, "").replace(statusLabel, "")),
+  );
+}
+
+// Each label is consumed once, including its immediately adjacent value.
+// The first capture identifies the final tier; the second is nominal.
+const totalLabel =
+  /^(?:((?:订单)?(?:实付|实际(?:支付|付款))(?:款|金额)?)|((?:支付|付款|消费)金额)|(?:支付|付款)成功)[:\s]*/;
+const money = /^[-−]?\s*¥?\s*([\d,.]+)\s*元?$/;
+const debit = /^[-−]\s*¥?\s*([\d,.]+)\s*元?$/;
+const excluded =
+  /优惠|折扣|原价|退款|减免|立减|运费|余额|配送费|订单金额|商品金额|小计/;
+function settledAmount(clean: string[], takeout: boolean) {
+  if (vetoed(clean)) return null;
+  const final = new Set<number>(),
+    nominal = new Set<number>(),
+    standalone = new Set<number>();
+  let restricted = false;
+  for (const [i, text] of clean.entries()) {
+    if (!text) {
+      restricted = true;
+      continue;
+    }
+    const label = text.match(totalLabel);
+    if (label) {
+      if (takeout && !label[1] && !label[2]) continue;
+      const raw = text.slice(label[0].length) || clean[i + 1] || "";
+      const cents = toFen(raw.match(money)?.[1]);
+      if (cents !== undefined) {
+        const tier = label[1] ? final : label[2] ? nominal : standalone;
+        tier.add(cents);
+      }
+    } else if (!takeout && !restricted && !excluded.test(clean[i - 1] ?? "")) {
+      const cents = toFen(text.match(debit)?.[1]);
+      if (cents !== undefined) standalone.add(cents);
+    }
+  }
+  const best = final.size ? final : nominal.size ? nominal : standalone;
+  return best.size === 1 ? [...best][0] : null;
+}
 
 // Admit only merchant and dish slots. A wallet screenshot never falls back
 // to free-form product title, specification, OCR hints or a thumbnail.
@@ -61,23 +133,17 @@ function scene(
 export function parsePayment(
   rows: OcrLine[],
   blocked: ReadonlySet<OcrLine>,
+  platformFact: PlatformFact,
 ): OrderScreenshotParseResult | null {
-  const texts = rows.map((row) => row.text);
-  const platform = texts.find((t) => delivery.test(t))?.match(delivery)?.[0];
-  const app = texts.find((t) => wallet.test(t))?.match(wallet)?.[0];
-  if (!platform && !app && !texts.some((t) => marker.test(t))) return null;
-  const channel = platform ?? app ?? null;
-
   const clean = rows.map((row) => (blocked.has(row) ? "" : row.text));
+  const page = receiptPage(clean, platformFact);
+  if (!page) return null;
+  const { channel, takeout } = page;
+  const purchasePriceCents = settledAmount(clean, takeout);
   let storeName: string | null = null,
     name: string | null = null,
     purchaseDate: string | null = null,
     occurredTime: string | undefined;
-  // Keep distinct values within each tier. A contradiction at the strongest
-  // tier requires confirmation, never a fallback to a lower-ranked price.
-  const actual = new Set<number>(),
-    labeledAmounts = new Set<number>(),
-    standalone = new Set<number>();
   let restricted = false;
   let timeRank = 0;
   for (const [index, text] of clean.entries()) {
@@ -87,7 +153,7 @@ export function parsePayment(
     const field = (pattern: RegExp) => text.replace(pattern, "").trim() || next;
     const rank = text.startsWith("创建")
       ? 1
-      : text.startsWith(platform ? "下单" : "付款")
+      : text.startsWith(takeout ? "下单" : "付款")
         ? 3
         : 2;
     if (timestamp.test(text) && rank > timeRank) {
@@ -114,21 +180,6 @@ export function parsePayment(
         }
       }
     }
-    if (paid.test(text)) {
-      const value = field(paid).match(/^[-−]?\s*¥?\s*([\d,.]+)\s*元?$/);
-      const cents = toFen(value?.[1]);
-      if (cents !== undefined)
-        (/^(?:订单)?实付/.test(text) ? actual : labeledAmounts).add(cents);
-    } else if (
-      !platform &&
-      !restricted &&
-      !notTotal.test(clean[index - 1] ?? "")
-    ) {
-      // Takeout item prices and fees can occupy separate, unlabelled rows.
-      const value = text.match(/^(?:[-−]\s*¥?|¥)\s*([\d,.]+)\s*元?$/);
-      const cents = toFen(value?.[1]);
-      if (cents !== undefined) standalone.add(cents);
-    }
     const labeled = merchant.test(text);
     const candidate = labeled ? field(merchant) : text;
     if (
@@ -138,7 +189,7 @@ export function parsePayment(
     ) {
       storeName = candidate;
     }
-    if (platform && !name) {
+    if (takeout && !name) {
       const dishText = (dish.test(text) ? field(dish) : text)
         .replace(/\s*(?:[×xX*]\s*\d+|¥\s*[\d.]+).*$/, "")
         .trim();
@@ -154,19 +205,10 @@ export function parsePayment(
     }
   }
   name ??= storeName;
-  const amounts = actual.size
-    ? actual
-    : labeledAmounts.size
-      ? labeledAmounts
-      : standalone;
-  const purchasePriceCents =
-    amounts.size === 1 && !unpaid.test(texts.join("").replace(/\s/g, ""))
-      ? [...amounts][0]
-      : null;
   const [quickPreset, suggestedTags] = scene(
     [name, storeName].join(" "),
     occurredTime,
-    !!platform,
+    takeout,
   );
   const confidence =
     [name, purchasePriceCents !== null, purchaseDate, channel].filter(Boolean)
