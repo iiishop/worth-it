@@ -158,6 +158,16 @@ async function check(zone, stamp, date, time, width, price, light) {
   await tap("物品");
   await tap("极速记一笔");
   await tap("午餐");
+  const halo = await page.locator(".dock .add").evaluate((button) => {
+    const style = getComputedStyle(button, "::before");
+    return [
+      style.animationIterationCount,
+      style.animationPlayState,
+      style.animationName,
+    ];
+  });
+  assert.notEqual(halo[0], "infinite");
+  assert.ok(halo[1] === "paused" || halo[2] === "none");
   await tap("5");
   await tap("收起");
   await page.locator(".sheet").waitFor({ state: "detached" });

@@ -110,6 +110,12 @@ try {
     assert.match(await hero.textContent(), /已下班.*750.00/);
     await set("10-01T10:00:00");
     assert.match(await hero.textContent(), /法定假日休息中.*¥0.00/);
+    assert.equal(
+      await hero
+        .locator(".earnings-dot")
+        .evaluate((dot) => dot.getAnimations().length),
+      0,
+    );
     await set("10-10T10:00:00");
     assert.match(await hero.textContent(), /调休补班 · 工作中/);
     const visibility = async (hidden) => {

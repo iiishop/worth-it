@@ -1686,8 +1686,13 @@ main[data-rose="true"] {
   inset: -3px;
   border: 1px solid var(--brand);
   border-radius: 50%;
-  animation: halo 2.6s ease-in-out alternate infinite;
+  opacity: 0.18;
+  animation: halo 240ms ease-in-out alternate 2;
   pointer-events: none;
+}
+main[inert] .dock .add:before,
+.dock[inert] .add:before {
+  animation-play-state: paused;
 }
 @keyframes halo {
   from {
