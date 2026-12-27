@@ -541,3 +541,145 @@ it.each(["星港咖啡超市", "便利公交出行", "星云机场地铁餐厅"]
     ).toMatchObject({ quickPreset: "other", suggestedTags: [] });
   },
 );
+
+const roleBill = [...wallet, line("实付 ¥36", 0.1, 0.18), ...heading];
+const settled = { ...review, purchasePriceCents: 3600, reviewReason: null };
+it.each([
+  "部分退款",
+  "全额退款",
+  "退款到账",
+  "已部分退款",
+  "未结算",
+  "支付失败",
+  "支付成功",
+])(
+  "binds the status value %s before interpreting adjacent controls",
+  (state) => {
+    const key = "交易状态";
+    for (const action of ["售后指南", "退款帮助"]) {
+      const fused = state + action;
+      const layouts = [
+        [line(key + "：" + fused, 0.05, 0.46)],
+        [line(key, 0.05, 0.46), line(fused, 0.37, 0.46)],
+        [line(key, 0.05, 0.46), line(fused, 0.37, 0.51)],
+        [
+          line(key, 0.05, 0.46),
+          line(state, 0.37, 0.46),
+          line(action, 0.67, 0.46),
+        ],
+        [line(key + "：" + state, 0.05, 0.46), line(action, 0.67, 0.46)],
+        [line(key + "：" + fused + " 银行卡尾号1234", 0.05, 0.88)],
+      ];
+      for (const layout of layouts) {
+        const rows = [...roleBill, ...layout];
+        for (const input of [
+          rows.slice().reverse(),
+          rows.map(({ text }) => line(text, 0, 0, 0, 0)),
+        ]) {
+          const r = scan(...input);
+          expect(r, layout.map((l) => l.text).join("/")).toMatchObject(
+            state === "支付成功" ? settled : review,
+          );
+          expect(JSON.stringify(r)).not.toContain("1234");
+        }
+      }
+    }
+  },
+);
+it.each([
+  ["部分退款", "规则"],
+  ["全额退款", "说明"],
+  ["退款到账", "时间说明"],
+  ["支付失败", "原因说明"],
+  ["未结算", "常见问题"],
+])(
+  "reassembles a help topic %s without cancelling other evidence",
+  (topic, ending) => {
+    for (const h of [0.016, 0.03]) {
+      const y = 0.89;
+      for (const guide of [
+        [line(topic + ending, 0.1, y, 0.44, h)],
+        [line(topic, 0.1, y, 0.2, h), line(ending, 0.3 + h * 0.7, y, 0.22, h)],
+      ]) {
+        expect(scan(...roleBill, ...guide.reverse())).toMatchObject(settled);
+        for (const fact of [
+          "交易状态：部分退款",
+          "退款去向：银行卡尾号1234",
+          "退款金额 ¥5",
+        ]) {
+          const r = scan(...roleBill, line(fact, 0.07, 0.58), ...guide);
+          expect(r).toMatchObject(review);
+          expect(JSON.stringify(r)).not.toContain("1234");
+        }
+      }
+    }
+  },
+);
+it.each([
+  "已退款",
+  "未结算",
+  "支付失败",
+  "交易状态：部分退款",
+  "退款金额 ¥5",
+  "退款去向：银行卡尾号1234",
+])(
+  "does not merge the independent low fact %s into another control",
+  (fact) => {
+    for (const [x, y] of [
+      [0.68, 0.89],
+      [0.08, 0.94],
+    ]) {
+      const r = scan(
+        ...roleBill,
+        line(fact, 0.08, 0.89, 0.32),
+        line("售后指南", x, y),
+      );
+      expect(r).toMatchObject(review);
+      expect(JSON.stringify(r)).not.toContain("1234");
+    }
+  },
+);
+it.each(["支付失败", "未结算"])(
+  "does not bind a detached guide to an empty status key: %s",
+  (topic) => {
+    const prefix = [...roleBill, line("交易状态", 0.08, 0.49)];
+    for (const guide of [
+      [line(topic + "原因说明", 0.1, 0.89)],
+      [line(topic, 0.1, 0.89, 0.17), line("原因说明", 0.28, 0.89)],
+    ]) {
+      expect(scan(...prefix, ...guide)).toMatchObject(settled);
+    }
+  },
+);
+it("distinguishes contiguous and detached controls at varying text scales", () => {
+  for (const height of [0.016, 0.025, 0.04]) {
+    const topic = line("未结算", 0.1, 0.66, 0.18, height);
+    for (const [gap, expected] of [
+      [height * 0.6, settled],
+      [height * 5, review],
+    ] as const) {
+      expect(
+        scan(
+          ...roleBill,
+          topic,
+          line("常见问题", 0.28 + gap, 0.66, 0.2, height),
+        ),
+      ).toMatchObject(expected);
+    }
+  }
+});
+it("does not reinterpret an action as the value of an empty or successful status", () => {
+  for (const prefix of ["交易状态：", "交易状态：支付成功"]) {
+    expect(
+      scan(...roleBill, line(prefix + "如何申请部分退款", 0.08, 0.5)),
+    ).toMatchObject(settled);
+  }
+});
+it("preserves a completed refund in a masked low control", () => {
+  const result = scan(
+    ...roleBill,
+    line("已退款（银行卡尾号1234）售后指南", 0.08, 0.88),
+  );
+  expect(result).toMatchObject(review);
+  expect(JSON.stringify(result)).not.toContain("1234");
+});

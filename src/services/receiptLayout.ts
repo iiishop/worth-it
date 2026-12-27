@@ -26,6 +26,8 @@ export interface Field {
   value: string;
   zone: "hero" | "detail" | "footer";
   masked: boolean;
+  sources: OcrLine[];
+  guidance: boolean;
 }
 
 // OCR boundaries can fall inside a field or between two fields. Use
@@ -35,26 +37,44 @@ interface Grammar {
   head: RegExp;
   startsField: (text: string) => boolean;
   action: (text: string) => boolean;
+  ownsValue: (key: string, value: string) => boolean;
 }
 function label(text: string, head: RegExp) {
   return (text.match(head) ?? text.match(/^[^:\d]{1,16}:/))?.[0];
 }
-function* segments(row: OcrLine[], { head, startsField, action }: Grammar) {
+// Compare horizontal whitespace to local type size. Only siblings on a
+// single baseline may form a title, never cells in another column or row.
+function neighbours(left: OcrLine, right: OcrLine) {
+  const gap = right.box.x - left.box.x - left.box.width;
+  return gap <= Math.min(left.box.height, right.box.height);
+}
+
+function* segments(row: OcrLine[], grammar: Grammar) {
   let cells: OcrLine[] = [];
   let text = "";
   for (const cell of row) {
     for (const token of cell.text.split(/\s+/)) {
-      const pending = label(text, head);
-      const complete = text && pending !== text;
-      if (
-        text &&
-        (action(token) ||
-          action(text) ||
-          (complete && (startsField(token) || head.test(token))))
-      ) {
-        yield { cells, text };
-        cells = [];
-        text = "";
+      if (text) {
+        const pending = label(text, grammar.head);
+        const open = pending === text;
+        const value = open && grammar.ownsValue(text, token);
+        const last = cells[cells.length - 1];
+        const title =
+          !pending &&
+          last !== cell &&
+          neighbours(last, cell) &&
+          grammar.action(token);
+        if (
+          !value &&
+          !title &&
+          (grammar.action(token) ||
+            grammar.action(text) ||
+            (!open && (grammar.startsField(token) || grammar.head.test(token))))
+        ) {
+          yield { cells, text };
+          cells = [];
+          text = "";
+        }
       }
       if (cells.at(-1) !== cell) cells.push(cell);
       else text += " ";
@@ -62,6 +82,26 @@ function* segments(row: OcrLine[], { head, startsField, action }: Grammar) {
     }
   }
   yield { cells, text };
+}
+
+// Text-only rows have zero height and preserve adjacency by input order.
+// A section gap ends an empty label's claim on the following baseline.
+export function follows(field: Field, next: Field) {
+  const a = field.sources[field.sources.length - 1].box;
+  const b = next.sources[0].box;
+  const height = Math.max(a.height, b.height);
+  return height === 0 || b.y - a.y - a.height <= 2 * height;
+}
+
+export function bindValue(
+  field: Field,
+  value: string,
+  sources: OcrLine[],
+  masked: boolean,
+) {
+  field.value += value;
+  field.sources.push(...sources);
+  field.masked ||= masked;
 }
 
 export function receiptLayout(
@@ -79,14 +119,16 @@ export function receiptLayout(
       const masked = cells.some((line) => blocked.has(line));
       const last = fields.at(-1);
       const match = label(text, grammar.head);
-      const pair = right && right.box.x >= left.box.x + left.box.width - 0.02;
+      const title = !match && grammar.action(text);
+      const pair =
+        right && !title && right.box.x >= left.box.x + left.box.width - 0.02;
       const gap = previous
         ? left.box.y - previous.box.y - previous.box.height
         : 0;
       previous = left;
       const footer =
         !match &&
-        !right &&
+        !pair &&
         left.box.y > 0.78 &&
         (gap > 2 * left.box.height || last?.zone === "footer");
       if (
@@ -100,8 +142,7 @@ export function receiptLayout(
         Math.abs(left.box.x - column.box.x) < 0.055 &&
         !grammar.startsField(text)
       ) {
-        last.value += text;
-        last.masked ||= masked;
+        bindValue(last, text, cells, masked);
         continue;
       }
       column = pair ? right : undefined;
@@ -113,6 +154,9 @@ export function receiptLayout(
         value,
         zone: footer ? "footer" : detail ? "detail" : "hero",
         masked,
+        sources: cells,
+        guidance:
+          title && (footer || (right !== undefined && neighbours(left, right))),
       });
     }
   }

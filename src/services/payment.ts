@@ -1,4 +1,4 @@
-import { receiptLayout, type Field } from "./receiptLayout";
+import { follows, bindValue, receiptLayout, type Field } from "./receiptLayout";
 import { recommendPaymentTags } from "./tagRecommender";
 import { day, type QuickPreset } from "../domain/model";
 import { isPrivateOrderText } from "./orderScreenshotPrivacy";
@@ -74,8 +74,14 @@ const unsettled =
 const stateContext =
   /状态|结果|(?:交易|支付|付款|订单|结算)(?:处理中|中|成功|完成|已|未|失败|取消|关闭|撤销)|^(?:已|未|尚|待|等待|失败|取消|关闭|撤销|超时|不成功)/;
 const evidence = /(?:部分|全额|实际|累计)退款|原路退[回还]|原路返还|退款到账/;
-const help =
-  /(?:规则|说明|政策|入口|须知|帮助|指南|教程|流程|服务|问题)$|^(?:如何|怎么|可|查看|申请|支持|点击|发起).*退款$/;
+const request =
+  /(?<!已)(?:如何|怎么|可|查看|申请|支持|点击|发起)(?:(?!退款).)*退款$/;
+const help = new RegExp(
+  "(?:规则|说明|政策|入口|须知|帮助|指南|教程|流程|服务|问题)$|^" +
+    request.source,
+);
+const refundEvent =
+  /已(?:申请|部分|全额)?退|退款(?:申请)?(?:成功|处理中|中|完成|已)/;
 const quantity = /(?<![×xX*])[×xX*]\s*\d+(?:$|\s|¥)/;
 const unit = /\s*(?:[×xX*]\s*\d+|¥\s*[\d.]+).*$/;
 function compact(text: string) {
@@ -89,9 +95,7 @@ const refundSlot = /^(?:退款|退回|退还)(?:金额|去向|状态|结果)/;
 function confirmed(text: string) {
   return (
     (stateContext.test(text) && unsettled.test(text)) ||
-    /已(?:申请|部分|全额)?退|退款(?:申请)?(?:成功|处理中|中|完成|已)/.test(
-      text,
-    ) ||
+    refundEvent.test(text) ||
     (refundSlot.test(text) && /[¥\d]/.test(text))
   );
 }
@@ -119,14 +123,30 @@ function contentSlot({ key, value }: Field) {
   );
 }
 
+// A status owns the following predicate even when it shares a box with
+// a trailing action. A bare guide or unrelated field is not a status value.
+function statusValue(key: string, raw: string) {
+  const value = compact(raw).replace(request, "");
+  return (
+    status.test(key) &&
+    (unsettled.test(value) ||
+      confirmed(value) ||
+      evidence.test(value) ||
+      refund.test(value))
+  );
+}
+
 // Positive settlement facts survive even inside an annotation or a masked
 // line. Only join incomplete tokens, never remove a neighbouring field.
 function vetoed(fields: Field[]) {
   return fields.some((field, i) => {
     const { key, value } = field;
-    if (refundSlot.test(key)) return true;
+    if (refundSlot.test(key) || statusValue(key, value)) return true;
     if (contentSlot(field)) return false;
     let text = compact(key + value);
+    if (refundEvent.test(text)) return true;
+    if (field.guidance && !refundSlot.test(text)) return false;
+    if (status.test(key)) text = text.replace(request, "");
     if (
       /(?:申请|原|未|待|已|原路|退|部分|全额)$/.test(text) ||
       /^(?:退款|申请退款|原路退回)$/.test(text)
@@ -134,6 +154,7 @@ function vetoed(fields: Field[]) {
       const next = fields[i + 1];
       if (
         next &&
+        follows(field, next) &&
         !next.key &&
         /^(?:成功|处理中|中|支付|付款|路|退|规则|到账时间说明|说明)/.test(
           next.value,
@@ -263,13 +284,21 @@ export function parsePayment(
     head,
     startsField,
     action: (text) => help.test(text),
+    ownsValue: statusValue,
   });
   // Text-only OCR may put a label on its own line. A new settlement
   // field always wins over an empty merchant or item slot.
   for (let i = 0; i < fields.length; i++) {
     const f = fields[i],
       next = fields[i + 1];
-    if (!next || next.key || f.value || !f.key || startsField(next.value))
+    if (
+      !next ||
+      next.key ||
+      f.value ||
+      !f.key ||
+      !follows(f, next) ||
+      (startsField(next.value) && !statusValue(f.key, next.value))
+    )
       continue;
     if (
       merchant.test(f.key) ||
@@ -278,8 +307,7 @@ export function parsePayment(
       timestamp.test(f.key) ||
       paymentMethod.test(f.key)
     ) {
-      f.value = next.value;
-      f.masked ||= next.masked;
+      bindValue(f, next.value, next.sources, next.masked);
       fields.splice(i + 1, 1);
     }
   }
