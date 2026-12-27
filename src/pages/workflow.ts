@@ -366,7 +366,7 @@ export function validate(
   const item: ItemRecord = {
     currency,
     fxRateToBase: rate ?? "",
-    priorRates: d.manualRate ? undefined : existing.purchase?.priorRates,
+    priorRates: existing.purchase?.priorRates,
     baseCurrency: d.base?.baseCurrency ?? d.baseCurrency,
     itemKind: d.kind,
     isReceivedGift: durable && d.gift,
@@ -405,10 +405,9 @@ export function validate(
           soldDate: d.end,
           resalePrice: d.unknown ? undefined : refund,
           resaleCurrency: d.resaleCurrency,
-          priorResaleRates:
-            d.unknown || d.manualSale
-              ? undefined
-              : existing.sale?.priorResaleRates,
+          priorResaleRates: d.unknown
+            ? undefined
+            : existing.sale?.priorResaleRates,
           resaleFxRateToBase: d.unknown
             ? undefined
             : existing.sale &&

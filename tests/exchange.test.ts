@@ -133,3 +133,109 @@ it("preserves the unit of old snapshots and intervening non-sale flows", async (
     await db.delete();
   }
 });
+
+const sold = {
+  ...item,
+  status: "sold" as const,
+  purchaseDate: "2026-06-01",
+  soldDate: "2026-06-11",
+  currency: "USD" as const,
+  purchasePrice: 10000,
+  fxRateToBase: "7.20",
+  resaleCurrency: "USD" as const,
+  resalePrice: 5000,
+  resaleFxRateToBase: 7.4,
+};
+it.each([
+  ["reapply purchase", "0.92", undefined],
+  ["reapply sale", undefined, "0.92"],
+  ["edit both", "0.95", "0.97"],
+] as const)(
+  "preserves independent locks on base round trips: %s",
+  async (_, manualRate, manualSale) => {
+    const db = new Library(crypto.randomUUID());
+    const today = sold.soldDate;
+    const unexpected = async () => {
+      throw Error("Existing lock was lost");
+    };
+    try {
+      await db.initialize();
+      await db.saveItem(sold);
+      await (
+        await planBase(db, "EUR", async () => ({
+          rate: "0.92",
+          source: "test",
+        }))
+      ).apply();
+      const draft = startDraft(today, await db.items.get(sold.id));
+      const result = validate(edit(draft, { manualRate, manualSale }), today);
+      expect(result.errors).toEqual({});
+      await db.saveItem(result.item);
+      const backup = await db.exportBackup();
+      await db.importBackup(backup);
+      expect(await db.items.get(sold.id)).toMatchObject({
+        priorRates: { CNY: "7.20" },
+        priorResaleRates: { CNY: "7.4" },
+      });
+      for (const [base, buy, sale] of [
+        ["CNY", "7.20", "7.4"],
+        ["EUR", manualRate ?? "0.92", manualSale ?? "0.92"],
+      ] as const) {
+        await (await planBase(db, base, unexpected)).apply();
+        const row = (await db.items.get(sold.id))!;
+        expect(row).toMatchObject({
+          baseCurrency: base,
+          fxRateToBase: buy,
+          resaleFxRateToBase: Number(sale),
+        });
+        if (base === "CNY")
+          expect(cost(row, today)).toEqual({
+            net: 35000,
+            days: 10,
+            daily: 3500,
+          });
+        expect(await db.cashFlows.toArray()).toMatchObject([
+          {
+            linkedItemId: sold.id,
+            amountCents: 5000,
+            currency: "USD",
+            baseCurrency: base,
+            fxRateToBase: sale,
+          },
+        ]);
+      }
+    } finally {
+      await db.delete();
+    }
+  },
+);
+it.each([
+  [{ currency: "GBP" as const }, true],
+  [{ date: "2026-06-02" }, true],
+  [{ resaleCurrency: "HKD" as const }, false],
+  [{ end: "2026-06-10" }, false],
+] as const)(
+  "invalidates only the leg whose source currency or date changed: %j",
+  (patch, purchaseChanged) => {
+    const today = sold.soldDate;
+    const draft = startDraft(today, {
+      ...sold,
+      priorRates: { EUR: "0.91" },
+      priorResaleRates: { EUR: "0.93" },
+    });
+    const { item: row, errors } = validate(edit(draft, patch), today, {
+      purchase: "8",
+      sale: "9",
+    });
+    expect(errors).toEqual({});
+    if (row.status !== "sold") throw Error("lost sale");
+    expect(row.priorRates).toEqual(
+      purchaseChanged ? undefined : { EUR: "0.91" },
+    );
+    expect(row.priorResaleRates).toEqual(
+      purchaseChanged ? { EUR: "0.93" } : undefined,
+    );
+    expect(row.fxRateToBase).toBe(purchaseChanged ? "8" : "7.20");
+    expect(row.resaleFxRateToBase).toBe(purchaseChanged ? 7.4 : 9);
+  },
+);
