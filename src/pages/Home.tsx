@@ -272,13 +272,13 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   }
   const modal = !!flow || quick || !!draft || !!item || updating;
   useLayoutEffect(() => {
-    if (!modal) return;
+    if (!modal || item) return;
     const saved = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = saved;
     };
-  }, [modal]);
+  }, [modal, item]);
   useEffect(() => {
     if (id && !item && !busy && !draft) select(undefined);
   }, [id, item, busy, draft]);

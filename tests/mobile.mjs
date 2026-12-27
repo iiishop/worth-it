@@ -245,6 +245,9 @@ async function scenario(width, height, quiet) {
   await input("refund").fill("120");
   await find(".settlement").scrollIntoViewIfNeeded();
   await capture("sold");
+  // A pull-back interrupted by reopening the same item must release its offset.
+  if (width === 390)
+    assert.ok(Math.abs((await find(".detail").boundingBox()).y) < 0.25);
   await click("确认已出");
   await button("恢复服役中").waitFor();
   assert.equal(await find(".display .sr-only").textContent(), "¥200.00");

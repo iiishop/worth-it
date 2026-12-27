@@ -1,3 +1,4 @@
+import { useDetailFlight } from "./detailFlight";
 import {
   useLayoutEffect,
   useRef,
@@ -7,7 +8,7 @@ import {
 import { animate, motion, useIsPresent, useMotionValue } from "motion/react";
 import { App } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
-import { cardExpandSpring, sheetSpring, fade, useQuiet } from "../theme/motion";
+import { sheetSpring, fade, useQuiet } from "../theme/motion";
 import { pulse } from "../services/haptics";
 
 const stack = new Set<() => void>();
@@ -70,6 +71,7 @@ export function Layer({
     active: boolean;
   } | null>(null);
   const sheet = !detail;
+  useDetailFlight(panel, detail, quiet, y, onEntered);
   useBack(close, present);
   useLayoutEffect(() => {
     if (!present) return;
@@ -137,7 +139,15 @@ export function Layer({
         (dy >= 24 && p.speed >= 0.65 && e.timeStamp - p.time < 100))
     ) {
       close();
-      if (!quiet) animate(y, 0, sheetSpring);
+      if (!quiet) {
+        if (sheet) animate(y, 0, sheetSpring);
+        else
+          requestAnimationFrame(() => {
+            // Back can dismiss a nested action or be vetoed during a write.
+            if (panel.current && !panel.current.closest("[inert]"))
+              animate(y, 0, sheetSpring);
+          });
+      }
       if (!sheet) pulse();
     } else if (!quiet) animate(y, 0, sheetSpring);
   }
@@ -149,9 +159,9 @@ export function Layer({
       onClick={(e) => {
         if (e.target === e.currentTarget && sheet) close();
       }}
-      initial={{ opacity: sheet ? 0 : 1 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: sheet ? 0 : 1 }}
+      initial={sheet ? { opacity: 0 } : false}
+      animate={sheet ? { opacity: 1 } : undefined}
+      exit={sheet ? { opacity: 0 } : undefined}
       transition={{ duration: quiet ? 0.08 : 0.16 }}
     >
       <motion.div
@@ -164,42 +174,15 @@ export function Layer({
         tabIndex={-1}
         ref={panel}
         className={sheet ? "sheet" : "detail"}
-        onAnimationComplete={() => {
-          if (present) onEntered?.();
-        }}
-        style={{
-          y,
-          borderRadius: sheet ? "24px 24px 0 0" : 0,
-        }}
-        initial={
-          sheet
-            ? !quiet && { y: "100%" }
-            : { opacity: 0, y: quiet ? 0 : 20, scale: quiet ? 1 : 0.97 }
-        }
-        animate={sheet ? { y: 0 } : { opacity: 1, y: 0, scale: 1 }}
+        style={{ y, borderRadius: sheet ? "24px 24px 0 0" : 0 }}
+        initial={sheet && !quiet && { y: "100%" }}
+        animate={sheet ? { y: 0 } : undefined}
         exit={
-          sheet
-            ? !quiet
-              ? { y: "100%", transition: { duration: 0.2 } }
-              : undefined
-            : {
-                opacity: 0,
-                scale: quiet ? 1 : 0.98,
-                transition: { duration: quiet ? 0.08 : 0.16 },
-              }
+          sheet && !quiet
+            ? { y: "100%", transition: { duration: 0.2 } }
+            : undefined
         }
-        transition={
-          quiet
-            ? fade
-            : sheet
-              ? sheetSpring
-              : {
-                  ...cardExpandSpring,
-                  restDelta: 0.1,
-                  restSpeed: 2,
-                  opacity: { duration: 0.18 },
-                }
-        }
+        transition={quiet ? fade : sheetSpring}
         onScroll={(e) => {
           if (!sheet)
             e.currentTarget.toggleAttribute(

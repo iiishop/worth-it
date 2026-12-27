@@ -309,7 +309,9 @@ export function Detail({
   return (
     <Layer
       detail
-      source={source}
+      // Leaving with More still open means the record was removed. The
+      // live list can still contain its old card until the next DB emission.
+      source={more ? undefined : source}
       itemId={item.id}
       onEntered={entered}
       label="物品详情"
@@ -372,7 +374,7 @@ export function Detail({
         />
       )}
       <h1 data-anchor="title" tabIndex={-1}>
-        {item.name}
+        <span>{item.name}</span>
       </h1>
       {!isDurable(item) ? (
         <>
