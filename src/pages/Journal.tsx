@@ -11,7 +11,7 @@ import {
   Cookie,
 } from "lucide-react";
 import { Actions } from "../components/Actions";
-import { Cover, Display, ItemDaily, Money, shared } from "../components/Parts";
+import { Cover, Display, ItemDaily, Money } from "../components/Parts";
 import {
   cost,
   addDaily,
@@ -50,7 +50,6 @@ const icons = {
 };
 export function Journal({ items, today, open }: ListProps) {
   const { owners } = useContext(Display);
-  const quiet = useQuiet();
   let groups, month;
   try {
     groups = instantLedger(items);
@@ -80,11 +79,10 @@ export function Journal({ items, today, open }: ListProps) {
           {g.items.map((i) => {
             const Icon = icons[i.quickPreset ?? "other"];
             return (
-              <motion.button
+              <button
                 key={i.id}
                 data-item-id={i.id}
                 className="entry"
-                layoutId={quiet ? undefined : shared(i.id)}
                 onClick={() => open(i.id)}
               >
                 <span>
@@ -98,7 +96,7 @@ export function Journal({ items, today, open }: ListProps) {
                   </small>
                 </div>
                 <Money value={i.purchasePrice} />
-              </motion.button>
+              </button>
             );
           })}
         </section>
@@ -186,14 +184,13 @@ export function Cycle({
   return (
     <article className="batch">
       {open ? (
-        <motion.button
+        <button
           data-item-id={item.id}
           className="batchMain"
-          layoutId={quiet ? undefined : shared(item.id)}
           onClick={() => open(item.id)}
         >
           {summary}
-        </motion.button>
+        </button>
       ) : (
         summary
       )}
@@ -288,13 +285,13 @@ export function Batches({
   all,
   busy,
 }: { action: BatchAction; all: ItemRecord[]; busy: boolean } & ListProps) {
+  const quiet = useQuiet();
   const active = items.filter(
     (i) => i.status === "active" && i.purchaseDate <= today,
   );
   const totals = new Map<number, bigint>();
   for (const i of active)
     addDaily(totals, cost(i, today).days, BigInt(i.purchasePrice));
-  const quiet = useQuiet();
   const finishedOnly =
     items.length > 0 && items.every((i) => i.status === "finished");
   return (

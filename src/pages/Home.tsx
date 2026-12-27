@@ -192,7 +192,6 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     lock = useRef(false);
   const [receipts, queue] = useState<Receipt[]>([]),
     serial = useRef(0);
-  const [origin, source] = useState("");
   const [slice, drill] = useState<Slice>();
 
   const [visited, visit] = useState(false);
@@ -266,20 +265,42 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   function notify(receipt: Omit<Receipt, "key">) {
     const r = { ...receipt, key: ++serial.current };
     queue((old) => {
-      const undo = old.filter((t) => t.removed || t.change);
+      // A later write supersedes only the receipt for that same item.
+      const changedId = r.removed?.id ?? r.view;
+      const undo = old.filter(
+        (t) =>
+          (t.removed || t.change) &&
+          (!changedId || (t.removed?.id ?? t.change?.after.id) !== changedId),
+      );
       const normal = old.filter(
         (t) =>
           !t.removed &&
           !t.change &&
+          (!changedId || t.view !== changedId) &&
           t.message !== r.message &&
           (!r.removed || t.view !== r.removed.id),
       );
       if (r.change) undo.unshift(r);
-      else if (r.removed) undo.push(r);
-      else normal.unshift(r);
+      else if (r.removed) {
+        // Keep deletes FIFO, ahead of unrelated creation receipts.
+        const next = undo.findIndex((t) => t.change);
+        undo.splice(next < 0 ? undo.length : next, 0, r);
+      } else normal.unshift(r);
       return [...undo, ...normal.slice(0, Math.max(0, 3 - undo.length))];
     });
   }
+  // Drop obsolete cross-window actions when the live library changes.
+  useLayoutEffect(() => {
+    if (!stored) return;
+    const rows = new Map(stored.items.map((row) => [row.id, row]));
+    queue((old) =>
+      old.filter((r) =>
+        r.change
+          ? sameItem(rows.get(r.change.after.id), r.change.after)
+          : !r.removed || !rows.has(r.removed.id),
+      ),
+    );
+  }, [stored]);
   const remove = useCallback(
     (r: Receipt) => queue((old) => old.filter((t) => t !== r)),
     [],
@@ -314,8 +335,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       setBusy(false);
     }
   }
-  function open(id: string, layout = id) {
-    source(layout);
+  function open(id: string) {
     select(id);
     report("");
     pulse("Medium");
@@ -395,10 +415,11 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
             row.name +
             " " +
             data!.settings.currencySymbol +
-            formatMoney(row.purchasePrice) +
+            formatMoney(row.purchasePrice).replace(/\B(?=(\d{3})+\.)/g, ",") +
             " · " +
             data!.owners.find((o) => o.id === row.ownerId)?.name +
-            (filter.owner && filter.owner !== row.ownerId
+            ((filter.owner && filter.owner !== row.ownerId) ||
+            (kind === "instant" && !matches(row, filter))
               ? " · 不在当前筛选中"
               : ""),
           view: row.id,
@@ -828,7 +849,6 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
             {item && (
               <Detail
                 key={item.id}
-                origin={origin}
                 items={data.items}
                 action={batch}
                 item={item}

@@ -70,6 +70,19 @@ export async function priceWindows(browser, url) {
       db.close();
     }, product);
     await Promise.all(pages.map((page) => page.goto(url)));
+    await first.emulateMedia({ reducedMotion: "no-preference" });
+    await open(first);
+    await first
+      .locator(".detail header button")
+      .first()
+      .evaluate((el) => el.click());
+    await first.locator(".detail").waitFor({ state: "detached" });
+    assert.equal(
+      requests,
+      0,
+      "closing during entry must not start an automatic GET",
+    );
+    await first.emulateMedia({ reducedMotion: "reduce" });
     await Promise.all([first.waitForRequest(product), open(first)]);
     const lockName = "worth-it:auto-price:shared";
     const queued = (page) =>

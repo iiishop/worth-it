@@ -14,12 +14,11 @@ import {
   Mark,
   Money,
   ItemDaily,
-  shared,
 } from "../components/Parts";
 import { cost, summary } from "../domain/cost";
 import type { ItemRecord } from "../domain/model";
 import { pulse } from "../services/haptics";
-import { cardExpandSpring, controlSpring, useQuiet } from "../theme/motion";
+import { controlSpring, useQuiet } from "../theme/motion";
 import type { Snapshot } from "./Home";
 
 export type Slice = { label: string; matches: (item: ItemRecord) => boolean };
@@ -28,7 +27,7 @@ type Props = {
   selectOwner: (id: string) => void;
   data: Snapshot;
   today: string;
-  open: (id: string, source: string) => void;
+  open: (id: string) => void;
   show: (s: Slice) => void;
   add: () => void;
 };
@@ -120,13 +119,11 @@ function Rows({
   open,
   today,
 }: Pick<Props, "today" | "open"> & { items: ItemRecord[]; mode: string }) {
-  const quiet = useQuiet(),
-    rank = ["daily", "days", "price"].includes(mode);
+  const rank = ["daily", "days", "price"].includes(mode);
   return (
     <div className="rankRows">
       {items.map((i, n) => {
-        const origin = "stats/" + mode + "/" + i.id,
-          c = cost(i, today);
+        const c = cost(i, today);
         const ratio =
           mode === "daily"
             ? 1 - n * 0.2
@@ -134,24 +131,12 @@ function Rows({
               ? c.days / cost(items[0], today).days
               : i.purchasePrice / (items[0].purchasePrice || 1);
         return (
-          <motion.button
-            key={i.id}
-            className="rankRow"
-            layoutId={quiet ? undefined : shared(origin)}
-            transition={cardExpandSpring}
-            onClick={() => open(i.id, origin)}
-          >
+          <button key={i.id} className="rankRow" onClick={() => open(i.id)}>
             {rank && <small>{n + 1}</small>}
-            <Cover id={origin} category={i.categoryId} image={i.imageDataUrl} />
+            <Cover category={i.categoryId} image={i.imageDataUrl} />
             <span className="rankBody">
               <span className="between">
-                <motion.span
-                  layout="position"
-                  layoutId={quiet ? undefined : shared(origin, "title")}
-                  transition={cardExpandSpring}
-                >
-                  {i.name}
-                </motion.span>
+                <span>{i.name}</span>
                 {mode === "days" ? (
                   c.days + " 天"
                 ) : mode === "daily" ? (
@@ -162,7 +147,7 @@ function Rows({
               </span>
               {rank ? <Bar ratio={ratio} /> : <small>{i.purchaseDate}</small>}
             </span>
-          </motion.button>
+          </button>
         );
       })}
     </div>

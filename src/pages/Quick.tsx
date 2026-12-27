@@ -176,7 +176,7 @@ export function Quick({
     [writing, write] = useState(false),
     [confirmed, confirm] = useState("");
   const { owners, categories } = useContext(Display);
-  const repeat = useRef(0),
+  const repeat = useRef<{ pointer: number; timer: number } | null>(null),
     erased = useRef(false);
 
   const note = useRef<HTMLInputElement>(null);
@@ -234,13 +234,19 @@ export function Quick({
     return () => window.removeEventListener("keydown", press);
   });
   function stop() {
-    clearTimeout(repeat.current);
+    if (repeat.current) clearTimeout(repeat.current.timer);
+    repeat.current = null;
+  }
+  function release(e: React.PointerEvent) {
+    if (repeat.current?.pointer === e.pointerId) stop();
   }
   useEffect(() => {
     window.addEventListener("blur", stop);
+    document.addEventListener("visibilitychange", stop);
     return () => {
       stop();
       window.removeEventListener("blur", stop);
+      document.removeEventListener("visibilitychange", stop);
     };
   }, []);
   function back() {
@@ -373,20 +379,36 @@ export function Quick({
                 disabled={k === "记一笔" && !!problem}
                 onContextMenu={(e) => e.preventDefault()}
                 onPointerDown={(e) => {
-                  if (k === "退格") {
-                    erased.current = false;
-                    repeat.current = window.setTimeout(function erase() {
-                      erased.current = true;
-                      key("退格");
-                      repeat.current = window.setTimeout(erase, 100);
-                    }, 450);
-                  }
-                  if (e.currentTarget.hasPointerCapture(e.pointerId))
-                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  if (k !== "退格" || e.button !== 0 || !e.isPrimary) return;
+                  stop();
+                  erased.current = false;
+                  const hold = { pointer: e.pointerId, timer: 0 };
+                  repeat.current = hold;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  hold.timer = window.setTimeout(function erase() {
+                    if (repeat.current !== hold) return;
+                    erased.current = true;
+                    key("退格");
+                    hold.timer = window.setTimeout(erase, 100);
+                  }, 450);
                 }}
-                onPointerLeave={stop}
-                onPointerUp={stop}
-                onPointerCancel={stop}
+                onPointerMove={(e) => {
+                  if (repeat.current?.pointer !== e.pointerId) return;
+                  const box = e.currentTarget.getBoundingClientRect();
+                  if (
+                    e.clientX < box.left ||
+                    e.clientX > box.right ||
+                    e.clientY < box.top ||
+                    e.clientY > box.bottom
+                  ) {
+                    erased.current = true;
+                    stop();
+                  }
+                }}
+                onPointerLeave={release}
+                onPointerUp={release}
+                onPointerCancel={release}
+                onLostPointerCapture={release}
                 onClick={(e) => {
                   if (k === "记一笔")
                     submit(e.currentTarget.getBoundingClientRect());

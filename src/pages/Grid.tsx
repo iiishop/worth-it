@@ -23,7 +23,7 @@ import {
 import { cost, summary } from "../domain/cost";
 import type { CategoryRecord, ItemRecord } from "../domain/model";
 import { pulse } from "../services/haptics";
-import { cardExpandSpring, controlSpring, useQuiet } from "../theme/motion";
+import { controlSpring, useQuiet } from "../theme/motion";
 import {
   Display,
   Original,
@@ -34,7 +34,6 @@ import {
   Mark,
   Money,
   ItemDaily,
-  shared,
 } from "../components/Parts";
 import { statuses } from "./workflow";
 
@@ -103,11 +102,9 @@ function Card({
         layout: controlSpring,
       }}
     >
-      <motion.button
+      <button
         ref={ref}
         data-item-id={item.id}
-        layoutId={quiet ? undefined : shared(item.id)}
-        transition={cardExpandSpring}
         className="paper card"
         style={{ borderRadius: 20 }}
         onContextMenu={(e) => e.preventDefault()}
@@ -121,11 +118,7 @@ function Card({
           if (!held.current) open(item.id);
         }}
       >
-        <Cover
-          id={item.id}
-          category={item.categoryId}
-          image={item.imageDataUrl}
-        />
+        <Cover category={item.categoryId} image={item.imageDataUrl} />
         {v && (
           <span className={"glassBadge " + (win ? "gain" : "")}>
             {win && <Sparkles size={12} />}
@@ -134,14 +127,7 @@ function Card({
           </span>
         )}
         <span className="info">
-          <motion.span
-            layout="position"
-            layoutId={!quiet ? shared(item.id, "title") : undefined}
-            transition={cardExpandSpring}
-            className="title"
-          >
-            {item.name}
-          </motion.span>
+          <span className="title">{item.name}</span>
           <small className="meta">
             <Mark id={item.categoryId} />
             {item.channel} ·
@@ -167,7 +153,7 @@ function Card({
             />
           </span>
         )}
-      </motion.button>
+      </button>
       {actions && (
         <Actions title={item.name} close={() => showActions(false)}>
           <button

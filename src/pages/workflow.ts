@@ -352,6 +352,7 @@ export function commit(
 }
 type ScanKey = "name" | "paid" | "date" | "category" | "channel" | "image";
 type Scan = {
+  orderTotalCents?: number;
   payment?: boolean;
   suggestedTags?: string[];
   fields: Partial<Record<ScanKey, string>>;
@@ -421,6 +422,7 @@ export function applyScan(
     if (!next.manual.has("scene")) next.scene = result.quickPreset;
   }
   next.scan = {
+    orderTotalCents: result.orderTotalCents,
     payment: !!result.itemKind,
     suggestedTags: result.suggestedTags,
     fields,

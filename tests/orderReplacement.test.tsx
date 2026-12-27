@@ -162,7 +162,15 @@ it.each(["stop", "failure", "empty", "review", "accepted", "edit during scan"])(
           );
       });
       if (outcome === "review") {
-        expect(current).toMatchObject({ paid: "", image: "" });
+        expect(current).toMatchObject({
+          paid: "",
+          image: "",
+          name: "合成键盘",
+          channel: "京东",
+          date: "2026-01-01",
+        });
+        expect(node.textContent).toContain("订单实付 ¥88.00");
+        expect(node.textContent).toContain("确认首件封面");
         expect(node.textContent).toContain("核对单件实付");
       } else if (outcome === "accepted")
         expect(current).toMatchObject({

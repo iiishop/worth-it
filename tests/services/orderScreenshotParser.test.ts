@@ -426,3 +426,62 @@ it("keeps the item slot when the store falls inside the status bar mask", () => 
   lines.pop();
   expect(read().thumbnailCropBox).toBeNull();
 });
+
+function posterOrder(platform: string, more = false) {
+  const line = (text: string, x: number, y: number, width = 0.18) => ({
+    text,
+    box: { x, y, width, height: 0.024 },
+  });
+  return parseOrderScreenshot({
+    imageWidth: 720,
+    imageHeight: 1200,
+    lines: [
+      line(platform, 0.04, platform.startsWith("[企]") ? 0.02 : 0.06, 0.55),
+      line("冷变杯 68元/件", 0.04, 0.135),
+      line("合成星空杯", 0.32, 0.15, 0.4),
+      line("¥68", 0.81, 0.15),
+      line("TOP", 0.06, 0.18),
+      line("120W", 0.05, 0.21),
+      line("x1", 0.85, 0.22, 0.08),
+      ...(more
+        ? [
+            line("合成杯垫", 0.32, 0.36),
+            line("¥10", 0.81, 0.36),
+            line("x1", 0.85, 0.39),
+          ]
+        : []),
+      line("商品总价 共1件 ¥68", 0.04, 0.55, 0.84),
+      line("运费 ¥7", 0.04, 0.62),
+      line(more ? "实付款 ¥85" : "实付款 ¥75", 0.04, 0.7, 0.8),
+      line("付款时间 2026-03-19", 0.04, 0.8, 0.8),
+    ].reverse(),
+  });
+}
+it.each([
+  ["[企] 合成集市 >", "淘宝"],
+  ["京东", "京东"],
+  ["拼多多", "拼多多"],
+])("ignores left poster text on %s", (platform, channel) => {
+  const result = posterOrder(platform);
+  expect(result).toMatchObject({
+    name: "合成星空杯",
+    channel,
+    purchaseDate: "2026-03-19",
+    purchasePriceCents: 7500,
+    reviewReason: null,
+  });
+  expect(result.thumbnailCropBox).toBeTruthy();
+});
+it("keeps the first item as a cue but never assigns the total despite a conflicting summary", () => {
+  const result = posterOrder("淘宝", true);
+  expect(result).toMatchObject({
+    name: "合成星空杯",
+    channel: "淘宝",
+    purchaseDate: "2026-03-19",
+    reviewReason: "products",
+    purchasePriceCents: null,
+    thumbnailCropBox: null,
+    orderTotalCents: 8500,
+  });
+  expect(result.reviewCropBox).toBeTruthy();
+});

@@ -530,6 +530,12 @@ select {
   box-shadow: var(--shadow-float);
   font-size: 1rem;
 }
+html {
+  scrollbar-gutter: stable;
+}
+.layer:not(.bottom) {
+  background: transparent;
+}
 .layer {
   position: fixed;
   inset: 0;
@@ -2235,9 +2241,9 @@ main > section:first-of-type {
   container-type: inline-size;
 }
 .receipts .toast .grow {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-line-clamp: 2;
+  display: block;
+  overflow: visible;
+  -webkit-line-clamp: unset;
 }
 .gainNotice {
   position: fixed;
@@ -2753,8 +2759,7 @@ textarea:focus {
   z-index: 2;
 }
 .detail > header button {
-  backdrop-filter: blur(18px);
-  background: color-mix(in srgb, var(--card) 82%, transparent);
+  background: var(--card);
   box-shadow:
     inset 0 1px var(--rim),
     var(--shadow-card);

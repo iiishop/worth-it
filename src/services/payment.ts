@@ -71,14 +71,18 @@ function receiptPage(
 // Status labels can be split from their values. Inspect each status locally
 // so a merchant or a different field cannot complete a status phrase.
 const statusLabel = /^(?:当前|交易|支付|付款|订单)?状态:?/;
+// Keep "申请退款" and "退款规则" (actions/help) distinct from a refund status.
+const refund =
+  /^(?:(?:订单|交易|款项|支付)?(?:已|已完成)?(?:全额|全部|部分)?(?:退款(?!规则|说明|政策|入口|须知)|退回|退还)|已退(?:全款|款)|原路退回)/;
 const unsettled =
   /^(?:(?:支付|付款|交易|订单|结算)?(?:已|尚)?(?:失败|关闭|取消|撤销|超时|未成功|未完成|未结算|未支付|未付款|不成功)|(?:等待|待|未)(?:支付|付款|结算))/;
 function vetoed(rows: OcrLine[]) {
   // A private suffix (e.g. a card number) can share the status row.
   // Only a negative decision may cross the privacy mask, never a value.
-  return rows.some(({ text }) =>
-    unsettled.test(text.replace(/\s/g, "").replace(statusLabel, "")),
-  );
+  return rows.some(({ text }) => {
+    const status = text.replace(/\s/g, "").replace(statusLabel, "");
+    return unsettled.test(status) || refund.test(status);
+  });
 }
 
 // Each label is consumed once, including its immediately adjacent value.
@@ -239,7 +243,7 @@ export function parsePayment(
       .length / 4;
   return {
     recognitionMode: "order_screenshot",
-    reviewReason: null,
+    reviewReason: rejected ? "payment" : null,
     sourceEngine: "ocr",
     itemKind: "instant",
     channel,

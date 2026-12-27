@@ -39,6 +39,8 @@ export interface OrderScreenshotParseResult {
   storeName: string | null;
   suggestedCategoryId: OrderCategoryId | null;
   skuSpec: string | null;
+  orderTotalCents?: number;
+  reviewCropBox?: NormalizedBox;
   thumbnailCropBox: NormalizedBox | null;
   confidence: number; // 0..1
   warnings: string[]; // fixed codes only, including "partial"

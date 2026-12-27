@@ -5,6 +5,8 @@ const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const browser = await chromium.launch();
 try {
   for (const [width, height, swap] of [
+    [320, 480, "payment"],
+    [360, 780, "refund"],
     [390, 844, "payment"],
     [320, 480, "takeout"],
     [390, 844, "camera"],
@@ -176,7 +178,34 @@ try {
       page.locator(".layer:not([inert]) input[name=" + n + "]");
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).last().click();
+    if (swap === "refund") {
+      await page.waitForFunction(() => window.jobs?.length === 1);
+      await page.evaluate(() =>
+        window.jobs[0](false, 1, [
+          "支付宝",
+          "账单详情",
+          "当前状态 已全额退款",
+          "商户全称 示例餐厅",
+          "实付 ¥18.50",
+        ]),
+      );
+      await field("time").waitFor();
+      assert.equal(await field("paid").inputValue(), "");
+      await page.getByText(/请确认实付金额/).waitFor();
+      await click("记一笔");
+      await page
+        .getByText(/请填写非负金额/)
+        .first()
+        .waitFor();
+      assert.equal(await page.locator(".entry").count(), 0);
+      assert.deepEqual(errors, []);
+      console.log("refunded Alipay requires review");
+      await page.close();
+      continue;
+    }
     if (swap === "payment" || swap === "takeout") {
+      if (width === 320)
+        await page.addStyleTag({ content: "html{font-size:200%!important}" });
       await page.waitForFunction(() => window.jobs?.length === 1);
       const coffee = swap === "payment";
       await page.evaluate(
@@ -219,6 +248,20 @@ try {
           .getAttribute("aria-pressed"),
         "true",
       );
+      for (const rail of ["记录类型", "场景"]) {
+        const selected = page.locator(
+          '[aria-label="' + rail + '"] [aria-pressed=true]',
+        );
+        await selected.waitFor();
+        await page.waitForFunction((label) => {
+          const btn = document.querySelector(
+            '[aria-label="' + label + '"] [aria-pressed=true]',
+          );
+          const a = btn.getBoundingClientRect(),
+            b = btn.parentElement.getBoundingClientRect();
+          return a.left >= b.left - 1 && a.right <= b.right + 1;
+        }, rail);
+      }
       await click("记一笔");
       await page.locator(".sheet").waitFor({ state: "detached" });
       await click("账本");
@@ -384,7 +427,7 @@ try {
       await visible(button("停止识别"), "retry");
       await page.waitForFunction(() => window.jobs.length === 3);
       await page.evaluate(() => window.jobs[2](false, 2));
-      await visible(page.getByText("有多件商品，请核对单件实付"), "review");
+      await visible(page.getByText("检测到多件商品，请确认单品价格"), "review");
       assert.equal(await field("paid").inputValue(), "");
       await page.evaluate(() => window.sendImage("manual"));
       await accept.click();
@@ -394,7 +437,7 @@ try {
         el.scrollIntoView({ block: "center" }),
       );
       await page.evaluate(() => window.jobs[3](false, 2));
-      await visible(page.getByText("有多件商品，请核对单件实付"), "typing");
+      await visible(page.getByText("检测到多件商品，请确认单品价格"), "typing");
       await visible(field("paid"), "active");
       assert.ok(
         await field("paid").evaluate((el) => el === document.activeElement),
@@ -419,7 +462,7 @@ try {
           { n, title, parts },
         );
         await page
-          .getByText(/本地离线 · 订单|核对单件实付/)
+          .getByText(/本地离线 · 订单|确认单品价格/)
           .first()
           .waitFor();
       }
@@ -510,7 +553,8 @@ try {
       await click("用于当前草稿");
       await page.waitForFunction(() => window.jobs.length > 3);
       await page.evaluate((n) => window.jobs.pop()(false, n), n);
-      if (n !== 1) await page.getByText("有多件商品，请核对单件实付").waitFor();
+      if (n !== 1)
+        await page.getByText("检测到多件商品，请确认单品价格").waitFor();
       else
         await page
           .getByText(/标题不完整/)

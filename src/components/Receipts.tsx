@@ -80,7 +80,7 @@ export function Receipts({ queue, paused, remove, view, undo }: Props) {
   }, [paused, visible, active, focus, drag, failed, r, remove]);
   function dismiss() {
     pulse();
-    if (reversible) {
+    if (reversible && !failed) {
       hide(true);
       hold(false);
       touch(false);

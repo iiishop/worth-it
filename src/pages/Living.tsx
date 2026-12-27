@@ -5,6 +5,7 @@ import { Choice, Money } from "../components/Parts";
 import {
   computeDailyLivingCost,
   spendingSummary,
+  roundedDaily,
   cost,
   instantLedger,
 } from "../domain/cost";
@@ -63,6 +64,10 @@ export function Living({
   useLayoutEffect(() => {
     if (chart.current) chart.current.scrollLeft = chart.current.scrollWidth;
   }, [owner, tag, monthly, range, category, active]);
+  useLayoutEffect(() => {
+    pick("");
+    filter("");
+  }, [owner]);
   if (!active) return null;
   const rows = data.items.filter(
     (i) =>
@@ -84,6 +89,15 @@ export function Living({
             );
   const days = (Date.parse(today) - Date.parse(start)) / day + 1;
   let daily, spending, trend;
+  const currentCategory = data.categories.find(
+    (c) =>
+      c.id === category &&
+      items.some((i) => i.categoryId === category && i.purchaseDate >= start),
+  );
+  if (category && !currentCategory) {
+    filter("");
+    pick("");
+  }
   const visible = items.filter(
     (i) => i.purchaseDate >= start && (!category || i.categoryId === category),
   );
@@ -105,7 +119,12 @@ export function Living({
     pulse();
     expand(part === k ? "" : k);
   };
-  function row(i: ItemRecord, caption: string, value: number) {
+  function row(
+    i: ItemRecord,
+    caption: string,
+    value: number,
+    contribution?: number,
+  ) {
     return (
       <button
         key={i.id}
@@ -117,6 +136,11 @@ export function Living({
           <small>{caption}</small>
         </span>
         <Money value={value} />
+        {contribution !== undefined && (
+          <span className="contribution">
+            本期折算 <Money daily value={contribution} />
+          </span>
+        )}
       </button>
     );
   }
@@ -189,10 +213,11 @@ export function Living({
                   onClick={() => toggle(k)}
                 >
                   <motion.i
+                    key={quiet ? "static" : "animated"}
                     style={{ background: "var(--plot-" + n + ")" }}
                     initial={quiet ? false : { scaleX: 0 }}
                     animate={{ scaleX: 1, scaleY: part === k ? 1.22 : 1 }}
-                    transition={controlSpring}
+                    transition={quiet ? { duration: 0 } : controlSpring}
                   />
                 </button>
               ),
@@ -221,9 +246,10 @@ export function Living({
               </button>
               {part === k && (
                 <motion.div
+                  key={quiet ? "static" : "animated"}
                   initial={quiet ? false : { opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
-                  transition={controlSpring}
+                  transition={quiet ? { duration: 0 } : controlSpring}
                 >
                   {!entries.length ? (
                     <small>当前范围暂无记录</small>
@@ -264,6 +290,17 @@ export function Living({
                               " 天") +
                           " · 单品日均",
                         cost(i, today).daily,
+                        k === "consumable"
+                          ? roundedDaily(
+                              new Map([
+                                [
+                                  days,
+                                  BigInt(i.purchasePrice) * BigInt(overlap),
+                                ],
+                              ]),
+                              daily.effectiveDays,
+                            )
+                          : undefined,
                       ),
                     )
                   )}
@@ -275,6 +312,18 @@ export function Living({
       </section>
       <section className="stack">
         <div className="between">
+          {currentCategory && (
+            <button
+              className="soft categoryChip"
+              aria-label="清除分类筛选"
+              onClick={() => {
+                pulse();
+                reset();
+              }}
+            >
+              {currentCategory.name} ×
+            </button>
+          )}
           <h2>本期真实支出</h2>
           <Money value={trend.totalCents} />
         </div>
@@ -302,9 +351,10 @@ export function Living({
               }}
             >
               <motion.i
+                key={quiet ? "static" : "animated"}
                 initial={quiet ? false : { scaleY: 0 }}
                 animate={{ scaleY: (values.get(d) ?? 0) / peak }}
-                transition={controlSpring}
+                transition={quiet ? { duration: 0 } : controlSpring}
               />
               <small>{d.slice(monthly ? 2 : 5)}</small>
             </button>
@@ -339,6 +389,7 @@ export function Living({
               filter(category === c.categoryId ? "" : c.categoryId);
             }}
           >
+            {category === c.categoryId && <Check size={18} />}
             <span>
               {data.categories.find((r) => r.id === c.categoryId)?.name} ·{" "}
               {c.basisPoints / 100}%

@@ -277,10 +277,63 @@ function platformFact(text: string) {
 }
 const timeLabel = /^(?:下单|拼单|付款|支付|创建)时间/;
 
+// Locate merchandise from the title and its right-hand price column.
+// A summary is corroboration only, never permission to ignore another count.
+function merchandise(rows: OcrLine[], mask: Set<OcrLine>, input: OcrResult) {
+  const clear = rows.filter((r) => !mask.has(r));
+  const summary = clear.some((r) => /商品总价.*共\s*[一1]\s*件/.test(r.text));
+  const market = rows.find((r) => /^\[企\].*集市$/.test(r.text));
+  const anchors = new Set<OcrLine>();
+  const poster = new Set<OcrLine>();
+  for (const title of clear) {
+    const { x, y, height } = title.box;
+    if (
+      x < 0.25 ||
+      x > 0.48 ||
+      !/[\p{Script=Han}a-z]{2}/iu.test(title.text) ||
+      controls.test(title.text) ||
+      discount.test(title.text) ||
+      paid.test(title.text) ||
+      skuPrefix.test(title.text)
+    )
+      continue;
+    const h = (Math.min(0.31, x - 0.05) * input.imageWidth) / input.imageHeight;
+    const column = clear.filter(
+      (r) => r.box.x >= 0.65 && r.box.y >= y - height && r.box.y < y + h,
+    );
+    if (
+      !column.some((r) => /^¥\s*\d/.test(r.text)) ||
+      !(summary || column.some((r) => /^[×xX*]\s*\d/.test(r.text)))
+    )
+      continue;
+    anchors.add(title);
+    for (const r of clear) {
+      const b = r.box;
+      if (
+        b.x + b.width <= x &&
+        b.y >= y - height &&
+        b.y < y + h &&
+        !/实付|合计|合并|合单|多件|付款|总价|运费|共|数量|[×xX*]\s*\d|^[×xX*合并支付]$|订单|支付|时间|总计|^\d+件/.test(
+          r.text,
+        )
+      )
+        poster.add(r);
+    }
+  }
+  // The market heading itself can be masked as an address. Only admit the
+  // geometrically confirmed title immediately under it, never the heading.
+  const marketTitle =
+    market &&
+    [...anchors].find(
+      (r) => r.box.y > market.box.y && r.box.y - market.box.y < 0.15,
+    );
+  return { anchors, poster, marketTitle };
+}
+
 function pageRows(input: OcrResult) {
   const ordered = readingOrder(
     input.lines
-      .filter(screenContent)
+      .filter((row) => screenContent(row) || /^\[企\].*集市/.test(row.text))
       .map(({ text, box }) => ({
         text: text
           .split("…")
@@ -293,15 +346,27 @@ function pageRows(input: OcrResult) {
       .sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x),
   );
   const cutoff = ordered.findIndex((row) => feed.test(row.text));
-  const rows = cutoff < 0 ? ordered : ordered.slice(0, cutoff);
+  const content = cutoff < 0 ? ordered : ordered.slice(0, cutoff);
   // Keep the original privacy boundary separate from the stricter
   // allowlist for copying titles and deriving thumbnail coordinates.
-  const mask = privateRows(rows);
+  const mask = privateRows(content);
+  const { anchors, poster, marketTitle } = merchandise(content, mask, input);
+  const rows = content.filter((r) => !poster.has(r));
   const blocked = new Set(mask);
   const cards = confirmedCards(rows, blocked);
+  if (marketTitle) cards.add(marketTitle);
   const slot = productSlot(rows, blocked);
   slot?.parts.forEach((row) => cards.add(row));
-  return { rows, mask, blocked, cards, slot, footer: ordered[cutoff] };
+  return {
+    rows,
+    mask,
+    blocked,
+    cards,
+    slot,
+    anchors,
+    taobao: !!marketTitle,
+    footer: ordered[cutoff],
+  };
 }
 
 function orderLines({
@@ -386,7 +451,7 @@ export function parseOrderScreenshot(
     if (payment) return payment;
   }
   const { lines, factLines, channel: platform } = orderLines(page);
-  const channel = platform ?? (slot ? "拼多多" : null);
+  const channel = platform ?? (page.taobao ? "淘宝" : slot ? "拼多多" : null);
   const { imageLabels, visual } = summarizeLabels(input);
   const {
     purchaseDate,
@@ -438,15 +503,22 @@ export function parseOrderScreenshot(
           .trim() || null
       : null;
   const titleTruncated = !!name && /(?:…|\.{2,})$/.test(name);
-  const thumbnailCropBox =
-    !reviewReason &&
+  const cue =
     title &&
     (channel ||
       (purchaseDate &&
-        purchasePriceCents !== null &&
+        price !== null &&
         factLines.some((row) => paid.test(row.text))))
-      ? inferBox(input, title, nearby, blocked, !!slot)
+      ? inferBox(
+          input,
+          title,
+          nearby,
+          blocked,
+          !!slot || page.anchors.has(title),
+        )
       : null;
+  const thumbnailCropBox = reviewReason ? null : cue;
+  const actual = payments.filter((p) => p.rank >= 4);
   const modelHints: string[] = [];
   if (titleTruncated && thumbnailCropBox) {
     const { x, y, width, height } = thumbnailCropBox;
@@ -471,6 +543,13 @@ export function parseOrderScreenshot(
   if (titleTruncated) warnings.push("title_truncated");
   return {
     reviewReason,
+    ...(reviewReason && cue ? { reviewCropBox: cue } : {}),
+    ...(reviewReason &&
+    price !== null &&
+    actual.length === 1 &&
+    !actual[0].multiple
+      ? { orderTotalCents: price }
+      : {}),
     recognitionMode: photo ? "product_photo" : "order_screenshot",
     imageLabels,
     name,

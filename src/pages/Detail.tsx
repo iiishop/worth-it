@@ -5,7 +5,6 @@ import { toFen } from "../services/shareText";
 import { computeItemValuation } from "../domain/valuation";
 import { formatMoney } from "../domain/cost";
 import { useContext, useLayoutEffect, useRef, useState } from "react";
-import { motion } from "motion/react";
 import {
   ArrowLeft,
   Check,
@@ -54,7 +53,6 @@ import {
 type Props = {
   items: ItemRecord[];
   action: BatchAction;
-  origin: string;
   item: ItemRecord;
   today: string;
   category: string;
@@ -80,7 +78,6 @@ function Comparison({ item, today }: { item: ItemRecord; today: string }) {
   );
 }
 export function Detail({
-  origin,
   items,
   action,
   item,
@@ -152,7 +149,9 @@ export function Detail({
     c = cost(item, today),
     url = item.sourceUrl;
   const panel = useRef<HTMLDivElement>(null);
+  const autoPending = useRef(!hasDraft);
   function stop() {
+    autoPending.current = false;
     request.current?.abort();
     report("");
     change(undefined);
@@ -193,13 +192,13 @@ export function Detail({
     touch(false);
     set({ ...startDraft(today, item), status, end: today });
   }
-  useLayoutEffect(() => {
-    if (!url || hasDraft || item.status !== "active" || !isDurable(item))
-      return;
-    void refresh(true);
-    return () => request.current?.abort();
-    // Only an entry starts an automatic check. Live writes must not trigger another.
-  }, [item.id]);
+  // Detail is keyed by item. A manual action during entry owns the request.
+  function entered() {
+    if (!autoPending.current) return;
+    autoPending.current = false;
+    if (url && !hasDraft && item.status === "active" && isDurable(item))
+      void refresh(true);
+  }
   async function refresh(automatic = false) {
     if (!url || (!automatic && (reading || busy))) return;
     stop();
@@ -282,14 +281,6 @@ export function Detail({
     ? { ...quick.base, currentPrice: candidate.value }
     : item;
   const estimated = computeItemValuation(value, today)?.estimatedDailyCostCents;
-  // A grid title may wrap to a different height in the detail view.
-  // Keep its baseline and the metadata in the same coordinate system.
-  const reveal = {
-    initial: quiet ? (false as const) : { opacity: 0, y: 8 },
-    animate: { opacity: 1, y: 0 },
-    transition: quiet ? { duration: 0 } : { delay: 0.12, duration: 0.16 },
-    exit: { opacity: 0, transition: { duration: 0.06 } },
-  };
   const detailTitle = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
     const el = detailTitle.current?.closest<HTMLElement>(".detail");
@@ -308,7 +299,7 @@ export function Detail({
     if (candidate) compare.current?.scrollIntoView({ block: "nearest" });
   }, [candidate]);
   return (
-    <Layer id={origin} label="物品详情" close={back}>
+    <Layer detail onEntered={entered} label="物品详情" close={back}>
       <div className="handle" />
       <header>
         <button aria-label="返回" onClick={back}>
@@ -359,22 +350,18 @@ export function Detail({
         </Actions>
       )}
       {item.itemKind !== "instant" && (
-        <Cover
-          id={origin}
-          category={item.categoryId}
-          image={item.imageDataUrl}
-        />
+        <Cover category={item.categoryId} image={item.imageDataUrl} />
       )}
-      <motion.h1 ref={detailTitle} tabIndex={-1} {...reveal}>
+      <h1 ref={detailTitle} tabIndex={-1}>
         {item.name}
-      </motion.h1>
+      </h1>
       {!isDurable(item) ? (
         <>
           <JournalDetail {...{ item, today, action, items, busy }} />
           {error && <em>{error}</em>}
         </>
       ) : (
-        <motion.section className="stack" {...reveal}>
+        <section className="stack">
           <div className="row wrap">
             <Mark id={item.categoryId} />
             {category} · {statuses[item.status]}
@@ -709,7 +696,7 @@ export function Detail({
             </button>
           )}
           {item.note && <p className="note">{item.note}</p>}
-        </motion.section>
+        </section>
       )}
     </Layer>
   );

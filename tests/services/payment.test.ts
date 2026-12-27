@@ -527,3 +527,28 @@ it("keeps a cropped wallet debit private when only the method identifies the app
   });
   expect(JSON.stringify(r)).not.toContain("合成甲");
 });
+
+it.each([
+  "当前状态 已全额退款",
+  "交易状态：已部分退款",
+  "已退款",
+  "退款成功",
+  "退款中",
+  "已退回",
+  "退款金额 ¥18.50",
+])("requires review for %s despite a labelled total", (status) => {
+  expect(
+    parse("支付宝", "账单详情", "示例咖啡店", "实付 ¥18.50", status),
+  ).toMatchObject({ purchasePriceCents: null, reviewReason: "payment" });
+});
+it("does not mistake refund help for a reversed payment", () => {
+  expect(
+    parse(
+      "微信支付",
+      "当前状态 支付成功",
+      "实付 ¥18.50",
+      "申请退款",
+      "退款规则",
+    ).purchasePriceCents,
+  ).toBe(1850);
+});
