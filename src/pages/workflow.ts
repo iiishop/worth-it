@@ -1,3 +1,4 @@
+import { objectClass } from "../data/categoryStats";
 import type { Library } from "../data/library";
 import { day, type ItemRecord } from "../domain/model";
 import { formatMoney } from "../domain/cost";
@@ -208,6 +209,7 @@ export function validate(draft: Draft, today: string) {
     id: d.id,
     ownerId: d.ownerId,
     tags: d.tags,
+    objectClass: d.base ? d.base.objectClass : d.scan && objectClass(d.scan),
     storeName: d.base ? d.base.storeName : d.scan?.storeName,
     skuSpec: d.base ? d.base.skuSpec : d.scan?.skuSpec,
     name: d.name.trim(),
@@ -279,6 +281,15 @@ type Scan = {
   truncated: boolean;
   photo: boolean;
 };
+export function clearScan(d: Draft): Draft {
+  const next = { ...d, scan: undefined };
+  for (const key of d.scan?.applied ?? []) {
+    if (!d.manual.has(key) && d[key] === d.scan?.fields[key])
+      next[key] = d.initial[key];
+  }
+  return next;
+}
+
 export function applyScan(
   d: Draft,
   result: import("../services/orderScreenshotTypes").OrderScreenshotParseResult,
@@ -293,11 +304,7 @@ export function applyScan(
   if (result.suggestedCategoryId && result.suggestedCategoryId !== "other")
     fields.category = result.suggestedCategoryId;
   if (image) fields.image = image;
-  const next = { ...d };
-  for (const key of d.scan?.applied ?? []) {
-    if (!d.manual.has(key) && d[key] === d.scan?.fields[key])
-      next[key] = d.initial[key];
-  }
+  const next = clearScan(d);
   const applied: ScanKey[] = [];
   for (const key of Object.keys(fields) as ScanKey[]) {
     if (

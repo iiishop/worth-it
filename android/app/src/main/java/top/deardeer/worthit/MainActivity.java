@@ -22,14 +22,14 @@ public class MainActivity extends BridgeActivity {
     }
 
     // Replacing the DecorView background resets Capacitor's system bar padding.
-    private final ColorDrawable backdrop = new ColorDrawable(0xff090b10);
+    private final ColorDrawable backdrop = new ColorDrawable(0xff111318);
     private String mode = "dark";
 
     boolean appearance(String choice) {
         mode = choice;
         boolean light = "light".equals(mode) || ("system".equals(mode) &&
             (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_NO);
-        int canvas = light ? 0xfff3f6fb : 0xff090b10;
+        int canvas = light ? 0xfff3f6fb : 0xff111318;
         android.view.Window window = getWindow();
         bridge.getWebView().setBackgroundColor(canvas);
         backdrop.setColor(canvas);

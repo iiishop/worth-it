@@ -7,6 +7,8 @@ import {
   type OwnerRecord,
 } from "../domain/model";
 import { computeItemValuation } from "../domain/valuation";
+import { learnedCategory } from "../data/categoryStats";
+import { categoryForName } from "../services/orderScreenshotParser";
 import { library } from "../data/library";
 import { pulse } from "../services/haptics";
 import { recommendTags } from "../services/tagRecommender";
@@ -78,7 +80,7 @@ export function Labels({
           <Owner row={owner} />
         </small>
       )}
-      {v && (
+      {v && detail && (
         <small className="value">
           {v.priceDeltaCents > 0
             ? "买值了 · 省 "
@@ -88,23 +90,14 @@ export function Labels({
           <Money value={Math.abs(v.priceDeltaCents)} />{" "}
           {v.retentionRate !== null &&
             " · 保值 " + Number(v.retentionRate.toFixed(1)) + "%"}
-          {detail &&
-            item.status === "active" &&
-            v.estimatedDailyCostCents !== null && (
-              <span>
-                估算折旧 <Money value={v.depreciationCostCents} /> ·{" "}
-                <Money
-                  daily
-                  value={
-                    Math.sign(v.estimatedDailyCostCents) *
-                    Math.round(Math.abs(v.estimatedDailyCostCents))
-                  }
-                />
-              </span>
-            )}
+          {detail && item.status === "active" && (
+            <span className="depreciation">
+              估算折旧 <Money value={v.depreciationCostCents} />
+            </span>
+          )}
         </small>
       )}
-      {!!item.tags.length && (
+      {!detail && !!item.tags.length && (
         <span className="tagLine">
           {item.tags.slice(0, detail ? undefined : 2).map((t) => (
             <small key={t}>#{t}</small>
@@ -135,14 +128,18 @@ export function useRecommendations(d: Draft) {
   const [history, save] = useState<{
     input: typeof input;
     stats: Map<string, number>;
+    category?: string;
   }>();
   useEffect(() => {
     let alive = true;
     const timer = setTimeout(
       () =>
-        library.historyStats(input).then(
-          (stats) => {
-            if (alive) save({ input, stats });
+        Promise.all([
+          library.historyStats(input),
+          learnedCategory(library.categoryAffinity, input),
+        ]).then(
+          ([stats, category]) => {
+            if (alive) save({ input, stats, category });
           },
           () => {},
         ),
@@ -169,6 +166,15 @@ export function useRecommendations(d: Draft) {
           .map((r) => r.tag)
       : [];
   return {
+    category:
+      !d.base &&
+      !d.manual.has("category") &&
+      d.initial.category === "other" &&
+      d.name.trim()
+        ? ((history?.input === input ? history.category : undefined) ??
+          categoryForName(d.name) ??
+          d.scan?.fields.category)
+        : undefined,
     tags: auto.length ? auto : d.tags,
     auto: auto.length,
     suggestions: rec.map((r) => r.tag),

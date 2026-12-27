@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { OwnerChoice } from "./Labels";
 import { Portfolio, Ownership, Popular } from "./Portfolio";
 import { useLayoutEffect, useRef, useEffect, useMemo, useState } from "react";
@@ -44,6 +45,7 @@ function Ring({
   total: number;
   choose: (g: Group) => void;
 }) {
+  const gradient = useId();
   const quiet = useQuiet(),
     amount = selected?.amount ?? total;
   const outside = amount >= 1000000 || (selected?.name.length ?? 0) > 6;
@@ -59,7 +61,7 @@ function Ring({
   return (
     <div className="donut">
       <svg width="196" height="196" viewBox="0 0 196 196" aria-hidden>
-        {groups.map((g) => {
+        {groups.map((g, index) => {
           const arc = (g.amount / total) * 2 * Math.PI,
             mid = angle + arc / 2,
             start = angle;
@@ -72,17 +74,27 @@ function Ring({
               animate={{ x: move * Math.cos(mid), y: move * Math.sin(mid) }}
               transition={quiet ? { duration: 0 } : controlSpring}
             >
-              <circle
+              <defs>
+                <linearGradient id={gradient + index} x2="1" y2="1">
+                  <stop stopColor={g.color} />
+                  <stop offset="1" stopColor={g.color} stopOpacity=".62" />
+                </linearGradient>
+              </defs>
+              <motion.circle
+                initial={quiet ? false : { strokeDasharray: "0 500" }}
+                animate={{
+                  strokeDasharray:
+                    Math.max(0, arc * 78 - (arc === Math.PI * 2 ? 0 : 2)) +
+                    " 500",
+                }}
+                transition={{ duration: quiet ? 0 : 0.42 }}
                 cx="98"
                 cy="98"
                 r="78"
                 fill="none"
-                stroke={g.color}
+                stroke={"url(#" + gradient + index + ")"}
                 strokeWidth="22"
                 transform={"rotate(" + (start * 180) / Math.PI + " 98 98)"}
-                strokeDasharray={
-                  Math.max(0, arc * 78 - (arc === Math.PI * 2 ? 0 : 2)) + " 500"
-                }
                 onClick={() => choose(g)}
               />
             </motion.g>
@@ -369,7 +381,10 @@ export function Insights({
                 </div>
                 <div>
                   <small>
-                    {scope === "all" && time === "all" ? "全库" : "范围"}日均
+                    {scope === "all" && time === "all" && !owner && !tag
+                      ? "全库"
+                      : "范围"}
+                    日均
                   </small>
                   <Money daily value={stats.daily} />
                 </div>
@@ -525,7 +540,7 @@ export function Insights({
                     ))}
                   </div>
                   {current && (
-                    <div className="between">
+                    <div key={period} className="between periodBubble">
                       <b>
                         {current} 年{period && " " + label(period)}
                       </b>

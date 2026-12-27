@@ -77,3 +77,11 @@ it("uses only the anchored tile, trims white margins and redraws from the origin
     thumbnailCropBox: { x: 0.083, y: 0.3215, width: 0.155, height: 0.0775 },
   });
 });
+it("keeps a white phone's complete anchored slot above eight percent foreground", () => {
+  const pixels = new Uint8ClampedArray(96 * 96 * 4).fill(255);
+  for (let y = 10; y < 86; y++)
+    pixels.fill(198, (96 * y + 24) * 4, (96 * y + 35) * 4);
+  expect(refineThumbnail(region, pixels, true)).toEqual(region);
+  pixels.fill(255, 0, 96 * 40 * 4);
+  expect(refineThumbnail(region, pixels, true)).toBeNull();
+});

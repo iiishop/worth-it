@@ -177,6 +177,25 @@ function Wheel({ value, text }: { value: number; text: string }) {
   const ref = useRef<HTMLSpanElement>(null),
     visible = useInView(ref),
     quiet = useQuiet();
+  useLayoutEffect(() => {
+    const box = ref.current;
+    if (!box?.closest(".money")) return;
+    const digits = box.lastElementChild as HTMLElement;
+    function fit() {
+      if (!box?.clientWidth) return;
+      digits.style.removeProperty("font-size");
+      const limit = box.clientWidth;
+      const natural = digits.offsetWidth;
+      if (natural > limit + 1) {
+        const base = parseFloat(getComputedStyle(box).fontSize);
+        digits.style.fontSize = (base * (limit - 1)) / natural + "px";
+      }
+    }
+    const observer = new ResizeObserver(fit);
+    observer.observe(box.parentElement!);
+    fit();
+    return () => observer.disconnect();
+  }, [text, visible, quiet]);
   return (
     <span ref={ref} className="wheel">
       <span className="sr-only">{text}</span>
@@ -231,12 +250,12 @@ function RollingDigits({ value, text }: { value: number; text: string }) {
             key={char}
             initial={
               roll
-                ? { y: direction * 100 + "%" }
+                ? { y: direction * 100 + "%", filter: "blur(1.5px)" }
                 : prior
                   ? false
                   : { opacity: 0 }
             }
-            animate={{ y: "0%", opacity: 1 }}
+            animate={{ y: "0%", opacity: 1, filter: "blur(0px)" }}
             transition={digitRoll}
           >
             {roll && (

@@ -398,3 +398,30 @@ it("limits auxiliary model clues to a truncated item's own thumbnail", () => {
     titleTruncated: true,
   });
 });
+
+it("keeps the item slot when the store falls inside the status bar mask", () => {
+  const lines = [
+    "京东自营",
+    "合成蓝牙耳机",
+    "规格：蓝色",
+    "实付款 ¥88",
+    "下单时间 2026-01-01",
+  ].map((text, i) => ({
+    text,
+    box: {
+      x: i ? 0.35 : 0.05,
+      y: [0.044, 0.22, 0.27, 0.49, 0.6][i],
+      width: 0.44,
+      height: 0.03,
+    },
+  }));
+  const read = () =>
+    parseOrderScreenshot({ imageWidth: 1000, imageHeight: 1700, lines });
+  expect(read()).toMatchObject({
+    channel: null,
+    name: "合成蓝牙耳机",
+    thumbnailCropBox: { x: 0.03, y: 0.22 },
+  });
+  lines.pop();
+  expect(read().thumbnailCropBox).toBeNull();
+});

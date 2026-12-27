@@ -31,6 +31,7 @@ const common = {
   ownerId: text,
   tags: z.array(z.string()).transform(normalizeTags),
   storeName: z.string().optional(),
+  objectClass: z.string().max(24).optional(),
   skuSpec: z.string().optional(),
   id: text,
   name: text,

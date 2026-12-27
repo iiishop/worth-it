@@ -155,6 +155,7 @@ export async function review(browser, url) {
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 480 });
     await button("记一物").click();
+    await button("粘贴商品链接").click();
     const label = find(".layer:not([inert]) .pasteLabel");
     await label.waitFor();
     assert.equal(await label.innerText(), "粘贴链接或分享口令自动识别");
@@ -171,6 +172,7 @@ export async function review(browser, url) {
         path: process.env.SCREENSHOTS + "/" + width + "-prompt.png",
       });
     }
+    await button("完成").click();
     await button("关闭").click();
     if (width === 390) await right.click();
     const money = find(
@@ -224,7 +226,12 @@ export async function sources(browser, url) {
   );
   await page.goto(url);
   const identify = async () => {
+    if (
+      !(await page.locator(".layer:not([inert]) .paste textarea").isVisible())
+    )
+      await click("粘贴商品链接");
     await page.locator(".layer:not([inert]) .paste textarea").fill(second);
+    await click("完成");
     await page.getByText(/已读取公开信息/).waitFor();
   };
   await click("记一物");
@@ -343,16 +350,22 @@ export async function sourceEdits(browser, url) {
   const original = await saveAndRead();
   assert.equal(original[1], 1900);
   assert.ok(original[2] > 0);
+  await click("粘贴商品链接");
   await share.fill("【淘宝】台灯 ¥25");
+  await click("完成");
   await page.getByText(/未找到可打开的链接/).waitFor();
   assert.deepEqual(await saveAndRead(), original);
+  await click("粘贴商品链接");
   await share.pressSequentially(source);
+  await click("完成");
   await page.getByText(/已读取公开信息/).waitFor();
   assert.deepEqual(await saveAndRead(), original);
   await field("url").fill("h");
   await field("url").fill("");
   assert.deepEqual(await saveAndRead(), original);
+  await click("粘贴商品链接");
   await share.fill(source);
+  await click("完成");
   await page.getByText(/已读取公开信息/).waitFor();
   await click(/采用新链接/);
   const accepted = await saveAndRead();
@@ -362,20 +375,31 @@ export async function sourceEdits(browser, url) {
   await field("url").fill(source);
   assert.deepEqual(await saveAndRead(), accepted);
   await field("current").fill("");
+  await click("封面操作");
   await click("移除封面");
   await saveAndRead();
+  await click("粘贴商品链接");
   await share.fill(source);
+  await click("完成");
   await page.getByText(/已读取公开信息/).waitFor();
   assert.equal(await field("current").inputValue(), "765.00");
+  await click("粘贴商品链接");
   await share.fill("");
+  await click("完成");
   blocked = true;
+  await click("粘贴商品链接");
   await share.fill(source);
+  await click("完成");
   await page.getByText(/平台需要登录或验证/).waitFor();
   const filled = await saveAndRead();
   assert.ok(filled[2] > accepted[2]);
   assert.deepEqual(filled, [source, 76500, filled[2], image, 2500]);
+  await click("粘贴商品链接");
   await share.fill("https://item.jd.com/blocked-change");
-  await page.getByText(/新链接未读取到价格和图片，采用后会移除旧来源/).waitFor();
+  await click("完成");
+  await page
+    .getByText(/新链接未读取到价格和图片，采用后会移除旧来源/)
+    .waitFor();
   assert.equal(await field("current").inputValue(), "765.00");
   await field("url").fill("");
   assert.deepEqual(await saveAndRead(), [

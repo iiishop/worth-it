@@ -122,7 +122,7 @@ try {
           }
           if (method === "recognizeText")
             return new Promise((resolve) =>
-              window.jobs.push((photo) =>
+              window.jobs.push((photo, quantity = 1) =>
                 resolve({
                   imageWidth: 480,
                   imageHeight: 800,
@@ -135,6 +135,7 @@ try {
                         "京东",
                         "合成耳机…",
                         "实付款 ¥88",
+                        "共" + quantity + "件",
                         "下单时间 2026-01-01",
                       ].map((text, i) => ({
                         text,
@@ -189,6 +190,35 @@ try {
     assert.equal(await field("name").inputValue(), "相机");
     assert.equal(await field("paid").inputValue(), "17");
     assert.equal(await page.locator(".receipts:visible").count(), 0);
+    await page.evaluate(() =>
+      ["A", "B", "C", "D", "overflow"].forEach(window.sendImage),
+    );
+    await page.waitForFunction(() => window.acks.length === 7);
+    assert.deepEqual(await page.evaluate(() => window.acks.slice(2)), [
+      "A",
+      "B",
+      "C",
+      "D",
+      "overflow",
+    ]);
+    await page
+      .locator(".sheet")
+      .getByText(/部分图片未接收/)
+      .waitFor();
+    await click("知道了");
+    for (const n of [10, 19, 20, 1]) {
+      await click("用于当前草稿");
+      await page.waitForFunction(() => window.jobs.length > 3);
+      await page.evaluate((n) => window.jobs.pop()(false, n), n);
+      if (n !== 1) await page.getByText("有多件商品，请核对单件实付").waitFor();
+      else
+        await page
+          .getByText(/标题不完整/)
+          .first()
+          .waitFor();
+      assert.equal(await field("paid").inputValue(), "17");
+    }
+    assert.equal(await page.getByText("用于当前草稿").count(), 0);
     await click("放弃草稿");
     await click("确认放弃");
     await click("查看");

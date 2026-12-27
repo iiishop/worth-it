@@ -7,7 +7,8 @@ test("Preview uses the validated original, never the file modification time", as
   const db = new Library("preview");
   await db.initialize();
   const raw = await db.exportBackup();
-  const { exportedAt, owners, tagAffinity, ...v1 } = JSON.parse(raw);
+  const { exportedAt, owners, tagAffinity, categoryAffinity, ...v1 } =
+    JSON.parse(raw);
   const filename = "WorthIt-20220102T030405Z.json";
   const preview = describeFile(filename, raw);
   expect(preview.json).toBe(raw);

@@ -31,7 +31,8 @@ import java.util.concurrent.TimeUnit;
 public class OrderScreenshotPlugin extends Plugin {
     // Serialize bitmap work off both the UI thread and Capacitor's plugin thread.
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(
-        1, 1, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(3));
+        1, 1, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(LIMIT));
+    private static final int LIMIT = 4;
     private final ArrayDeque<JSObject> pending = new ArrayDeque<>();
 
     @Override
@@ -74,8 +75,10 @@ public class OrderScreenshotPlugin extends Plugin {
     private void enqueue(String dataUrl) {
         execute(() -> {
             String id = UUID.randomUUID().toString();
-            if (pending.size() == 3) pending.removeFirst();
-            pending.addLast(new JSObject().put("id", id).put("dataUrl", dataUrl == null ? "" : dataUrl));
+            // Retain the FIFO head until its matching acknowledgement. Reserve
+            // one additional, payload-free slot to report a burst of overflow.
+            if (pending.size() > LIMIT) return;
+            pending.addLast(new JSObject().put("id", id).put("dataUrl", pending.size() == LIMIT || dataUrl == null ? "" : dataUrl));
             notifyListeners("screenshotAvailable", new JSObject().put("id", id));
         });
     }

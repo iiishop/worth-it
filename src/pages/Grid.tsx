@@ -1,13 +1,31 @@
+import { Actions } from "../components/Actions";
 import { Labels, OwnerChoice } from "./Labels";
-import { useState, useMemo, useRef } from "react";
+import { useContext, useState, useMemo, useRef } from "react";
 import { motion, useInView } from "motion/react";
-import { Archive, ChevronDown, PackageOpen } from "lucide-react";
+import {
+  computePortfolioValuation,
+  computeItemValuation,
+} from "../domain/valuation";
+import {
+  ArrowUp,
+  ArrowDown,
+  Search,
+  Sun,
+  Moon,
+  SlidersHorizontal,
+  Sparkles,
+  Archive,
+  ChevronDown,
+  PackageOpen,
+} from "lucide-react";
 import { cost, summary } from "../domain/cost";
 import type { CategoryRecord, ItemRecord } from "../domain/model";
 import { pulse } from "../services/haptics";
 import { cardExpandSpring, controlSpring, useQuiet } from "../theme/motion";
 import {
-  Badge,
+  Display,
+  Original,
+  categoryStyle,
   Choice,
   Count,
   Cover,
@@ -42,22 +60,44 @@ function totals(items: ItemRecord[], today: string) {
 }
 function Card({
   item,
+  index,
   today,
   open,
 }: {
+  index: number;
   item: ItemRecord;
   today: string;
   open: (id: string) => void;
 }) {
+  const [actions, showActions] = useState(false);
+  const held = useRef(false);
+  const v = computeItemValuation(item, today),
+    rate = v?.retentionRate,
+    win = !!v && v.priceDeltaCents >= 0;
   const c = cost(item, today),
     quiet = useQuiet(),
     ref = useRef<HTMLButtonElement>(null),
     visible = useInView(ref);
   return (
     <motion.div
+      onContextMenu={(e) => {
+        if (!actions) {
+          e.preventDefault();
+          held.current = true;
+          pulse("Medium");
+          showActions(true);
+        }
+      }}
       className="cardPosition"
+      data-lifted={actions}
+      initial={quiet ? false : { opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
       layout={!quiet && visible ? "position" : false}
-      transition={controlSpring}
+      transition={{
+        ...controlSpring,
+        delay: quiet ? 0 : Math.min(index, 5) * 0.028,
+        layout: controlSpring,
+      }}
     >
       <motion.button
         ref={ref}
@@ -66,13 +106,29 @@ function Card({
         transition={cardExpandSpring}
         className="paper card"
         style={{ borderRadius: 20 }}
-        onClick={() => open(item.id)}
+        onContextMenu={(e) => e.preventDefault()}
+        onPointerDown={() => {
+          held.current = false;
+        }}
+        onPointerCancel={() => {
+          held.current = false;
+        }}
+        onClick={() => {
+          if (!held.current) open(item.id);
+        }}
       >
         <Cover
           id={item.id}
           category={item.categoryId}
           image={item.imageDataUrl}
         />
+        {v && (
+          <span className={"glassBadge " + (win ? "gain" : "")}>
+            {win && <Sparkles size={12} />}
+            {win ? "买值了" : "折旧"}
+            {rate !== null && " " + Number(rate!.toFixed(1)) + "%"}
+          </span>
+        )}
         <span className="info">
           <motion.span
             layout="position"
@@ -84,22 +140,50 @@ function Card({
           </motion.span>
           <small className="meta">
             <Mark id={item.categoryId} />
-            {item.channel}
+            {item.channel} ·
             <span>{c.days ? "陪伴 " + c.days + " 天" : "待生效 · 0 天"}</span>
           </small>
           {item.status !== "active" && <small>{statuses[item.status]}</small>}
           <span className="rate">
             <ItemDaily {...c} />
           </span>
-          <Badge {...c} />
+          {v && (
+            <span className={"delta " + (win ? "gain" : "")}>
+              {win ? "+" : "−"}
+              <Money value={Math.abs(v.priceDeltaCents)} />
+            </span>
+          )}
           <Labels item={item} today={today} />
         </span>
+        {rate != null && (
+          <span className="retention">
+            <i
+              className={win ? "gain" : ""}
+              style={{ width: Math.min(100, rate) + "%" }}
+            />
+          </span>
+        )}
       </motion.button>
+      {actions && (
+        <Actions title={item.name} close={() => showActions(false)}>
+          <button
+            className="soft"
+            onClick={() => {
+              showActions(false);
+              open(item.id);
+            }}
+          >
+            查看物品详情
+          </button>
+          {item.sourceUrl && <Original url={item.sourceUrl} />}
+        </Actions>
+      )}
     </motion.div>
   );
 }
 
 type Props = {
+  theme?: () => void;
   temporary?: boolean;
   items: ItemRecord[];
   categories: CategoryRecord[];
@@ -109,6 +193,7 @@ type Props = {
   open: (id: string) => void;
 };
 export function Grid({
+  theme,
   temporary,
   items,
   categories,
@@ -117,8 +202,15 @@ export function Grid({
   update,
   open,
 }: Props) {
-  const [labels, toggle] = useState(false),
-    [query, search] = useState("");
+  const [menu, setMenu] = useState(""),
+    [keyword, find] = useState("");
+  const { owners } = useContext(Display);
+  const owner = owners.find((o) => o.id === f.owner);
+  const openPanel = (id: string) => {
+    setMenu((old) => (old === id ? "" : id));
+    pulse();
+  };
+  const [query, search] = useState("");
   const tags = useMemo(() => {
     const counts = new Map<string, number>();
     for (const i of items)
@@ -180,92 +272,310 @@ export function Grid({
   const count = (id: string) =>
     scope.filter((i) => i.purchaseDate <= today && (!id || id === i.categoryId))
       .length;
+  const results = rows.filter((i) =>
+    [i.name, i.channel, ...i.tags]
+      .join(" ")
+      .toLowerCase()
+      .includes(keyword.trim().toLowerCase()),
+  );
+  const retention = useMemo(() => {
+    try {
+      return computePortfolioValuation(rows, today).overallRetentionRate;
+    } catch {
+      return null;
+    }
+  }, [rows, today]);
   const filtered = f.category || f.status || f.tag || f.owner;
   return (
     <>
-      <header>
-        <h1 tabIndex={-1}>记物</h1>
-        <small>
-          <Count n={rows.length - future} /> 件
-          {future > 0 && " · " + future + " 件待生效"}
-        </small>
+      <header className="vaultHeader">
+        <h1 tabIndex={-1}>
+          {temporary ? (
+            "记物"
+          ) : (
+            <button
+              aria-label="切换归属"
+              aria-expanded={menu === "owner"}
+              onClick={() => openPanel("owner")}
+            >
+              记物 · {owner?.name ?? "全部"}
+              <ChevronDown size={17} />
+            </button>
+          )}
+        </h1>
+        {!temporary && (
+          <div className="vaultTools">
+            <button
+              aria-label="搜索物品"
+              aria-expanded={menu === "search"}
+              onClick={() => openPanel("search")}
+            >
+              <Search size={19} />
+            </button>
+            <button aria-label="切换昼夜" onClick={theme}>
+              <Sun className="nightMode" size={19} />
+              <Moon className="dayMode" size={19} />
+            </button>
+            <button
+              aria-label="筛选与排序"
+              aria-expanded={menu === "filter"}
+              data-active={!!(f.tag || f.status || f.sort !== "new")}
+              onClick={() => openPanel("filter")}
+            >
+              <SlidersHorizontal size={19} />
+            </button>
+          </div>
+        )}
       </header>
-      <section className="paper metrics" aria-live="polite">
-        <div>
-          <small>{filtered ? "筛选投入" : "总投入"}</small>
-          <Money value={visible?.investment} />
-        </div>
-        <div>
-          <small>
-            {temporary ? "范围日均" : f.owner ? "归属日均" : "今日全库日均"}
-          </small>
-          <Money value={all?.daily} daily />
-        </div>
-      </section>
-      {!temporary && items.length > 0 && (
-        <>
-          <div className="perspective">
+      {menu && (
+        <Actions
+          title={
+            menu === "owner"
+              ? "切换归属"
+              : menu === "filter"
+                ? "筛选与排序"
+                : "搜索物品"
+          }
+          close={() => setMenu("")}
+        >
+          {menu === "search" && (
+            <div className="row searchBox">
+              <input
+                type="search"
+                autoFocus
+                aria-label="搜索名称、渠道或标签"
+                placeholder="搜索名称、渠道或标签"
+                value={keyword}
+                onChange={(e) => find(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing)
+                    setMenu("");
+                }}
+              />
+              <button
+                onClick={() => {
+                  find("");
+                  setMenu("");
+                }}
+              >
+                取消
+              </button>
+            </div>
+          )}
+
+          {menu === "owner" && (
             <OwnerChoice
               all
               value={f.owner}
-              select={(owner) => update({ ...f, owner })}
+              select={(owner) => {
+                update({ ...f, owner });
+                setMenu("");
+              }}
             />
-            {(tags.length > 0 || f.tag) && (
-              <button
-                className="tagFilter"
-                aria-expanded={labels}
-                onClick={() => {
-                  toggle(!labels);
-                  pulse();
-                }}
-              >
-                标签 {labels ? "−" : "＋"}
-              </button>
-            )}
-          </div>
-          {(tags.length > 0 || f.tag) && (
-            <div className="row wrap">
-              {f.tag && (
-                <button
-                  className="tag"
-                  onClick={() => update({ ...f, tag: "" })}
-                >
-                  {f.tag} ×
-                </button>
-              )}
-              {labels && (
-                <>
-                  {tags.length > 6 && (
-                    <input
-                      aria-label="全部标签"
-                      placeholder="搜索全部标签"
-                      value={query}
-                      onChange={(e) => search(e.target.value)}
-                    />
+          )}
+          {menu === "filter" && (
+            <div className="paper filterMenu">
+              <div className="tools">
+                <div className="status">
+                  <select
+                    aria-label="状态筛选"
+                    value={f.status}
+                    onChange={(e) => {
+                      update({ ...f, status: e.target.value });
+                      setMenu("");
+                      pulse();
+                    }}
+                  >
+                    <option value="">全部状态</option>
+                    <option value="active">服役中</option>
+                    <option value="ended">已退役与出闲置</option>
+                  </select>
+                  <ChevronDown size={16} />
+                </div>
+                <Choice
+                  label="排序"
+                  style="sort"
+                  options={[
+                    [
+                      "new",
+                      <>
+                        最新
+                        <ArrowDown size={13} />
+                      </>,
+                      "购买最新",
+                    ],
+                    [
+                      "daily",
+                      <>
+                        日均
+                        <ArrowUp size={13} />
+                      </>,
+                      "日均最低",
+                    ],
+                    [
+                      "price",
+                      <>
+                        总价
+                        <ArrowDown size={13} />
+                      </>,
+                      "总价最高",
+                    ],
+                    [
+                      "days",
+                      <>
+                        陪伴
+                        <ArrowDown size={13} />
+                      </>,
+                      "陪伴最久",
+                    ],
+                  ]}
+                  value={f.sort}
+                  select={(sort) => {
+                    update({ ...f, sort });
+                    setMenu("");
+                  }}
+                />
+              </div>
+              {(tags.length > 0 || f.tag) && (
+                <div className="row wrap">
+                  {f.tag && (
+                    <button
+                      className="tag"
+                      onClick={() => {
+                        update({ ...f, tag: "" });
+                        setMenu("");
+                      }}
+                    >
+                      {f.tag} ×
+                    </button>
                   )}
-                  {tags
-                    .filter((t) => t.includes(query))
-                    .slice(0, query ? undefined : 6)
-                    .map((tag) => (
-                      <button
-                        className="soft"
-                        key={tag}
-                        onClick={() => {
-                          update({ ...f, tag });
-                          toggle(false);
-                          search("");
-                          pulse();
-                        }}
-                      >
-                        {tag}
-                      </button>
-                    ))}
-                </>
+                  {tags.length > 0 && (
+                    <>
+                      {tags.length > 6 && (
+                        <input
+                          aria-label="全部标签"
+                          placeholder="搜索全部标签"
+                          value={query}
+                          onChange={(e) => search(e.target.value)}
+                        />
+                      )}
+                      {tags
+                        .filter((t) => t.includes(query))
+                        .slice(0, query ? undefined : 6)
+                        .map((tag) => (
+                          <button
+                            className="soft"
+                            key={tag}
+                            onClick={() => {
+                              update({ ...f, tag });
+                              setMenu("");
+                              search("");
+                              pulse();
+                            }}
+                          >
+                            {tag}
+                          </button>
+                        ))}
+                    </>
+                  )}
+                </div>
               )}
             </div>
           )}
-        </>
+        </Actions>
       )}
+      {keyword && <button onClick={() => find("")}>搜索 · {keyword} ×</button>}
+      <section
+        className="paper metrics vault"
+        data-rose={owner?.colorToken === "rose"}
+        aria-live="polite"
+        onPointerMove={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          e.currentTarget.style.setProperty(
+            "--shine",
+            ((e.clientX - r.left) / r.width) * 100 + "%",
+          );
+        }}
+      >
+        <span className="dust" aria-hidden>
+          {Array.from({ length: 14 }, (_, i) => (
+            <i
+              key={i}
+              style={{
+                left: ((i * 37) % 99) + "%",
+                top: ((i * 61) % 93) + "%",
+                animationDelay: -i * 0.63 + "s",
+              }}
+            />
+          ))}
+        </span>
+        <div className="passFigures">
+          <small>
+            {filtered ? "筛选投入" : "总投入"} · {rows.length - future} 件
+            {future > 0 && " · " + future + " 件待生效"}
+          </small>
+          <Money value={visible?.investment} />
+          <div className="passDaily">
+            <small>
+              {temporary ? "范围日均" : f.owner ? "归属日均" : "今日全库日均"}
+            </small>
+            <Money value={all?.daily} daily />
+          </div>
+        </div>
+        <div className="dial">
+          <svg viewBox="0 0 112 112" aria-hidden>
+            <circle
+              cx="56"
+              cy="56"
+              r="52"
+              fill="none"
+              stroke="currentColor"
+              strokeDasharray="1 4.445"
+              strokeWidth="4"
+            />
+            <circle
+              cx="56"
+              cy="56"
+              r="45"
+              fill="none"
+              stroke="currentColor"
+              opacity=".18"
+              strokeWidth="3"
+            />
+            <circle
+              cx="56"
+              cy="56"
+              r="45"
+              fill="none"
+              stroke="currentColor"
+              pathLength="100"
+              strokeDasharray={Math.min(100, retention ?? 0) + " 100"}
+              strokeLinecap="round"
+              strokeWidth="3"
+              transform="rotate(-90 56 56)"
+            />
+          </svg>
+          <small>在役保值</small>
+          <b>{retention === null ? "—" : Number(retention.toFixed(1)) + "%"}</b>
+        </div>
+        <span className="spectrum" aria-label="分类投入占比">
+          {visible?.categories.map((c) => {
+            const record = categories.find((row) => row.id === c.categoryId);
+            return (
+              c.basisPoints > 0 && (
+                <i
+                  key={c.categoryId}
+                  title={record?.name + " " + c.basisPoints / 100 + "%"}
+                  style={{
+                    flex: c.basisPoints,
+                    background: categoryStyle(record)[1],
+                  }}
+                />
+              )
+            );
+          })}
+        </span>
+      </section>
       {(!all || !visible) && <em>合计超出显示范围，请核对金额</em>}
       {!temporary && items.length > 0 && (
         <>
@@ -278,13 +588,19 @@ export function Grid({
                   全部 <Count n={count("")} />
                 </>,
               ],
-              ...categories.map((c): [string, React.ReactNode] => [
-                c.id,
-                <>
-                  <Mark id={c.id} />
-                  {c.name} <Count n={count(c.id)} />
-                </>,
-              ]),
+              ...categories
+                .filter(
+                  (c) =>
+                    f.category === c.id ||
+                    scope.some((i) => i.categoryId === c.id),
+                )
+                .map((c): [string, React.ReactNode] => [
+                  c.id,
+                  <>
+                    <Mark id={c.id} />
+                    {c.name} <Count n={count(c.id)} />
+                  </>,
+                ]),
             ]}
             value={f.category}
             select={(category) => {
@@ -295,42 +611,33 @@ export function Grid({
               });
             }}
           />
-          <div className="tools">
-            <div className="status">
-              <select
-                aria-label="状态筛选"
-                value={f.status}
-                onChange={(e) => {
-                  update({ ...f, status: e.target.value });
-                  pulse();
-                }}
-              >
-                <option value="">全部状态</option>
-                <option value="active">服役中</option>
-                <option value="ended">已退役与出闲置</option>
-              </select>
-              <ChevronDown size={16} />
-            </div>
-            <Choice
-              label="排序"
-              style="sort"
-              options={[
-                ["new", "最新↓", "购买最新"],
-                ["daily", "日均↑", "日均最低"],
-                ["price", "总价↓", "总价最高"],
-                ["days", "陪伴↓", "陪伴最久"],
-              ]}
-              value={f.sort}
-              select={(sort) => update({ ...f, sort })}
-            />
-          </div>
         </>
       )}
-      {rows.length ? (
+      {(f.tag || f.status) && (
+        <button
+          className="tag"
+          onClick={() => update({ ...f, tag: "", status: "" })}
+        >
+          {[
+            f.tag,
+            f.status === "active" ? "服役中" : f.status ? "已退役与出闲置" : "",
+          ]
+            .filter(Boolean)
+            .join(" · ")}{" "}
+          ×
+        </button>
+      )}
+      {results.length ? (
         <div className="gridHost">
           <div className="gridlist">
-            {rows.map((item) => (
-              <Card key={item.id} item={item} today={today} open={open} />
+            {results.map((item, index) => (
+              <Card
+                index={index}
+                key={item.id}
+                item={item}
+                today={today}
+                open={open}
+              />
             ))}
           </div>
         </div>
@@ -349,6 +656,7 @@ export function Grid({
             <button
               className="soft"
               onClick={() => {
+                find("");
                 update({ ...f, status: "", category: "", owner: "", tag: "" });
                 pulse();
               }}

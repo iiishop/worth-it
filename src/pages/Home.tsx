@@ -318,6 +318,11 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       () => {
         if (after)
           notify({
+            celebrate:
+              after.currentPrice !== undefined &&
+              after.currentPrice >= after.purchasePrice &&
+              (before.currentPrice === undefined ||
+                before.currentPrice < before.purchasePrice),
             message: matches(after, filter)
               ? "已更新"
               : "状态已更新，不在当前筛选中",
@@ -332,14 +337,24 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       !after,
     );
   }
-  const [images, enqueue] = useState<SharedScreenshot[]>([]),
+  const [{ images, shareError }, enqueue] = useState<{
+      images: SharedScreenshot[];
+      shareError: boolean;
+    }>({ images: [], shareError: false }),
     [initial, begin] = useState<SharedScreenshot>(),
     [deferred, defer] = useState(false);
-  const [shareError, setShareError] = useState(false);
+  function setShareError(shareError: boolean) {
+    enqueue((q) => ({ ...q, shareError }));
+  }
   useEffect(
     () =>
       listenForScreenshots(
-        (img) => enqueue((q) => [...q.slice(-2), img]),
+        (img) =>
+          enqueue((q) =>
+            q.images.length >= 4
+              ? { ...q, shareError: true }
+              : { ...q, images: [...q.images, img] },
+          ),
         () => setShareError(true),
       ),
     [],
@@ -349,7 +364,10 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       defer(true);
       return;
     }
-    enqueue((q) => q.slice(1));
+    const id = images[0]?.id;
+    enqueue((q) =>
+      q.images[0]?.id === id ? { ...q, images: q.images.slice(1) } : q,
+    );
     defer(false);
   }
   function useImage() {
@@ -370,6 +388,26 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     )
       useImage();
   }, [data, images, draft, busy, updating, managing, deferred]);
+  useLayoutEffect(() => {
+    const dock = document.querySelector<HTMLElement>(".dock");
+    if (!dock) return;
+    const observe = new ResizeObserver(() => {
+      document.documentElement.style.setProperty(
+        "--dock-height",
+        dock.offsetHeight + "px",
+      );
+      dock
+        .closest("main")
+        ?.classList.toggle(
+          "largeText",
+          parseFloat(getComputedStyle(document.documentElement).fontSize) * 20 >
+            innerWidth,
+        );
+    });
+    observe.observe(dock);
+    observe.observe(document.documentElement);
+    return () => observe.disconnect();
+  }, [!!data]);
   if (failed)
     return (
       <main>
@@ -400,10 +438,50 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       }}
     >
       <MotionConfig reducedMotion={quiet ? "always" : "never"}>
-        <main inert={modal}>
+        <main
+          inert={modal}
+          data-rose={
+            data.owners.find((o) => o.id === filter.owner)?.colorToken ===
+            "rose"
+          }
+        >
+          {receipts[0] && (
+            <Receipts
+              key={receipts[0].key}
+              queue={receipts}
+              remove={remove}
+              paused={modal || busy || tab === "设置"}
+              view={open}
+              undo={(row) => {
+                const missing = !data.categories.some(
+                  (c) => c.id === row.categoryId,
+                );
+                const lost = !data.owners.some((o) => o.id === row.ownerId);
+                return transact(
+                  () =>
+                    commit(library, undefined, {
+                      ...row,
+                      categoryId: missing ? "other" : row.categoryId,
+                      ownerId: lost ? "self" : row.ownerId,
+                    }),
+                  () => {
+                    focusRestored(row.id);
+                    notify({
+                      message: lost
+                        ? "原归属已删除，已恢复到我的"
+                        : missing
+                          ? "原分类已删除，已恢复到其他"
+                          : "已恢复",
+                      view: row.id,
+                    });
+                  },
+                );
+              }}
+            />
+          )}
           {shareError && (
             <div className="hint" role="alert">
-              图片接收失败，请一次分享一张图片
+              部分图片未接收，请处理待办后逐张重选
               <button
                 onClick={() => {
                   setShareError(false);
@@ -458,11 +536,15 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
               </>
             ) : (
               <>
-                <button className="primary add" onClick={() => editor()}>
-                  <Plus size={20} />
-                  {drafts.current.has("") ? "继续填写" : "记一物"}
-                </button>
                 <Grid
+                  theme={() =>
+                    void prefs.save({
+                      themeMode:
+                        document.documentElement.dataset.theme === "light"
+                          ? "dark"
+                          : "light",
+                    })
+                  }
                   items={data.items}
                   categories={data.categories}
                   today={today}
@@ -549,7 +631,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
               view={() => navigate("物品")}
             />
           )}
-          <div inert={managing || busy}>
+          <div className="dock" inert={managing || busy}>
             <Choice
               label="底部导航"
               style="nav"
@@ -563,6 +645,15 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                 </>,
               ])}
             />
+            {tab === "物品" && !slice && (
+              <button
+                className="primary add"
+                aria-label={drafts.current.has("") ? "继续填写" : "记一物"}
+                onClick={() => editor()}
+              >
+                <Plus size={28} />
+              </button>
+            )}
           </div>
         </main>
         <div inert={!!draft}>
@@ -597,6 +688,8 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
               inbox={{
                 initial,
                 release: () => begin(undefined),
+                failed: shareError,
+                clearError: () => setShareError(false),
                 waiting: deferred ? undefined : images[0],
                 take,
               }}
@@ -620,40 +713,6 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
           }
         />
         {guard && <SaveGuard rect={guard} clear={clear} />}
-        {receipts[0] && (
-          <Receipts
-            key={receipts[0].key}
-            queue={receipts}
-            remove={remove}
-            paused={modal || busy || tab === "设置"}
-            view={open}
-            undo={(row) => {
-              const missing = !data.categories.some(
-                (c) => c.id === row.categoryId,
-              );
-              const lost = !data.owners.some((o) => o.id === row.ownerId);
-              return transact(
-                () =>
-                  commit(library, undefined, {
-                    ...row,
-                    categoryId: missing ? "other" : row.categoryId,
-                    ownerId: lost ? "self" : row.ownerId,
-                  }),
-                () => {
-                  focusRestored(row.id);
-                  notify({
-                    message: lost
-                      ? "原归属已删除，已恢复到我的"
-                      : missing
-                        ? "原分类已删除，已恢复到其他"
-                        : "已恢复",
-                    view: row.id,
-                  });
-                },
-              );
-            }}
-          />
-        )}
       </MotionConfig>
     </Display.Provider>
   );

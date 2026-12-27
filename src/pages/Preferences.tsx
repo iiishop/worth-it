@@ -389,9 +389,114 @@ export function Preferences({
       <div inert={active || !!busy}>
         <header>
           <h1>设置</h1>
-          <small>记物 · 1.1.0</small>
+          <small className="versionSeal">记物 · 1.1.0</small>
         </header>
         <div className="stack preferences">
+          <section className="paper stack">
+            <h2>手感与显示</h2>
+            <b>
+              外观 ·{" "}
+              {settings.themeMode === "system" ? (
+                <span>
+                  跟随系统 <span className="nightMode">· 暗色</span>
+                  <span className="dayMode">· 浅色</span>
+                </span>
+              ) : settings.themeMode === "dark" ? (
+                "暗夜钛金"
+              ) : (
+                "冷调瓷白"
+              )}
+            </b>
+            <Choice
+              feedback={false}
+              label="外观"
+              style="sort appearance"
+              value={settings.themeMode}
+              options={[
+                [
+                  "dark",
+                  <>
+                    {settings.themeMode === "dark" && <Check size={16} />}暗色
+                  </>,
+                  "暗色",
+                ],
+                [
+                  "light",
+                  <>
+                    {settings.themeMode === "light" && <Check size={16} />}浅色
+                  </>,
+                  "浅色",
+                ],
+                [
+                  "system",
+                  <>
+                    {settings.themeMode === "system" && <Check size={16} />}
+                    跟随系统
+                  </>,
+                  "跟随系统",
+                ],
+              ]}
+              select={(v) => {
+                if (v !== settings.themeMode)
+                  preference({ themeMode: v as AppSettings["themeMode"] });
+              }}
+            />
+            {prefs.failed && (
+              <em>
+                未保存，已恢复原设置
+                <button onClick={() => preference(prefs.failed!)}>重试</button>
+              </em>
+            )}
+            <button
+              className="between feedbackToggle"
+              role="switch"
+              aria-label="触觉反馈"
+              aria-checked={settings.hapticsEnabled}
+              onClick={() =>
+                preference({ hapticsEnabled: !settings.hapticsEnabled })
+              }
+            >
+              <span className="row">
+                <Vibrate size={20} />
+                触觉反馈
+              </span>
+              <span className="toggle">
+                <motion.span
+                  transition={controlSpring}
+                  animate={{ x: settings.hapticsEnabled ? 22 : 0 }}
+                />
+              </span>
+            </button>
+            <div className="between">
+              <small>
+                {settings.hapticsEnabled
+                  ? "在支持震动的 Android 设备上体验"
+                  : "开启触觉反馈后可试震"}
+              </small>
+              <button
+                className="soft"
+                disabled={!settings.hapticsEnabled}
+                onClick={() => pulse("Medium")}
+              >
+                试震一下
+              </button>
+            </div>
+            <b>货币符号</b>
+            <small>
+              只改变显示符号，不换算金额 · {settings.currencySymbol}128.00
+            </small>
+            <Choice
+              feedback={false}
+              label="货币符号"
+              style="sort"
+              options={["¥", "$", "€", "£", "₩"].map((s) => [s, s])}
+              value={settings.currencySymbol}
+              select={(currencySymbol) => {
+                if (currencySymbol !== settings.currencySymbol)
+                  preference({ currencySymbol });
+              }}
+            />
+          </section>
           <Owners data={data} removed={ownerRemoved} />
           <section className="paper stack">
             <div className="between">
@@ -463,87 +568,6 @@ export function Preferences({
             )}
           </section>
           <section className="paper stack">
-            <h2>手感与显示</h2>
-            <b>
-              外观 ·{" "}
-              {settings.themeMode === "system"
-                ? "跟随系统"
-                : settings.themeMode === "dark"
-                  ? "暗夜钛金"
-                  : "冷调瓷白"}
-            </b>
-            <Choice
-              feedback={false}
-              label="外观"
-              style="sort"
-              value={settings.themeMode}
-              options={[
-                ["dark", "暗色"],
-                ["light", "浅色"],
-                ["system", "跟随系统"],
-              ]}
-              select={(v) => {
-                if (v !== settings.themeMode)
-                  preference({ themeMode: v as AppSettings["themeMode"] });
-              }}
-            />
-            {prefs.failed && (
-              <em>
-                未保存，已恢复原设置
-                <button onClick={() => preference(prefs.failed!)}>重试</button>
-              </em>
-            )}
-            <div className="between">
-              <span className="row">
-                <Vibrate size={20} />
-                触觉反馈
-              </span>
-              <button
-                role="switch"
-                aria-label="触觉反馈"
-                aria-checked={settings.hapticsEnabled}
-                className="toggle"
-                onClick={() =>
-                  preference({ hapticsEnabled: !settings.hapticsEnabled })
-                }
-              >
-                <motion.span
-                  transition={controlSpring}
-                  animate={{ x: settings.hapticsEnabled ? 22 : 0 }}
-                />
-              </button>
-            </div>
-            <div className="between">
-              <small>
-                {settings.hapticsEnabled
-                  ? "在支持震动的 Android 设备上体验"
-                  : "开启触觉反馈后可试震"}
-              </small>
-              <button
-                className="soft"
-                disabled={!settings.hapticsEnabled}
-                onClick={() => pulse("Medium")}
-              >
-                试震一下
-              </button>
-            </div>
-            <b>货币符号</b>
-            <small>
-              只改变显示符号，不换算金额 · {settings.currencySymbol}128.00
-            </small>
-            <Choice
-              feedback={false}
-              label="货币符号"
-              style="sort"
-              options={["¥", "$", "€", "£", "₩"].map((s) => [s, s])}
-              value={settings.currencySymbol}
-              select={(currencySymbol) => {
-                if (currencySymbol !== settings.currencySymbol)
-                  preference({ currencySymbol });
-              }}
-            />
-          </section>
-          <section className="paper stack">
             <h2>本地备份</h2>
             <p>
               明文 JSON
@@ -589,11 +613,13 @@ export function Preferences({
               <ShieldCheck size={20} />
               关于与隐私
             </h2>
-            <UpdateSettings
-              settings={settings}
-              change={preference}
-              open={openUpdate}
-            />
+            <div className="updatePanel stack">
+              <UpdateSettings
+                settings={settings}
+                change={preference}
+                open={openUpdate}
+              />
+            </div>
             <p>
               截图在本机离线识别。Android 会联网检查 GitHub
               正式版本。物品记录与本地照片保存在本机，不上传到云端。仅在你主动粘贴解析或刷新时读取公开商品信息。网络封面会向图片来源请求，原链接由浏览器打开。备份去向由你选择。

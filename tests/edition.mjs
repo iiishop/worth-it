@@ -60,10 +60,21 @@ try {
     assert.equal(await page.locator(".card").count(), 1);
     await shot("gift");
     assert.equal(await page.locator(".toast:visible").count(), 1);
+    await tap("切换归属");
     await tap("送女朋友");
     await tap("统计");
     assert.equal(await get("送女朋友").getAttribute("aria-pressed"), "true");
+    await tap("全部含已出退役");
     await tap("全部时间");
+    await page.locator(".kpi").getByText("范围日均").waitFor();
+    await tap("全部");
+    await page.locator(".kpi").getByText("全库日均").waitFor();
+    await page.getByText(/热门标签 ·/).click();
+    await page.locator(".ownerLine").filter({ hasText: "#纪念" }).click();
+    await page.locator(".kpi").getByText("范围日均").waitFor();
+    await tap("#纪念 ×");
+    await tap("送女朋友");
+    await tap("在役物品");
     await page.getByText("2025 年", { exact: true }).first().click();
     await page.waitForTimeout(450);
     await page.waitForFunction(() => {
@@ -111,9 +122,10 @@ try {
     await shot("light");
     await tap("物品");
     await shot("porcelain");
-    await tap("标签 ＋");
+    await tap("筛选与排序");
     await tap("纪念");
     assert.equal(await page.locator(".card").count(), 1);
+    await tap("切换归属");
     await tap("我的");
     assert.equal(await page.locator(".card").count(), 0);
     await tap("清除筛选");
@@ -122,7 +134,11 @@ try {
     await page.getByLabel("归属名称").fill("家人");
     await tap("保存归属");
     await page.getByText("家人", { exact: true }).first().waitFor();
-    await tap("管理");
+    await page
+      .locator(".ownerLine")
+      .filter({ hasText: "家人" })
+      .getByRole("button", { name: "管理", exact: true })
+      .tap();
     await tap("删除归属");
     await tap("移入我的并删除");
     await page

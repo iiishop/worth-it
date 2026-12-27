@@ -1,9 +1,16 @@
+import { Actions } from "../components/Actions";
 import { OwnerChoice, Tags, useRecommendations } from "./Labels";
 import { Scanner, type Inbox } from "./Scanner";
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { Clipboard } from "@capacitor/clipboard";
 import { Capacitor } from "@capacitor/core";
-import { Check, ClipboardPaste, ImagePlus, Store, X } from "lucide-react";
+import {
+  Check,
+  ClipboardPaste,
+  ImagePlus,
+  Store,
+  ChevronLeft,
+} from "lucide-react";
 import { motion } from "motion/react";
 import { type CategoryRecord, type ItemRecord } from "../domain/model";
 import { cost, formatMoney } from "../domain/cost";
@@ -108,6 +115,8 @@ export function Editor({
   busy,
   error,
 }: Props) {
+  const [links, expand] = useState(false),
+    [coverMenu, showCover] = useState(false);
   const [d, set] = useState(draft),
     [submitted, submit] = useState(false),
     [discard, confirm] = useState(false);
@@ -122,14 +131,17 @@ export function Editor({
   const link = useRef<AbortController | null>(null),
     sequence = useRef(draft.request),
     picture = useRef(0);
+  const body = useRef<HTMLDivElement>(null);
   const shareBox = useRef<HTMLTextAreaElement>(null),
     quiet = useQuiet();
   const recommendations = useRecommendations(d);
+  const matched = categories.find((c) => c.id === recommendations.category);
+  const category = matched?.id ?? d.category;
   const {
     item,
     errors: all,
     preview,
-  } = validate({ ...d, tags: recommendations.tags }, today);
+  } = validate({ ...d, category, tags: recommendations.tags }, today);
   const errors = submitted ? all : {};
   const change: Change = (patch) => set((old) => edit(old, patch));
   function stop() {
@@ -205,7 +217,10 @@ export function Editor({
       const text = Capacitor.isNativePlatform()
         ? (await Clipboard.read()).value
         : await navigator.clipboard.readText();
-      if (ticket === sequence.current && text) return identify(text);
+      if (ticket === sequence.current && text) {
+        expand(false);
+        return identify(text);
+      }
     } catch {
       /* Manual paste remains available. */
     }
@@ -233,9 +248,9 @@ export function Editor({
     submit(true);
     const first = Object.keys(all)[0];
     if (first) {
-      const input = shareBox.current
-        ?.closest(".body")
-        ?.querySelector<HTMLElement>('[name="' + first + '"]');
+      const input = body.current?.querySelector<HTMLElement>(
+        '[name="' + first + '"]',
+      );
       input?.focus();
       input?.scrollIntoView({ block: "center" });
       return;
@@ -267,6 +282,33 @@ export function Editor({
       d.channel,
     ]),
   ];
+  useLayoutEffect(() => {
+    const sheet = body.current?.closest(".sheet");
+    if (!sheet) return;
+    const ends = Array.from(
+      sheet.querySelectorAll<HTMLElement>(":scope > header,:scope > footer"),
+    );
+    // Compact headers change their own height. Base the breakpoint on the
+    // viewport and text scale so resizing the header cannot flip it back.
+    const measure = () =>
+      sheet.classList.toggle(
+        "singleScroll",
+        innerHeight <=
+          Math.max(
+            480,
+            32 *
+              parseFloat(getComputedStyle(document.documentElement).fontSize),
+          ),
+      );
+    const observer = new ResizeObserver(measure);
+    ends.forEach((e) => observer.observe(e));
+    window.addEventListener("resize", measure);
+    measure();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [discard]);
   const blocked = result?.status === "partial_blocked";
   const symbol = useContext(Display).currencySymbol;
   const fields = { d, change, today, errors };
@@ -276,9 +318,19 @@ export function Editor({
     <Layer label={d.base ? "编辑物品" : "记一物"} close={leave}>
       <div className="handle" />
       <header className="editorHeader">
+        <button
+          className="leaveDraft"
+          aria-label="关闭"
+          disabled={busy}
+          onClick={leave}
+        >
+          <ChevronLeft size={18} />
+          返回
+        </button>
         <h2>{d.base ? "编辑物品" : "记一物"}</h2>
         {dirty && (
           <button
+            aria-label="放弃草稿"
             className="discardDraft"
             disabled={busy}
             onClick={() => {
@@ -286,12 +338,9 @@ export function Editor({
               confirm(!discard);
             }}
           >
-            放弃草稿
+            清空草稿
           </button>
         )}
-        <button aria-label="关闭" disabled={busy} onClick={leave}>
-          <X />
-        </button>
       </header>
       {discard ? (
         <section className="stack">
@@ -311,45 +360,89 @@ export function Editor({
         <>
           <motion.div
             layoutScroll
+            ref={body}
+            onFocus={(e) => {
+              if (e.target.matches("input,textarea")) pulse("Light", "field");
+            }}
             data-filled={d.scan?.applied.join(",")}
             inert={busy}
             className="stack body"
           >
             <Scanner
+              cover={
+                <button
+                  type="button"
+                  className="preview"
+                  aria-label="封面操作"
+                  onClick={() => {
+                    pulse();
+                    if (d.image) showCover(true);
+                    else coverInput.current?.click();
+                  }}
+                >
+                  {d.image ? (
+                    <Cover category={category} image={d.image} preview />
+                  ) : (
+                    <span>添加封面</span>
+                  )}
+                  <ImagePlus size={18} />
+                </button>
+              }
+              linkEntry={
+                <button
+                  type="button"
+                  className="soft linkEntry"
+                  aria-expanded={links}
+                  onClick={() => {
+                    expand(!links);
+                    pulse();
+                  }}
+                >
+                  <ClipboardPaste size={18} />
+                  <span>粘贴商品链接</span>
+                </button>
+              }
               d={d}
               set={set}
               inbox={inbox}
               cancelRef={scanStop}
               replace={() => coverInput.current?.click()}
             />
-            <section className="paste">
-              <label className="pasteLabel" htmlFor={"share-" + d.id}>
-                粘贴链接或分享口令自动识别
-              </label>
-              <div className="row">
-                <textarea
-                  ref={shareBox}
-                  rows={2}
-                  id={"share-" + d.id}
-                  placeholder="粘贴链接或分享口令自动识别"
-                  aria-label="粘贴链接或分享口令自动识别"
-                  value={d.share}
-                  onPaste={(e) => {
-                    e.preventDefault();
-                    void identify(e.clipboardData.getData("text/plain"));
-                  }}
-                  onChange={(e) => void identify(e.target.value, true)}
-                />
-                <button className="soft" onClick={paste}>
-                  <ClipboardPaste size={18} />
-                  粘贴
-                </button>
-              </div>
-              {d.share && !quiet && message !== "已停止读取" && (
-                <i key={d.request} className="shine" />
-              )}
-            </section>
+            {links && (
+              <Actions title="粘贴商品链接" close={() => expand(false)}>
+                <section className="paste">
+                  <label className="pasteLabel" htmlFor={"share-" + d.id}>
+                    粘贴链接或分享口令自动识别
+                  </label>
+                  <div className="row">
+                    <textarea
+                      ref={shareBox}
+                      rows={2}
+                      id={"share-" + d.id}
+                      placeholder="粘贴链接或分享口令自动识别"
+                      aria-label="粘贴链接或分享口令自动识别"
+                      value={d.share}
+                      onPaste={(e) => {
+                        e.preventDefault();
+                        expand(false);
+                        void identify(e.clipboardData.getData("text/plain"));
+                      }}
+                      onChange={(e) => void identify(e.target.value, true)}
+                    />
+                    <button className="soft" onClick={paste}>
+                      <ClipboardPaste size={18} />
+                      粘贴
+                    </button>
+                  </div>
+                  {d.share && !quiet && message !== "已停止读取" && (
+                    <i key={d.request} className="shine" />
+                  )}
+                </section>
+                <small>粘贴后会读取商品公开信息</small>
+              </Actions>
+            )}
             <section
+              hidden={!message && !d.share && !pending}
               className={blocked ? "hint" : "progress"}
               aria-live="polite"
             >
@@ -393,8 +486,7 @@ export function Editor({
                   )}
                   <button
                     onClick={() =>
-                      shareBox.current
-                        ?.closest(".body")
+                      body.current
                         ?.querySelector<HTMLInputElement>("input[name=paid]")
                         ?.focus()
                     }
@@ -455,10 +547,7 @@ export function Editor({
                   ),
               )}
             </section>
-            <div className="row wrap">
-              <div className="preview">
-                <Cover category={d.category} image={d.image} preview />
-              </div>
+            <div className="row identity">
               <label className="grow">
                 物品名称
                 <input
@@ -471,24 +560,34 @@ export function Editor({
                 <em>{errors.name}</em>
               </label>
             </div>
-            <div className="row wrap">
-              <label className="upload">
-                <ImagePlus size={18} />
-                从相册选图
-                <input
-                  ref={coverInput}
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    e.target.value = "";
-                    if (file) void pick(file);
-                  }}
-                />
-              </label>
-              {d.image && (
+            <input
+              hidden
+              ref={coverInput}
+              type="file"
+              accept="image/*"
+              aria-label="从相册选图"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = "";
+                if (file) void pick(file);
+              }}
+            />
+            {coverMenu && (
+              <Actions title="封面操作" close={() => showCover(false)}>
                 <button
+                  className="soft"
                   onClick={() => {
+                    showCover(false);
+                    coverInput.current?.click();
+                  }}
+                >
+                  <ImagePlus />
+                  从相册换图
+                </button>
+                <button
+                  className="danger"
+                  onClick={() => {
+                    showCover(false);
                     picture.current++;
                     change({ image: "" });
                     setPhoto("");
@@ -496,19 +595,23 @@ export function Editor({
                 >
                   移除封面
                 </button>
-              )}
-              <small>{photo}</small>
-              {photo === "正在压缩…" && (
-                <button
-                  onClick={() => {
-                    picture.current++;
-                    setPhoto("");
-                  }}
-                >
-                  取消选图
-                </button>
-              )}
-            </div>
+              </Actions>
+            )}
+            {photo && (
+              <div className="row">
+                <small>{photo}</small>
+                {photo === "正在压缩…" && (
+                  <button
+                    onClick={() => {
+                      picture.current++;
+                      setPhoto("");
+                    }}
+                  >
+                    取消选图
+                  </button>
+                )}
+              </div>
+            )}
             <div className="pair">
               <label>
                 购入价格
@@ -533,7 +636,10 @@ export function Editor({
               </label>
             </div>
             <div>
-              分类
+              分类{" "}
+              {matched && (
+                <small role="status">已为你自动匹配分类 · {matched.name}</small>
+              )}
               <Choice
                 label="分类"
                 style="chips"
@@ -544,7 +650,7 @@ export function Editor({
                     {c.name}
                   </>,
                 ])}
-                value={d.category}
+                value={category}
                 select={(category) => change({ category })}
               />
             </div>

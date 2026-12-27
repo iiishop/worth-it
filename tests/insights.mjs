@@ -211,6 +211,7 @@ export async function insights(browser, url, width = 390, height = 844) {
   await click("设置");
   delete snap.exportedAt;
   delete snap.owners;
+  delete snap.categoryAffinity;
   delete snap.tagAffinity;
   delete row.tags;
   delete row.ownerId;

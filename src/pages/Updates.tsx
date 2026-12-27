@@ -247,8 +247,8 @@ export function Updates({
         )}
         {(state.status === "downloading" || state.status === "verifying") && (
           <>
-            <Progress />
             <button
+              className="soft downloadButton"
               onClick={() => {
                 auto.current = false;
                 cancel(true);
@@ -256,8 +256,20 @@ export function Updates({
                 pulse();
               }}
             >
+              <i
+                aria-hidden
+                style={{
+                  transform:
+                    "scaleX(" +
+                    ("progress" in state && state.progress
+                      ? state.progress.percent / 100
+                      : 1) +
+                    ")",
+                }}
+              />
               {cancelled ? "正在取消" : "取消下载"}
             </button>
+            <Progress />
           </>
         )}
         {state.status === "error" && (

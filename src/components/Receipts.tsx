@@ -9,6 +9,7 @@ export type Receipt = {
   message: string;
   removed?: ItemRecord;
   view?: string;
+  celebrate?: boolean;
 };
 type Props = {
   queue: Receipt[];
@@ -26,6 +27,7 @@ export function Receipts({ queue, paused, remove, view, undo }: Props) {
     [drag, touch] = useState(false),
     [failed, fail] = useState(false);
   const [active, setActive] = useState(!document.hidden);
+  const [seconds, tick] = useState(9);
   const time = useRef(r.removed ? 8500 : 2400);
   useEffect(() => {
     function check() {
@@ -44,7 +46,20 @@ export function Receipts({ queue, paused, remove, view, undo }: Props) {
     if (paused || !active || focus || drag || failed) return;
     const start = performance.now(),
       timer = setTimeout(() => remove(r), time.current);
+    const clock = r.removed
+      ? setInterval(
+          () =>
+            tick(
+              Math.max(
+                0,
+                Math.ceil((time.current - performance.now() + start) / 1000),
+              ),
+            ),
+          250,
+        )
+      : undefined;
     return () => {
+      clearInterval(clock);
       clearTimeout(timer);
       time.current -= performance.now() - start;
     };
@@ -100,14 +115,16 @@ export function Receipts({ queue, paused, remove, view, undo }: Props) {
           <motion.div
             role="status"
             className={
-              r.message.startsWith("已保存") ? "toast celebrate" : "toast"
+              r.celebrate || r.message.startsWith("已保存")
+                ? "toast celebrate"
+                : "toast"
             }
             style={{ x }}
             initial={quiet ? false : { y: 16, opacity: 0 }}
             animate={{ opacity: 1, y: 0 }}
             transition={quiet ? fade : toastSpring}
           >
-            {r.removed && (
+            {r.removed && !quiet && (
               <i
                 className="countdown"
                 style={{
@@ -118,6 +135,19 @@ export function Receipts({ queue, paused, remove, view, undo }: Props) {
                       : "running",
                 }}
               />
+            )}
+            {(r.celebrate || r.message.startsWith("已保存")) && !quiet && (
+              <span className="burst" aria-hidden>
+                {Array.from({ length: 12 }, (_, i) => (
+                  <i
+                    key={i}
+                    style={{
+                      rotate: i * 30 + "deg",
+                      background: "var(--plot-" + ((i % 7) + 1) + ")",
+                    }}
+                  />
+                ))}
+              </span>
             )}
             <motion.span
               className="grow"
@@ -142,6 +172,7 @@ export function Receipts({ queue, paused, remove, view, undo }: Props) {
               <Check size={16} />
               {failed ? "恢复失败，请重试" : r.message}
             </motion.span>
+            {r.removed && <small aria-hidden>{seconds} 秒</small>}
             {r.removed && <button onClick={restore}>撤销</button>}
             {r.view && (
               <button

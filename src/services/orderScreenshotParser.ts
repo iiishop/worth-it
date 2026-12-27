@@ -1,3 +1,4 @@
+import { productSlot, screenContent } from "./productSlot";
 import { day } from "../domain/model";
 import { toFen } from "./shareText";
 import { privateRows } from "./orderScreenshotPrivacy";
@@ -23,6 +24,9 @@ const categories: [OrderCategoryId, RegExp][] = [
   ["hobby", /手办|模型|盲盒|玩具|积木|潮玩|收藏|乐高/],
   ["digital", /手机|电脑|平板|相机|耳机|充电|快充|电源|CUKTEC|iPhone/i],
 ];
+export function categoryForName(name: string) {
+  return categories.find(([, re]) => re.test(name))?.[0];
+}
 const feed = /来拼小圈|品牌特卖|清仓.*折起|猜你喜欢|为你推荐/;
 const store = /店铺|旗舰店|专卖店|自营|京东自|超市|店$/;
 const date = /((?:19|20)\d{2})[-./年](\d{1,2})[-./月](\d{1,2})日?/;
@@ -66,6 +70,40 @@ const priceBoundary = new RegExp(
 );
 function priceFields(text: string) {
   return text.replace(/免运费/g, "").split(priceBoundary);
+}
+
+// OCR can split a quantity across boxes or emit full-width digits.
+export function ambiguousOrder(rows: string[]) {
+  const lines = rows.map((row) => row.normalize("NFKC").replace(/\s/g, ""));
+  const text = lines.join("");
+  if (/合并付|合并支付|合单|多件商品|多笔订单/.test(text)) return true;
+  const counts = Array.from(
+    text.matchAll(
+      /(?:共计?|合计|总计|数量:?)?([\d零一二三四五六七八九十百千两]+)(?:件|笔订单)/g,
+    ),
+    (m) => m[1],
+  );
+  for (const line of lines) {
+    const q = line.match(/(?:数量:?|^)[×xX*]?(\d+)(?:$|件)/);
+    if (q && /数量|^[×xX*]/.test(line)) counts.push(q[1]);
+  }
+  if (counts.some((n) => n !== "一" && Number(n) !== 1)) return true;
+  const payments = text.match(/实付|成交价|实际支付|支付金额/g);
+  if ((payments?.length ?? 0) > 1) return true;
+  // Competing unlabelled prices cannot be attributed to one purchase.
+  const amounts = lines.flatMap((line) =>
+    discount.test(line) ? [] : (line.match(/¥[\d,.]+|[\d,.]+元/g) ?? []),
+  );
+  return (
+    amounts.length > 1 &&
+    (!payments ||
+      lines.some(
+        (line) =>
+          /实付|成交价/.test(line) &&
+          (line.match(/¥|元/g)?.length ?? 0) > 1 &&
+          !discount.test(line),
+      ))
+  );
 }
 
 function facts(lines: OcrLine[], channel: string | null) {
@@ -136,9 +174,10 @@ function inferBox(
   title: OcrLine,
   nearby: OcrLine[],
   blocked: Set<OcrLine>,
+  anchored: boolean,
 ) {
   const { x, y, width: w, height: h } = title.box;
-  const width = Math.min(0.31, x - 0.06);
+  const width = Math.min(0.31, x - (anchored ? 0.05 : 0.06));
   const height = (width * input.imageWidth) / input.imageHeight;
   if (!(
     x >= 0.25 &&
@@ -160,17 +199,19 @@ function inferBox(
     )
       return null;
   }
-  const anchor = nearby.some(
-    ({ text, box }) =>
-      box.y >= y &&
-      box.y < y + height &&
-      box.x >= x - 0.05 &&
-      !discount.test(text) &&
-      (amount.test(text) ||
-        paid.test(text) ||
-        skuPrefix.test(text) ||
-        /套装|颜色|色|尺码|容量/.test(text)),
-  );
+  const anchor =
+    anchored ||
+    nearby.some(
+      ({ text, box }) =>
+        box.y >= y &&
+        box.y < y + height &&
+        box.x >= x - 0.05 &&
+        !discount.test(text) &&
+        (amount.test(text) ||
+          paid.test(text) ||
+          skuPrefix.test(text) ||
+          /套装|颜色|色|尺码|容量/.test(text)),
+    );
   return anchor ? { x: 0.03, y, width, height } : null;
 }
 
@@ -261,6 +302,7 @@ const timeLabel = /^(?:下单|拼单|付款|支付|创建)时间/;
 
 function orderLines(input: OcrResult) {
   const ordered = input.lines
+    .filter(screenContent)
     .map(({ text, box }) => ({
       text: text
         .split("…")
@@ -275,6 +317,8 @@ function orderLines(input: OcrResult) {
   const rows = cutoff < 0 ? ordered : ordered.slice(0, cutoff);
   const blocked = privateRows(rows);
   const cards = confirmedCards(rows, blocked);
+  const slot = productSlot(rows, blocked);
+  slot?.parts.forEach((row) => cards.add(row));
   const lines: OcrLine[] = [];
   const factLines: OcrLine[] = [];
   let channel: string | null = null;
@@ -311,7 +355,7 @@ function orderLines(input: OcrResult) {
     channel ??= platformFact(ordered[cutoff].text);
     blocked.add(ordered[cutoff]);
   }
-  return { lines, factLines, channel, blocked };
+  return { lines, factLines, channel, blocked, slot };
 }
 
 function summarizeLabels(input: OcrResult) {
@@ -334,7 +378,14 @@ function summarizeLabels(input: OcrResult) {
 export function parseOrderScreenshot(
   input: OcrResult,
 ): OrderScreenshotParseResult {
-  const { lines, factLines, channel, blocked } = orderLines(input);
+  const {
+    lines,
+    factLines,
+    channel: platform,
+    blocked,
+    slot,
+  } = orderLines(input);
+  const channel = platform ?? (slot ? "拼多多" : null);
   const { imageLabels, visual } = summarizeLabels(input);
   const { purchaseDate, purchasePriceCents } = facts(factLines, channel);
   const merchantIndex = lines.findIndex(({ text }) => store.test(text));
@@ -350,7 +401,8 @@ export function parseOrderScreenshot(
       /[\p{Script=Han}a-z]{2}/iu.test(text)
     );
   });
-  const title = candidates.find((row) => row.box.x >= 0.22) ?? candidates[0];
+  const title =
+    slot?.title ?? candidates.find((row) => row.box.x >= 0.22) ?? candidates[0];
   const photo =
     !channel &&
     purchasePriceCents === null &&
@@ -360,10 +412,9 @@ export function parseOrderScreenshot(
   const name = photo
     ? (visual?.[1] ?? null)
     : title?.text.replace(amount, "").trim() || null;
-  const nearby = lines.slice(
-    lines.indexOf(title) + 1,
-    lines.indexOf(title) + 4,
-  );
+  const nearby = slot
+    ? []
+    : lines.slice(lines.indexOf(title) + 1, lines.indexOf(title) + 4);
   const next = title && nearby.find(({ box }) => box.x >= title.box.x - 0.05);
   const skuSpec =
     !photo &&
@@ -380,7 +431,13 @@ export function parseOrderScreenshot(
       : null;
   const titleTruncated = !!name && /(?:…|\.{2,})$/.test(name);
   const thumbnailCropBox =
-    title && channel ? inferBox(input, title, nearby, blocked) : null;
+    title &&
+    (channel ||
+      (purchaseDate &&
+        purchasePriceCents !== null &&
+        factLines.some((row) => paid.test(row.text))))
+      ? inferBox(input, title, nearby, blocked, !!slot)
+      : null;
   const modelHints: string[] = [];
   if (titleTruncated && thumbnailCropBox) {
     const { x, y, width, height } = thumbnailCropBox;
@@ -397,11 +454,8 @@ export function parseOrderScreenshot(
         modelHints.push(text);
     }
   }
-  const matched = categories.find(([, re]) =>
-    re.test([name, skuSpec, ...modelHints].join(" ")),
-  );
-  const suggestedCategoryId =
-    matched?.[0] ?? visual?.[2] ?? (name ? "other" : null);
+  const matched = categoryForName([name, skuSpec, ...modelHints].join(" "));
+  const suggestedCategoryId = matched ?? visual?.[2] ?? (name ? "other" : null);
   const warnings: string[] = [];
   if (!name || purchasePriceCents === null || !purchaseDate || !channel)
     warnings.push("partial");
@@ -414,7 +468,7 @@ export function parseOrderScreenshot(
     purchasePriceCents,
     purchaseDate,
     channel,
-    storeName: photo ? null : (merchant?.text ?? null),
+    storeName: photo ? null : (slot?.store ?? merchant?.text ?? null),
     skuSpec,
     suggestedCategoryId,
     thumbnailCropBox,
