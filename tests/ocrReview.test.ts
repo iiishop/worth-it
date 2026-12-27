@@ -85,3 +85,35 @@ it("maps sideways lines to upright source coordinates", () => {
   expect(out.lines[0].box).toMatchObject({ x: 0.1, width: 0.05, height: 0.65 });
   expect(out.lines[0].box.y).toBeCloseTo(0.25);
 });
+it.each(["CNY", "USD", "HKD", "EUR", "GBP"])(
+  "keeps a separate %s discount cell with its label",
+  (unit) => {
+    const cell = (text: string, x: number, y: number) => ({
+      text,
+      box: { x, y, width: 0.24, height: 0.04 },
+    });
+    const lines = [
+      cell("支付成功", 0.35, 0.06),
+      cell("松柏食堂", 0.1, 0.21),
+      ...["商品金额", "商家优惠", "实付金额"].flatMap((label, i) => [
+        cell(label, 0.1, 0.32 + i * 0.1),
+        cell(
+          [unit + " 32.00", "-" + unit + " 4.00", unit + " 28.00"][i],
+          0.68,
+          0.32 + i * 0.1,
+        ),
+      ]),
+      cell("付款时间 2026-12-27 12:05", 0.1, 0.65),
+    ];
+    expect(parseOrderScreenshot({ ...raw, lines })).toMatchObject({
+      purchasePriceCents: 2800,
+      priceCurrency: unit,
+    });
+    expect(
+      parseOrderScreenshot({
+        ...raw,
+        lines: [...lines, cell("-" + unit + " 4.00", 0.65, 0.76)],
+      }).purchasePriceCents,
+    ).toBeNull();
+  },
+);

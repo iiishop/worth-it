@@ -268,7 +268,6 @@ function vetoed(fields: Field[]): PaymentVeto | undefined {
 // The first capture identifies the final tier; the second is nominal.
 const totalLabel =
   /^(?:((?:订单)?(?:实付|实际(?:支付|付款))(?:款|金额)?)|((?:支付|付款|消费)?金额)|(?:支付|付款)成功)[:\s]*/;
-const money = /^[-−]?\s*¥?\s*([\d,.]+)\s*元?$/;
 const debit =
   /^[-−]\s*(?:[A-Z]{3}|(?:HK|US)?\p{Sc})?\s*[\d,.]+\s*(?:元|[A-Z]{3})?$/iu;
 const excluded =
@@ -307,7 +306,10 @@ function settledAmount(clean: string[], fields: Field[], takeout: boolean) {
     const detail = !label && text.match(excluded);
     if (detail) {
       const suffix = text.slice(detail.index! + detail[0].length);
-      if (!inlineDetailAmount.test(suffix) && money.test(values[i + 1] ?? ""))
+      if (
+        !inlineDetailAmount.test(suffix) &&
+        priceParts(values[i + 1] ?? "").digits
+      )
         i++;
       continue;
     }
