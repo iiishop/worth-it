@@ -1,6 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import "./receipts.css";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { animate, motion, useMotionValue } from "motion/react";
-import { Check, X } from "lucide-react";
+import {
+  Check,
+  X,
+  Trash2,
+  Undo2,
+  CircleAlert,
+  ChevronDown,
+} from "lucide-react";
 import { toastSpring, useQuiet, fade } from "../theme/motion";
 import { pulse } from "../services/haptics";
 import { Money } from "./Parts";
@@ -23,224 +31,509 @@ type Props = {
   undoFlow: (row: CashFlowRecord) => Promise<boolean>;
   undo: (item: ItemRecord, change?: Receipt["change"]) => Promise<boolean>;
 };
-export function Receipts({
-  queue,
-  paused,
-  remove,
-  view,
-  undo,
-  undoFlow,
-}: Props) {
-  const r = queue[0],
-    quiet = useQuiet(),
-    x = useMotionValue(0);
-  const swiped = useRef(false);
-  const reversible = r.removed ?? r.change?.after ?? r.flow;
-  const [collapsed, hide] = useState(false),
-    [focus, hold] = useState(false),
-    [drag, touch] = useState(false),
-    [failed, fail] = useState(false);
+
+// Home keys the entire stack by its head, but retains each surviving object.
+// Keep clocks scoped to those objects, including during pagination and remounts.
+type Clock = {
+  left: number;
+  compact: boolean;
+  failed: boolean;
+  pending: boolean;
+  seen?: boolean;
+};
+const clocks = new WeakMap<Receipt, Clock>();
+function clockFor(r: Receipt) {
+  let clock = clocks.get(r);
+  if (!clock) {
+    clock = {
+      left: r.removed || r.change || r.flow ? 8500 : 2400,
+      compact: false,
+      failed: false,
+      pending: false,
+    };
+    clocks.set(r, clock);
+  }
+  return clock;
+}
+
+export function Receipts(props: Props) {
+  const { queue, paused } = props;
+  const [page, setPage] = useState<number | null>(null);
+  const expanded = page !== null && queue.length > 1;
+  const pages = Math.ceil(queue.length / 3);
+  const current = expanded ? Math.min(page, pages - 1) : 0;
+  const stack = useRef<HTMLElement>(null);
+  // The top bar contains navigation and filters. Dock above the measured
+  // bottom bar, lifting only as far as needed to clear the quick action.
+  useLayoutEffect(() => {
+    const el = stack.current!;
+    const main = el.closest("main");
+    const quick = main?.querySelector(".quickLink");
+    const dock = main?.querySelector(".dock");
+    if (!main || !quick || !dock || paused) return;
+    // When the quick button follows a short ledger, moving just above it
+    // would cover the entries. Prefer the summary between the two toolbars.
+    const summary = main.querySelector(".flowSummary");
+    const place = () => {
+      const box = quick.getBoundingClientRect();
+      const bottom = dock.getBoundingClientRect().top;
+      const lift = bottom - box.top;
+      const above =
+        box.top > bottom - box.bottom &&
+        lift > 0 &&
+        box.bottom > bottom - el.scrollHeight;
+      const summaryBox = summary?.getBoundingClientRect();
+      const room =
+        summaryBox &&
+        summaryBox.bottom < bottom &&
+        summaryBox.top >= 0 &&
+        summaryBox.height >= el.scrollHeight + 36;
+      const overSummary = above && room && summaryBox.bottom < box.top;
+      el.style.setProperty(
+        "--quick-space",
+        !above && box.bottom > 0 && lift > 0
+          ? Math.floor(bottom - box.bottom - 4) + "px"
+          : "100dvh",
+      );
+      el.style.setProperty(
+        "--quick-inset",
+        (overSummary
+          ? Math.floor(bottom - summaryBox.bottom)
+          : above
+            ? Math.ceil(lift)
+            : 0) + "px",
+      );
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(el);
+    observer.observe(dock);
+    observer.observe(quick);
+    observer.observe(main);
+    window.addEventListener("scroll", place, { passive: true });
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("scroll", place);
+      el.style.removeProperty("--quick-inset");
+      el.style.removeProperty("--quick-space");
+    };
+  });
   const [active, setActive] = useState(!document.hidden);
-  const receipt = useRef<HTMLElement>(null);
-  const [visible, see] = useState(!reversible);
+  const [hover, setHover] = useState(false);
+  const [held, setHeld] = useState(false);
+  const [focus, setFocus] = useState(false);
+  const quiet = useQuiet();
+  useLayoutEffect(() => {
+    if (focus && !stack.current?.contains(document.activeElement))
+      setFocus(false);
+  });
   useEffect(() => {
-    if (!reversible || !receipt.current) return;
-    const observer = new IntersectionObserver(
-      ([entry]) => see(entry.intersectionRatio >= 0.99),
-      { threshold: [0, 0.99] },
-    );
-    observer.observe(receipt.current);
-    return () => observer.disconnect();
-  }, [r]);
-  const [seconds, tick] = useState(9);
-  const time = useRef(reversible ? 8500 : 2400);
-  useEffect(() => {
+    const release = () => setHeld(false);
+    window.addEventListener("pointerup", release);
     function check() {
       setActive(!document.hidden && document.hasFocus());
+      setHeld(false);
+      setHover(false);
     }
     window.addEventListener("focus", check);
     window.addEventListener("blur", check);
     document.addEventListener("visibilitychange", check);
     return () => {
+      window.removeEventListener("pointerup", release);
       window.removeEventListener("focus", check);
       window.removeEventListener("blur", check);
       document.removeEventListener("visibilitychange", check);
     };
   }, []);
   useEffect(() => {
-    if (paused || !visible || !active || focus || drag || failed) return;
-    const start = performance.now(),
-      timer = setTimeout(() => remove(r), time.current);
-    const clock = reversible
-      ? setInterval(
-          () =>
-            tick(
-              Math.max(
-                0,
-                Math.ceil((time.current - performance.now() + start) / 1000),
-              ),
-            ),
-          250,
-        )
-      : undefined;
-    return () => {
-      clearInterval(clock);
-      clearTimeout(timer);
-      time.current -= performance.now() - start;
-    };
-  }, [paused, visible, active, focus, drag, failed, r, remove]);
-  function inspect() {
-    if (!r.view || paused) return;
-    // The flow sheet pauses this receipt's remaining undo time.
-    if (!r.flow) remove(r);
-    view(r.view);
-  }
-  function dismiss() {
+    if (paused) {
+      setHover(false);
+      setHeld(false);
+      setFocus(false);
+    }
+  }, [paused]);
+  function navigate(next: number | null) {
     pulse();
-    if (reversible && !failed) {
-      hide(true);
-      hold(false);
-      touch(false);
-      x.jump(0);
-    } else remove(r);
-  }
-  async function restore() {
-    if (!reversible || paused) return;
-    if (
-      await ("direction" in reversible
-        ? undoFlow(reversible)
-        : undo(reversible, r.change))
-    )
-      remove(r);
-    else fail(true);
+    setPage(next);
   }
   return (
     <aside
-      ref={receipt}
-      className="receipts"
+      ref={stack}
+      className="receipts islands"
+      aria-label="操作通知"
       hidden={paused}
-      onFocus={() => hold(true)}
-      onBlur={() => hold(false)}
-      onPointerDown={() => touch(true)}
-      onPointerUp={() => touch(false)}
-      onPointerCancel={() => touch(false)}
+      onPointerEnter={(e) => {
+        if (e.pointerType === "mouse") setHover(true);
+      }}
+      onPointerLeave={() => setHover(false)}
+      onPointerDown={() => setHeld(true)}
+      onPointerUp={() => setHeld(false)}
+      onLostPointerCapture={() => setHeld(false)}
+      onPointerCancel={() => setHeld(false)}
+      onFocus={(e) => setFocus(e.target.matches(":focus-visible"))}
+      onBlur={() => setFocus(false)}
     >
-      {collapsed ? (
-        <button className="paper" onClick={restore}>
-          {failed
-            ? "恢复失败，重试"
-            : r.change || r.flow
-              ? "撤销操作"
-              : "撤销删除"}
-        </button>
-      ) : (
-        <>
-          {!quiet &&
-            queue
-              .slice(1, 3)
-              .reverse()
-              .map((t) => (
-                <div
-                  className="behind"
-                  key={t.key}
-                  style={{
-                    transform:
-                      "translateY(-" +
-                      queue.indexOf(t) * 8 +
-                      "px) scale(" +
-                      (1 - queue.indexOf(t) * 0.05) +
-                      ")",
-                  }}
-                />
-              ))}
-          <motion.div
-            role="status"
-            className={
-              r.flow || r.change || r.message.startsWith("已保存")
-                ? "toast celebrate"
-                : "toast"
-            }
-            style={{ x }}
-            initial={quiet ? false : { y: 16, opacity: 0 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={quiet ? fade : toastSpring}
+      {queue.length > 1 && (
+        <div className="stackTools">
+          <button
+            aria-label={expanded ? "收起通知" : "展开通知"}
+            aria-expanded={expanded}
+            onClick={() => navigate(expanded ? null : 0)}
           >
-            {reversible && !quiet && (
-              <i
-                className="countdown"
-                style={{
-                  animation: "countdown 8.5s linear both",
-                  animationPlayState:
-                    paused || !visible || !active || focus || drag || failed
-                      ? "paused"
-                      : "running",
-                }}
-              />
-            )}
-            {(r.flow || r.change || r.message.startsWith("已保存")) &&
-              !quiet && <Burst />}
-            <motion.span
-              className="grow"
-              onPointerDown={() => {
-                swiped.current = false;
-              }}
-              onClick={() => {
-                if (!swiped.current) inspect();
-              }}
-              onPanStart={() => {
-                swiped.current = true;
-                touch(true);
-              }}
-              onPan={(_, info) => {
-                if (!quiet) x.set(info.offset.x);
-              }}
-              onPanEnd={(e, { offset, velocity }) => {
-                touch(false);
-                const width =
-                  (e.target as Element)?.closest?.(".toast")?.clientWidth ??
-                  innerWidth - 32;
-                if (
-                  Math.abs(offset.x) >= width * 0.35 ||
-                  (Math.abs(offset.x) >= 24 &&
-                    Math.sign(offset.x) * velocity.x >= 650)
-                )
-                  dismiss();
-                else animate(x, 0, toastSpring);
-              }}
+            {expanded ? "收起" : "另 " + (queue.length - 1) + " 条"}
+            <ChevronDown
+              size={16}
+              style={{ rotate: expanded ? "180deg" : "0deg" }}
+            />
+          </button>
+          {expanded && pages > 1 && (
+            <button
+              aria-label="下一组"
+              onClick={() => navigate((current + 1) % pages)}
             >
-              <Check size={16} />
-              {failed ? (
-                "操作失败，请核对后重试"
-              ) : (
-                <>
-                  {r.message}
-                  {r.flow && (
-                    <>
-                      {" "}
-                      <Money
-                        currency={r.flow.currency}
-                        value={r.flow.amountCents}
-                        sign={r.flow.direction === "income" ? "+" : "−"}
-                      />
-                    </>
-                  )}
-                </>
-              )}
-              {queue.length > 1 && <small> · 另 {queue.length - 1} 条</small>}
-            </motion.span>
-            {reversible && <small aria-hidden>{seconds} 秒</small>}
-            {reversible && <button onClick={restore}>撤销</button>}
-            {r.view && <button onClick={inspect}>查看</button>}
-            <button aria-label="收起提示" onClick={dismiss}>
-              <X size={18} />
+              下一组 {current + 1}/{pages}
             </button>
-          </motion.div>
-        </>
+          )}
+        </div>
       )}
+      <div className="islandList" key={current}>
+        {!expanded &&
+          queue
+            .slice(1, 3)
+            .reverse()
+            .map((t) => (
+              <motion.div
+                key={"back" + t.key}
+                aria-hidden
+                className="islandBack"
+                initial={{ opacity: 0 }}
+                animate={{
+                  opacity: queue.indexOf(t) === 1 ? 0.9 : 0.6,
+                  scale: 1 - queue.indexOf(t) * 0.06,
+                  y: queue.indexOf(t) * 8,
+                }}
+                transition={quiet ? fade : toastSpring}
+              />
+            ))}
+        {queue
+          .slice(current * 3, current * 3 + (expanded ? 3 : 1))
+          .map((r, index) => (
+            <Notice
+              key={r.key}
+              {...props}
+              r={r}
+              expanded={expanded}
+              index={index}
+              running={!paused && active && !held && !hover && !focus}
+            />
+          ))}
+      </div>
     </aside>
   );
 }
 
+function Notice({
+  r,
+  queue,
+  paused,
+  view,
+  remove,
+  undoFlow,
+  undo,
+  expanded,
+  index,
+  running,
+}: Props & { r: Receipt; expanded: boolean; index: number; running: boolean }) {
+  const reversible = r.removed ?? r.change?.after ?? r.flow;
+  const canView = r.view && !!queue[0].flow === !!r.flow;
+  const clock = clockFor(r);
+  const quiet = useQuiet();
+  const [compact, collapse] = useState(clock.compact);
+  const [failed, fail] = useState(clock.failed);
+  const [seconds, tick] = useState(Math.ceil(clock.left / 1000));
+  const [visible, see] = useState(false);
+  const receipt = useRef<HTMLDivElement>(null);
+  const x = useMotionValue(0),
+    y = useMotionValue(0),
+    opacity = useMotionValue(1);
+  const progress = useMotionValue(clock.left / 8500);
+  const closing = useRef(false);
+  const drag = useRef<{
+    id: number;
+    x: number;
+    y: number;
+    time: number;
+    axis?: "x" | "y";
+  } | null>(null);
+  const swiped = useRef(false);
+  useLayoutEffect(() => {
+    clock.seen = true;
+    const observer = new IntersectionObserver(
+      ([entry]) => see(entry.intersectionRatio >= 0.99),
+      { threshold: [0, 0.99] },
+    );
+    observer.observe(receipt.current!);
+    return () => observer.disconnect();
+  }, [clock]);
+  useLayoutEffect(() => {
+    if (!running || !visible || failed || clock.pending || closing.current)
+      return;
+    const start = performance.now();
+    const remaining = () =>
+      Math.max(0, clock.left - (performance.now() - start));
+    tick(Math.ceil(clock.left / 1000));
+    progress.jump(clock.left / 8500);
+    if (reversible && !quiet)
+      animate(progress, 0, { duration: clock.left / 1000, ease: "linear" });
+    const interval = reversible
+      ? setInterval(() => tick(Math.ceil(remaining() / 1000)), 250)
+      : undefined;
+    const timer = setTimeout(() => {
+      closing.current = true;
+      void animate(opacity, 0, { duration: quiet ? 0.08 : 0.15 }).then(() =>
+        remove(r),
+      );
+    }, clock.left);
+    return () => {
+      clearTimeout(timer);
+      clearInterval(interval);
+      progress.stop();
+      clock.left = remaining();
+    };
+  }, [
+    running,
+    compact,
+    visible,
+    failed,
+    clock,
+    reversible,
+    quiet,
+    progress,
+    opacity,
+    remove,
+    r,
+  ]);
+
+  function inspect() {
+    if (!r.view || !canView || paused || closing.current || clock.pending)
+      return;
+    if (!r.flow) remove(r);
+    view(r.view);
+  }
+  async function restore() {
+    const item = r.removed ?? r.change?.after;
+    if (paused || clock.pending || closing.current || (!r.flow && !item))
+      return;
+    clock.pending = true;
+    try {
+      if (await (item ? undo(item, r.change) : undoFlow(r.flow!))) {
+        remove(r);
+        return;
+      }
+    } catch {
+      // Retain the same retry target if the transaction rejects.
+    }
+    clock.pending = false;
+    clock.failed = true;
+    fail(true);
+  }
+  function dismiss(dx = 0, dy = 0) {
+    if (closing.current || clock.pending || paused) return;
+    closing.current = true;
+    pulse();
+    if (!quiet) {
+      if (dx)
+        animate(x, Math.sign(dx) * innerWidth, {
+          duration: 0.2,
+          ease: "easeOut",
+        });
+      else
+        animate(y, dy ? -innerHeight : -12, { duration: 0.2, ease: "easeOut" });
+    }
+    void animate(opacity, 0, { duration: quiet ? 0.08 : 0.2 }).then(() => {
+      if (!reversible || compact || failed) return remove(r);
+      clock.compact = true;
+      closing.current = false;
+      x.jump(0);
+      y.jump(0);
+      collapse(true);
+      animate(opacity, 1, fade);
+    });
+  }
+  function reset() {
+    drag.current = null;
+    animate(x, 0, toastSpring);
+    animate(y, 0, toastSpring);
+  }
+  return (
+    <motion.div
+      className="islandSlot"
+      layout={quiet ? false : "position"}
+      initial={
+        !clock.seen
+          ? {
+              opacity: 0,
+              y: quiet ? 0 : index ? -24 * index : -18,
+              scale: quiet ? 1 : 0.96,
+            }
+          : false
+      }
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={quiet ? fade : { ...toastSpring, delay: index * 0.035 }}
+    >
+      <motion.div
+        className="toast island"
+        ref={receipt}
+        role="status"
+        style={{ x, y, opacity }}
+      >
+        {reversible && !quiet && (
+          <i aria-hidden className="islandTrack">
+            <motion.i style={{ scaleX: progress }} />
+          </i>
+        )}
+        {!compact && (
+          <span
+            className="grow"
+            style={{ touchAction: expanded ? "pan-y" : "none" }}
+            onPointerDown={(e) => {
+              if (!e.isPrimary || e.button !== 0 || closing.current) return;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              swiped.current = false;
+              x.stop();
+              y.stop();
+              drag.current = {
+                id: e.pointerId,
+                x: e.clientX - x.get(),
+                y: e.clientY - y.get(),
+                time: e.timeStamp,
+              };
+            }}
+            onPointerMove={(e) => {
+              const d = drag.current;
+              if (!d || d.id !== e.pointerId) return;
+              const dx = e.clientX - d.x,
+                dy = e.clientY - d.y;
+              if (!d.axis && Math.max(Math.abs(dx), Math.abs(dy)) > 6) {
+                swiped.current = true;
+                d.axis = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
+              }
+              if (quiet) return;
+              if (d.axis === "x") x.set(dx);
+              if (d.axis === "y" && !expanded) y.set(Math.min(0, dy));
+            }}
+            onLostPointerCapture={() => {
+              if (drag.current) reset();
+            }}
+            onPointerCancel={reset}
+            onPointerUp={(e) => {
+              const d = drag.current;
+              if (!d || d.id !== e.pointerId) return;
+              drag.current = null;
+              const horizontal = d.axis === "x";
+              const distance = horizontal
+                ? e.clientX - d.x
+                : expanded
+                  ? 0
+                  : Math.min(0, e.clientY - d.y);
+              const size = horizontal
+                ? receipt.current!.clientWidth
+                : Math.max(120, receipt.current!.clientHeight);
+              if (
+                d.axis &&
+                (Math.abs(distance) >= size * 0.35 ||
+                  (Math.abs(distance) >= 24 &&
+                    (Math.abs(distance) * 1000) / (e.timeStamp - d.time) >=
+                      650))
+              )
+                dismiss(horizontal ? distance : 0, horizontal ? 0 : distance);
+              else reset();
+            }}
+            onClick={() => {
+              if (!swiped.current) inspect();
+            }}
+          >
+            <Mark r={r} failed={failed} />
+            <span>
+              {failed ? "操作失败，请核对后重试" : r.message}
+              {!failed && r.flow && (
+                <>
+                  {" "}
+                  <Money
+                    currency={r.flow.currency}
+                    value={r.flow.amountCents}
+                    sign={r.flow.direction === "income" ? "+" : "−"}
+                  />
+                </>
+              )}
+            </span>
+          </span>
+        )}
+        {reversible && !failed && <small aria-hidden>{seconds} 秒</small>}
+        {reversible && (
+          <button className="reverse" onClick={restore}>
+            {failed
+              ? "重试"
+              : compact
+                ? r.removed
+                  ? "撤销删除"
+                  : "撤销操作"
+                : "撤销"}
+          </button>
+        )}
+        {!compact && canView && <button onClick={inspect}>查看</button>}
+        <button
+          className="closeIsland"
+          aria-label={compact ? "关闭提示" : "收起提示"}
+          onClick={() => dismiss()}
+        >
+          <X size={17} />
+        </button>
+      </motion.div>
+    </motion.div>
+  );
+}
+
+function Mark({ r, failed }: { r: Receipt; failed: boolean }) {
+  const quiet = useQuiet();
+  const warning = failed || r.draftKey !== undefined;
+  const Icon = warning
+    ? CircleAlert
+    : r.removed
+      ? Trash2
+      : r.message.includes("恢复") || r.message === "已撤销"
+        ? Undo2
+        : Check;
+  return (
+    <motion.i
+      className="noticeMark"
+      data-kind={
+        warning || r.removed ? "danger" : Icon === Check ? "success" : "info"
+      }
+      initial={quiet ? false : { scale: 0.9, rotate: Icon === Undo2 ? -45 : 0 }}
+      animate={{ scale: 1, rotate: 0 }}
+      transition={toastSpring}
+    >
+      {Icon === Check && !quiet ? (
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden>
+          <motion.path
+            d="M4 12l5 5L20 6"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            initial={{ pathLength: 0 }}
+            animate={{ pathLength: 1 }}
+            transition={{ duration: 0.26 }}
+          />
+        </svg>
+      ) : (
+        <Icon size={17} />
+      )}
+    </motion.i>
+  );
+}
 function Burst() {
   return (
     <span className="burst" aria-hidden>
