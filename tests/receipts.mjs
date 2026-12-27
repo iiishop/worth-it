@@ -126,8 +126,11 @@ async function scenario(width, height, theme) {
       });
       const seconds = notice.locator(".island > small").first();
       const frozen = await seconds.innerText();
+      const held = await body.boundingBox();
       await p.waitForTimeout(1150);
       assert.equal(await seconds.innerText(), frozen);
+      assert(Math.abs(held.y - box.y) < 1, "press must not relocate the stack");
+      assert(Math.abs((await body.boundingBox()).y - box.y) < 1);
       await cdp.send("Input.dispatchTouchEvent", {
         type: "touchEnd",
         touchPoints: [],

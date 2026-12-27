@@ -74,20 +74,24 @@ export function Receipts(props: Props) {
     // When the quick button follows a short ledger, moving just above it
     // would cover the entries. Prefer the summary between the two toolbars.
     const summary = main.querySelector(".flowSummary");
+    const list = el.querySelector<HTMLElement>(".islandList")!;
     const place = () => {
+      // scrollHeight includes animated transforms. Feeding it back into
+      // docking can move the button between pointerdown and pointerup.
+      const height = list.offsetTop + list.offsetHeight;
       const box = quick.getBoundingClientRect();
       const bottom = dock.getBoundingClientRect().top;
       const lift = bottom - box.top;
       const above =
         box.top > bottom - box.bottom &&
         lift > 0 &&
-        box.bottom > bottom - el.scrollHeight;
+        box.bottom > bottom - height;
       const summaryBox = summary?.getBoundingClientRect();
       const room =
         summaryBox &&
         summaryBox.bottom < bottom &&
         summaryBox.top >= 0 &&
-        summaryBox.height >= el.scrollHeight + 36;
+        summaryBox.height >= height + 36;
       const overSummary = above && room && summaryBox.bottom < box.top;
       el.style.setProperty(
         "--quick-space",
@@ -106,6 +110,7 @@ export function Receipts(props: Props) {
     };
     place();
     const observer = new ResizeObserver(place);
+    observer.observe(list);
     observer.observe(el);
     observer.observe(dock);
     observer.observe(quick);
@@ -369,6 +374,7 @@ function Notice({
     <motion.div
       className="islandSlot"
       layout={quiet ? false : "position"}
+      layoutDependency={expanded}
       initial={
         !clock.seen
           ? {
