@@ -923,7 +923,7 @@ export function Editor({
                 <Settlement {...fields} />
               </>
             )}
-            {d.kind === "durable" && (
+            {living && d.kind === "durable" && (
               <>
                 <label>
                   参考现价

@@ -46,7 +46,7 @@ try {
       if (process.env.SCREENSHOTS)
         await page.screenshot({
           path: process.env.SCREENSHOTS + "/" + width + "-" + label + ".png",
-          fullPage: !label.startsWith("loss"),
+          fullPage: label !== "income" && !label.startsWith("loss"),
         });
     }
     async function checkCosts() {
@@ -71,14 +71,23 @@ try {
     await field("paid").fill("20");
     await click("保存");
     await checkCosts();
-    await click("记一物", "入账");
+    await click("好物", "记一物");
+    await field("name").fill("未保存的物品");
+    await field("current").fill("25");
+    await click("入账");
+    for (const name of ["name", "current", "url"])
+      assert.equal(await field(name).count(), 0, name);
+    await shot("income");
     await field("paid").fill("1000");
-    await click("支出", "入账");
+    await click("支出");
+    assert.equal(await field("current").inputValue(), "25");
+    await click("入账");
     assert.equal(await field("paid").inputValue(), "1000");
     await button("记入账").evaluate((el) => {
       el.click();
       el.click();
     });
+    await click("账本");
     await balance("¥980.00");
     await click("极速记一笔");
     await page
