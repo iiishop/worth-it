@@ -10,6 +10,11 @@ export function normalizeTags(tags: readonly string[]) {
   const clean = tags.map((tag) => tag.replace(/^[\s#＃]+/u, "").trim());
   return [...new Set(clean.filter(Boolean))].slice(0, 10);
 }
+export const pricePointSchema = z.strictObject({
+  recordedAt: z.iso.datetime({ offset: true }),
+  priceCents: z.int().nonnegative(),
+  source: z.enum(["purchase", "auto_fetch", "manual", "screenshot_ocr"]),
+});
 export const ownerSchema = z
   .strictObject({
     id: text,
@@ -42,6 +47,8 @@ const common = {
   sourceUrl: url.optional(),
   currentPrice: money.optional(),
   currentPriceUpdatedAt: z.int().nonnegative().optional(),
+  priceHistory: z.array(pricePointSchema).max(123).optional(),
+  lastPriceAutoCheckAt: z.iso.datetime({ offset: true }).optional(),
   imageDataUrl: z
     .union([
       url,
@@ -101,3 +108,35 @@ export const settingsSchema = z.strictObject({
 export type ItemRecord = z.infer<typeof itemSchema>;
 export type CategoryRecord = z.infer<typeof categorySchema>;
 export type AppSettings = z.infer<typeof settingsSchema>;
+
+// Missing kind denotes a legacy durable. Other kinds own their own cost flows.
+export function isDurable(item: ItemRecord & { itemKind?: string }) {
+  return !item.itemKind || item.itemKind === "durable";
+}
+
+export function sameItem(a?: ItemRecord, b?: ItemRecord) {
+  if (!a || !b) return a === b;
+  const left = a.priceHistory,
+    right = b.priceHistory;
+  if (
+    left?.length !== right?.length ||
+    left?.some((p, i) => {
+      const other = right?.[i];
+      return (
+        !other ||
+        p.recordedAt !== other.recordedAt ||
+        p.priceCents !== other.priceCents ||
+        p.source !== other.source
+      );
+    })
+  )
+    return false;
+  return Object.keys({ ...a, ...b }).every((key) =>
+    key === "priceHistory"
+      ? true
+      : key === "tags"
+        ? JSON.stringify(Reflect.get(a, key)) ===
+          JSON.stringify(Reflect.get(b, key))
+        : Reflect.get(a, key) === Reflect.get(b, key),
+  );
+}

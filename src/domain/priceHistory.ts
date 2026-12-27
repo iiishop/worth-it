@@ -2,16 +2,10 @@ import { z } from "zod";
 import { localDay } from "./cost";
 import type { ItemRecord } from "./model";
 
-export const pricePointSchema = z.strictObject({
-  recordedAt: z.iso.datetime({ offset: true }),
-  priceCents: z.int().nonnegative(),
-  source: z.enum(["purchase", "auto_fetch", "manual", "screenshot_ocr"]),
-});
+import { pricePointSchema } from "./model";
+export { pricePointSchema };
 export type PricePoint = z.infer<typeof pricePointSchema>;
-export type TrackedItem = ItemRecord & {
-  priceHistory?: PricePoint[];
-  lastPriceAutoCheckAt?: string;
-};
+export type TrackedItem = ItemRecord;
 
 function chronological(a: PricePoint, b: PricePoint) {
   return (

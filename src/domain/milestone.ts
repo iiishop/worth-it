@@ -1,4 +1,4 @@
-import type { ItemRecord } from "./model";
+import { isDurable, type ItemRecord } from "./model";
 import { cost } from "./cost";
 
 const ladder = [10000, 5000, 2000, 1000, 500, 300, 200, 100, 50, 10, 1];
@@ -49,6 +49,8 @@ export function milestone(
   today: string,
   fractionDigits: 0 | 2 = 2,
 ) {
+  if (!isDurable(item) || ("isReceivedGift" in item && item.isReceivedGift))
+    return null;
   const { net, days } = cost(item, today);
   if (!days || item.status === "retired" || (item.status === "active" && !net))
     return null;

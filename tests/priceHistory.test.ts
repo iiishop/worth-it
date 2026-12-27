@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { item as fixture } from "./item";
 import { library } from "../src/data/library";
 import {
   appendPricePoint,
@@ -18,6 +19,7 @@ import {
 const now = new Date(2026, 5, 1, 10).getTime();
 const iso = (ms: number) => new Date(ms).toISOString();
 const item = {
+  ...fixture,
   id: "x",
   status: "active" as const,
   ownerId: "self",
@@ -268,4 +270,41 @@ it("drops responses from a replaced link even at the same revision time", async 
 it("rolls back invalid manual prices", async () => {
   await expect(recordPrice(item, -1, "manual")).rejects.toThrow();
   expect(await library.items.get(item.id)).toEqual(item);
+});
+
+it("does not commit a preview or let its later adoption overwrite newer edits", async () => {
+  request.mockResolvedValueOnce(product());
+  const preview = await refreshPriceNow(item, undefined, true);
+  expect(preview.status).toBe("preview");
+  expect(await library.items.get(item.id)).toEqual(item);
+  await recordPrice(item, 33, "manual", now + 1);
+  if (preview.status !== "preview") throw Error();
+  expect(
+    (
+      await recordPrice(
+        preview.base,
+        preview.currentPrice,
+        "auto_fetch",
+        preview.at,
+      )
+    ).status,
+  ).toBe("stale");
+  expect((await library.items.get(item.id))?.currentPrice).toBe(33);
+});
+it("ignores non-durable records and permits an immediate reopen after cancellation", async () => {
+  const other = { ...item, itemKind: "instant" as const };
+  await library.items.put(other);
+  expect((await maybeAutoRefreshPrice(item)).status).toBe("skipped");
+  expect(request).not.toHaveBeenCalled();
+  await library.items.put(item);
+  const controller = new AbortController();
+  request
+    .mockImplementationOnce(() => new Promise(() => {}))
+    .mockResolvedValueOnce(product());
+  const first = maybeAutoRefreshPrice(item, now, controller.signal);
+  await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
+  controller.abort();
+  const second = maybeAutoRefreshPrice(item, now);
+  expect((await first).status).toBe("cancelled");
+  expect((await second).status).toBe("success");
 });

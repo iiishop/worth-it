@@ -14,6 +14,11 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: [
+        "src/domain/priceHistory.ts",
+        "src/domain/milestone.ts",
+        "src/services/priceTracker.ts",
+        "src/components/MilestoneProgress.tsx",
+        "src/components/PriceTrendChart.tsx",
         "src/domain/cost.ts",
         "src/services/appUpdater.ts",
         "src/services/releaseHttp.ts",

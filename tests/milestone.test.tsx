@@ -109,3 +109,11 @@ it.each([10000, 5000, 2000, 1000, 500, 300, 200, 100, 50, 10, 1])(
     });
   },
 );
+it("excludes received gifts and non-durable kinds independently of the amount", () => {
+  for (const value of [
+    { ...active, itemKind: "consumable" as const },
+    { ...active, itemKind: "instant" as const },
+    { ...active, isReceivedGift: true },
+  ])
+    expect(render(value)).toBe("");
+});

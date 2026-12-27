@@ -1,6 +1,8 @@
 import { objectClass } from "../data/categoryStats";
 import type { Library } from "../data/library";
-import { day, type ItemRecord } from "../domain/model";
+import { initializePrice, priceFields } from "../services/priceTracker";
+import { historyForItem } from "../domain/priceHistory";
+import { day, isDurable, sameItem, type ItemRecord } from "../domain/model";
 import { formatMoney } from "../domain/cost";
 import {
   extractShare,
@@ -239,6 +241,45 @@ export function validate(draft: Draft, today: string) {
         ? { status: "retired", retiredDate: d.end }
         : { status: "active" }),
   };
+  if (isDurable(item) && !errors.date && !errors.current && !errors.paid) {
+    const base = d.base;
+    if (base) {
+      if (item.sourceUrl === base.sourceUrl)
+        item.lastPriceAutoCheckAt = base.lastPriceAutoCheckAt;
+      // A backup may have been recorded in another time zone. A name or
+      // status edit must not rebucket its days under the current zone.
+      if (base.priceHistory?.length || base.currentPrice !== undefined) {
+        item.priceHistory = base.priceHistory?.length
+          ? base.priceHistory
+          : historyForItem(base);
+        if (
+          base.purchaseDate !== item.purchaseDate ||
+          base.purchasePrice !== item.purchasePrice
+        )
+          item.priceHistory = historyForItem(item);
+      }
+    }
+    if (
+      current !== undefined &&
+      (!base ||
+        d.manual.has("current") ||
+        current !== base.currentPrice ||
+        d.stamp !== base.currentPriceUpdatedAt)
+    ) {
+      if (!d.manual.has("current") && d.stamp !== undefined && item.sourceUrl)
+        Object.assign(item, initializePrice(item, d.stamp));
+      else
+        Object.assign(
+          item,
+          priceFields(
+            { ...item, currentPrice: undefined },
+            current,
+            "manual",
+            now,
+          ),
+        );
+    }
+  }
   return {
     item,
     errors,
@@ -261,15 +302,6 @@ export function commit(
     else await db.removeItem(id);
   });
 }
-function sameItem(a?: ItemRecord, b?: ItemRecord) {
-  if (!a || !b) return a === b;
-  return Object.keys({ ...a, ...b }).every((key) =>
-    key === "tags"
-      ? JSON.stringify(a.tags) === JSON.stringify(b.tags)
-      : Reflect.get(a, key) === Reflect.get(b, key),
-  );
-}
-
 type ScanKey = "name" | "paid" | "date" | "category" | "channel" | "image";
 type Scan = {
   fields: Partial<Record<ScanKey, string>>;

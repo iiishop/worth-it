@@ -3,7 +3,7 @@ import { Labels, Tags } from "./Labels";
 import { toFen } from "../services/shareText";
 import { computeItemValuation } from "../domain/valuation";
 import { formatMoney } from "../domain/cost";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import {
   ArrowLeft,
@@ -16,7 +16,19 @@ import {
 import { Clipboard } from "@capacitor/clipboard";
 import type { ItemRecord } from "../domain/model";
 import { cost } from "../domain/cost";
-import { parseLink } from "../services/linkParser";
+import {
+  maybeAutoRefreshPrice,
+  refreshPriceNow,
+  type recordPrice,
+} from "../services/priceTracker";
+import { historyForItem } from "../domain/priceHistory";
+import { isDurable } from "../domain/model";
+import { PriceTrendChart } from "../components/PriceTrendChart";
+import { MilestoneProgress } from "../components/MilestoneProgress";
+import { Display } from "../components/Parts";
+import { compress } from "../services/photo";
+import { recognizeText } from "../services/nativeScreenshot";
+import { parseOrderScreenshot } from "../services/orderScreenshotParser";
 import { pulse } from "../services/haptics";
 import { useQuiet } from "../theme/motion";
 import { Layer } from "../components/Layer";
@@ -48,7 +60,11 @@ type Props = {
   hasDraft: boolean;
   close: () => void;
   openEditor: () => void;
-  write: (before: ItemRecord, after?: ItemRecord) => Promise<boolean>;
+  write: (
+    before: ItemRecord,
+    after?: ItemRecord,
+    source?: Parameters<typeof recordPrice>[2],
+  ) => Promise<boolean>;
 };
 function Comparison({ item, today }: { item: ItemRecord; today: string }) {
   const c = cost(item, today);
@@ -76,33 +92,48 @@ export function Detail({
     base: ItemRecord;
     tags?: string[];
     price?: string;
-    candidate?: { value: number; at: number };
+    candidate?: {
+      value: number;
+      at: number;
+      source: "auto_fetch" | "screenshot_ocr";
+    };
   }>();
   async function update() {
     if (!quick) return;
     const { base, price, tags, candidate } = quick;
     const now = Math.max(Date.now(), base.updatedAt + 1);
     if (
-      await write(base, {
-        ...base,
-        updatedAt: now,
-        ...(candidate
-          ? {
-              currentPrice: candidate.value,
-              currentPriceUpdatedAt: candidate.at,
-            }
-          : tags
-            ? { tags }
-            : {
-                currentPrice: price ? toFen(price) : undefined,
-                currentPriceUpdatedAt: price ? now : undefined,
-              }),
-      })
+      await write(
+        base,
+        {
+          ...base,
+          updatedAt: now,
+          ...(candidate
+            ? {
+                currentPrice: candidate.value,
+                currentPriceUpdatedAt: candidate.at,
+              }
+            : tags
+              ? { tags }
+              : {
+                  currentPrice: price ? toFen(price) : undefined,
+                  currentPriceUpdatedAt: price ? now : undefined,
+                  ...(!price &&
+                  !base.priceHistory?.length &&
+                  base.currentPrice !== undefined
+                    ? { priceHistory: historyForItem(base) }
+                    : {}),
+                }),
+        },
+        candidate?.source ?? (price ? "manual" : undefined),
+      )
     ) {
       change(undefined);
       if (candidate) report("现价已更新");
     }
   }
+  const { currencySymbol } = useContext(Display);
+  const screenshot = useRef<HTMLInputElement>(null);
   const [touched, touch] = useState(false);
   const [more, menu] = useState(false),
     [d, set] = useState<Draft>();
@@ -118,6 +149,7 @@ export function Detail({
   const panel = useRef<HTMLDivElement>(null);
   function stop() {
     request.current?.abort();
+    report("");
     change(undefined);
     loading(false);
   }
@@ -156,25 +188,69 @@ export function Detail({
     touch(false);
     set({ ...startDraft(today, item), status, end: today });
   }
-  async function refresh() {
-    if (!url || reading || busy) return;
-    request.current?.abort();
+  useLayoutEffect(() => {
+    if (!url || hasDraft || item.status !== "active" || !isDurable(item))
+      return;
+    void refresh(true);
+    return () => request.current?.abort();
+    // Only an entry starts an automatic check. Live writes must not trigger another.
+  }, [item.id]);
+  async function refresh(automatic = false) {
+    if (!url || (!automatic && (reading || busy))) return;
+    stop();
+    const task = new AbortController();
+    request.current = task;
+    if (!automatic) {
+      loading(true);
+      pulse();
+    }
+    try {
+      const result = automatic
+        ? await maybeAutoRefreshPrice(item, Date.now(), task.signal)
+        : await refreshPriceNow(item, task.signal, true);
+      if (task.signal.aborted) return;
+      if (result.status === "preview") {
+        change({
+          base: result.base,
+          candidate: {
+            value: result.currentPrice,
+            at: result.at,
+            source: "auto_fetch",
+          },
+        });
+      } else if (result.status === "blocked_or_unavailable") {
+        report("暂时取不到现价，可截图识别或手动改价");
+        if (!automatic) pulse("Warning");
+      } else if (!automatic && result.status !== "cancelled")
+        report("记录已改变，请重试");
+    } catch {
+      if (!task.signal.aborted) report("现价未更新，请重试");
+    } finally {
+      if (!task.signal.aborted) loading(false);
+    }
+  }
+  async function scan(file: File) {
+    stop();
     const task = new AbortController();
     request.current = task;
     loading(true);
-    report("");
-    const r = await parseLink(url, task.signal);
-    if (task.signal.aborted) return;
-    loading(false);
-    if (r.currentPrice === undefined) {
-      report("暂时取不到现价，可手动更新");
-      pulse("Warning");
-      return;
+    try {
+      const dataUrl = await compress(file);
+      if (task.signal.aborted) return;
+      const result = await recognizeText({ dataUrl });
+      if (task.signal.aborted) return;
+      const value = result && parseOrderScreenshot(result).purchasePriceCents;
+      if (value === null) report("未识别到明确价格，请手动改价");
+      else
+        change({
+          base: item,
+          candidate: { value, at: Date.now(), source: "screenshot_ocr" },
+        });
+    } catch {
+      if (!task.signal.aborted) report("截图无法读取，请手动改价");
+    } finally {
+      if (!task.signal.aborted) loading(false);
     }
-    change({
-      base: item,
-      candidate: { value: r.currentPrice, at: Date.now() },
-    });
   }
   async function copyLink() {
     if (copy === "已复制" || copy === "复制中") return;
@@ -320,14 +396,19 @@ export function Detail({
             )}
           </div>
         </div>
+        <MilestoneProgress
+          item={value}
+          today={today}
+          currencySymbol={currencySymbol}
+        />
         <div className="tiles" data-edit={!!quick}>
           <div className="valuePanel" ref={compare}>
-            {url && (
+            {isDurable(item) && (url || reading) && (
               <button
                 className="refresh soft"
                 aria-label={reading ? "停止" : "刷新现价"}
                 disabled={busy || !!d || !!quick || hasDraft}
-                onClick={reading ? stop : refresh}
+                onClick={reading ? stop : () => refresh()}
               >
                 <RefreshCw size={16} />
                 {reading && "停止"}
@@ -349,9 +430,9 @@ export function Detail({
               <small role="status">{notice}</small>
             )}
             {!quick ? (
-              <div className="between">
+              <div className="row wrap">
                 <button
-                  disabled={busy || hasDraft || !!d}
+                  disabled={!isDurable(item) || busy || hasDraft || !!d}
                   onClick={() => {
                     stop();
                     change({
@@ -365,11 +446,40 @@ export function Detail({
                 >
                   {url ? "手动改价" : "更新现价"}
                 </button>
+                <button
+                  disabled={
+                    !isDurable(item) || busy || hasDraft || !!d || reading
+                  }
+                  onClick={() => {
+                    stop();
+                    screenshot.current?.click();
+                  }}
+                >
+                  截图识别
+                </button>
+                <input
+                  hidden
+                  ref={screenshot}
+                  type="file"
+                  accept="image/*"
+                  aria-label="选择商品截图"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (file) void scan(file);
+                  }}
+                />
+                {url && notice.startsWith("暂时取不到") && (
+                  <Original url={url} label="去原 App 查看" />
+                )}
               </div>
             ) : (
               <>
                 {candidate ? (
                   <div className="pricePreview">
+                    {candidate.source === "screenshot_ocr" && (
+                      <small>截图识别 · 请核对价格</small>
+                    )}
                     <div>
                       原现价 <Money value={quick.base.currentPrice} />
                     </div>
@@ -447,6 +557,13 @@ export function Detail({
             </dd>
           </dl>
         </div>
+        {isDurable(item) && (
+          <PriceTrendChart
+            key={item.updatedAt}
+            history={historyForItem(item)}
+            purchasePriceCents={item.purchasePrice}
+          />
+        )}
         <div className="paper provenance">
           <dl>
             <dt>购买日期</dt>

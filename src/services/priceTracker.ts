@@ -1,3 +1,4 @@
+import { sameItem, isDurable } from "../domain/model";
 import { library } from "../data/library";
 import {
   appendPricePoint,
@@ -9,11 +10,11 @@ import { parseLink } from "./linkParser";
 import { publicUrl } from "./shareText";
 
 const cooldown = 12 * 60 * 60 * 1000;
-const running = new Set<string>();
+const running = new Map<string, AbortSignal | undefined>();
 type Identity = Pick<TrackedItem, "id">;
 type Source = Exclude<PricePoint["source"], "purchase">;
 
-function priceFields(
+export function priceFields(
   item: TrackedItem,
   currentPrice: number,
   source: Source,
@@ -52,14 +53,16 @@ export function initializePrice(
 }
 
 export function recordPrice(
-  { id }: Identity,
+  expected: TrackedItem,
   cents: number,
-  source: "manual" | "screenshot_ocr",
+  source: Source,
   now = Date.now(),
 ) {
+  const { id } = expected;
   return library.transaction("rw", library.items, async () => {
     const item = await library.items.get(id);
-    if (!item) return { status: "stale" } as const;
+    if (!item || !sameItem(item, expected) || !isDurable(item))
+      return { status: "stale" } as const;
     await library.items.update(id, priceFields(item, cents, source, now));
     return { status: "success" } as const;
   });
@@ -72,8 +75,12 @@ export function maybeAutoRefreshPrice(
 ) {
   return refresh(item, true, now, signal);
 }
-export function refreshPriceNow(item: Identity, signal?: AbortSignal) {
-  return refresh(item, false, Date.now(), signal);
+export function refreshPriceNow(
+  item: Identity,
+  signal?: AbortSignal,
+  preview = false,
+) {
+  return refresh(item, false, Date.now(), signal, preview);
 }
 
 async function refresh(
@@ -81,14 +88,17 @@ async function refresh(
   automatic: boolean,
   now: number,
   signal?: AbortSignal,
+  preview = false,
 ) {
   if (signal?.aborted) return { status: "cancelled" } as const;
-  if (running.has(id)) return { status: "skipped", reason: "busy" } as const;
-  running.add(id);
+  if (running.has(id) && !running.get(id)?.aborted)
+    return { status: "skipped", reason: "busy" } as const;
+  running.set(id, signal);
   try {
     const item: TrackedItem | undefined = await library.items.get(id);
     if (
       !item?.sourceUrl ||
+      !isDurable(item) ||
       !publicUrl(item.sourceUrl) ||
       (automatic && item.status !== "active")
     )
@@ -108,18 +118,7 @@ async function refresh(
     return await library.transaction("rw", library.items, async () => {
       const row: TrackedItem | undefined = await library.items.get(id);
       if (signal?.aborted) return { status: "cancelled" } as const;
-      if (
-        !row ||
-        row.sourceUrl !== openUrl ||
-        row.status !== item.status ||
-        row.createdAt !== item.createdAt ||
-        row.updatedAt !== item.updatedAt ||
-        row.currentPrice !== item.currentPrice ||
-        row.currentPriceUpdatedAt !== item.currentPriceUpdatedAt ||
-        row.lastPriceAutoCheckAt !== item.lastPriceAutoCheckAt ||
-        JSON.stringify(row.priceHistory) !== JSON.stringify(item.priceHistory)
-      )
-        return { status: "stale" } as const;
+      if (!row || !sameItem(row, item)) return { status: "stale" } as const;
       if (result.status !== "success" || result.currentPrice === undefined) {
         const check = {
           lastPriceAutoCheckAt: new Date(now).toISOString(),
@@ -132,6 +131,13 @@ async function refresh(
           openUrl,
         } as const;
       }
+      if (preview)
+        return {
+          status: "preview",
+          base: row,
+          currentPrice: result.currentPrice,
+          at: now,
+        } as const;
       await library.items.update(
         id,
         priceFields(row, result.currentPrice, "auto_fetch", now),
@@ -139,6 +145,6 @@ async function refresh(
       return { status: "success", currentPrice: result.currentPrice } as const;
     });
   } finally {
-    running.delete(id);
+    if (running.get(id) === signal) running.delete(id);
   }
 }
