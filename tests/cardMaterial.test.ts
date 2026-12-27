@@ -7,6 +7,8 @@ import {
 import {
   recommendMaterial,
   portraitWarning,
+  protectFinish,
+  summarizeImage,
 } from "../src/graphics/portraitGuard";
 import {
   generateNormalMap,
@@ -28,11 +30,11 @@ it("persists exactly five valid presets and rejects malformed options", () => {
     { holoIntensity: NaN },
     { foilAngleDeg: 361 },
   ]) {
-    const bad = { ...presets.emboss_normal, ...changes };
+    const bad = { ...presets.champagne_foil_emboss, ...changes };
     expect(cardFinishSchema.safeParse(bad).success).toBe(false);
-    expect(parseFinish(bad)).toEqual(presets.matte_silk);
+    expect(parseFinish(bad)).toEqual(presets.spot_uv_matte);
   }
-  expect(parseFinish(undefined)).toEqual(presets.matte_silk);
+  expect(parseFinish(undefined)).toEqual(presets.spot_uv_matte);
 });
 
 it.each([
@@ -52,13 +54,17 @@ it.each([
     darkContrast: 1,
   });
   expect(result).toMatchObject({
-    recommendedPreset: "matte_silk",
+    recommendedPreset: ["Anime", "Cartoon"].includes(text)
+      ? "champagne_foil_emboss"
+      : "spot_uv_matte",
     portraitDetected: true,
     normalRecommended: false,
     defaultFinish: { normalStrength: 0 },
   });
   expect(portraitWarning(true, result.defaultFinish)).toBeNull();
-  expect(portraitWarning(true, presets.emboss_normal)).toContain("面部");
+  expect(portraitWarning(true, presets.champagne_foil_emboss)).toContain(
+    "面部",
+  );
 });
 it("uses normalized statistics and texture hints", () => {
   expect(
@@ -73,20 +79,20 @@ it("uses normalized statistics and texture hints", () => {
     }).portraitDetected,
   ).toBe(true);
   expect(recommendMaterial({ darkContrast: 0.9 }).recommendedPreset).toBe(
-    "brushed_metal",
+    "holo_cold_foil",
   );
   expect(recommendMaterial({ imageLabels: ["Phone"] }).recommendedPreset).toBe(
-    "brushed_metal",
+    "brushed_gilded",
   );
   expect(recommendMaterial({ edgeDensity: 0.8 }).normalRecommended).toBe(true);
   expect(recommendMaterial({ imageLabels: ["Badge"] }).recommendedPreset).toBe(
-    "emboss_normal",
+    "brushed_gilded",
   );
   expect(recommendMaterial({ saturation: 0.8 }).recommendedPreset).toBe(
-    "holo_lines",
+    "holo_cold_foil",
   );
-  expect(recommendMaterial({}).recommendedPreset).toBe("matte_silk");
-  expect(portraitWarning(false, presets.emboss_normal)).toBeNull();
+  expect(recommendMaterial({}).recommendedPreset).toBe("spot_uv_matte");
+  expect(portraitWarning(false, presets.champagne_foil_emboss)).toBeNull();
 });
 
 function pixels(
@@ -147,4 +153,36 @@ it("bounds pixel work and validates dimensions", () => {
   expect(generateNormalMap(wide)).toHaveLength(2048);
   expect(() => downsample({ ...wide, width: 0 })).toThrow();
   expect(() => downsample({ ...wide, width: 2 })).toThrow();
+});
+
+it("routes five independent inputs and clamps even manual face finishes", () => {
+  expect(
+    recommendMaterial({ imageLabels: ["Illustration"] }).normalRecommended,
+  ).toBe(true);
+  const cases = [
+    recommendMaterial(
+      summarizeImage(pixels(20, 10, (x) => (x % 2 ? 220 : 85))),
+    ),
+    recommendMaterial(summarizeImage(pixels(20, 10, () => 38))),
+    recommendMaterial({ imageLabels: ["Face", "Anime"] }),
+    recommendMaterial(summarizeImage(pixels(20, 10, () => 230))),
+    recommendMaterial({ imageLabels: ["Metal"] }),
+  ];
+  expect(cases.map((c) => c.recommendedPreset)).toEqual([
+    "champagne_foil_emboss",
+    "holo_cold_foil",
+    "spot_uv_matte",
+    "satin_ice_prism",
+    "brushed_gilded",
+  ]);
+  for (const config of Object.values(presets)) {
+    const safe = protectFinish({ ...config, normalStrength: 1 }, true);
+    expect(safe.preset).toBe(config.preset);
+    expect(safe.normalStrength).toBe(0);
+  }
+  const photo = pixels(8, 8, () => 0);
+  photo.data.forEach((_, i) => (photo.data[i] = [220, 152, 121, 255][i % 4]));
+  expect(recommendMaterial(summarizeImage(photo)).portraitDetected).toBe(true);
+  photo.data.fill(0);
+  expect(summarizeImage(photo)).toEqual({});
 });

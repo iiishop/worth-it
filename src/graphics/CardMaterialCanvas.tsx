@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useMemo } from "react";
 import { parseFinish, type CardFinishConfig } from "./cardMaterialPreset";
 import { createCardRenderer } from "./cardShaderRenderer";
 import { downsample, type Pixels } from "./textureGenerator";
@@ -24,6 +24,7 @@ function claim(focus: Focus) {
 interface Props {
   image: Pixels;
   finish?: CardFinishConfig;
+  imageLabels?: readonly (string | { text: string })[];
   focused: boolean;
   className?: string;
   label: string;
@@ -33,31 +34,24 @@ interface Props {
 export function CardMaterialCanvas({
   image,
   finish,
+  imageLabels,
   focused,
   className,
   label,
 }: Props) {
-  // Only focus transitions reorder the stack. A covered card may receive
-  // new pixels or settings without disturbing the current preview.
-  const active = useRef(false);
-  const activate = useRef<Focus | null>(null);
-  useLayoutEffect(() => {
-    if (!focused) return;
-    return claim((value) => {
-      active.current = value;
-      activate.current?.(value);
-    });
-  }, [focused]);
   const host = useRef<HTMLDivElement>(null);
   const fallback = useRef<HTMLDivElement>(null);
   const base = useRef<HTMLCanvasElement>(null);
-  const { preset, gloss, normalStrength, holoIntensity, foilAngleDeg } =
-    parseFinish(finish);
+  const { gloss, holoIntensity, foilAngleDeg } = parseFinish(finish);
+  const pixels = useMemo(() => downsample(image), [image]);
+  const input = useRef({ image: pixels, finish, imageLabels });
+  const renderer = useRef<ReturnType<typeof createCardRenderer> | null>(null);
   useLayoutEffect(() => {
-    const layer = fallback.current!,
-      root = host.current!,
-      background = base.current!;
-    const pixels = downsample(image);
+    input.current = { image: pixels, finish, imageLabels };
+    renderer.current?.update(input.current);
+  }, [pixels, finish, imageLabels]);
+  useLayoutEffect(() => {
+    const background = base.current!;
     background.width = pixels.width;
     background.height = pixels.height;
     background
@@ -71,7 +65,11 @@ export function CardMaterialCanvas({
         0,
         0,
       );
+  }, [pixels]);
+  useLayoutEffect(() => {
     if (!focused) return;
+    const layer = fallback.current!,
+      root = host.current!;
     const media = window.matchMedia("(prefers-reduced-motion: reduce)");
     let release: (() => void) | undefined;
     function sync() {
@@ -80,29 +78,25 @@ export function CardMaterialCanvas({
       if (media.matches) return;
       const canvas = document.createElement("canvas");
       canvas.style.cssText =
-        "position:absolute;inset:0;width:100%;height:100%;display:none";
+        "position:absolute;inset:0;width:100%;height:100%;visibility:hidden";
       root.append(canvas);
       let stop: (() => void) | undefined;
-      const dispose = createCardRenderer(
-        canvas,
-        pixels,
-        { preset, gloss, normalStrength, holoIntensity, foilAngleDeg },
-        (draw) => {
-          stop?.();
-          stop = undefined;
-          layer.style.visibility = draw ? "hidden" : "visible";
-          canvas.style.display = draw ? "block" : "none";
-          if (draw) stop = startTiltSensor(root, draw, media);
-        },
-      );
+      renderer.current = createCardRenderer(canvas, input.current, (draw) => {
+        stop?.();
+        stop = undefined;
+        layer.style.visibility = draw ? "hidden" : "visible";
+        canvas.style.visibility = draw ? "visible" : "hidden";
+        if (draw) stop = startTiltSensor(root, draw, media);
+      });
       release = () => {
         stop?.();
-        dispose();
+        renderer.current?.dispose();
+        renderer.current = null;
         canvas.remove();
         layer.style.visibility = "visible";
       };
     }
-    activate.current = (active) => {
+    return claim((active) => {
       if (active) {
         sync();
         media.addEventListener("change", sync);
@@ -111,21 +105,8 @@ export function CardMaterialCanvas({
         release?.();
         release = undefined;
       }
-    };
-    if (active.current) activate.current(true);
-    return () => {
-      activate.current?.(false);
-      activate.current = null;
-    };
-  }, [
-    image,
-    focused,
-    preset,
-    gloss,
-    normalStrength,
-    holoIntensity,
-    foilAngleDeg,
-  ]);
+    });
+  }, [focused]);
   return (
     <div
       ref={host}
