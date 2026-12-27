@@ -389,7 +389,7 @@ export function Preferences({
       <div inert={active || !!busy}>
         <header>
           <h1>设置</h1>
-          <small className="versionSeal">记物 · 1.1.0</small>
+          <small className="versionSeal">记物 · 1.2.0</small>
         </header>
         <div className="stack preferences">
           <section className="paper stack">
@@ -739,6 +739,7 @@ export function Preferences({
                   settings={settings}
                 />
                 <h2>备份内容</h2>
+                <small>{panel.file.kinds}</small>
                 <small>
                   {panel.file.ownerCount} 个归属 ·{" "}
                   {panel.file.version < 3

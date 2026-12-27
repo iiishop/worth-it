@@ -225,11 +225,12 @@ export function Scanner({
         return;
       }
       const cover =
-        captured ||
-        (photo &&
-          result.name &&
-          raw.lines.length === 0 &&
-          result.confidence >= 0.8)
+        !result.itemKind &&
+        (captured ||
+          (photo &&
+            result.name &&
+            raw.lines.length === 0 &&
+            result.confidence >= 0.8))
           ? dataUrl
           : crop?.dataUrl;
       set((old) => applyScan(old, result, cover));
@@ -239,7 +240,9 @@ export function Scanner({
           ? "本地离线 · 已选照片，请填写名称和价格"
           : photo
             ? "本地离线 · 实物建议"
-            : "本地离线 · 订单",
+            : result.itemKind
+              ? "本地离线 · " + result.channel
+              : "本地离线 · 订单",
       );
       if (!document.hidden) pulse("Success", "scan");
     } catch {
@@ -450,11 +453,12 @@ export function Scanner({
             <>
               <small>
                 已填{" "}
-                {
-                  scan.applied.filter((k) => k !== "image" && !d.manual.has(k))
-                    .length
-                }{" "}
-                项{!d.image ? " · 没找到商品图" : ""}
+                {scan.applied.filter((k) => k !== "image" && !d.manual.has(k))
+                  .length +
+                  Number(
+                    !!d.time && !d.manual.has("time") && d.kind === "instant",
+                  )}{" "}
+                项{!d.image && d.kind !== "instant" ? " · 没找到商品图" : ""}
                 {d.manual.has("paid") ? " · 保留了手填的购入价" : ""}
               </small>
               {title && (
@@ -528,7 +532,7 @@ export function Scanner({
           )}
         </div>
       )}
-      {source && (
+      {source && !scan?.payment && (
         <div className="row wrap scanActions">
           <button onClick={() => cropFrom(source)}>
             {d.image ? "微调裁剪" : "手动裁剪"}

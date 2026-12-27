@@ -1,3 +1,5 @@
+import { Journal, Batches, type BatchAction } from "./Journal";
+import { kinds, type Kind, presets } from "./Quick";
 import { Actions } from "../components/Actions";
 import { Labels, OwnerChoice } from "./Labels";
 import { useContext, useState, useMemo, useRef } from "react";
@@ -37,6 +39,7 @@ import {
 import { statuses } from "./workflow";
 
 export type Filter = {
+  scene?: string;
   owner: string;
   tag: string;
   category: string;
@@ -45,6 +48,7 @@ export type Filter = {
 };
 export function matches(i: ItemRecord, f: Filter) {
   return (
+    (!f.scene || (i.quickPreset ?? "other") === f.scene) &&
     (!f.owner || i.ownerId === f.owner) &&
     (!f.tag || i.tags.includes(f.tag)) &&
     (!f.category || f.category === i.categoryId) &&
@@ -183,6 +187,12 @@ function Card({
 }
 
 type Props = {
+  kind?: Kind;
+  changeKind?: (k: Kind) => void;
+  action?: BatchAction;
+  busy?: boolean;
+  quick?: () => void;
+  continued?: boolean;
   theme?: () => void;
   temporary?: boolean;
   items: ItemRecord[];
@@ -195,13 +205,23 @@ type Props = {
 export function Grid({
   theme,
   temporary,
-  items,
+  items: allItems,
+  kind = "durable",
+  changeKind,
+  action,
+  busy,
+  quick,
+  continued,
   categories,
   today,
   filter: f,
   update,
   open,
 }: Props) {
+  const items = useMemo(
+    () => allItems.filter((i) => (i.itemKind ?? "durable") === kind),
+    [allItems, kind],
+  );
   const [menu, setMenu] = useState(""),
     [keyword, find] = useState("");
   const { owners } = useContext(Display);
@@ -228,7 +248,7 @@ export function Grid({
   );
   const scope = useMemo(
     () => items.filter((i) => matches(i, { ...f, category: "" })),
-    [items, f.status, f.owner, f.tag],
+    [items, f.status, f.owner, f.tag, f.scene],
   );
   const { rows, visible, future } = useMemo(() => {
     const rows = scope.filter((i) => matches(i, f)),
@@ -241,6 +261,15 @@ export function Grid({
       const left = metrics.get(a.id)!,
         right = metrics.get(b.id)!;
       const tie = a.id.localeCompare(b.id);
+      if (kind === "consumable") {
+        if (a.status !== b.status) return a.status === "active" ? -1 : 1;
+        if (
+          f.sort === "new" &&
+          a.status === "finished" &&
+          b.status === "finished"
+        )
+          return b.finishedDate.localeCompare(a.finishedDate) || tie;
+      }
       switch (f.sort) {
         case "daily":
           return (
@@ -268,7 +297,7 @@ export function Grid({
       visible,
       future: rows.filter((i) => i.purchaseDate > today).length,
     };
-  }, [scope, f, today]);
+  }, [scope, f, today, kind]);
   const count = (id: string) =>
     scope.filter((i) => i.purchaseDate <= today && (!id || id === i.categoryId))
       .length;
@@ -319,7 +348,7 @@ export function Grid({
             <button
               aria-label="筛选与排序"
               aria-expanded={menu === "filter"}
-              data-active={!!(f.tag || f.status || f.sort !== "new")}
+              data-active={!!(f.tag || f.status || f.scene || f.sort !== "new")}
               onClick={() => openPanel("filter")}
             >
               <SlidersHorizontal size={19} />
@@ -327,6 +356,15 @@ export function Grid({
           </div>
         )}
       </header>
+      {!temporary && (
+        <Choice
+          style="strip modes"
+          label="形态"
+          options={Object.entries(kinds)}
+          value={kind}
+          select={(v) => changeKind?.(v as Kind)}
+        />
+      )}
       {menu && (
         <Actions
           title={
@@ -375,67 +413,83 @@ export function Grid({
           )}
           {menu === "filter" && (
             <div className="paper filterMenu">
-              <div className="tools">
-                <div className="status">
-                  <select
-                    aria-label="状态筛选"
-                    value={f.status}
-                    onChange={(e) => {
-                      update({ ...f, status: e.target.value });
-                      setMenu("");
-                      pulse();
-                    }}
-                  >
-                    <option value="">全部状态</option>
-                    <option value="active">服役中</option>
-                    <option value="ended">已退役与出闲置</option>
-                  </select>
-                  <ChevronDown size={16} />
-                </div>
+              {kind === "instant" ? (
                 <Choice
-                  label="排序"
-                  style="sort"
-                  options={[
-                    [
-                      "new",
-                      <>
-                        最新
-                        <ArrowDown size={13} />
-                      </>,
-                      "购买最新",
-                    ],
-                    [
-                      "daily",
-                      <>
-                        日均
-                        <ArrowUp size={13} />
-                      </>,
-                      "日均最低",
-                    ],
-                    [
-                      "price",
-                      <>
-                        总价
-                        <ArrowDown size={13} />
-                      </>,
-                      "总价最高",
-                    ],
-                    [
-                      "days",
-                      <>
-                        陪伴
-                        <ArrowDown size={13} />
-                      </>,
-                      "陪伴最久",
-                    ],
-                  ]}
-                  value={f.sort}
-                  select={(sort) => {
-                    update({ ...f, sort });
+                  label="筛选场景"
+                  value={f.scene ?? ""}
+                  options={[["", "全部场景"], ...Object.entries(presets)]}
+                  select={(scene) => {
+                    update({ ...f, scene });
                     setMenu("");
                   }}
                 />
-              </div>
+              ) : (
+                <div className="tools">
+                  <div className="status">
+                    <select
+                      aria-label="状态筛选"
+                      value={f.status}
+                      onChange={(e) => {
+                        update({ ...f, status: e.target.value });
+                        setMenu("");
+                        pulse();
+                      }}
+                    >
+                      <option value="">全部状态</option>
+                      <option value="active">
+                        {kind === "consumable" ? "在用" : "服役中"}
+                      </option>
+                      <option value="ended">
+                        {kind === "consumable" ? "已用完" : "已退役与出闲置"}
+                      </option>
+                    </select>
+                    <ChevronDown size={16} />
+                  </div>
+                  <Choice
+                    label="排序"
+                    style="sort"
+                    options={[
+                      [
+                        "new",
+                        <>
+                          最新
+                          <ArrowDown size={13} />
+                        </>,
+                        "购买最新",
+                      ],
+                      [
+                        "daily",
+                        <>
+                          日均
+                          <ArrowUp size={13} />
+                        </>,
+                        "日均最低",
+                      ],
+                      [
+                        "price",
+                        <>
+                          总价
+                          <ArrowDown size={13} />
+                        </>,
+                        "总价最高",
+                      ],
+                      [
+                        "days",
+                        <>
+                          陪伴
+                          <ArrowDown size={13} />
+                        </>,
+                        "陪伴最久",
+                      ],
+                    ]}
+                    value={f.sort}
+                    select={(sort) => {
+                      update({ ...f, sort });
+                      setMenu("");
+                    }}
+                  />
+                </div>
+              )}
               {(tags.length > 0 || f.tag) && (
                 <div className="row wrap">
                   {f.tag && (
@@ -485,99 +539,103 @@ export function Grid({
         </Actions>
       )}
       {keyword && <button onClick={() => find("")}>搜索 · {keyword} ×</button>}
-      <section
-        className="paper metrics vault"
-        data-rose={owner?.colorToken === "rose"}
-        aria-live="polite"
-        onPointerMove={(e) => {
-          const r = e.currentTarget.getBoundingClientRect();
-          e.currentTarget.style.setProperty(
-            "--shine",
-            ((e.clientX - r.left) / r.width) * 100 + "%",
-          );
-        }}
-      >
-        <span className="dust" aria-hidden>
-          {Array.from({ length: 14 }, (_, i) => (
-            <i
-              key={i}
-              style={{
-                left: ((i * 37) % 99) + "%",
-                top: ((i * 61) % 93) + "%",
-                animationDelay: -i * 0.63 + "s",
-              }}
-            />
-          ))}
-        </span>
-        <div className="passFigures">
-          <small>
-            {filtered ? "筛选投入" : "总投入"} · {rows.length - future} 件
-            {future > 0 && " · " + future + " 件待生效"}
-          </small>
-          <Money value={visible?.investment} />
-          <div className="passDaily">
-            <small>
-              {temporary ? "范围日均" : f.owner ? "归属日均" : "今日全库日均"}
-            </small>
-            <Money value={all?.daily} daily />
-          </div>
-        </div>
-        <div className="dial">
-          <svg viewBox="0 0 112 112" aria-hidden>
-            <circle
-              cx="56"
-              cy="56"
-              r="52"
-              fill="none"
-              stroke="currentColor"
-              strokeDasharray="1 4.445"
-              strokeWidth="4"
-            />
-            <circle
-              cx="56"
-              cy="56"
-              r="45"
-              fill="none"
-              stroke="currentColor"
-              opacity=".18"
-              strokeWidth="3"
-            />
-            <circle
-              cx="56"
-              cy="56"
-              r="45"
-              fill="none"
-              stroke="currentColor"
-              pathLength="100"
-              strokeDasharray={Math.min(100, retention ?? 0) + " 100"}
-              strokeLinecap="round"
-              strokeWidth="3"
-              transform="rotate(-90 56 56)"
-            />
-          </svg>
-          <small>在役保值</small>
-          <b>{retention === null ? "—" : Number(retention.toFixed(1)) + "%"}</b>
-        </div>
-        <span className="spectrum" aria-label="分类投入占比">
-          {visible?.categories.map((c) => {
-            const record = categories.find((row) => row.id === c.categoryId);
-            return (
-              c.basisPoints > 0 && (
-                <i
-                  key={c.categoryId}
-                  title={record?.name + " " + c.basisPoints / 100 + "%"}
-                  style={{
-                    flex: c.basisPoints,
-                    background: categoryStyle(record)[1],
-                  }}
-                />
-              )
+      {kind === "durable" && (
+        <section
+          className="paper metrics vault"
+          data-rose={owner?.colorToken === "rose"}
+          aria-live="polite"
+          onPointerMove={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            e.currentTarget.style.setProperty(
+              "--shine",
+              ((e.clientX - r.left) / r.width) * 100 + "%",
             );
-          })}
-        </span>
-      </section>
+          }}
+        >
+          <span className="dust" aria-hidden>
+            {Array.from({ length: 14 }, (_, i) => (
+              <i
+                key={i}
+                style={{
+                  left: ((i * 37) % 99) + "%",
+                  top: ((i * 61) % 93) + "%",
+                  animationDelay: -i * 0.63 + "s",
+                }}
+              />
+            ))}
+          </span>
+          <div className="passFigures">
+            <small>
+              {filtered ? "筛选投入" : "好物投入"} · {rows.length - future} 件
+              {future > 0 && " · " + future + " 件待生效"}
+            </small>
+            <Money value={visible?.investment} />
+            <div className="passDaily">
+              <small>
+                {temporary ? "范围日均" : f.owner ? "归属日均" : "今日好物日均"}
+              </small>
+              <Money value={all?.daily} daily />
+            </div>
+          </div>
+          <div className="dial">
+            <svg viewBox="0 0 112 112" aria-hidden>
+              <circle
+                cx="56"
+                cy="56"
+                r="52"
+                fill="none"
+                stroke="currentColor"
+                strokeDasharray="1 4.445"
+                strokeWidth="4"
+              />
+              <circle
+                cx="56"
+                cy="56"
+                r="45"
+                fill="none"
+                stroke="currentColor"
+                opacity=".18"
+                strokeWidth="3"
+              />
+              <circle
+                cx="56"
+                cy="56"
+                r="45"
+                fill="none"
+                stroke="currentColor"
+                pathLength="100"
+                strokeDasharray={Math.min(100, retention ?? 0) + " 100"}
+                strokeLinecap="round"
+                strokeWidth="3"
+                transform="rotate(-90 56 56)"
+              />
+            </svg>
+            <small>在役保值</small>
+            <b>
+              {retention === null ? "—" : Number(retention.toFixed(1)) + "%"}
+            </b>
+          </div>
+          <span className="spectrum" aria-label="分类投入占比">
+            {visible?.categories.map((c) => {
+              const record = categories.find((row) => row.id === c.categoryId);
+              return (
+                c.basisPoints > 0 && (
+                  <i
+                    key={c.categoryId}
+                    title={record?.name + " " + c.basisPoints / 100 + "%"}
+                    style={{
+                      flex: c.basisPoints,
+                      background: categoryStyle(record)[1],
+                    }}
+                  />
+                )
+              );
+            })}
+          </span>
+        </section>
+      )}
       {(!all || !visible) && <em>合计超出显示范围，请核对金额</em>}
-      {!temporary && items.length > 0 && (
+      {!temporary && kind !== "instant" && items.length > 0 && (
         <>
           <Choice
             label="筛选分类"
@@ -613,34 +671,58 @@ export function Grid({
           />
         </>
       )}
-      {(f.tag || f.status) && (
+      {(f.tag || f.status || f.scene) && (
         <button
           className="tag"
-          onClick={() => update({ ...f, tag: "", status: "" })}
+          onClick={() => update({ ...f, tag: "", scene: "", status: "" })}
         >
           {[
             f.tag,
-            f.status === "active" ? "服役中" : f.status ? "已退役与出闲置" : "",
+            f.scene && presets[f.scene as keyof typeof presets],
+            f.status
+              ? kind === "consumable"
+                ? f.status === "active"
+                  ? "在用"
+                  : "已用完"
+                : f.status === "active"
+                  ? "服役中"
+                  : "已退役与出闲置"
+              : "",
           ]
             .filter(Boolean)
             .join(" · ")}{" "}
           ×
         </button>
       )}
+      {kind === "instant" && (
+        <Journal items={results} today={today} open={open} />
+      )}
+      {kind === "consumable" && action && (
+        <Batches
+          items={results}
+          today={today}
+          open={open}
+          all={allItems}
+          busy={!!busy}
+          action={action}
+        />
+      )}
       {results.length ? (
-        <div className="gridHost">
-          <div className="gridlist">
-            {results.map((item, index) => (
-              <Card
-                index={index}
-                key={item.id}
-                item={item}
-                today={today}
-                open={open}
-              />
-            ))}
+        kind !== "durable" ? null : (
+          <div className="gridHost">
+            <div className="gridlist">
+              {results.map((item, index) => (
+                <Card
+                  index={index}
+                  key={item.id}
+                  item={item}
+                  today={today}
+                  open={open}
+                />
+              ))}
+            </div>
           </div>
-        </div>
+        )
       ) : (
         <section className="empty">
           <div className="art">
@@ -650,23 +732,40 @@ export function Grid({
           <h2>
             {items.length || temporary
               ? "这个范围还没有物品"
-              : "记下第一件物品"}
+              : kind === "instant"
+                ? "今天花了多少？"
+                : kind === "consumable"
+                  ? "记录一件正在用的日用品"
+                  : "记下第一件好物"}
           </h2>
           {temporary ? null : items.length ? (
             <button
               className="soft"
               onClick={() => {
                 find("");
-                update({ ...f, status: "", category: "", owner: "", tag: "" });
+                update({
+                  ...f,
+                  scene: "",
+                  status: "",
+                  category: "",
+                  owner: "",
+                  tag: "",
+                });
                 pulse();
               }}
             >
               清除筛选
             </button>
-          ) : (
+          ) : kind === "durable" ? (
             <p>粘贴商品链接，或直接填名称和价格</p>
-          )}
+          ) : null}
         </section>
+      )}
+      {quick && (
+        <button className="quickLink" onClick={quick}>
+          {continued ? "继续记一笔" : "极速记一笔"}
+          <small aria-hidden>长按 ＋</small>
+        </button>
       )}
     </>
   );

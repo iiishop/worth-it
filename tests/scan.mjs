@@ -5,6 +5,8 @@ const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const browser = await chromium.launch();
 try {
   for (const [width, height, swap] of [
+    [390, 844, "payment"],
+    [320, 480, "takeout"],
     [390, 844, "camera"],
     [320, 480, "receipt"],
     [390, 844, "receipt"],
@@ -174,6 +176,62 @@ try {
       page.locator(".layer:not([inert]) input[name=" + n + "]");
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).last().click();
+    if (swap === "payment" || swap === "takeout") {
+      await page.waitForFunction(() => window.jobs?.length === 1);
+      const coffee = swap === "payment";
+      await page.evaluate(
+        (rows) => window.jobs[0](false, 1, rows),
+        coffee
+          ? [
+              "微信支付",
+              "账单详情",
+              "当前状态 支付成功",
+              "-18.50",
+              "商户全称",
+              "示例咖啡店",
+              "付款时间：2026年2月3日 09:05:30",
+            ]
+          : [
+              "美团外卖",
+              "店铺：示例餐厅",
+              "招牌牛肉面 ×1",
+              "优惠 ¥5",
+              "实付 ¥22.50",
+              "下单时间",
+              "2026-02-03 12:15",
+            ],
+      );
+      await field("time").waitFor();
+      assert.equal(
+        await field("paid").inputValue(),
+        coffee ? "18.50" : "22.50",
+      );
+      assert.equal(
+        await field("time").inputValue(),
+        coffee ? "09:05" : "12:15",
+      );
+      assert.equal(
+        await page
+          .getByRole("button", {
+            name: coffee ? "咖啡奶茶" : "午餐",
+            exact: true,
+          })
+          .getAttribute("aria-pressed"),
+        "true",
+      );
+      await click("记一笔");
+      await page.locator(".sheet").waitFor({ state: "detached" });
+      await click("账本");
+      await page.locator(".entry").click();
+      await page
+        .locator(".detail")
+        .getByText(coffee ? /09:05/ : /12:15/)
+        .waitFor();
+      assert.deepEqual(errors, []);
+      console.log(swap, "synthetic OCR passed");
+      await page.close();
+      continue;
+    }
     if (swap === "camera") {
       async function capture(accept) {
         await click("订单截图 / 拍物识图");

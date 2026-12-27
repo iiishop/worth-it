@@ -17,7 +17,15 @@
 > 一副 ¥320 的耳机，陪你走过 400 天，最后卖了 ¥120。<br>
 > **这 400 天的音乐，每天花了 ¥0.50。**
 
-## v1.1.0 · 从一张图开始
+## v1.2.0 · 从一副耳机到每天三餐
+
+**长按 ＋，三秒记一笔。** 点「午餐」，输入 `18 + 5`，按「记一笔」。账本增加 ¥23，耳机仍留在好物展柜。记错了就点浮岛里的「撤销」。点按 ＋ 可以补日期、归属和标签，也能在 Android 上离线识别付款或外卖截图，核对后再保存。
+
+- **好物**　今日只累计仍在服役的日均。收到的礼物自付为零，可另填参考现价。点进详情看价格走势和下一个日均里程碑。
+- **消耗**　洗手液从开用到用完按首尾日计算。点「已用完」定格日均，「再来一单」只新增本地记录。
+- **总账**　每日开机成本合并在役好物日均、窗口内消耗品摊销和餐饮日常日均。点分段核对来源，点日柱或月柱看实际支出。两种口径分开显示。
+
+## 从一张图开始
 
 从相册把订单截图分享给记物，或打开「记一物 → 订单截图 / 拍物识图」。Android 安装包内置中文识字与物体标签模型，**断网也能识别，无需配置云端 AI，截图不会上传**。扫描光束经过缩图后，核对实付、日期和名称。标题可能截断或识错，手改过的字段会保留。保存前检查裁出的封面，避开地址与订单号。
 
@@ -34,7 +42,7 @@
 | 日常记录 | 看懂投入 | 留在自己手里 |
 | --- | --- | --- |
 | **贴链接** · 从淘宝、京东、拼多多等分享文案取线索，公开页面可用时补充标题、封面和参考价。遇到登录或验证即停，实付由你确认。 | **日均成本** · 按本地日历计天，最少一天。未来购买暂不计入。全库日均先按精确分数相加，再统一四舍五入到分。单品正日均不足一分显示「&lt; ¥0.01」。 | **离线物品库** · 无需账号。可自定义分类与配色，删除分类时物品迁往「其他」。 |
-| **KitesMotion + Haptics** · 卡片原位展开、滚轮数字、弹簧分段和可关闭的 Android 触觉反馈，支持减弱动效。 | **回血与趋势** · 购入减回血得到净成本。环图和趋势按购入额统计，按年、月追溯，比较最值与最贵 Top 5。 | **本地备份** · 导出 v3 JSON，兼读 v1 / v2。替换前核对日期、数量和偏好。货币符号只改变显示。 |
+| **KitesMotion + Haptics** · 卡片原位展开、滚轮数字、弹簧分段和可关闭的 Android 触觉反馈，支持减弱动效。 | **回血与趋势** · 购入减回血得到净成本。环图和趋势按购入额统计，按年、月追溯，比较最值与最贵 Top 5。 | **本地备份** · 导出 v4 JSON，兼读 v1–v3。替换前核对日期、数量和偏好。货币符号只改变显示。 |
 
 ### 安装与备份
 
@@ -81,7 +89,15 @@ cd android
 
 **What did a year of daily use really cost?** WorthIt is a local-first Android inventory built with React, TypeScript, Motion and Capacitor. Track purchases, subtract resale proceeds, and compare daily costs. The library total sums exact daily fractions before rounding once. Tap a spending category or a month to see the actual items behind it.
 
-### New in v1.1.0
+### New in v1.2.0
+
+**Long-press + for a three-second entry.** Pick lunch, type `18 + 5` and save. Undo just that entry from the receipt. Tap + for the full form or review a payment or delivery screenshot offline on Android.
+
+Keep durable assets, consumable batches and daily expenses separate. Received gifts cost you zero and can still carry a market estimate. Check price history and daily milestones in item details. Finish a batch to freeze its cost, then record a repeat purchase with a fresh start date.
+
+The ledger combines active durable costs, overlapping batch costs and everyday spending per observed day. Select a segment to inspect its sources. Daily and monthly bars show actual outflows. Export v4 backups and restore v1–v4.
+
+### Local recognition and themes
 
 Share a receipt screenshot or photograph an item on Android. **Bundled Chinese OCR and object labeling work entirely offline.** No cloud AI setup or screenshot uploads. Check truncated titles and amounts, then fine-tune the cover crop before saving. Local tag suggestions learn from your library.
 

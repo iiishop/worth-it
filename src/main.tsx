@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { Home } from "./pages/Home";
 import { installBack } from "./components/Layer";
 import "./theme/base.css";
+import "./pages/journal.css";
 class Boundary extends Component<{ children: ReactNode }> {
   state = { failed: false };
   static getDerivedStateFromError() {

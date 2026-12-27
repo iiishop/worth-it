@@ -1,3 +1,5 @@
+import { Living } from "./Living";
+import { isDurable } from "../domain/model";
 import { useId } from "react";
 import { OwnerChoice } from "./Labels";
 import { Portfolio, Ownership, Popular } from "./Portfolio";
@@ -170,12 +172,17 @@ function Rows({
 export function Insights({
   owner,
   selectOwner,
-  data,
+  data: raw,
   today,
   open,
   show,
   add,
 }: Props) {
+  const [view, switchView] = useState("goods");
+  const data = useMemo(
+    () => ({ ...raw, items: raw.items.filter(isDurable) }),
+    [raw],
+  );
   const [scope, status] = useState("active"),
     [time, span] = useState("year"),
     [rank, sort] = useState("daily");
@@ -268,6 +275,7 @@ export function Insights({
                   (mode === "period" && year && period ? year + " 年 " : "") +
                   label,
                 matches: (i) =>
+                  isDurable(i) &&
                   (!owner || i.ownerId === owner) &&
                   (!tag || i.tags.includes(tag)) &&
                   (scope === "all" || i.status === "active") &&
@@ -329,9 +337,40 @@ export function Insights({
     <>
       <header>
         <h1>统计</h1>
-        <small>按购买日期 · {items.length} 件</small>
+        {view === "goods" && <small>按购买日期 · {items.length} 件</small>}
       </header>
-      <div className="stack insights">
+      <Choice
+        style="strip modes"
+        label="统计视角"
+        value={view}
+        select={switchView}
+        options={[
+          ["goods", "好物视角"],
+          ["all", "总账视角"],
+        ]}
+      />
+      <div hidden={view !== "all"}>
+        <Living
+          active={view === "all"}
+          data={raw}
+          today={today}
+          owner={owner}
+          selectOwner={selectOwner}
+          open={open}
+        />
+      </div>
+      <div hidden={view !== "goods"} className="stack insights">
+        {!data.items.length && (
+          <button
+            className="soft"
+            onClick={() => {
+              pulse();
+              switchView("all");
+            }}
+          >
+            查看总账
+          </button>
+        )}
         <OwnerChoice all value={owner} select={selectOwner} />
         {tag && (
           <button className="tag" onClick={() => setTag("")}>
