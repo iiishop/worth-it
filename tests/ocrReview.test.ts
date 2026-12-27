@@ -117,3 +117,21 @@ it.each(["CNY", "USD", "HKD", "EUR", "GBP"])(
     ).toBeNull();
   },
 );
+it.each(["已全额退款", "已部分退款", "尚未支付"])(
+  "never uses a settlement veto as the merchant: %s",
+  (status) => {
+    const lines = [
+      status,
+      "松柏食堂",
+      "实付金额 CNY 28.00",
+      "付款时间 2026-12-27 12:05",
+    ].map((text, i) => ({
+      text,
+      box: { x: 0.1, y: 0.08 + i * 0.13, width: 0.5, height: 0.04 },
+    }));
+    expect(parseOrderScreenshot({ ...raw, lines })).toMatchObject({
+      name: "松柏食堂",
+      purchasePriceCents: null,
+    });
+  },
+);

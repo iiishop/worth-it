@@ -434,6 +434,7 @@ export function parsePayment(
     }
   }
   const rejected = vetoed(fields);
+  const blockedLabels = new Set(rejected?.sources);
   const clean = fields.map((f) =>
     f.masked || f.zone === "footer" ? "" : [f.key, f.value].join(" ").trim(),
   );
@@ -482,6 +483,7 @@ export function parsePayment(
       }
     }
     const { key, value, zone } = fields[index];
+    if (fields[index].sources.some((line) => blockedLabels.has(line))) continue;
     const explicit = merchant.test(key) && contentSlot(fields[index]);
     const item = (dish.test(key) ? value : text).replace(unit, "").trim();
     const counted = unit.test(text) || /^[×xX*¥]\s*\d/.test(next);
