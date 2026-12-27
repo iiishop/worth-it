@@ -248,7 +248,7 @@
   .payAxis span {
     font-size: min(0.75rem, 6.5cqi);
   }
-  .payPage .payLine b {
+  .payPage .payLine:not(.payMonth) > b {
     flex-basis: 100%;
     text-align: right;
   }
@@ -329,4 +329,19 @@
   .payPage small.payLine span:first-of-type {
     margin-left: 0;
   }
+}
+
+.paySection .payMonth {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) 48px;
+  gap: 0;
+}
+.payPage .payMonth b {
+  font-size: min(1em, 7cqi);
+  text-align: center;
+}
+.payDelta {
+  display: inline-block;
+  white-space: nowrap;
+  font-size: min(1em, 9cqi);
 }

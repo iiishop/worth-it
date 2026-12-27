@@ -1,3 +1,4 @@
+import { useMasked, usePrivatePortal } from "./PrivateSurface";
 import { createPortal } from "react-dom";
 import { useLayoutEffect, type ReactNode } from "react";
 import { Layer } from "./Layer";
@@ -14,7 +15,10 @@ export function Actions({
   close: () => void;
   children: ReactNode;
 }) {
+  const portal = usePrivatePortal(),
+    masked = useMasked();
   useLayoutEffect(() => {
+    if (masked) return;
     const root = document.getElementById("root")!;
     const was = root.inert,
       overflow = document.body.style.overflow;
@@ -24,7 +28,7 @@ export function Actions({
       root.inert = was;
       document.body.style.overflow = overflow;
     };
-  }, []);
+  }, [masked]);
   return createPortal(
     <Layer label={title} close={close}>
       <div className="handle" />
@@ -43,6 +47,6 @@ export function Actions({
         {children}
       </div>
     </Layer>,
-    document.body,
+    portal,
   );
 }

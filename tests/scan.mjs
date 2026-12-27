@@ -1,4 +1,4 @@
-import { reveal } from "./reveal.mjs";
+import { reveal, pickWhileLocked } from "./reveal.mjs";
 import { chromium } from "playwright";
 import { preview } from "vite";
 import assert from "node:assert/strict";
@@ -605,7 +605,7 @@ try {
         buffer: await page.screenshot(),
       };
       const picker = page.getByLabel("选择商品截图");
-      await picker.setInputFiles(screenshot);
+      await pickWhileLocked(page, picker, screenshot);
       await page.waitForFunction(() => window.jobs.length === 4);
       await click("停止");
       await picker.setInputFiles(screenshot);
@@ -632,6 +632,21 @@ try {
         .filter({ hasText: "截图识别 · ¥12.80" })
         .waitFor();
       assert.equal(await page.locator(".valuePanel dd").innerText(), "—");
+      await page.reload();
+      await reveal(page);
+      await click("记一物");
+      await click("导入链接或图片");
+      await pickWhileLocked(
+        page,
+        page.locator(".actions input[type=file]"),
+        screenshot,
+      );
+      await page.waitForFunction(() => window.jobs.length === 1);
+      await click("停止识别");
+      await page.evaluate(() =>
+        window.jobs[0](false, 1, ["京东", "旧商品", "实付款 ¥88"]),
+      );
+      assert.equal(await field("paid").inputValue(), "");
       assert.deepEqual(errors, []);
       console.log(
         "camera cancellation, confirmed unlabeled photo, hand edits and save passed",

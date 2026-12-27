@@ -1,4 +1,4 @@
-import { reveal } from "./reveal.mjs";
+import { reveal, pickWhileLocked } from "./reveal.mjs";
 import { priceWindows } from "./priceWindows.mjs";
 import { layout } from "./layout.mjs";
 import { recovery } from "./recovery.mjs";
@@ -145,7 +145,7 @@ async function scenario(width, height, quiet) {
     ctx.fill();
     return canvas.toDataURL().split(",")[1];
   });
-  await find(".layer:not([inert]) input[type=file]").setInputFiles({
+  await pickWhileLocked(page, find(".layer:not([inert]) input[type=file]"), {
     name: "sample.png",
     mimeType: "image/png",
     buffer: Buffer.from(file, "base64"),

@@ -6,6 +6,7 @@ import {
   useRef,
   type ReactNode,
 } from "react";
+import { useMasked, usePrivatePortal } from "./PrivateSurface";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown } from "lucide-react";
 import { library } from "../data/library";
@@ -40,19 +41,20 @@ export function Sheet({
   close: () => void;
   children: ReactNode;
 }) {
-  const box = useRef<HTMLDivElement>(null);
+  const portal = usePrivatePortal(),
+    masked = useMasked();
   const present = useIsPresent();
   useLayoutEffect(() => {
-    if (!present) return;
+    if (!present || masked) return;
     const siblings = Array.from(document.body.children).filter(
       (el): el is HTMLElement =>
-        el instanceof HTMLElement && el !== box.current && !el.inert,
+        el instanceof HTMLElement && el !== portal && !el.inert,
     );
     siblings.forEach((el) => (el.inert = true));
     return () => siblings.forEach((el) => (el.inert = false));
-  }, [present]);
+  }, [present, masked, portal]);
   return createPortal(
-    <div className="fxPortal" ref={box}>
+    <div className="fxPortal">
       <Layer label={label} close={close}>
         <div className="handle" />
         <div className="stack fxBody">
@@ -66,7 +68,7 @@ export function Sheet({
         </div>
       </Layer>
     </div>,
-    document.body,
+    portal,
   );
 }
 export function Unit({

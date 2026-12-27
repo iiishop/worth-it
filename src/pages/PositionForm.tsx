@@ -1,3 +1,4 @@
+import { SessionFile } from "../components/PrivateSurface";
 import { useLayoutEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import { ScanLine, PenLine } from "lucide-react";
@@ -141,7 +142,7 @@ export function PositionForm({
           <small>
             只在本机识别，不上传截图。仅提取持仓线索，核对后才保存。
           </small>
-          <input
+          <SessionFile
             hidden
             ref={file}
             type="file"

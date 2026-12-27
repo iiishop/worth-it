@@ -1,3 +1,4 @@
+import { SessionFile } from "../components/PrivateSurface";
 import { Rate, Unit, useDraftQuotes } from "../components/Exchange";
 import { locks } from "./workflow";
 import { resaleLock } from "../domain/currency";
@@ -830,7 +831,7 @@ export function Editor({
                     <em>{errors.name}</em>
                   </label>
                 </div>
-                <input
+                <SessionFile
                   hidden
                   ref={coverInput}
                   type="file"

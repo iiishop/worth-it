@@ -1,3 +1,4 @@
+import { SessionFile, useMasked } from "../components/PrivateSurface";
 import { PayLink } from "./pay/Privacy";
 import { EyeButton } from "./pay/Privacy";
 import { ExchangeSettings } from "./ExchangeSettings";
@@ -252,16 +253,17 @@ export function Preferences({
   const deletion = panel?.kind === "delete" ? panel : undefined;
   const target = deletion?.category;
   const affected = deletion?.itemIds.length ?? 0;
-  const active = !!panel;
+  const active = !!panel,
+    masked = useMasked();
   useLayoutEffect(() => {
     manage(active || !!busy);
-    if (!active) return;
+    if (!active || masked) return;
     const old = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = old;
     };
-  }, [active, busy, manage]);
+  }, [active, busy, manage, masked]);
   useEffect(
     () => () => {
       token.current++;
@@ -630,7 +632,7 @@ export function Preferences({
                 导入恢复
               </button>
             </div>
-            <input
+            <SessionFile
               hidden
               ref={input}
               type="file"

@@ -1,3 +1,4 @@
+import { useMasked } from "./PrivateSurface";
 import { useDetailFlight } from "./detailFlight";
 import {
   useLayoutEffect,
@@ -43,6 +44,7 @@ export function Layer({
   close,
   detail = false,
   slide = false,
+  returnFocus,
   itemId,
   source,
   onEntered,
@@ -53,6 +55,7 @@ export function Layer({
   close: () => void;
   detail?: boolean;
   slide?: boolean;
+  returnFocus?: () => HTMLElement | undefined;
   itemId?: string;
   source?: string;
   onEntered?: () => void;
@@ -76,13 +79,14 @@ export function Layer({
   const offset = quiet ? 0 : 16;
   const ease = [0.32, 0.72, 0, 1] as const;
   useDetailFlight(panel, detail && !slide, quiet, y, onEntered);
-  useBack(close, present);
+  const masked = useMasked();
+  useBack(close, present && (slide || !masked));
   useLayoutEffect(() => {
     if (!present) return;
     const target = document.activeElement as HTMLElement | null;
     panel.current?.focus({ preventScroll: true });
-    return () => requestAnimationFrameFocus(target);
-  }, [present]);
+    return () => requestAnimationFrameFocus(target, returnFocus);
+  }, [present, returnFocus]);
   useLayoutEffect(() => {
     if (quiet) y.jump(0);
   }, [quiet, y]);
@@ -237,14 +241,20 @@ export function Layer({
     </motion.div>
   );
 }
-function requestAnimationFrameFocus(target: HTMLElement | null) {
+function requestAnimationFrameFocus(
+  target: HTMLElement | null,
+  fallback?: () => HTMLElement | undefined,
+) {
   requestAnimationFrame(() => {
     if (
       document.querySelector(".layer:not([inert]) [role=dialog]") &&
       !target?.closest("[role=dialog]")
     )
       return;
-    const fallback = document.querySelector<HTMLElement>("h1");
-    (target?.isConnected ? target : fallback)?.focus({ preventScroll: true });
+    const current =
+      target?.isConnected && target.getClientRects().length
+        ? target
+        : (fallback?.() ?? document.querySelector<HTMLElement>("h1"));
+    current?.focus({ preventScroll: true });
   });
 }

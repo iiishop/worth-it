@@ -1,3 +1,4 @@
+import { SessionFile } from "../components/PrivateSurface";
 import { useDraftQuotes } from "../components/Exchange";
 import { JournalDetail, type BatchAction } from "./Journal";
 import { Actions } from "../components/Actions";
@@ -552,7 +553,7 @@ export function Detail({
                   >
                     截图识别
                   </button>
-                  <input
+                  <SessionFile
                     hidden
                     ref={screenshot}
                     type="file"

@@ -168,7 +168,7 @@ export function Breakdown({
         if (e.key === "ArrowRight") choose(index + 1);
       }}
     >
-      <div className="payLine">
+      <div className="payLine payMonth">
         <button
           aria-label="上月"
           disabled={!index}
@@ -218,10 +218,16 @@ export function Breakdown({
               <>
                 {prev?.last && prev.rate !== r.rate && prev.rate + "% → "}
                 {r.rate}%{" "}
-                {prev?.last &&
-                  " · 环比 " +
-                    (r.net > prev.net ? "+" : "") +
-                    yuan(r.net - prev.net)}
+                {prev?.last && (
+                  <>
+                    {" "}
+                    · 环比{" "}
+                    <span className="payDelta">
+                      {r.net > prev.net ? "+" : ""}
+                      {yuan(r.net - prev.net)}
+                    </span>
+                  </>
+                )}
               </>
             ) : (
               "无发薪"

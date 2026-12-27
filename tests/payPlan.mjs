@@ -12,13 +12,21 @@ try {
     [412, 915],
   ]) {
     if (process.env.WIDTH && width !== Number(process.env.WIDTH)) continue;
-    const page = await browser.newPage({
+    const options = {
       viewport: { width, height },
       locale: "zh-CN",
       isMobile: true,
       hasTouch: true,
       reducedMotion: width === 390 ? "no-preference" : "reduce",
-    });
+    };
+    // Fixed Playwright clocks carry performance.now() across reloads, while
+    // the Web Animations timeline restarts. Measure transitions on real time.
+    const motionPage = await browser.newPage(options);
+    motionPage.setDefaultTimeout(4000);
+    await motionPage.goto(server.resolvedUrls.local[0]);
+    await exits(motionPage, width);
+    await motionPage.close();
+    const page = await browser.newPage(options);
     page.setDefaultTimeout(4000);
     page.on("pageerror", (e) => console.error(e.message));
     const button = (name) =>
@@ -162,9 +170,7 @@ try {
     assert.equal(await months.nth(3).getAttribute("aria-current"), "true");
     await tap("调整工资");
     await field("税前月薪").fill("200000");
-    await page.evaluate(
-      () => (document.documentElement.style.fontSize = "200%"),
-    );
+    for (const zoom of [100, 200]) await coordinates(page, width, zoom);
     await hero.evaluate((el) => el.scrollIntoView({ block: "center" }));
     await shot("large");
     assert.equal(await hero.textContent(), "¥135200.00");
@@ -464,4 +470,125 @@ async function verifyAuthorization() {
     "UI off + confirmed due + restart: zero; enable + save: one; restart: one",
   );
   await page.close();
+}
+
+async function exits(page, width) {
+  const button = (name) =>
+    page.getByRole("button", { name, exact: true }).last();
+  await page.locator("main .payLink:visible").click();
+  await button("显示薪资").click();
+  await button("返回").click();
+  await page.locator(".payPage").waitFor({ state: "detached" });
+  assert(
+    await page
+      .locator("main .payEye:visible")
+      .evaluate((el) => el === document.activeElement),
+  );
+  await button("隐藏薪资").click();
+  for (const mode of ["locked", "relocked", "plain", "during"]) {
+    if (mode === "plain") {
+      await button("显示薪资").click();
+      await button("账本").click();
+    }
+    await page.locator("main .payLink:visible").click();
+    if (mode === "relocked") {
+      await button("显示薪资").click();
+      await button("隐藏薪资").click();
+    }
+    if (mode === "plain" || mode === "during") {
+      await page.getByLabel("税后到手", { exact: true }).fill("5432.10");
+    }
+    await page.waitForFunction(
+      () => getComputedStyle(document.querySelector(".detail")).opacity === "1",
+    );
+    const frame = await button("返回").evaluate(
+      (el, mode) =>
+        new Promise((resolve) => {
+          el.click();
+          requestAnimationFrame(() => {
+            const panel = document.querySelector(".payPage");
+            const layer = panel?.closest(".layer");
+            if (mode === "during") window.dispatchEvent(new Event("pagehide"));
+            resolve({
+              inert: layer?.inert,
+              retained: !!panel?.isConnected,
+              inputs: document.querySelectorAll(
+                ".payPage input,.payChart,.payRail",
+              ).length,
+              hasAmount: document.body.innerHTML.includes("5432.10"),
+            });
+          });
+        }),
+      mode,
+    );
+    assert(
+      frame.retained && frame.inert,
+      JSON.stringify({ width, mode, frame }),
+    );
+    if (mode !== "plain") {
+      assert.equal(frame.inputs, 0);
+      assert(!frame.hasAmount);
+    }
+    await page.locator(".payPage").waitFor({ state: "detached" });
+    assert(
+      await page
+        .locator("main .payLink:visible")
+        .evaluate((el) => el === document.activeElement),
+    );
+    console.log(width, mode, frame);
+  }
+}
+
+async function coordinates(page, width, zoom) {
+  await page.evaluate(
+    (z) => (document.documentElement.style.fontSize = z + "%"),
+    zoom,
+  );
+  const metrics = await page
+    .locator(".paySection:has(.payChart)")
+    .evaluate((root) => {
+      const controls = [...root.firstElementChild.children].map((el) => {
+        const r = el.getBoundingClientRect();
+        return [r.x + r.width / 2, r.y + r.height / 2, r.width, r.height];
+      });
+      const positions = (el) => {
+        const range = new Range(),
+          walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        const chars = [];
+        while (walker.nextNode()) {
+          const text = walker.currentNode;
+          for (let i = 0; i < text.length; i++) {
+            range.setStart(text, i);
+            range.setEnd(text, i + 1);
+            const r = range.getBoundingClientRect();
+            chars.push([text.data[i], Math.round(r.y), r.left, r.right]);
+          }
+        }
+        return chars;
+      };
+      const delta = positions(root.querySelector("p"));
+      return {
+        controls,
+        month: positions(root.firstElementChild.children[1]),
+        delta: delta.slice(delta.findIndex((c) => c[0] === "−")),
+        hero: positions(root.querySelector(".payHero")),
+      };
+    });
+  const [left, month, right] = metrics.controls;
+  assert(Math.abs(month[0] - width / 2) < 1);
+  assert(left[0] < month[0] && right[0] > month[0]);
+  for (const arrow of [left, right]) {
+    assert(Math.abs(arrow[1] - month[1]) < 1);
+    assert(arrow[2] >= 48 && arrow[3] >= 48);
+  }
+  assert.equal(metrics.delta.map((c) => c[0]).join(""), "−¥7140.00");
+  for (const chars of [metrics.month, metrics.delta, metrics.hero]) {
+    assert.equal(new Set(chars.map((c) => c[1])).size, 1);
+    assert(chars.every((c) => c[2] >= 0 && c[3] <= width));
+  }
+  assert(
+    metrics.month[0][2] >= left[0] + 24 &&
+      metrics.month.at(-1)[3] <= right[0] - 24,
+  );
+  console.log(width, zoom, JSON.stringify(metrics));
 }

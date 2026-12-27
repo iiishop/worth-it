@@ -1,4 +1,4 @@
-import { reveal } from "./reveal.mjs";
+import { reveal, pickWhileLocked } from "./reveal.mjs";
 import { reviewShares } from "./positionReview.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
@@ -135,7 +135,7 @@ try {
       const png = await page.evaluate(
         () => document.createElement("canvas").toDataURL().split(",")[1],
       );
-      await page.locator(".fxBody input[type=file]").setInputFiles({
+      await pickWhileLocked(page, page.locator(".fxBody input[type=file]"), {
         name: "synthetic.png",
         mimeType: "image/png",
         buffer: Buffer.from(png, "base64"),

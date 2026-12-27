@@ -20,6 +20,7 @@ import { motion, useIsPresent } from "motion/react";
 import { cardExpandSpring, useQuiet } from "../theme/motion";
 import { Delete, Plus } from "lucide-react";
 import { Choice, Money, Display } from "../components/Parts";
+import { useMasked } from "../components/PrivateSurface";
 import { Layer, useBack } from "../components/Layer";
 import { OwnerChoice } from "./Labels";
 import { localDay } from "../domain/cost";
@@ -258,6 +259,7 @@ export function Quick({
                 : !owners.some((o) => o.id === d.ownerId)
                   ? "请重新选择归属"
                   : "";
+  const masked = useMasked();
   function key(k: string) {
     if (busy || (k === "." && currency === "JPY")) return;
     pulse("Light", "key" + k);
@@ -281,6 +283,7 @@ export function Quick({
       report("金额最多两位小数");
   }
   useEffect(() => {
+    if (masked) return;
     function press(e: KeyboardEvent) {
       if (
         !writing &&
