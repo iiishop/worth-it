@@ -97,6 +97,8 @@ export function usePrivacyState(profile?: PayrollProfile) {
   }, []);
   return {
     generation,
+    // Paint the destination beneath the exit, but grant input only at closed.
+    workspaceVisible: !masked && salary !== "open",
     workspacePaused,
     suspendedFocus,
     salaryActive,

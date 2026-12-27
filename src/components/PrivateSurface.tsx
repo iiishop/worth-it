@@ -23,7 +23,17 @@ export function useWorkspacePaused() {
 // returns focus only once, after every nested portal has resumed.
 function useSurfaceHost() {
   const [node] = useState(host);
-  const focus = useContext(Privacy)?.suspendedFocus;
+  const privacy = useContext(Privacy);
+  const focus = privacy?.suspendedFocus;
+  const paused = !!privacy?.workspacePaused;
+  const visible = privacy?.workspaceVisible ?? true;
+  // Both inline surfaces and body portals keep the same isolation during
+  // the exit. Apply it before layout effects can attempt to restore focus.
+  useInsertionEffect(() => {
+    node.inert = paused;
+    if (paused) node.setAttribute("aria-hidden", "true");
+    else node.removeAttribute("aria-hidden");
+  }, [node, paused]);
   const attach = useCallback(
     (parent: HTMLElement) => {
       parent.append(node);
@@ -36,7 +46,7 @@ function useSurfaceHost() {
     },
     [node, focus],
   );
-  return { node, attach };
+  return { node, attach, visible, paused };
 }
 
 function host() {
@@ -49,8 +59,7 @@ function host() {
 // pending async work), but disconnect the whole surface before the next paint.
 // Workspace changes the key on restore. Never instantiate private UI on cold start.
 export function PrivateSurface({ children }: { children: ReactNode }) {
-  const paused = !!useContext(Privacy)?.workspacePaused;
-  const { node, attach } = useSurfaceHost();
+  const { node, attach, visible, paused } = useSurfaceHost();
   const [started, start] = useState(false);
   // Place the host before descendant layout effects, including the first
   // reveal from a cold salary page. Focus can then return in this commit.
@@ -65,11 +74,11 @@ export function PrivateSurface({ children }: { children: ReactNode }) {
   return (
     <>
       <div
-        ref={paused ? null : mount}
+        ref={visible ? mount : null}
         className="privateSlot"
         style={{ display: "contents" }}
       />
-      {(started || !paused) &&
+      {(started || visible) &&
         createPortal(
           <Suspended.Provider value={paused}>{children}</Suspended.Provider>,
           node,
@@ -80,12 +89,11 @@ export function PrivateSurface({ children }: { children: ReactNode }) {
 
 // Body portals must follow the same lock even while Motion retains an exit.
 export function usePrivatePortal() {
-  const paused = useWorkspacePaused();
-  const { node, attach } = useSurfaceHost();
+  const { node, attach, visible } = useSurfaceHost();
   useInsertionEffect(() => {
-    if (paused) return;
+    if (!visible) return;
     return attach(document.body);
-  }, [paused, attach]);
+  }, [visible, attach]);
   return node;
 }
 

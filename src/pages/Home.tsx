@@ -15,7 +15,7 @@ import { cost } from "../domain/cost";
 
 import { recordPrice } from "../services/priceTracker";
 import { Updates } from "./Updates";
-import { SaveGuard } from "../components/SaveGuard";
+import { SaveGuard, useSaveGuard } from "../components/SaveGuard";
 import { recoverPreferences, usePreferences } from "../theme/preferences";
 import {
   listenForScreenshots,
@@ -316,9 +316,8 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     if (data && filter.owner && !data.owners.some((o) => o.id === filter.owner))
       update((f) => ({ ...f, owner: "" }));
   }, [data, filter.owner]);
-  const [updating, updates] = useState(false),
-    [guard, protect] = useState<DOMRect>();
-  const clear = useCallback(() => protect(undefined), []);
+  const [updating, updates] = useState(false);
+  const { guard, protect, clear } = useSaveGuard(privacy.workspacePaused);
   const [gain, celebrate] = useState<{ id: string; stamp: number }>();
   // Opening the editor consumes the celebration, even if the user
   // returns to the same item before the notice has timed out.
@@ -1042,7 +1041,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                 ])}
               />
               <AnimatePresence initial={false}>
-                {!privacy.workspacePaused && tab === "物品" && !slice && (
+                {privacy.workspaceVisible && tab === "物品" && !slice && (
                   <Add
                     key="add"
                     label={drafts.current.has("") ? "继续填写" : "记一物"}
