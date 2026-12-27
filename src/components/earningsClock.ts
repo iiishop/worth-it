@@ -17,7 +17,8 @@ export type EarningsSchedule = Parameters<typeof computeLiveEarnings>[0] & {
 
 export function clock(seconds: number) {
   const pad = (n: number) => String(Math.floor(n)).padStart(2, "0");
-  return pad(seconds / 3600) + ":" + pad((seconds % 3600) / 60);
+  const minutes = pad(seconds / 3600) + ":" + pad((seconds % 3600) / 60);
+  return seconds % 60 ? minutes + ":" + pad(seconds % 60) : minutes;
 }
 
 export function earningsAt(
@@ -54,6 +55,7 @@ export function earningsAt(
             clock(next[0]) +
             " 继续";
   const pay = payDay ? nextPay(date, payDay, move, calendar) : null;
+  const result = computeDailyBreakEven(live, cost);
   return {
     live,
     pay,
@@ -67,7 +69,9 @@ export function earningsAt(
         ? "调休补班 · " + status
         : status,
     hours: total ? elapsed / total : null,
-    result: computeDailyBreakEven(live, cost),
+    result,
+    breakEvenTime:
+      result.at === null ? null : clock((result.at - midnight) / 1000),
   };
 }
 

@@ -34,9 +34,9 @@ it("uses custom breaks, a distinct time fraction and unknown pricing", () => {
   expect(earningsAt(schedule, null, at("14:30:00")).result.progress).toBeNull();
   expect(earningsAt(schedule, 0, at("14:30:00")).result.progress).toBe(100);
 });
-function mount() {
+function mount(dayOffset = 0) {
   vi.useFakeTimers();
-  vi.setSystemTime(at("14:29:59"));
+  vi.setSystemTime(at("14:29:59") + dayOffset * 86400000);
   const node = document.createElement("div"),
     root = createRoot(node);
   const render = (cost: number, masked = false) =>
@@ -80,6 +80,9 @@ it("celebrates a real crossing just once even after raising the target", () => {
   tick();
   expect(node.querySelector(".earnings-flash")).toBeTruthy();
   expect(pulse).toHaveBeenCalledWith("Success", "earnings");
+  expect(node.querySelector("[role=status]")?.textContent).toBe(
+    "14:30 已覆盖今日成本",
+  );
   render(40000, true);
   expect(node.innerHTML).not.toContain("earnings-flash");
   render(40002);
@@ -96,4 +99,29 @@ it("does not celebrate a wall clock correction that jumps past the target", () =
   tick();
   root.unmount();
   expect(pulse).not.toHaveBeenCalled();
+});
+it("keeps the same exact second before and after crossing", () => {
+  const { node, root, render, tick } = mount(2);
+  render(40001);
+  tick();
+  const result = () => node.querySelector(".earnings-result")!.textContent;
+  expect(result()).toContain("预计 14:30:01 回本");
+  tick();
+  expect(result()).toContain("14:30:01 已覆盖今日成本");
+  root.unmount();
+});
+it("explains a changed same-day cost until masked", () => {
+  const { node, root, render, tick } = mount(3);
+  render(40000);
+  expect(node.textContent).not.toContain("按新成本重算");
+  tick();
+  render(42000);
+  expect(node.textContent).toContain("按新成本重算");
+  tick();
+  expect(node.textContent).toContain("按新成本重算");
+  render(42000, true);
+  expect(node.innerHTML).not.toContain("按新成本重算");
+  render(42000);
+  expect(node.textContent).not.toContain("按新成本重算");
+  root.unmount();
 });

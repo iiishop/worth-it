@@ -1,5 +1,5 @@
 import { animate } from "motion";
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { ChevronRight, Sunrise } from "lucide-react";
 import { digitRoll, useQuiet } from "../theme/motion";
 import {
@@ -121,17 +121,22 @@ export function BreakEvenProgress({
   frame: EarningsFrame;
   flash: boolean;
 }) {
-  const { cost, live, result, now } = frame;
+  const { cost, live, result, now, breakEvenTime: at } = frame;
+  // This subtree unmounts on mask and is keyed by Shanghai date.
+  const previousCost = useRef(cost);
+  const [recalculated, setRecalculated] = useState(false);
+  useLayoutEffect(() => {
+    setRecalculated(
+      previousCost.current !== null &&
+        cost !== null &&
+        previousCost.current !== cost,
+    );
+    previousCost.current = cost;
+  }, [cost]);
   if (live.missing) return <strong>核对排班</strong>;
   if (cost === null) return <strong>开机成本待补全</strong>;
   if (!cost) return <strong>今天无需回本</strong>;
   const reached = result.shortfall === 0;
-  const at =
-    result.at &&
-    clock(
-      (reached ? Math.floor : Math.ceil)((result.at - live.midnight) / 60000) *
-        60,
-    );
   const level = Math.max(0.1, 0.88 - (0.38 * live.today) / cost);
   return (
     <div className="earnings-result">
@@ -185,6 +190,7 @@ export function BreakEvenProgress({
         ) : (
           "本人现金负担"
         )}
+        {recalculated && <div>按新成本重算</div>}
       </div>
     </div>
   );
@@ -252,11 +258,23 @@ function Configured({
         )}
       </Row>
       {!live.known && <p>调休待确认 · 仅供参考</p>}
+      <span
+        className="sr-only"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        {flash && !hidden ? frame.breakEvenTime + " 已覆盖今日成本" : ""}
+      </span>
       {hidden ? (
         <p className="earnings-mask">薪资已隐藏</p>
       ) : (
         <Row open={live.missing ? onConfigure : onCost}>
-          <BreakEvenProgress frame={frame} flash={flash && animate} />
+          <BreakEvenProgress
+            key={live.date}
+            frame={frame}
+            flash={flash && animate}
+          />
         </Row>
       )}
       <div className="earnings-work">

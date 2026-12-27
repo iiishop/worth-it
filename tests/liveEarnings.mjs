@@ -54,8 +54,19 @@ try {
           fullPage: true,
         });
     };
+    assert.doesNotMatch(await hero.textContent(), /按新成本重算/);
+    const status = page.getByRole("status");
+    await status.evaluate((el) => {
+      window.notices = [];
+      new MutationObserver(() => {
+        if (el.textContent) window.notices.push(el.textContent);
+      }).observe(el, { childList: true, characterData: true, subtree: true });
+    });
+    const notices = () => page.evaluate(() => window.notices);
     await shot("lunch");
     await set("04-07T14:29:57");
+    const period = page.getByRole("button", { name: /本月已赚/ });
+    await period.focus();
     const before = await amount();
     await page.clock.runFor(1000);
     assert.notEqual(await amount(), before);
@@ -70,10 +81,23 @@ try {
     assert.equal(await page.locator(".earnings-flash").count(), 1);
     await page.clock.runFor(650);
     assert.match(await hero.textContent(), /14:30 已覆盖/);
+    assert.equal(
+      await period.evaluate((el) => el === document.activeElement),
+      true,
+    );
+    assert.match(await status.ariaSnapshot(), /14:30 已覆盖今日成本/);
+    assert.deepEqual(await notices(), ["14:30 已覆盖今日成本"]);
     await shot("covered");
     await page.getByRole("button", { name: /已覆盖/ }).click();
     assert.match(await hero.textContent(), /还差 ¥20.00.*14:42/);
+    assert.match(
+      await hero.textContent(),
+      /今日开机成本 ¥420\.00.*按新成本重算/,
+    );
+    assert.equal(await status.textContent(), "");
+    await shot("recalc");
     await show(42000, true);
+    assert.doesNotMatch(await hero.textContent(), /按新成本重算|已覆盖/);
     assert.doesNotMatch(await hero.ariaSnapshot(), /¥|14:42|400\.00/);
     assert.equal(
       await page.locator(".earnings-land,.earnings-digit").count(),
@@ -112,6 +136,25 @@ try {
       await hero.evaluate((el) => el.getAnimations({ subtree: true }).length),
       0,
     );
+    assert.deepEqual(await notices(), ["14:30 已覆盖今日成本"]);
+    await show(40001);
+    await set("04-08T14:29:59");
+    assert.match(await hero.textContent(), /还差 ¥0\.01预计 14:30:01 回本/);
+    assert.doesNotMatch(await hero.textContent(), /按新成本重算/);
+    await shot("seconds");
+    await page.clock.runFor(1000);
+    assert.match(
+      await page.locator(".earnings-result").textContent(),
+      /14:30:01 已覆盖今日成本/,
+    );
+    assert.equal(await page.locator(".earnings-flash").count(), 0);
+    assert.match(await status.ariaSnapshot(), /14:30:01 已覆盖今日成本/);
+    await page.clock.runFor(2000);
+    assert.deepEqual(await notices(), [
+      "14:30 已覆盖今日成本",
+      "14:30:01 已覆盖今日成本",
+    ]);
+    await set("10-10T16:00:00");
     await show(null);
     assert.match(await hero.textContent(), /待补全/);
     await show(0);
