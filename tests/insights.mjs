@@ -1,3 +1,4 @@
+import { reveal } from "./reveal.mjs";
 import { chromium } from "playwright";
 import { preview } from "vite";
 import assert from "node:assert/strict";
@@ -52,6 +53,7 @@ export async function insights(browser, url, width = 390, height = 844) {
     });
   const confirm = () => click("确认替换本机数据");
   await page.goto(url);
+  await reveal(page);
   await click("统计");
   await button("去记一物").waitFor();
   await click("设置");
@@ -79,6 +81,7 @@ export async function insights(browser, url, width = 390, height = 844) {
     .getByRole("switch", { name: "触觉反馈", checked: false })
     .waitFor();
   await page.reload();
+  await reveal(page);
   await click("设置");
   await capture("categories");
   const snap = await exportFile();
@@ -169,6 +172,7 @@ export async function insights(browser, url, width = 390, height = 844) {
   assert.equal((await exportFile()).items.length, 0);
   await load(JSON.stringify(snap));
   await confirm();
+  await reveal(page);
   await click(/已恢复 4 件物品/);
   await click("统计");
   const total = () => find(".kpi .sr-only").first().textContent();
@@ -260,6 +264,7 @@ export async function insights(browser, url, width = 390, height = 844) {
   await page.getByText("导出时间未提供").waitFor();
   await page.getByText(/将清除 1 份/).waitFor();
   await confirm();
+  await reveal(page);
   await click(/已恢复 1 件物品/);
   await button("记一物").waitFor();
   assert.equal(await button("撤销").count(), 0);

@@ -1,3 +1,4 @@
+import { PayLink } from "./pay/Privacy";
 import { useContext, useState, useMemo } from "react";
 import { motion } from "motion/react";
 import {
@@ -224,6 +225,7 @@ export function Ledger({
           入账和非消费出账只影响结余，不计入好物日均或每日开机成本。
         </small>
       </div>
+      <PayLink />
       <div className="between wrap">
         <small>仅筛明细</small>
         <button onClick={() => panel("类型")}>

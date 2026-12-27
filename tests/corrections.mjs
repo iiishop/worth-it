@@ -1,3 +1,4 @@
+import { reveal } from "./reveal.mjs";
 import { chromium } from "playwright";
 import { preview } from "vite";
 import assert from "node:assert/strict";
@@ -24,6 +25,7 @@ async function scenario(
   try {
     await p.clock.setFixedTime(new Date(2026, 5, 10, 14));
     await p.goto(server.resolvedUrls.local[0]);
+    await reveal(p);
     await button("记一物").waitFor();
     await run(p, click, button);
     console.log(name, "passed");

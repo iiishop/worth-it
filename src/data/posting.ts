@@ -34,6 +34,7 @@ function tables(db: Library) {
   return [
     db.charges,
     db.payRuns,
+    db.profiles,
     db.postings,
     db.cashFlows,
     db.settings,
@@ -216,6 +217,9 @@ export function scanDue(db: Library, today: string, lookup?: Lookup) {
         throw Error("扣费计划归属或分类不存在");
     }
     const payRuns = await db.payRuns.toArray();
+    // v6 confirmed runs predate profiles. With a profile, the same
+    // transaction that writes receipts must observe its current permission.
+    const profile = await db.profiles.toCollection().first();
     const ledger = reconcile(
       { charges, payRuns, postings: await db.postings.toArray() },
       await db.cashFlows.toArray(),
@@ -225,7 +229,7 @@ export function scanDue(db: Library, today: string, lookup?: Lookup) {
       baseCurrency,
       rates,
       charges,
-      payRuns,
+      profile?.autoPost === false ? [] : payRuns,
       ledger,
       lookup,
     );

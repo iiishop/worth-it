@@ -1,3 +1,4 @@
+import { reveal } from "./reveal.mjs";
 import { chromium } from "playwright";
 import { preview } from "vite";
 import assert from "node:assert/strict";
@@ -90,6 +91,7 @@ try {
           ),
         );
       await p.goto(server.resolvedUrls.local[0]);
+      await reveal(p);
       await click("账本");
       await click("极速记一笔");
       await click("午餐");
@@ -105,6 +107,7 @@ try {
       await click("记一笔");
       await button("撤销").waitFor();
       await p.reload();
+      await reveal(p);
       await click("记一物");
       await input("name").fill("合成耳机");
       await input("date").fill("2026-06-01");
@@ -119,6 +122,7 @@ try {
       await click("保存");
       await p.locator(".card").first().waitFor();
       await p.reload();
+      await reveal(p);
       await p.locator(".cardExchange").filter({ hasText: "¥480.00" }).waitFor();
       const card = p.locator(".card").first();
       await card.scrollIntoViewIfNeeded();
@@ -155,6 +159,7 @@ try {
       await click("确认已出");
       await button("恢复服役中").waitFor();
       await p.reload();
+      await reveal(p);
       await click("设置");
       await click("刷新汇率");
       await p.getByText(/汇率已更新/).waitFor();
@@ -167,6 +172,7 @@ try {
         await click("应用主币种");
         await button("主币种 " + b).waitFor();
         await p.reload();
+        await reveal(p);
         await click("设置");
       }
       offline = true;

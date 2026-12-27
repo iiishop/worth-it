@@ -1,3 +1,4 @@
+import { EyeButton } from "./pay/Privacy";
 import { purchase } from "../domain/currency";
 import { Ledger } from "./Ledger";
 import type { CashFlowRecord } from "../domain/cashflow";
@@ -213,6 +214,7 @@ export function Grid({
     <>
       <header className="pageHead">
         <h1 tabIndex={-1}>记物</h1>
+        <EyeButton />
         {!temporary && (
           <div className="row">
             <button

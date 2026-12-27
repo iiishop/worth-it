@@ -1,3 +1,4 @@
+import { reveal } from "./reveal.mjs";
 import assert from "node:assert/strict";
 import { installMarketBridge } from "./marketBridge.mjs";
 
@@ -35,6 +36,7 @@ export async function reviewShares(browser, url) {
       try {
         await installMarketBridge(page);
         await page.goto(url);
+        await reveal(page);
         if (light) {
           await click("设置");
           await click("浅色");

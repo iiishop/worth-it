@@ -1,3 +1,4 @@
+import { reveal } from "./reveal.mjs";
 import { chromium } from "playwright";
 import { preview } from "vite";
 import assert from "node:assert/strict";
@@ -69,6 +70,7 @@ try {
       assert.deepEqual(await amounts(".flowTotals"), [net, amount, "¥20.00"]);
     }
     await page.goto(server.resolvedUrls.local[0]);
+    await reveal(page);
     await click("记一物");
     await field("name").fill("合成耳机");
     await field("paid").fill("20");
@@ -133,6 +135,7 @@ try {
     await balance("¥930.00");
     await click("清除筛选");
     await page.reload();
+    await click("显示薪资");
     await click("账本");
     await balance("¥930.00");
     assert.equal(await page.locator(".entry").count(), 3);
@@ -165,6 +168,7 @@ async function staleUndo() {
       await page.getByRole("button", { name, exact: true }).last().click();
   };
   await page.goto(server.resolvedUrls.local[0]);
+  await reveal(page);
   await click("账本", "极速记一笔", "入账", "奖金", "0");
   assert(await page.getByRole("button", { name: "记入账" }).isDisabled());
   await click("退格", "8", "8");
@@ -217,6 +221,7 @@ async function staleUndo() {
   assert.deepEqual(await update(false), [1000]);
   console.log("stale undo rejected after second page changed amount");
   await page.reload();
+  await click("显示薪资");
   await click("账本");
   await page.locator(".entry").waitFor();
   assert.equal(await page.locator(".balance .sr-only").innerText(), "¥10.00");

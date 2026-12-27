@@ -1,3 +1,4 @@
+import { reveal } from "./reveal.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { chromium } from "playwright";
@@ -27,6 +28,7 @@ export async function recovery(browser, url) {
       return JSON.parse(await readFile(await (await waiting).path(), "utf8"));
     };
     await a.goto(url);
+    await reveal(a);
     await click(a, "设置");
     const file = await backup(a);
     const original = "Alpha🪴",
@@ -73,8 +75,10 @@ export async function recovery(browser, url) {
         });
       await load(Buffer.from(JSON.stringify(file)));
       await click(a, "确认替换本机数据");
+      await reveal(a);
       await button(a, original).waitFor();
       await b.goto(url);
+      await reveal(b);
       await click(b, "设置");
       await click(a, "删除" + original);
       await click(b, original);

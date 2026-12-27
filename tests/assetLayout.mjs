@@ -1,3 +1,4 @@
+import { reveal } from "./reveal.mjs";
 import { chromium } from "playwright";
 import { preview } from "vite";
 import assert from "node:assert/strict";
@@ -26,6 +27,7 @@ try {
     page.setDefaultTimeout(4000);
     await page.route(/^https:/, (route) => route.abort());
     await page.goto(server.resolvedUrls.local[0]);
+    await reveal(page);
     await page.locator(".dock").waitFor();
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).last().click();
@@ -116,6 +118,7 @@ try {
       return dates[0];
     });
     await page.reload();
+    await reveal(page);
     await click("统计");
     await click("净资产视角");
     await page.locator(".worthAmount").filter({ hasText: "待补价" }).waitFor();

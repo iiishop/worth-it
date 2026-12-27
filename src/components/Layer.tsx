@@ -1,3 +1,4 @@
+import { useWorkspacePaused } from "./PrivateSurface";
 import { useDetailFlight } from "./detailFlight";
 import {
   useLayoutEffect,
@@ -11,10 +12,11 @@ import { Capacitor } from "@capacitor/core";
 import { sheetSpring, fade, useQuiet } from "../theme/motion";
 import { pulse } from "../services/haptics";
 
-const stack = new Set<() => void>();
+// Keep nested registrations in their original order across suspension.
+const stack = new Set<{ current: (() => void) | null }>();
 export function installBack() {
   const back = () => {
-    const close = [...stack].at(-1);
+    const close = [...stack].reverse().find((entry) => entry.current)?.current;
     if (close) close();
     else if (Capacitor.getPlatform() === "android") void App.minimizeApp();
   };
@@ -25,16 +27,16 @@ export function installBack() {
     void App.addListener("backButton", back);
 }
 export function useBack(close: () => void, active = true) {
-  const action = useRef(close);
+  const paused = useWorkspacePaused();
+  const action = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
-    action.current = close;
+    action.current = paused ? null : close;
   });
   useLayoutEffect(() => {
     if (!active) return;
-    const run = () => action.current();
-    stack.add(run);
+    stack.add(action);
     return () => {
-      stack.delete(run);
+      stack.delete(action);
     };
   }, [active]);
 }
@@ -42,6 +44,8 @@ export function Layer({
   children,
   close,
   detail = false,
+  slide = false,
+  restoreFocus = true,
   itemId,
   source,
   onEntered,
@@ -51,6 +55,8 @@ export function Layer({
   children: ReactNode;
   close: () => void;
   detail?: boolean;
+  slide?: boolean;
+  restoreFocus?: boolean;
   itemId?: string;
   source?: string;
   onEntered?: () => void;
@@ -71,14 +77,23 @@ export function Layer({
     active: boolean;
   } | null>(null);
   const sheet = !detail;
-  useDetailFlight(panel, detail, quiet, y, onEntered);
+  const offset = quiet ? 0 : 16;
+  const ease = [0.32, 0.72, 0, 1] as const;
+  useDetailFlight(panel, detail && !slide, quiet, y, onEntered);
+  const paused = useWorkspacePaused();
   useBack(close, present);
   useLayoutEffect(() => {
-    if (!present) return;
+    if (paused && pointer.current) {
+      pointer.current = null;
+      y.jump(0);
+    }
+  }, [paused, y]);
+  useLayoutEffect(() => {
+    if (!present || paused) return;
     const target = document.activeElement as HTMLElement | null;
     panel.current?.focus({ preventScroll: true });
-    return () => requestAnimationFrameFocus(target);
-  }, [present]);
+    if (restoreFocus) return () => requestAnimationFrameFocus(target);
+  }, [present, restoreFocus]);
   useLayoutEffect(() => {
     if (quiet) y.jump(0);
   }, [quiet, y]);
@@ -175,14 +190,24 @@ export function Layer({
         ref={panel}
         className={sheet ? "sheet" : "detail"}
         style={{ y, borderRadius: sheet ? "24px 24px 0 0" : 0 }}
-        initial={sheet && !quiet && { y: "100%" }}
-        animate={sheet ? { y: 0 } : undefined}
-        exit={
-          sheet && !quiet
-            ? { y: "100%", transition: { duration: 0.2 } }
-            : undefined
+        initial={
+          slide ? { x: offset, opacity: 0 } : sheet && !quiet && { y: "100%" }
         }
-        transition={quiet ? fade : sheetSpring}
+        animate={slide ? { x: 0, opacity: 1 } : sheet ? { y: 0 } : undefined}
+        exit={
+          slide
+            ? {
+                x: offset,
+                opacity: 0,
+                transition: { duration: quiet ? 0.08 : 0.21, ease },
+              }
+            : sheet && !quiet
+              ? { y: "100%", transition: { duration: 0.2 } }
+              : undefined
+        }
+        transition={
+          quiet ? fade : slide ? { duration: 0.28, ease } : sheetSpring
+        }
         onScroll={(e) => {
           if (!sheet)
             e.currentTarget.toggleAttribute(
@@ -230,7 +255,10 @@ function requestAnimationFrameFocus(target: HTMLElement | null) {
       !target?.closest("[role=dialog]")
     )
       return;
-    const fallback = document.querySelector<HTMLElement>("h1");
-    (target?.isConnected ? target : fallback)?.focus({ preventScroll: true });
+    const current =
+      target?.isConnected && target.getClientRects().length
+        ? target
+        : document.querySelector<HTMLElement>("h1");
+    current?.focus({ preventScroll: true });
   });
 }

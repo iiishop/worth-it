@@ -13,6 +13,13 @@ const brackets = [
   [960000, 35, 85920, 7160],
   [Infinity, 45, 181920, 15160],
 ];
+export function bracket(amount: number) {
+  const index = brackets.findIndex(([limit]) => amount <= limit * 100);
+  return {
+    rate: brackets[index][1],
+    threshold: (brackets[index - 1]?.[0] ?? 0) * 100,
+  };
+}
 export function tax(amount: number, bonus = false) {
   money.parse(amount);
   const [, rate, quick, monthly] = brackets.find(

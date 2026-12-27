@@ -1,3 +1,4 @@
+import { SessionFile, usePrivatePortal } from "../components/PrivateSurface";
 import { Display } from "../components/Parts";
 import { Actions } from "../components/Actions";
 import { createPortal } from "react-dom";
@@ -64,6 +65,7 @@ export function Scanner({
   const ticket = useRef(0),
     timer = useRef(0);
   const effects = useRef<AbortController | null>(null);
+  const portal = usePrivatePortal();
   function highlight(id: number) {
     const effect = new AbortController();
     effects.current = effect;
@@ -144,6 +146,7 @@ export function Scanner({
     run(false);
   }
   async function photograph() {
+    cancelScan();
     pick(false);
     const id = ticket.current;
     try {
@@ -393,7 +396,7 @@ export function Scanner({
                 <label className="upload">
                   <Images />
                   从相册选图
-                  <input
+                  <SessionFile
                     type="file"
                     accept="image/*"
                     onChange={(e) => {
@@ -593,7 +596,7 @@ export function Scanner({
               cropFrom(undefined);
             }}
           />,
-          document.body,
+          portal,
         )}
       {modal === "view" &&
         createPortal(
@@ -605,7 +608,7 @@ export function Scanner({
               <button onClick={() => open("")}>返回填写</button>
             </footer>
           </Layer>,
-          document.body,
+          portal,
         )}
     </>
   );

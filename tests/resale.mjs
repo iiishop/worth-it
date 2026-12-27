@@ -1,3 +1,4 @@
+import { reveal } from "./reveal.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
@@ -16,6 +17,7 @@ export async function resale(browser, url) {
   const rate = page.locator('input[name="refundRate"]');
   async function open() {
     await page.reload();
+    await reveal(page);
     const card = page.locator(".card");
     await card.waitFor();
     // WebView text zoom enlarges glyphs independently of rem-sized boxes.
@@ -45,6 +47,7 @@ export async function resale(browser, url) {
   }
   async function restore(currency, fxRateToBase, resaleFxRateToBase) {
     await page.goto(url);
+    await reveal(page);
     await click("设置");
     const out = page.waitForEvent("download");
     await click("导出 JSON");

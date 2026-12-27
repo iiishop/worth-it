@@ -1,3 +1,4 @@
+import { reveal } from "./reveal.mjs";
 import { chromium } from "playwright";
 import { preview } from "vite";
 import assert from "node:assert/strict";
@@ -83,6 +84,7 @@ async function scenario(width, height, theme) {
   }
   try {
     await p.goto(server.resolvedUrls.local[0]);
+    await reveal(p);
     await btn("记一物").waitFor();
     await p.evaluate(
       (t) => (document.documentElement.dataset.theme = t),
@@ -279,6 +281,7 @@ async function scenario(width, height, theme) {
     await tap("极速记一笔");
     await p.getByRole("dialog", { name: "极速记一笔" }).waitFor();
     await p.reload();
+    await reveal(p);
     await p
       .locator(".card")
       .filter({ hasText: width === 412 ? "耳机" : four ? "手表" : single })

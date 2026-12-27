@@ -1,3 +1,4 @@
+import { reveal } from "./reveal.mjs";
 import assert from "node:assert/strict";
 export async function visual(page, width, shot) {
   const find = (s) => page.locator(s);
@@ -35,6 +36,7 @@ export async function visual(page, width, shot) {
     db.close();
   });
   await page.reload();
+  await reveal(page);
   const card = (i) => find('[data-item-id="asset' + i + '"]');
   await card(0).waitFor();
   for (const [i, text] of [

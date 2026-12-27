@@ -1,3 +1,4 @@
+import { reveal } from "./reveal.mjs";
 import assert from "node:assert/strict";
 export async function review(browser, url) {
   for (const theme of ["dark", "light"])
@@ -14,6 +15,7 @@ async function detailTransition(browser, url, theme) {
   const find = (s) => page.locator(s),
     button = (name) => page.getByRole("button", { name, exact: true });
   await page.goto(url);
+  await reveal(page);
   await button("记一物").waitFor();
   await page.evaluate(async (large) => {
     const db = await new Promise((resolve) => {
@@ -44,6 +46,7 @@ async function detailTransition(browser, url, theme) {
     db.close();
   }, !!theme);
   await page.reload();
+  await reveal(page);
   const right = find(".card").nth(1);
   await right.waitFor();
   if (theme === "light") {
@@ -181,6 +184,7 @@ async function detailTransition(browser, url, theme) {
     () => document.activeElement === document.querySelector("main h1"),
   );
   await page.reload();
+  await reveal(page);
   await right.waitFor();
   await page.addStyleTag({ content: "html{font-size:200%}" });
   for (const width of [390, 320]) {
@@ -257,6 +261,7 @@ export async function sources(browser, url) {
         }),
   );
   await page.goto(url);
+  await reveal(page);
   const identify = async () => {
     if (
       !(await page.locator(".layer:not([inert]) .paste textarea").isVisible())
@@ -280,6 +285,7 @@ export async function sources(browser, url) {
   await click("保存");
   await page.locator(".sheet").waitFor({ state: "detached" });
   await page.reload();
+  await reveal(page);
   await page.locator(".card").click();
   await click("编辑");
   assert.equal(await field("url").inputValue(), first);
@@ -302,6 +308,7 @@ export async function sources(browser, url) {
   await click("保存");
   await page.locator(".card").nth(1).waitFor();
   await page.reload();
+  await reveal(page);
   await page.getByText("乙商品", { exact: true }).click();
   await page
     .getByText("¥765.00", { exact: true })
@@ -352,6 +359,7 @@ export async function sourceEdits(browser, url) {
     );
   });
   await page.goto(url);
+  await reveal(page);
   await click("记一物");
   await field("name").fill("台灯");
   await field("paid").fill("25");
@@ -360,6 +368,7 @@ export async function sourceEdits(browser, url) {
     await click("保存");
     await page.locator(".sheet").waitFor({ state: "detached" });
     await page.reload();
+    await reveal(page);
     await page.locator(".card").click();
     await click("编辑");
     return page.evaluate(async () => {

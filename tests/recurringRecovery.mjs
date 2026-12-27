@@ -1,3 +1,4 @@
+import { reveal } from "./reveal.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
@@ -31,6 +32,7 @@ export async function recurringRecovery(browser, url) {
     return page.locator(".sunrise > .display");
   };
   await page.goto(url);
+  await reveal(page);
   await button("设置").click();
   const dl = page.waitForEvent("download");
   await button("导出 JSON").click();
@@ -70,6 +72,7 @@ export async function recurringRecovery(browser, url) {
   await page.getByText("无法恢复，本机数据未更改 · 重选文件").waitFor();
   assert.equal(await button("确认替换本机数据").count(), 0);
   await page.reload();
+  await reveal(page);
   await button("设置").click();
   backup.fxCache = [];
   backup.engine.charges = [{ ...rule, unit: "days", step: 9999999 }];
@@ -79,6 +82,7 @@ export async function recurringRecovery(browser, url) {
   backup.engine.charges = [rule];
   await restore(backup);
   await page.reload();
+  await reveal(page);
   const pending = await cost();
   await pending.getByText("待核").waitFor();
   assert.equal(await pending.innerText(), "待核");
@@ -102,6 +106,7 @@ export async function recurringRecovery(browser, url) {
   await page.getByText("无法恢复，本机数据未更改 · 重选文件").waitFor();
   assert.equal(await button("确认替换本机数据").count(), 0);
   await restore(backup);
+  await reveal(page);
   const amount = await cost();
   const days = new Date(
     Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)), 0),
@@ -144,9 +149,11 @@ export async function recurringRecovery(browser, url) {
     { rule, pay, orphan },
   );
   await page.reload();
+  await button("显示薪资").click();
   await button("设置").click();
   await restore(backup);
   await page.reload();
+  await button("显示薪资").click();
   await (await cost()).getByText(expected, { exact: false }).first().waitFor();
   await page.close();
   console.log("offline recurring restore and FX recovery passed");

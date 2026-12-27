@@ -1,3 +1,4 @@
+import { reveal } from "./reveal.mjs";
 import {recurringRecovery} from "./recurringRecovery.mjs"
 import { dock } from "./dock.mjs";
 import { readFile } from "node:fs/promises";
@@ -29,6 +30,7 @@ try {
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto(url);
+    await reveal(page);
     const add = button("记一物");
     await add.waitFor();
     await dock(page);
@@ -133,6 +135,7 @@ try {
       );
       await button("再来一单").waitFor();
       await page.reload();
+      await reveal(page);
       await click("好物");
       assert.equal(await page.locator(".card").count(), 0);
       await click("记一物");
@@ -163,6 +166,7 @@ try {
       await click("总账视角");
       await shot("large-living");
       await page.reload();
+      await reveal(page);
       await click("设置");
       async function backup() {
         const download = page.waitForEvent("download");
@@ -223,6 +227,7 @@ try {
           buffer: Buffer.from(JSON.stringify(snapshot)),
         });
         await click("确认替换本机数据");
+        await reveal(page);
         await page.locator(".sheet").waitFor({ state: "detached" });
         const restored = await backup();
         assert.equal(restored.version, 6);

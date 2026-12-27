@@ -1757,6 +1757,7 @@ button:active:not(:disabled) {
     var(--shadow-down);
 }
 
+main > .privateSlot > div > section:first-of-type,
 main > section:first-of-type {
   container-type: inline-size;
 }

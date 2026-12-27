@@ -34,6 +34,14 @@ export const profileSchema = z.strictObject({
   id: z.string().min(1),
   revision: z.int().positive(),
   pay: pay.omit({ date: true, actualTax: true, bonus: true }),
+  contributionSource: z.enum(["Beijing", "Shanghai"]).optional(),
+  manualNet: z.int().nonnegative().optional(),
+  annual: z
+    .strictObject({
+      month: z.int().min(1).max(12),
+      bonus: z.int().nonnegative(),
+    })
+    .optional(),
   cutoff: anchor,
   payDay: anchor,
   monthOffset: z.union([z.literal(0), z.literal(1)]),
@@ -61,11 +69,28 @@ export function projectMonth(
   const period = periodFor(monthDay(month, 0, profile.cutoff), profile.cutoff);
   const nominal = monthDay(month, profile.monthOffset, profile.payDay);
   const date = payDate(nominal, profile.move, cal);
+  const annualMonth = profile.annual?.month === Number(nominal.slice(5, 7));
+  const input =
+    profile.manualNet !== undefined
+      ? { employer: profile.pay.employer, base: 0, date }
+      : {
+          ...profile.pay,
+          date,
+          bonus: annualMonth ? profile.annual!.bonus : 0,
+          performance:
+            profile.annual &&
+            !annualMonth &&
+            profile.pay.performanceTaxMode === "annual_bonus"
+              ? 0
+              : profile.pay.performance,
+        };
+  const result = projectPay(input, previous);
   return {
     ...period,
     nominal,
     date,
     known: resolveDay(nominal, cal).known && resolveDay(date, cal).known,
-    ...projectPay({ ...profile.pay, date }, previous),
+    ...result,
+    net: profile.manualNet ?? result.net,
   };
 }

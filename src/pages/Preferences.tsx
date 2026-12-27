@@ -1,3 +1,6 @@
+import { SessionFile, useWorkspacePaused } from "../components/PrivateSurface";
+import { PayLink } from "./pay/Privacy";
+import { EyeButton } from "./pay/Privacy";
 import { ExchangeSettings } from "./ExchangeSettings";
 import { UpdateSettings } from "./Updates";
 import { Owners } from "./Owners";
@@ -32,7 +35,8 @@ type Props = {
   data: Snapshot;
   manage: (on: boolean) => void;
   removed: (id: string) => void;
-  restored: () => void;
+  restoredCount?: number;
+  restored: (count: number) => void;
   drafts: number;
   undo: boolean;
   view: () => void;
@@ -125,8 +129,12 @@ type RowProps = {
   finish: (cancel: boolean) => void;
 };
 function CustomRow({ row, index, last, move, panel, finish }: RowProps) {
+  const paused = useWorkspacePaused();
   const controls = useDragControls(),
     quiet = useQuiet();
+  useLayoutEffect(() => {
+    if (paused) controls.cancel();
+  }, [controls, paused]);
   return (
     <Reorder.Item
       value={row.id}
@@ -213,6 +221,7 @@ export function Preferences({
   drafts,
   undo,
   removed,
+  restoredCount,
   restored,
   view,
 }: Props) {
@@ -221,7 +230,7 @@ export function Preferences({
     [message, tell] = useState(""),
     [error, fail] = useState(""),
     [busy, progress] = useState(""),
-    [count, done] = useState<number>();
+    [count, done] = useState<number | undefined>(restoredCount);
   useEffect(() => {
     if (message) {
       const timer = setTimeout(() => tell(""), 2400);
@@ -248,16 +257,21 @@ export function Preferences({
   const deletion = panel?.kind === "delete" ? panel : undefined;
   const target = deletion?.category;
   const affected = deletion?.itemIds.length ?? 0;
-  const active = !!panel;
+  const active = !!panel,
+    paused = useWorkspacePaused();
   useLayoutEffect(() => {
+    if (paused) {
+      pending.current = undefined;
+      arrange(undefined);
+    }
     manage(active || !!busy);
-    if (!active) return;
+    if (!active || paused) return;
     const old = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = old;
     };
-  }, [active, busy, manage]);
+  }, [active, busy, manage, paused]);
   useEffect(
     () => () => {
       token.current++;
@@ -373,7 +387,7 @@ export function Preferences({
     void run("正在恢复，请勿关闭", async () => {
       await library.importBackup(file.json);
       setHaptics(file.settings.hapticsEnabled);
-      restored();
+      restored(file.itemCount);
       set(undefined);
       done(file.itemCount);
       return "";
@@ -397,9 +411,11 @@ export function Preferences({
       <div inert={active || !!busy}>
         <header>
           <h1>设置</h1>
+          <EyeButton />
           <small className="versionSeal">记物 · 1.3.0</small>
         </header>
         <div className="stack preferences">
+          <PayLink />
           <ExchangeSettings
             key={settings.baseCurrency}
             base={settings.baseCurrency}
@@ -624,7 +640,7 @@ export function Preferences({
                 导入恢复
               </button>
             </div>
-            <input
+            <SessionFile
               hidden
               ref={input}
               type="file"

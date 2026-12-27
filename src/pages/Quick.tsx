@@ -20,6 +20,7 @@ import { motion, useIsPresent } from "motion/react";
 import { cardExpandSpring, useQuiet } from "../theme/motion";
 import { Delete, Plus } from "lucide-react";
 import { Choice, Money, Display } from "../components/Parts";
+import { useWorkspacePaused } from "../components/PrivateSurface";
 import { Layer, useBack } from "../components/Layer";
 import { OwnerChoice } from "./Labels";
 import { localDay } from "../domain/cost";
@@ -258,6 +259,8 @@ export function Quick({
                 : !owners.some((o) => o.id === d.ownerId)
                   ? "请重新选择归属"
                   : "";
+  const present = useIsPresent();
+  const paused = useWorkspacePaused() || !present || busy;
   function key(k: string) {
     if (busy || (k === "." && currency === "JPY")) return;
     pulse("Light", "key" + k);
@@ -280,7 +283,8 @@ export function Quick({
     )
       report("金额最多两位小数");
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (paused) return;
     function press(e: KeyboardEvent) {
       if (
         !writing &&
@@ -304,15 +308,17 @@ export function Quick({
   function release(e: React.PointerEvent) {
     if (repeat.current?.pointer === e.pointerId) stop();
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (paused) return;
     window.addEventListener("blur", stop);
     document.addEventListener("visibilitychange", stop);
     return () => {
+      if (repeat.current) erased.current = true;
       stop();
       window.removeEventListener("blur", stop);
       document.removeEventListener("visibilitychange", stop);
     };
-  }, []);
+  }, [paused]);
   function back() {
     if (busy) return;
     if (writing) {

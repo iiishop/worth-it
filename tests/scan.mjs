@@ -1,3 +1,4 @@
+import { reveal, pickWhileLocked } from "./reveal.mjs";
 import { chromium } from "playwright";
 import { preview } from "vite";
 import assert from "node:assert/strict";
@@ -187,6 +188,7 @@ try {
       };
     });
     await page.goto(server.resolvedUrls.local[0]);
+    await reveal(page);
     const field = (n) =>
       page.locator(".layer:not([inert]) input[name=" + n + "]");
     const click = (name) =>
@@ -275,6 +277,7 @@ try {
           .first()
           .waitFor();
         await page.reload();
+        await reveal(page);
         await click("账本");
         await page.locator(".journal").waitFor();
         assert.deepEqual(await prices(), []);
@@ -283,6 +286,7 @@ try {
           sessionStorage.removeItem("coldAcknowledged"),
         );
         await page.reload();
+        await reveal(page);
       }
       await replace(0, ["-¥17.80"], "订单金额");
       assert.equal(await field("paid").inputValue(), "17.80");
@@ -306,6 +310,7 @@ try {
       await click("记一笔");
       await page.locator(".sheet").waitFor({ state: "detached" });
       await page.reload();
+      await reveal(page);
       await click("账本");
       await click("选择月份");
       await click("2026-02");
@@ -409,6 +414,7 @@ try {
         // A hidden editor can conceal a committed row. Check the live
         // ledger again in a fresh document with the same IndexedDB.
         await page.reload();
+        await reveal(page);
         await click("账本");
         await page.locator(".journal").waitFor();
         assert.equal(await page.locator(".entry").count(), 0);
@@ -426,6 +432,7 @@ try {
       await click("记一笔");
       await page.locator(".sheet").waitFor({ state: "detached" });
       await page.reload();
+      await reveal(page);
       await click("账本");
       await click("选择月份");
       await click("2026-02");
@@ -598,7 +605,7 @@ try {
         buffer: await page.screenshot(),
       };
       const picker = page.getByLabel("选择商品截图");
-      await picker.setInputFiles(screenshot);
+      await pickWhileLocked(page, picker, screenshot);
       await page.waitForFunction(() => window.jobs.length === 4);
       await click("停止");
       await picker.setInputFiles(screenshot);
@@ -618,12 +625,28 @@ try {
       await click("保存现价");
       await page.getByRole("button", { name: "更新现价" }).waitFor();
       await page.reload();
+      await reveal(page);
       await page.locator(".card").click();
       await page
         .locator(".priceTrend output")
         .filter({ hasText: "截图识别 · ¥12.80" })
         .waitFor();
       assert.equal(await page.locator(".valuePanel dd").innerText(), "—");
+      await page.reload();
+      await reveal(page);
+      await click("记一物");
+      await click("导入链接或图片");
+      await pickWhileLocked(
+        page,
+        page.locator(".actions input[type=file]"),
+        screenshot,
+      );
+      await page.waitForFunction(() => window.jobs.length === 1);
+      await click("停止识别");
+      await page.evaluate(() =>
+        window.jobs[0](false, 1, ["京东", "旧商品", "实付款 ¥88"]),
+      );
+      assert.equal(await field("paid").inputValue(), "");
       assert.deepEqual(errors, []);
       console.log(
         "camera cancellation, confirmed unlabeled photo, hand edits and save passed",

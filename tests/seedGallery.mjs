@@ -1,3 +1,4 @@
+import { reveal } from "./reveal.mjs";
 export async function seedGallery(page, size = 6, hero = false) {
   await page.evaluate(
     async ([size, hero]) => {
@@ -87,5 +88,6 @@ export async function seedGallery(page, size = 6, hero = false) {
     [size, hero],
   );
   await page.reload();
+  await reveal(page);
   await page.locator(".card").nth(5).waitFor();
 }

@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { useWorkspacePaused } from "../components/PrivateSurface";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { NormalizedBox } from "../services/orderScreenshotTypes";
 import { Layer } from "../components/Layer";
 import { pulse } from "../services/haptics";
@@ -36,6 +37,10 @@ export function Crop({
   const { x, y, size } = area;
   const image = useRef<HTMLImageElement>(null);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const paused = useWorkspacePaused();
+  useLayoutEffect(() => {
+    if (paused) pointers.current.clear();
+  }, [paused]);
   const allowed = safe(
     { x: x / w, y: y / h, width: size / w, height: size / h },
     privateBoxes,

@@ -1,3 +1,4 @@
+import { reveal } from "./reveal.mjs";
 import assert from "node:assert/strict";
 
 export async function priceWindows(browser, url) {
@@ -44,6 +45,7 @@ export async function priceWindows(browser, url) {
   });
   try {
     await first.goto(url);
+    await reveal(first);
     await first.getByRole("button", { name: "记一物", exact: true }).waitFor();
     await first.evaluate(async (sourceUrl) => {
       const db = await new Promise((resolve) => {
@@ -73,6 +75,7 @@ export async function priceWindows(browser, url) {
       db.close();
     }, product);
     await Promise.all(pages.map((page) => page.goto(url)));
+    await Promise.all(pages.map(reveal));
     await first.emulateMedia({ reducedMotion: "no-preference" });
     await open(first);
     await first
@@ -118,6 +121,7 @@ export async function priceWindows(browser, url) {
     await click(first, "保存现价");
     await first.getByRole("alert").filter({ hasText: "记录已改变" }).waitFor();
     await first.reload();
+    await reveal(first);
     await open(first);
     assert.equal(await price.textContent(), "¥250.00");
     assert.equal(requests, 3);
@@ -144,8 +148,10 @@ export async function priceWindows(browser, url) {
     await Promise.all(pages.map(back));
     await readRow(true);
     await Promise.all(pages.map((page) => page.reload()));
+    await Promise.all(pages.map(reveal));
     const editor = await context.newPage();
     await editor.goto(url);
+    await reveal(editor);
     await Promise.all([first.waitForRequest(product), open(first)]);
     await open(second);
     await queued(second);
@@ -163,12 +169,14 @@ export async function priceWindows(browser, url) {
       lockName,
     );
     await first.reload();
+    await reveal(first);
     assert.deepEqual(await readRow(), saved);
     assert.equal(requests, 4, "no GET for a stale waiter");
     // With no intervening edit, cancelling the first page frees the lock
     // for an already queued second page.
     await readRow(true);
     await Promise.all(pages.map((page) => page.reload()));
+    await Promise.all(pages.map(reveal));
     let finish;
     const delayed = new Promise((resolve) => {
       finish = resolve;
