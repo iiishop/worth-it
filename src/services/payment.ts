@@ -10,7 +10,8 @@ const delivery = /^(美团外卖|饿了么)/;
 const wallet = /^(微信支付|支付宝)(?!交易号)/;
 const receiptHeader = /^(?:账单详情|支付成功|付款成功|交易详情)/;
 const orderHeader =
-  /^(?:订单详情|订单信息|商品详情|商品信息|下单时间|拼单时间|支付方式|付款方式)/;
+  /^(?:订单详情|订单信息|商品详情|商品信息|下单时间|拼单时间)/;
+const paymentMethod = /^(?:支付|付款)方式[:\s]*/;
 const merchant =
   /^(?:商户全称|商户名称|商家名称|收款商家|收款方|商家|店铺名称|店铺|商户)[:\s]*/;
 const merchantField = new RegExp(merchant.source + "$");
@@ -19,14 +20,32 @@ const business =
 const dish = /^(?:主菜品?|菜品(?:名称)?|商品名称)[:\s]*/;
 const timestamp = /^(?:下单|付款|支付|交易|创建)时间[:\s]*/;
 
-// Resolve the document independently of money and of the merchant value.
+// Resolve the document before selecting an amount or a merchant.
 // An order can link to a bill or name a wallet as its payment method.
 type PlatformFact = (text: string) => string | null;
-function receiptPage(texts: string[], platformFact: PlatformFact) {
-  // A wrapped merchant value is never a page heading.
-  const fields = texts.filter(
-    (_, i) => !merchantField.test(texts[i - 1] ?? ""),
-  );
+function receiptPage(
+  texts: string[],
+  platformFact: PlatformFact,
+  rejected: boolean,
+) {
+  // A method can identify the wallet on a cropped bill, but neither the
+  // label nor its value is a page header. Keep later order evidence visible.
+  const fields: string[] = [];
+  let method: string | undefined;
+  for (let i = 0; i < texts.length; i++) {
+    const text = texts[i];
+    if (merchantField.test(texts[i - 1] ?? "")) continue;
+    if (paymentMethod.test(text)) {
+      const inline = text.replace(paymentMethod, "");
+      const value = (inline || texts[i + 1] || "").match(wallet);
+      if (value) {
+        method = value[1];
+        if (!inline) i++;
+      }
+      continue;
+    }
+    fields.push(text);
+  }
   const takeout = fields.find((t) => delivery.test(t));
   if (takeout) return { channel: takeout.match(delivery)![1], takeout: true };
   const header = fields.find(
@@ -37,12 +56,16 @@ function receiptPage(texts: string[], platformFact: PlatformFact) {
       receiptHeader.test(t),
   );
   if (header && (platformFact(header) || orderHeader.test(header))) return null;
-  const billFields = fields.some((t) =>
-    /^(?:当前状态|交易状态|商户全称|商户名称|支付金额|付款金额)/.test(t),
+  const billFields = fields.some(
+    (t) =>
+      /^(?:当前状态|交易状态|商户全称|商户名称|支付金额|付款金额)/.test(t) ||
+      (method && debit.test(t)),
   );
-  if (!header && !billFields) return null;
+  // A cropped rejection must not fall through to generic price extraction
+  // when the status was the only field on a masked row.
+  if (!header && !billFields && !rejected) return null;
   const app = fields.find((t) => wallet.test(t));
-  return { channel: app?.match(wallet)?.[1] ?? null, takeout: false };
+  return { channel: app?.match(wallet)?.[1] ?? method ?? null, takeout: false };
 }
 
 // Status labels can be split from their values. Inspect each status locally
@@ -50,9 +73,10 @@ function receiptPage(texts: string[], platformFact: PlatformFact) {
 const statusLabel = /^(?:当前|交易|支付|付款|订单)?状态:?/;
 const unsettled =
   /^(?:(?:支付|付款|交易|订单|结算)?(?:已|尚)?(?:失败|关闭|取消|撤销|超时|未成功|未完成|未结算|未支付|未付款|不成功)|(?:等待|待|未)(?:支付|付款|结算))/;
-function vetoed(texts: string[]) {
-  // A standalone value and the suffix of a status label have identical meaning.
-  return texts.some((text) =>
+function vetoed(rows: OcrLine[]) {
+  // A private suffix (e.g. a card number) can share the status row.
+  // Only a negative decision may cross the privacy mask, never a value.
+  return rows.some(({ text }) =>
     unsettled.test(text.replace(/\s/g, "").replace(statusLabel, "")),
   );
 }
@@ -66,7 +90,6 @@ const debit = /^[-−]\s*¥?\s*([\d,.]+)\s*元?$/;
 const excluded =
   /优惠|折扣|原价|退款|减免|立减|运费|余额|配送费|订单金额|商品金额|小计/;
 function settledAmount(clean: string[], takeout: boolean) {
-  if (vetoed(clean)) return null;
   const final = new Set<number>(),
     nominal = new Set<number>(),
     standalone = new Set<number>();
@@ -135,11 +158,12 @@ export function parsePayment(
   blocked: ReadonlySet<OcrLine>,
   platformFact: PlatformFact,
 ): OrderScreenshotParseResult | null {
+  const rejected = vetoed(rows);
   const clean = rows.map((row) => (blocked.has(row) ? "" : row.text));
-  const page = receiptPage(clean, platformFact);
+  const page = receiptPage(clean, platformFact, rejected);
   if (!page) return null;
   const { channel, takeout } = page;
-  const purchasePriceCents = settledAmount(clean, takeout);
+  const purchasePriceCents = rejected ? null : settledAmount(clean, takeout);
   let storeName: string | null = null,
     name: string | null = null,
     purchaseDate: string | null = null,

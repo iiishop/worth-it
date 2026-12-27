@@ -428,3 +428,102 @@ it("routes a generic marketplace product using its header without relying on its
     parse("JD", "合成文具", "实付 ¥80", "微信支付", "账单详情"),
   ).toMatchObject({ name: "合成文具", channel: "京东" });
 });
+
+it.each([
+  ["支付方式：支付宝"],
+  ["支付方式", "支付宝"],
+  ["付款方式：支付宝"],
+  ["付款方式", "支付宝"],
+])("treats %s as a field even on a cropped page", (...method) => {
+  const bill = parse(
+    ...method,
+    "商户全称 示例餐厅",
+    "当前状态：交易已关闭（银行卡尾号 1234）",
+    "实际支付金额 ¥30",
+    "支付金额 ¥36",
+  );
+  expect(bill).toMatchObject({
+    channel: "支付宝",
+    itemKind: "instant",
+    storeName: "示例餐厅",
+    purchasePriceCents: null,
+    warnings: ["partial"],
+    thumbnailCropBox: null,
+    modelHints: [],
+  });
+  expect(JSON.stringify(bill)).not.toMatch(/银行|1234/);
+  const order = parse(...method, "JD", "示例文具", "实付 ¥80");
+  expect(order).toMatchObject({
+    channel: "京东",
+    name: "示例文具",
+    purchasePriceCents: 8000,
+  });
+  expect(order.itemKind).toBeUndefined();
+});
+
+it.each(["微信支付", "支付宝", "美团外卖", "饿了么"])(
+  "%s preserves only the veto when a status and private data share a row",
+  (app) => {
+    for (const status of ["支付失败", "支付未成功", "交易已撤销", "待付款"]) {
+      const result = parse(
+        app,
+        "支付成功",
+        "实付 ¥18",
+        "当前状态：" + status + "（银行卡尾号 1234）",
+        "付款金额 ¥20",
+        "-25.00",
+      );
+      expect(result).toMatchObject({
+        purchasePriceCents: null,
+        warnings: ["partial"],
+      });
+      expect(JSON.stringify(result)).not.toMatch(/银行|1234/);
+    }
+  },
+);
+
+it("never promotes an amount or a merchant from a masked row", () => {
+  const r = parse(
+    "微信支付",
+    "支付金额 ¥30",
+    "实际支付金额 ¥99 银行卡尾号 1234",
+    "商户全称：示例银行",
+    "当前状态：支付成功（银行卡尾号 1234）",
+  );
+  expect(r).toMatchObject({ purchasePriceCents: 3000, storeName: null });
+  expect(JSON.stringify(r)).not.toMatch(/银行|1234/);
+});
+
+it.each(["当前状态：支付失败", "当前状态：支付失败（银行卡余额不足）"])(
+  "never reopens a cropped rejected payment as an order: %s",
+  (status) => {
+    const r = parse(status, "实付 ¥36");
+    expect(r.purchasePriceCents).toBeNull();
+    expect(r.warnings).toContain("partial");
+    expect(JSON.stringify(r)).not.toContain("银行");
+  },
+);
+
+it("keeps the product when its only wallet clue is the payment method", () => {
+  const r = parse("示例文具", "实付 ¥36", "支付方式", "微信支付");
+  expect(r).toMatchObject({ name: "示例文具", purchasePriceCents: 3600 });
+  expect(r.itemKind).toBeUndefined();
+});
+
+it("keeps a cropped wallet debit private when only the method identifies the app", () => {
+  const r = parse(
+    "付款方式",
+    "微信支付",
+    "合成甲",
+    "-18.50",
+    "付款时间 2026-02-01",
+  );
+  expect(r).toMatchObject({
+    itemKind: "instant",
+    channel: "微信支付",
+    purchasePriceCents: 1850,
+    name: null,
+    thumbnailCropBox: null,
+  });
+  expect(JSON.stringify(r)).not.toContain("合成甲");
+});
