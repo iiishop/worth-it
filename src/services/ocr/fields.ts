@@ -1,12 +1,8 @@
+import { bindPrices } from "./spatial";
 import type { OcrLine } from "../orderScreenshotTypes";
 import { linked } from "../receiptLayout";
 import { orderCurrency, isCurrencyMarker } from "../screenshotPrice";
-import {
-  priceParts,
-  withoutNotes,
-  assemblePrices,
-  type PriceCell,
-} from "../priceLayout";
+import { priceParts, withoutNotes, type PriceCell } from "../priceLayout";
 
 // Financial roles are independent of document type. Match whole role stems
 // before short ones to keep an amount's qualifiers in its own cell.
@@ -18,7 +14,7 @@ export const current =
   /\b(?:current\s+price|price|now)\b|(?:当前|即时|现在|现售)(?:售价|价格?|卖价)|现价|(?<![原促])售价/iu;
 export const offer = /(?:活动|促销|折后|券后|优惠|特惠)价|到手价?/;
 export const original =
-  /\b(?:subtotal|items|original\s+price)\b|(?:商品|货品|订单|餐品|菜品|明细|消费)(?:原价|总价|总额|合计|金[额額]|小计)|折前(?:总价|金额|价)?|原价|划线价|小计/iu;
+  /\b(?:subtotal|items|original\s+price)\b|(?:商品|货品|订单|餐品|菜品|明细|消费)(?:原价|总价|总额|合计|金[额額]|小计)|折前(?:总价|金额|价)?|原价|划线价|原?标价|挂牌价|吊牌价|门市价|零售价|市场价|小计/iu;
 export const benefit =
   /\b(?:discount|coupon|promo|savings)\b|(?:支付|商家|店铺|平台|会员)?(?:优惠(?!价)券?|红包|折扣)(?:金额|合计)?|满减|共减|已减|(?:\p{Script=Han}+)?抵扣|立减|减免/iu;
 export const shipping =
@@ -40,8 +36,28 @@ export const refund = new RegExp(
   "iu",
 );
 export const total = /\b(?:grand\s+)?total\b|(?:订单)?(?:合计|总计)/iu;
-export const completed =
-  /^(?:payment\s+(?:completed?|successful)|paid|settled)\b(?!\s+date)|^(?:(?:当前|交易|支付|付款|扣款|结算|订单)?(?:状态|结果)[:\s]*)?(?:(?:交易|支付|付款|扣款|结算|订单)(?:已)?(?:成功|完成)|已(?:支付|付款?|扣款|结算|完成|送达|结账|签收))(?=\s*(?:$|[,，。!！·(]|[-−\d\p{Sc}]|感谢|谢谢|欢迎|实付|已付|订单|收款|合计|总计|支付金额))/iu;
+const terminal =
+  /^(?:payment\s+(?:completed?|successful)|paid|settled)\b(?!\s+date)|^(?:(?:当前|交易|支付|付款|扣款|结算|订单)?(?:状态|结果)[:\s]*)?(?:(?:交易|支付|付款|扣款|结算|订单)(?:已)?(?:成功|完成)|已(?:支付|付款?|扣款|结算|完成|送达|结账|签收))/iu;
+// Completion belongs to a terminal statement, never a substring inside
+// instructions. The rest of a status line is free text, not a whitelist.
+const guidance = /(?:帮助|教程|指南|说明|示例|规则|如何|[?？])/;
+const future =
+  /(?:即可|便可|方可|就能|才能|可)(?:领取|发货|生效|使用|下载|解锁|参与)/;
+export const completed = {
+  test(text: string) {
+    const state = text.match(terminal);
+    if (
+      !state ||
+      guidance.test(text) ||
+      future.test(text) ||
+      hypothetical(text)
+    )
+      return false;
+    return !/^\s*(?:后|之前|以后|时才|前需|方能|则|才)/.test(
+      text.slice(state[0].length),
+    );
+  },
+};
 export const reversal = new RegExp(
   "(?:已(?:经)?(?:(?!申请|如何|查看|规则)[^。！？,，])*?|全额|部分|实际|累计)" +
     refundSubject.source +
@@ -153,7 +169,7 @@ const roles = {
   offer,
   total,
   success: /(?:支付|付款)成功/,
-  other: /余额|挂牌价?/,
+  other: /余额|挂牌/,
 };
 export const settlementLabel = new RegExp(
   "^(?:" +
@@ -180,11 +196,16 @@ export function hypothetical(text: string) {
 // Keep a split condition out of both status and amount evidence. Only
 // attach a conditional fragment when the original boxes are adjacent.
 export function conditionalRows(rows: OcrLine[], masked: ReadonlySet<OcrLine>) {
-  const future =
-    /(?:即可|便可|方可|就能|才能|可)(?:领取|发货|生效|使用|下载|解锁|参与)/;
   return new Set(
     rows.filter((row, i) => {
-      if (hypothetical(row.text) || future.test(row.text)) return true;
+      if (
+        hypothetical(row.text) ||
+        future.test(row.text) ||
+        (/(?:支付|付款|交易)(?:成功|完成)/.test(row.text) &&
+          !completed.test(row.text) &&
+          !reversal.test(row.text))
+      )
+        return true;
       if (
         /(?:已付(?:款)?|已支付|(?:支付|交易|付款|扣款)(?:成功|完成))\s*后/.test(
           row.text,
@@ -254,7 +275,7 @@ export function monetaryRows(
       previous.sources.push(...cell.sources);
     } else cells.push(cell);
   }
-  return assemblePrices(
+  return bindPrices(
     cells.filter((c, i) => {
       if (!allowed(c.sources[0])) return true;
       const before = cells[i - 1],
@@ -269,6 +290,13 @@ export function monetaryRows(
       return !!c.text || !linked(before.sources[0], after.sources[0]);
     }),
     keyPattern,
+    (key) => {
+      const role = roleOf(key);
+      return {
+        notice: role === "success",
+        deduction: role === "refund" || role === "benefit",
+      };
+    },
   );
 }
 

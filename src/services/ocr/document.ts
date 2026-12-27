@@ -1,11 +1,13 @@
 import type { OcrLine } from "../orderScreenshotTypes";
 import { day } from "../../domain/model";
-import { linked, sameBaseline, type Field } from "../receiptLayout";
+import { itemRows } from "../productSlot";
+import { baselines, linked, sameBaseline, type Field } from "../receiptLayout";
 import { amount, priceParts } from "../priceLayout";
-import { orderCurrency } from "../screenshotPrice";
+import { isCurrencyMarker, orderCurrency } from "../screenshotPrice";
 import { toFen } from "../shareText";
 import {
   completed,
+  declaration,
   conditionalRows,
   due,
   obligation,
@@ -116,7 +118,7 @@ const tier: Record<Role, number> = {
   actual: 6,
   basket: 6,
   nominal: 5,
-  success: 2,
+  success: 6,
   item: 0,
   original: 0,
   benefit: 0,
@@ -158,7 +160,6 @@ function limitations(
 function fieldAmount(
   value: string,
   role: Role,
-  receipt: boolean,
   declared: boolean,
   match: RegExpMatchArray | null,
 ) {
@@ -172,8 +173,9 @@ function fieldAmount(
     "net",
     "due",
   ].includes(role);
-  if (receipt && !evidence) return parsed;
+
   if (
+    evidence &&
     match &&
     match.index &&
     !/[\d\p{Sc}]/u.test(value.slice(0, match.index)) &&
@@ -190,18 +192,26 @@ export function analyzeDocument(
   rows: OcrLine[],
   visible: Set<OcrLine>,
   fields: Field[],
-  receipt: { takeout: boolean } | null,
+  masked: ReadonlySet<OcrLine>,
   veto?: PaymentVeto,
 ) {
   const blocked = new Set(rows.filter((r) => !visible.has(r)));
   const unit = documentUnit(rows, blocked);
-  const conditional = conditionalRows(
-    rows,
-    new Set(fields.filter((f) => f.masked).flatMap((f) => f.sources)),
+  const conditional = conditionalRows(rows, masked);
+  const bands = baselines(rows);
+  const table = itemRows(bands, unit);
+  const itemCells = new Set(
+    [...table].flatMap(([row, entry]) => [...entry.header, ...row]),
   );
+  // A numeric member of a summary band can survive a privacy
+  // boundary, but only as a value bound to a visible financial role.
   const cells = monetaryRows(
     rows,
-    (r) => !conditional.has(r) && visible.has(r) && !date.test(r.text),
+    (r) =>
+      !itemCells.has(r) &&
+      !conditional.has(r) &&
+      (visible.has(r) || (!masked.has(r) && !!priceParts(r.text).digits)) &&
+      !date.test(r.text),
   );
   const singleItem =
     rows.filter((r) => visible.has(r) && productPayment.test(r.text)).length ===
@@ -220,6 +230,22 @@ export function analyzeDocument(
       !f.sources.some((r) => conditional.has(r)) &&
       completed.test(f.key + f.value),
   );
+  // Occupancy is a property of the source boxes, not of the chosen
+  // price. Losing bids and incomplete fields cannot become titles.
+  const consumed = new Set([...blocked, ...conditional, ...itemCells]);
+  for (const row of visible) {
+    const t = row.text;
+    if (
+      date.test(t) ||
+      timestamp.test(t) ||
+      /^\d{1,2}:\d{2}/.test(t) ||
+      declaration.test(t) ||
+      isCurrencyMarker(t) ||
+      completed.test(t) ||
+      obligation.test(t)
+    )
+      consumed.add(row);
+  }
   const detached = new Set(
     fields.filter((f) => f.zone === "footer").flatMap((f) => f.sources),
   );
@@ -231,9 +257,17 @@ export function analyzeDocument(
   );
   // Keep unresolved observations in their tier. Missing digits on an
   // actual charge must not silently promote the next nominal amount.
+  const counted = /(?:[×xX*]\s*\d+|\d+\s*(?:件|份|个))$/;
+  const itemNeighbour = (sources: OcrLine[]) => {
+    const index = rows.indexOf(sources.at(-1)!);
+    return [rows[index - 1], rows[index + 1]].some(
+      (r) => r && visible.has(r) && counted.test(r.text),
+    );
+  };
   const entries = cells.flatMap((cell) => {
     const { text, sources } = cell;
     const key = text.match(keyPattern)?.[0] ?? "";
+    if (!key && !visible.has(sources[0])) return [];
     const role =
       singleItem && productPayment.test(key)
         ? "actual"
@@ -242,20 +276,13 @@ export function analyzeDocument(
           : roleOf(key);
     const value = text.slice(key.length).replace(/^[:\s]+/, "");
     const match = value.match(amount);
-    const parts = fieldAmount(value, role, !!receipt, !!unit, match);
+    const parts = fieldAmount(value, role, !!unit, match);
     const raw =
       parts.digits ??
-      (!receipt &&
-      [
-        "actual",
-        "basket",
-        "current",
-        "offer",
-        "nominal",
-        "total",
-        "due",
-        "unlabelled",
-      ].includes(role)
+      ((match?.index === 0 && tier[role] > 0) ||
+      role === "unlabelled" ||
+      role === "current" ||
+      role === "offer"
         ? (match?.[1] ?? match?.[2])
         : undefined);
     const cents = toFen(raw);
@@ -264,20 +291,26 @@ export function analyzeDocument(
     const signed = (!key || role === "success") && debit.test(value);
     const free =
       !key && !parts.markers.length && !match && !/^\d+\.\d\d$/.test(text);
-    let rank = cell === principal ? 2 : tier[role];
+    if (key || parts.digits) for (const row of sources) consumed.add(row);
+    let rank = !key && cell === principal ? 2 : tier[role];
     if (!key && open && sameBaseline(open, sources[0])) return [];
-    if (receipt) {
-      if (!key) {
-        const isolated =
-          detached.has(sources[0]) || protectedTail.has(sources[0]);
-        if (
-          isolated ||
-          (!signed && (free || (!settled && cell !== principal))) ||
-          (receipt.takeout && signed)
-        )
-          rank = 0;
-      } else if (role === "success" && receipt.takeout) rank = 0;
-    } else if (negative || free || role === "success") rank = 0;
+    if (!key) {
+      if (
+        detached.has(sources[0]) ||
+        (signed && protectedTail.has(sources[0])) ||
+        (!signed && (free || itemNeighbour(sources)))
+      )
+        rank = 0;
+    } else if (negative && !signed && cents !== undefined) rank = 0;
+    if (
+      role === "success" &&
+      sources.length > 1 &&
+      !sameBaseline(sources[0], sources.at(-1)!)
+    ) {
+      // A standalone completion notice can introduce a price list.
+      // Its neighbouring debit must agree with other settlement facts.
+      rank = signed ? 1 : itemNeighbour(sources) ? 0 : tier.nominal;
+    }
     if (key && !completed.test(text) && !/\d/.test(value)) {
       interrupted = Math.max(interrupted, rank);
       open = sources[0];
@@ -285,9 +318,7 @@ export function analyzeDocument(
     const unresolved =
       parts.markerOnly ||
       raw ||
-      (receipt &&
-        ["actual", "nominal"].includes(role) &&
-        !completed.test(text));
+      (["actual", "nominal"].includes(role) && !completed.test(text));
     if (cents === undefined && !(rank && key && unresolved)) return [];
     const currency =
       orderCurrency(parts) ??
@@ -302,6 +333,7 @@ export function analyzeDocument(
         unit: currency,
         markers: parts.markers,
         signed,
+        hasValue: !!value,
         multiple:
           [...text.matchAll(new RegExp(amount.source, "giu"))].filter(
             (m) => !/[-−]\s*$/.test(text.slice(0, m.index)),
@@ -312,12 +344,18 @@ export function analyzeDocument(
   const observations = entries.flatMap((e) =>
     e.cents === undefined ? [] : [{ ...e, cents: e.cents }],
   );
-  const charge = observations.some((e) =>
-    ["actual", "nominal", "basket"].includes(e.role),
+  const charge = observations.some(
+    (e) =>
+      e.rank > 0 &&
+      (e.signed || ["actual", "nominal", "basket", "success"].includes(e.role)),
   );
   const paymentProof =
     settled ||
-    observations.some((e) => e.role === "actual" || e.role === "basket");
+    observations.some(
+      (e) =>
+        e.rank > 0 &&
+        (e.signed || ["actual", "success", "basket"].includes(e.role)),
+    );
   const request =
     observations.find((o) => o.role === "due") ??
     fields.find((f) => !f.masked && due.test(f.key + f.value));
@@ -343,7 +381,21 @@ export function analyzeDocument(
       : request && !paymentProof
         ? { code: "unpaid" as const, sources: request.sources }
         : undefined);
-  const eligible = entries.filter((e) => e.rank > 0);
+  const competingClaim = observations.some(
+    (o) =>
+      o.signed ||
+      o.role === "original" ||
+      o.role === "nominal" ||
+      o.role === "success",
+  );
+  const eligible = entries.filter(
+    (e) =>
+      e.rank > 0 &&
+      (e.cents !== undefined ||
+        competingClaim ||
+        e.markers.length ||
+        e.hasValue),
+  );
   const best = Math.max(0, ...eligible.map((e) => e.rank));
   const winners = eligible.filter((e) => e.rank === best || e.signed);
   const first = winners[0];
@@ -360,7 +412,7 @@ export function analyzeDocument(
   // A basket may have a labelled total with no actual-payment field.
   // Never promote a unit price, quote, or conflicting total into it.
   const totals = eligible.filter((e) =>
-    ["basket", "actual", "nominal", "total"].includes(e.role),
+    ["basket", "actual", "success", "nominal", "total"].includes(e.role),
   );
   const orderTotal =
     totals.length === 1 && !totals[0].multiple ? totals[0].cents : undefined;
@@ -378,6 +430,9 @@ export function analyzeDocument(
     ...dates(rows, visible),
     unit,
     visible: [...visible],
+    bands,
+    table,
+    consumed,
     observations,
     orderTotal,
     settled,

@@ -50,10 +50,10 @@ export function annotate(
   }
   const debit = obs.find((o) => o.rank && o.signed);
   const charge =
-      read("actual", "basket") ??
+      read("actual", "basket", "success") ??
       read("nominal") ??
       debit ??
-      (document.settled ? read("total", "success") : undefined),
+      (document.settled ? read("total") : undefined),
     requested = read("due");
   const paid = result.purchasePriceCents ?? result.orderTotalCents;
   const selected = obs.filter((o) => o.cents === paid);
@@ -65,7 +65,7 @@ export function annotate(
   const states = veto?.sources ?? [];
   const paymentStatus = veto
     ? veto.code
-    : paid != null && (document.settled || document.charge || !!result.itemKind)
+    : paid != null && (document.settled || document.charge)
       ? "paid"
       : "unknown";
   const evidence: OrderEvidence = {
@@ -161,7 +161,11 @@ export function annotate(
       evidence.arithmeticVerified =
         gross.cents + (fee?.cents ?? 0) - (saving?.cents ?? 0) === paid;
       if (!evidence.arithmeticVerified) {
-        if (saving && saving.cents > gross.cents + (fee?.cents ?? 0)) {
+        if (
+          paid !== gross.cents &&
+          saving &&
+          saving.cents > gross.cents + (fee?.cents ?? 0)
+        ) {
           delete evidence.discountCents;
           reviews.push({
             field: "discountCents",

@@ -144,7 +144,7 @@ const trailingPrice = new RegExp("(?:^|\\s)(" + amount.source + ")$", "iu");
 // Read table cells before considering free-form card candidates. Join
 // by ordinal only within a full row under a known schema. Preserve the
 // source of a delimited row as a single box.
-function itemRows(
+export function itemRows(
   bands: OcrLine[][],
   declared?: OrderCandidate["priceCurrency"],
 ) {
@@ -239,7 +239,7 @@ export function cardPayments(
   doc: DocumentFacts,
   title: (text: string) => boolean,
 ) {
-  const bands = baselines(rows);
+  const { bands, table } = doc;
   const visible = new Set(doc.visible);
   const labelled = rows.filter(
     (r) => visible.has(r) && productPayment.test(r.text),
@@ -251,18 +251,20 @@ export function cardPayments(
     doc.observations.find(
       (o) =>
         o.cents === doc.orderTotal &&
-        ["actual", "basket", "total"].includes(o.role),
+        ["actual", "basket", "success", "total"].includes(o.role),
     ) ??
     (gross.length === 1 &&
     !doc.observations.some((o) =>
-      ["benefit", "shipping", "actual", "basket", "total"].includes(o.role),
+      ["benefit", "shipping", "actual", "basket", "success", "total"].includes(
+        o.role,
+      ),
     )
       ? gross[0]
       : undefined);
   if (
     labelled.length < 2 &&
     !summary &&
-    !doc.visible.some((r) => /订单|商品/.test(r.text))
+    !doc.visible.some((r) => /订单|商品(?!详情)/.test(r.text))
   )
     return;
   const list: OrderCandidate[] = [];
@@ -306,8 +308,8 @@ export function cardPayments(
     Math.max(a.box.x, b.box.x) <
     Math.min(a.box.x + a.box.width, b.box.x + b.box.width);
   const eligible = (r: OcrLine) =>
-    visible.has(r) && !financial.has(r) && title(r.text) && !names.has(r);
-  const table = itemRows(bands, doc.unit);
+    visible.has(r) && !doc.consumed.has(r) && title(r.text) && !names.has(r);
+
   const headers = new Set([...table.values()].map((r) => r.header));
   for (const [i, band] of bands.entries()) {
     if (headers.has(band) || band.some((r) => summary?.sources.includes(r)))

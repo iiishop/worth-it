@@ -1,3 +1,4 @@
+import { annotate } from "./ocr/evidence";
 import { analyzeDocument, debit } from "./ocr/document";
 import {
   productLabel,
@@ -36,9 +37,18 @@ const orderHeader =
   /^(?:order\b|订单详情|订单信息|订单记录|商品详情|商品信息|下单时间|拼单时间|已收货|待发货)/i;
 const paymentMethod = /^(?:支付|付款)方式[:\s]*/;
 const dish = /^(?:主菜品?|菜品(?:名称)?|商品名称)[:\s]*/;
-// Resolve the document before selecting an amount or a merchant.
-// An order can link to a bill or name a wallet as its payment method.
-function receiptPage(texts: string[], rejected: boolean) {
+// Projection metadata only. No price, date or status is selected here.
+interface Entities {
+  hasProduct: boolean;
+  hasItemBlock: boolean;
+  hasTitle: boolean;
+  hasHeading: boolean;
+}
+function receiptContext(
+  texts: string[],
+  rejected: boolean,
+  entities?: Entities,
+) {
   const fields = texts.filter((t) => t && !paymentMethod.test(t));
   const method = texts
     .find((t) => paymentMethod.test(t))
@@ -67,30 +77,30 @@ function receiptPage(texts: string[], rejected: boolean) {
         t,
       ) || debit.test(t),
   );
-  const independent = fields.filter(
-    (t) =>
-      safeLabel(t) &&
-      !merchant.test(t) &&
-      !keyPattern.test(t) &&
-      !methodName.test(t) &&
-      !receiptHeader.test(t),
-  );
+  // Decisions about an item require actual title candidates left by
+  // field binding. Counting arbitrary OCR strings here would turn
+  // timestamps, notices or foreign currency labels into products.
+  const consumption =
+    fields.some((t) => /^消费商户/.test(t)) && !entities?.hasTitle;
   const order =
-    (header >= 0 && orderHeader.test(fields[header])) ||
+    (header >= 0 && orderHeader.test(fields[header]) && !consumption) ||
     fields.some((t) => productLabel.test(t)) ||
     (!bill &&
-      (independent.length >= 2 ||
-        (independent.length > 0 &&
-          fields.some((t) =>
-            /^(?:店铺|卖家|销售方|商铺|store|seller|shop)/i.test(t),
-          ))) &&
-      !fields.some((t) => /凭证|账单|小票|交易详情|receipt/i.test(t))) ||
+      entities?.hasTitle &&
+      (entities.hasHeading ||
+        fields.some((t) =>
+          /^(?:店铺|卖家|销售方|商铺|store|seller|shop)/i.test(t),
+        )) &&
+      !fields.some((t) => /凭证|账单|小票|回单|交易详情|receipt/i.test(t))) ||
     (!bill &&
       header > 0 &&
       fields.slice(0, header).some((t) => totalLabel.test(t)));
   if (
-    !takeout &&
-    (order || (!bill && header < 0 && !rejected && !methodName.test(first)))
+    entities?.hasProduct ||
+    (!takeout &&
+      (entities?.hasItemBlock ||
+        order ||
+        (!bill && header < 0 && !rejected && !methodName.test(first))))
   )
     return null;
   // A document heading can identify a channel, a merchant value cannot.
@@ -393,30 +403,58 @@ export function readDocument(
       ? ""
       : [f.key, f.value].join(" ").trim(),
   );
-  const page = receiptPage(clean, !!veto);
-  const visible = new Set(
-    !page ? orderLines : rows.filter((r) => !blocked.has(r)),
+  const document = analyzeDocument(
+    rows,
+    new Set(orderLines),
+    fields,
+    blocked,
+    veto,
   );
-  const document = analyzeDocument(rows, visible, fields, page, veto);
-  const { rejected, purchaseDate, occurredTime, priceCurrency } = document;
+  for (const f of fields) {
+    if (
+      receiptHeader.test(f.value) ||
+      orderHeader.test(f.value) ||
+      (dish.test(f.key) && !productLabel.test(f.key)) ||
+      merchant.test(f.key) ||
+      timestamp.test(f.key) ||
+      status.test(f.key) ||
+      paymentMethod.test(f.key) ||
+      help.test(f.value)
+    )
+      for (const source of f.sources) document.consumed.add(source);
+  }
   const explicitStore = fields.find(
     (f) =>
       !f.masked && merchant.test(f.key) && contentSlot(f) && safeLabel(f.value),
   );
   const merchantName = explicitStore?.value;
-  if (!page)
-    return {
-      document,
-      rejected,
-      merchantName,
-      merchantSources: explicitStore?.sources,
-    };
+  return {
+    document,
+    clean,
+    fields,
+    explicitStore,
+    merchantName,
+    merchantSources: explicitStore?.sources,
+  };
+}
+
+export function projectReceipt(
+  context: ReturnType<typeof readDocument>,
+  entities?: Entities,
+) {
+  const { document, clean, fields, explicitStore } = context;
+  const { rejected, purchaseDate, occurredTime, priceCurrency } = document;
+  const page = receiptContext(clean, !!rejected, entities);
+  if (!page) return;
   const blockedLabels = new Set(rejected?.sources);
   const { channel, takeout } = page;
   const businessContext =
     takeout ||
     clean.some((t) => receiptHeader.test(t)) ||
-    document.charge ||
+    document.observations.some(
+      (o) =>
+        o.rank && !o.signed && ["actual", "nominal", "basket"].includes(o.role),
+    ) ||
     document.settled;
   const purchasePriceCents = rejected ? null : document.purchasePriceCents;
   let storeName: string | null = null,
@@ -452,9 +490,10 @@ export function readDocument(
       (explicit ||
         (!storeName &&
           !restricted &&
+          !fields[index].sources.some((r) => document.consumed.has(r)) &&
           (zone === "hero" ||
             (zone === "detail" &&
-              document.settled &&
+              (document.settled || document.charge) &&
               !key &&
               !merchant.test(fields[index - 1].key))) &&
           text !== channel &&
@@ -467,6 +506,13 @@ export function readDocument(
       safeLabel(candidate) &&
       (explicit
         ? document.purchasePriceCents != null ||
+          (document.settled &&
+            !fields.some(
+              (f) =>
+                f.masked &&
+                isPrivateOrderText(f.value) &&
+                !/(?:尾号|卡号)/.test(f.value),
+            )) ||
           !!rejected ||
           /^收款/.test(key) ||
           !fields.some((f) => f.masked)
@@ -485,34 +531,28 @@ export function readDocument(
     [name, purchasePriceCents !== null, purchaseDate, channel].filter(Boolean)
       .length / 4;
   return {
-    document,
-    rejected,
-    merchantName,
-    merchantSources: explicitStore?.sources,
-    result: {
-      recognitionMode: "order_screenshot",
-      reviewReason: purchasePriceCents === null ? "payment" : null,
-      sourceEngine: "ocr",
-      itemKind: "instant",
-      channel,
-      name,
-      storeName,
-      purchasePriceCents,
-      priceCurrency,
-      purchaseDate,
-      occurredTime,
-      quickPreset,
-      suggestedTags,
-      titleTruncated: false,
-      skuSpec: null,
-      thumbnailCropBox: null,
-      imageLabels: [],
-      modelHints: [],
-      suggestedCategoryId: "other",
-      confidence,
-      warnings: confidence === 1 ? [] : ["partial"],
-    } satisfies OrderScreenshotParseResult,
-  };
+    recognitionMode: "order_screenshot",
+    reviewReason: purchasePriceCents === null ? "payment" : null,
+    sourceEngine: "ocr",
+    itemKind: "instant",
+    channel,
+    name,
+    storeName,
+    purchasePriceCents,
+    priceCurrency,
+    purchaseDate,
+    occurredTime,
+    quickPreset,
+    suggestedTags,
+    titleTruncated: false,
+    skuSpec: null,
+    thumbnailCropBox: null,
+    imageLabels: [],
+    modelHints: [],
+    suggestedCategoryId: "other",
+    confidence,
+    warnings: confidence === 1 ? [] : ["partial"],
+  } satisfies OrderScreenshotParseResult;
 }
 
 // Preserve the public receipt projection. Internal observations stay
@@ -521,10 +561,14 @@ export function parsePayment(
   rows: OcrLine[],
   blocked: ReadonlySet<OcrLine>,
 ): { rejected?: PaymentVeto; result?: OrderScreenshotParseResult } {
-  const { rejected, result } = readDocument(
+  const context = readDocument(
     rows,
     blocked,
     rows.filter((r) => !blocked.has(r)),
   );
-  return { rejected, result };
+  const result = projectReceipt(context);
+  return {
+    rejected: context.document.rejected,
+    result: result && annotate(result, context.document),
+  };
 }

@@ -76,7 +76,11 @@ export function priceParts(value: string) {
 
 // Join only adjacent fragments of a single monetary value. Never join
 // two numbers. Preserve the actual source of the amount for order review.
-export function assemblePrices(cells: PriceCell[], role: RegExp) {
+export function assemblePrices(
+  cells: PriceCell[],
+  role: RegExp,
+  fragmentsOnly = false,
+) {
   const out: PriceCell[] = [];
   let open: PriceCell | undefined;
   let hasNumber = false;
@@ -101,6 +105,20 @@ export function assemblePrices(cells: PriceCell[], role: RegExp) {
       !key &&
       open &&
       adjacent(open, cell) &&
+      (!fragmentsOnly ||
+        !role.test(open.text) ||
+        open.sources.length > 1 ||
+        hasNumber ||
+        marker ||
+        /^[+−-]$/.test(cell.text)) &&
+      // A complete labelled amount does not need an adjacent acronym.
+      !(
+        !role.test(open.text) &&
+        number &&
+        priceParts(value).markers.length &&
+        priceParts(open.text).markerOnly &&
+        !isCurrencyMarker(open.text)
+      ) &&
       (marker || (!hasNumber && (number || /^[+−-]$/.test(cell.text))))
     ) {
       open.text += " " + cell.text;

@@ -1,10 +1,10 @@
 import { separateReceipts, reconcileColumn } from "./ocr/settlements";
 import { amount, priceParts } from "./priceLayout";
 import { isCurrencyMarker } from "./screenshotPrice";
-import { baselines } from "./receiptLayout";
+import { baselines, sameBaseline } from "./receiptLayout";
 import { recommendTags } from "./tagRecommender";
 import type { BuiltInTag } from "../domain/tagTaxonomy";
-import { readDocument, safeLabel } from "./payment";
+import { readDocument, projectReceipt, safeLabel } from "./payment";
 import { orderMarker, reviewOrder, readingOrder } from "./orderScope";
 import {
   detachedControls,
@@ -130,7 +130,7 @@ const discount = new RegExp(
   "iu",
 );
 const controls =
-  /^(?:order|receipt|date)\b|已收货|商品(?:详情|信息)|单价|^数量|感谢使用|订单|配送|发货|预售|时间|支付|付款|收货|交易|物流|售后|评价|包邮|复制|^(?:电子)?小票(?:详情|明细)?$|成功|^详情$|状态|待付|未付|取消|关闭|币种|货币单位|拼单|渠道|平台|帮助|指南|说明/i;
+  /^(?:order|receipt|date)\b|已收货|商品(?:详情|信息)|单价|^数量|感谢使用|订单|配送|发货|预售|时间|支付|付款|收货|交易|物流|售后|评价|包邮|复制|^(?:电子)?小票(?:详情|明细)?$|成功|^详情$|状态|待付|未付|取消|关闭|币种|货币单位|拼单|渠道|平台|提示|帮助|指南|说明/i;
 const skuPrefix =
   /^(?:数量\s*)?[×xX*]\s*\d+[,，\s]*|^(?:规格|颜色分类|已选|型号)[:\s]*/;
 const trimEnd = /[\s∨>›»]+$/;
@@ -533,13 +533,8 @@ function parseSingle(input: OcrResult): OrderScreenshotParseResult {
     };
   reconcileColumn(rows, mask);
   const { lines, factLines, channel, masthead } = orderLines(page);
-  const {
-    result: payment,
-    document,
-    merchantName,
-    merchantSources,
-  } = readDocument(rows, mask, factLines);
-  if (payment) return annotate(payment, document);
+  const context = readDocument(rows, mask, factLines);
+  const { document, merchantName, merchantSources } = context;
   const { imageLabels, visual } = summarizeLabels(input);
   const {
     purchaseDate,
@@ -551,7 +546,9 @@ function parseSingle(input: OcrResult): OrderScreenshotParseResult {
   const merchant = merchantSources?.at(-1);
   // Exclude the footprints of bound fields, independently of whether
   // the summary and seller are above, between or below product blocks.
-  const occupied = new Set(merchantSources);
+  const occupied = document.consumed;
+  for (const r of rows)
+    if (controls.test(r.text) || blocked.has(r)) occupied.add(r);
   const candidates = detachedControls(lines, document, titleText)
     ? []
     : lines.filter(
@@ -604,21 +601,27 @@ function parseSingle(input: OcrResult): OrderScreenshotParseResult {
             completed.test(r.text) ||
             /订单详情|订单记录|订单信息|发货|收货|配送/.test(r.text),
         )) &&
+    first.box.x <= second.box.x + second.box.width &&
     second.box.y > first.box.y &&
     !/(?:色(?:\s|$)|^规格)/.test(second.text)
       ? candidates.shift()
       : undefined;
+  const labelled = candidates.find((r) => productLabel.test(r.text));
+  const anchored = candidates.find((row) => page.anchors.has(row));
+  const supported = candidates.find((r) =>
+    lines.some(
+      (l) =>
+        itemSupport(l.text) &&
+        l.box.y > r.box.y &&
+        Math.abs(r.box.x - l.box.x) < r.box.height,
+    ),
+  );
+  const ambiguous =
+    !channel && candidates.some((r) => r !== first && sameBaseline(r, first));
   const title =
-    candidates.find((row) => page.anchors.has(row)) ??
-    candidates.find((r) =>
-      lines.some(
-        (l) =>
-          itemSupport(l.text) &&
-          Math.abs(l.box.x - r.box.x) < r.box.height &&
-          l.box.y > r.box.y,
-      ),
-    ) ??
-    candidates[0];
+    labelled ??
+    anchored ??
+    (ambiguous ? undefined : (supported ?? candidates[0]));
   const heading =
     title && page.anchors.has(title) && lines[lines.indexOf(title) - 1];
   const headingName =
@@ -626,6 +629,25 @@ function parseSingle(input: OcrResult): OrderScreenshotParseResult {
       ? heading.text.match(/^([A-Za-z]+)\s+\p{L}+$/u)?.[1]
       : undefined;
   const basket = cardPayments(rows, document, titleText);
+  const independent =
+    !!labelled ||
+    (!!title &&
+      !!merchant &&
+      lines.some(
+        (l) =>
+          skuPrefix.test(l.text) &&
+          !counter.test(l.text) &&
+          Math.abs(l.box.x - title.box.x) < title.box.height &&
+          l.box.y > title.box.y &&
+          l.box.y - title.box.y <= 4 * title.box.height,
+      ));
+  const payment = projectReceipt(context, {
+    hasProduct: independent,
+    hasItemBlock: !!basket || !!anchored,
+    hasTitle: !!title,
+    hasHeading: !!headingRow || !!masthead,
+  });
+  if (payment) return annotate(payment, document);
   const reviewReason = basket
     ? "products"
     : reviewOrder(rows, mask, candidates, payments);
@@ -644,10 +666,9 @@ function parseSingle(input: OcrResult): OrderScreenshotParseResult {
         .replace(/^(?:\[[^\]]+\]\s*)+/, "")
         .replace(amount, "")
         .trim() || null;
-  const nearby = lines.slice(
-    lines.indexOf(title) + 1,
-    lines.indexOf(title) + 4,
-  );
+  const nearby = title
+    ? lines.slice(lines.indexOf(title) + 1, lines.indexOf(title) + 4)
+    : [];
   const next =
     title &&
     nearby.find(
@@ -680,8 +701,7 @@ function parseSingle(input: OcrResult): OrderScreenshotParseResult {
   for (const part of continuation) {
     if (!isPrivateOrderText(name + part.text)) name += " " + part.text;
   }
-  if (!name && merchantName && document.settled && !document.rejected)
-    name = merchantName;
+
   const titleTruncated = !!name && /(?:…|\.{2,})$/.test(name);
   const cue =
     title &&
@@ -713,7 +733,7 @@ function parseSingle(input: OcrResult): OrderScreenshotParseResult {
   // A truncated title may have a specification printed above its baseline
   // in the thumbnail. Use it only for classification on an unmasked card.
   const caption =
-    titleTruncated && thumbnailCropBox && !mask.size
+    title && titleTruncated && thumbnailCropBox && !mask.size
       ? lines.find(
           (row) =>
             row.box.x < title.box.x &&
