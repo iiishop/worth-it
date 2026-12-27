@@ -33,20 +33,24 @@ try {
         (code === "USD" ? "7" : "0.05"),
     });
   });
+  const sent = fx.waitForRequest("**/rates.csv?base=USD*");
   await fx.goto(s.resolvedUrls.local[0]);
   await fx.evaluate(() => (document.documentElement.style.fontSize = "200%"));
   await tap("记一物");
-  const unit = fx.getByRole("combobox", { name: "实付币种" });
+  const unit = fx.getByRole("button", { name: /^购入币种 / });
+  async function choose(code) {
+    await unit.click();
+    await fx.locator(".fxOption").filter({ hasText: code }).click();
+  }
   const price = fx.locator("input[name=paid]");
-  await unit.selectOption("EUR");
-  await fx.getByText(/离线估算/).waitFor();
-  const sent = fx.waitForRequest("**/rates.csv?base=USD*");
-  await unit.selectOption("USD");
+  await choose("EUR");
+  await fx.getByText(/内置参考/).waitFor();
+  await choose("USD");
   await sent;
   assert.ok(
     await fx.getByRole("button", { name: "保存", exact: true }).isDisabled(),
   );
-  await unit.selectOption("JPY");
+  await choose("JPY");
   await fx.getByText(/1 JPY = 0.05 CNY/).waitFor();
   const finished = fx.waitForResponse("**/rates.csv?base=USD*");
   release();
@@ -59,7 +63,7 @@ try {
   await tap("关闭");
   await fx.locator(".editorHeader").waitFor({ state: "detached" });
   await tap("继续填写");
-  assert.equal(await unit.inputValue(), "JPY");
+  assert.equal(await unit.getAttribute("aria-label"), "购入币种 JPY");
   await fx.getByText(/1 JPY = 0.05 CNY/).waitFor();
   await fx.waitForTimeout(200);
   if (process.env.SCREENSHOTS)
@@ -68,10 +72,14 @@ try {
   await fx.locator(".editorHeader").waitFor({ state: "detached" });
   await fx.reload();
   assert.equal(await fx.locator(".cardMetric").textContent(), "¥100.00/天");
+  assert.equal(
+    await fx.locator(".cardExchange").innerText(),
+    "JPY 2,000 ≈ ¥100.00",
+  );
   await fx.locator(".card").click();
   assert.deepEqual(
     await fx.locator(".costFacts .money .sr-only").allTextContents(),
-    ["JPY 2000", "¥100.00"],
+    ["JPY 2,000", "¥100.00"],
   );
   await fx.getByText(/购入锁定 · 1 JPY = 0.05 CNY/).waitFor();
   await tap("编辑");

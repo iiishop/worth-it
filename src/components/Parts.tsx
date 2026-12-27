@@ -33,7 +33,16 @@ import {
 } from "../domain/currency";
 import { pulse } from "../services/haptics";
 import type { CategoryRecord } from "../domain/model";
-export const Display = createContext({
+export const Display = createContext<{
+  rates?: import("../domain/currency").Rates;
+  dates?: import("../domain/currency").Rates;
+  baseCurrency: Currency;
+  currencySymbol: string;
+  owners: import("../domain/model").OwnerRecord[];
+  categories: CategoryRecord[];
+}>({
+  rates: {} as import("../domain/currency").Rates,
+  dates: {} as import("../domain/currency").Rates,
   baseCurrency: "CNY" as Currency,
   currencySymbol: "¥",
   owners: [] as import("../domain/model").OwnerRecord[],
@@ -229,7 +238,7 @@ function Wheel({
     if (
       !box?.closest(".money") ||
       box.closest(
-        ".quick,.living,.journal,.batch,.signedMoney,.flowDetailAmount",
+        ".quick:not(.quickIso),.living,.journal,.batch,.signedMoney,.flowDetailAmount",
       )
     )
       return;
@@ -326,12 +335,20 @@ function RollingDigits({ value, text }: { value: number; text: string }) {
 export function Count({ n }: { n: number }) {
   return <Wheel value={n} text={String(n)} />;
 }
+export function groupedAmount(value: number, currency: Currency) {
+  return formatCurrency(value, currency).replace(
+    /\B(?=(\d{3})+(?:\.|$))/g,
+    ",",
+  );
+}
 export function Money({
   value,
   currency: original,
   daily = false,
+  iso = false,
   sign,
 }: {
+  iso?: boolean;
   value?: number;
   currency?: Currency;
   daily?: boolean;
@@ -342,11 +359,8 @@ export function Money({
   if (value === undefined) return <>—</>;
   const text =
     (value < 0 ? "−" : "") +
-    currencyPrefix(currency, currencySymbol) +
-    formatCurrency(Math.abs(value), currency).replace(
-      sign || value < 0 ? /\B(?=(\d{3})+(?:\.|$))/g : /\B(?=(\d{3})+\.)/g,
-      ",",
-    );
+    (iso ? currency + " " : currencyPrefix(currency, currencySymbol)) +
+    groupedAmount(Math.abs(value), currency);
   return (
     <strong
       className={sign ? "money signedMoney" : "money"}

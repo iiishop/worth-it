@@ -87,7 +87,7 @@ export function Valuation({
   item: ItemRecord;
   today: string;
 }) {
-  const v = computeItemValuation(item, today);
+  const v = computeItemValuation(item, today, useContext(Display).rates);
   return (
     v && (
       <small className="value">

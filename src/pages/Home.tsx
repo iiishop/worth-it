@@ -1,3 +1,5 @@
+import { currencies, type FxRecord } from "../domain/currency";
+import { refreshRate } from "../services/fxRates";
 import { type CashFlowRecord } from "../domain/cashflow";
 import { flowNames } from "./flowDraft";
 import { FlowDetail } from "./Ledger";
@@ -46,6 +48,7 @@ import { Editor } from "./Editor";
 import { commit, Conflict, startDraft, type Draft } from "./workflow";
 
 export type Snapshot = {
+  cache: FxRecord[];
   flows: CashFlowRecord[];
   items: ItemRecord[];
   owners: import("../domain/model").OwnerRecord[];
@@ -61,6 +64,7 @@ function useLibrary() {
     const query = liveQuery(() =>
       library.transaction("r", library.tables, async () => ({
         owners: await library.listOwners(),
+        cache: await library.fxCache.toArray(),
         flows: await library.cashFlows.toArray(),
         items: await library.items.toArray(),
         categories: await library.categories.orderBy("order").toArray(),
@@ -223,6 +227,16 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   }, [tab]);
   const today = useDay(),
     quiet = useQuiet();
+  const base = data?.settings.baseCurrency;
+  useEffect(() => {
+    if (!base) return;
+    for (const currency of currencies)
+      if (currency !== base)
+        void refreshRate(library, { currency, baseCurrency: base }).catch(
+          () => {},
+        );
+  }, [base, today]);
+  const cache = stored?.cache.filter((r) => r.baseCurrency === base) ?? [];
   const item = data?.items.find((i) => i.id === id);
   const [restored, focusRestored] = useState<string>();
   useBack(() => navigate("统计"), !!slice && !id && !draft);
@@ -325,7 +339,9 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
           ? sameFlow(flows.get(r.flow.id), r.flow)
           : r.change
             ? sameItem(rows.get(r.change.after.id), r.change.after)
-            : !r.removed || !rows.has(r.removed.id),
+            : !r.removed ||
+              (r.removed.baseCurrency === stored.settings.baseCurrency &&
+                !rows.has(r.removed.id)),
       ),
     );
   }, [stored]);
@@ -453,7 +469,12 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
           "rw",
           [library.cashFlows, library.items, library.settings, library.owners],
           async () => {
-            if (await library.cashFlows.get(row.id)) throw new Conflict();
+            if (
+              row.baseCurrency !== (await library.preferences()).baseCurrency ||
+              (await library.cashFlows.get(row.id)) ||
+              (await library.items.get(row.id))
+            )
+              throw new Conflict();
             await library.saveCashFlow(row);
           },
         ),
@@ -693,6 +714,8 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     <Display.Provider
       value={{
         owners: data.owners,
+        rates: Object.fromEntries(cache.map((r) => [r.currency, r.rateToBase])),
+        dates: Object.fromEntries(cache.map((r) => [r.currency, r.date])),
         baseCurrency: data.settings.baseCurrency,
         currencySymbol: data.settings.currencySymbol,
         categories: data.categories,

@@ -12,7 +12,7 @@ const seed = {
   JPY: 41000,
   HKD: 850000,
 };
-function fallback(from: Currency, to: Currency) {
+export function fallback(from: Currency, to: Currency) {
   const n = (BigInt(seed[from]) * 1000000000000n) / BigInt(seed[to]);
   const digits = n.toString().padStart(13, "0");
   return digits.slice(0, -12) + "." + digits.slice(-12);

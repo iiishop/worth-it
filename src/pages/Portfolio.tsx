@@ -16,7 +16,12 @@ export function Portfolio({
   open: (id: string) => void;
 }) {
   const [mode, set] = useState<"premium" | "retention">("retention");
-  const v = computePortfolioValuation(items, today, mode);
+  const v = computePortfolioValuation(
+    items,
+    today,
+    mode,
+    useContext(Display).rates,
+  );
   if (!v.totalActiveCount) return null;
   return (
     <section className="valuation">
