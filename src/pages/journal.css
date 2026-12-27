@@ -726,3 +726,18 @@ main .receipts .toast .grow {
     flex-basis: 100%;
   }
 }
+
+/* Keep both selectors ahead of source tools without stacking the home
+   rail's outer margin on top of the editor's field spacing. */
+.body:not(:has(.scanReceipt, .scanOffer, .linkEntry[aria-expanded="true"]))
+  > :is(.flowChoice, .flowChoice + .modes) {
+  order: -3;
+}
+.body > .flowChoice + .modes {
+  margin-block: 0;
+}
+@media (min-height: 561px) and (max-height: 800px) {
+  .sheet .body:has(> .flowChoice):not(:has(.scanReceipt)) {
+    gap: 8px;
+  }
+}
