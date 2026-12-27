@@ -116,6 +116,60 @@ const title = /(?:^|\s)(?:证券|股票|基金)?名称[:\s]*([^\s]+)/;
 const nameToken =
   /^(?=.*[\p{Script=Han}A-Za-z])[\p{Script=Han}A-Za-z0-9().-]{2,32}$/u;
 
+function securityName(name: string) {
+  return (
+    /^(?=.*\p{L})[\p{L}\d().&·+\- ]+$/u.test(name) &&
+    !personal.test(name) &&
+    !isPrivateOrderText(name) &&
+    !/(?:持仓|持有|数量|代码|份额|市值|成本|推荐|自选|历史|关注)/.test(name)
+  );
+}
+
+// Resolve the two identity axes before reading labelled measures. The
+// identity may be a single line, two boxes or a vertical stack.
+function cardIdentity(rows: ReturnType<typeof visualRows>, i: number) {
+  const row = rows[i];
+  const next = rows[i + 1];
+  if (!next || next.excluded || row.excluded) return;
+  const line = row.line.normalize("NFKC").trim();
+  const symbolPattern = /^(?:[A-Z]{1,6}(?:\.[A-Z])?|\d{5,6})$/;
+  const words = line.split(/\s+/);
+  const second = next.line
+    .normalize("NFKC")
+    .trim()
+    .replace(/^(?:证券|股票|基金|标的)?代码[:\s]*/, "");
+  const vertical =
+    symbolPattern.test(second) ||
+    (symbolPattern.test(line) && securityName(second));
+  const parts = vertical ? [line, second] : words;
+  const last = parts.at(-1)!;
+  const reverse =
+    symbolPattern.test(last) &&
+    (!symbolPattern.test(parts[0]) || /^\d/.test(last));
+  const symbol = reverse ? last : parts[0];
+  const name = (reverse ? parts.slice(0, -1) : parts.slice(1))
+    .join(" ")
+    .replace(/^(?:证券|股票|基金)名称[:\s]*/, "");
+  const rowEnd = vertical ? i + 1 : i;
+  const measure = rows[rowEnd + 1];
+  if (
+    !measure ||
+    measure.excluded ||
+    !symbolPattern.test(symbol) ||
+    !securityName(name) ||
+    !/^(?:当前|目前)?(?:持仓|持有|份额|股数|数量|市值|成本|单位成本|现价|最新价)/.test(
+      measure.line,
+    )
+  )
+    return;
+  const item = instrument(
+    symbol,
+    /基金/.test(line + (vertical ? next.line : "")) ? "基金" : "",
+  );
+  if (!item) return;
+  return { item, name, rowEnd };
+}
+
 function instrument(
   symbol: string,
   hint: string,
@@ -231,7 +285,7 @@ function readBlock(
   const name =
     body[0].match(title)?.[1] ??
     text.match(/(?:^|\n)(?:证券|股票|基金)名称[:\s]*([^\s]+)/)?.[1];
-  if (name && nameToken.test(name)) row.name = name;
+  if (name && securityName(name)) row.name = name;
   const costMatch = text.match(costField);
   let costStart = 0;
 
@@ -316,7 +370,7 @@ function tableRow({ values, fund, cells }: RecordCells) {
   const row = instrument(values.get("symbol") ?? "", fund ? "基金" : "");
   if (!row) return;
   const name = values.get("name");
-  if (name && nameToken.test(name)) row.name = name;
+  if (name && securityName(name)) row.name = name;
   else note(row, "请核对证券名称");
   const units = new Set<Currency>();
   const number = (key: "cost" | "quote" | "value") => {
@@ -469,6 +523,18 @@ export function parseHoldingScreenshot({
       finish();
       list.flush(result);
 
+      continue;
+    }
+    const identity = !privateSection && cardIdentity(rows, i);
+    if (identity) {
+      finish();
+      current = {
+        row: identity.item,
+        cells: rows.slice(i, identity.rowEnd + 1).flatMap((r) => r.cells),
+        explicit: true,
+        body: ["证券名称 " + identity.name],
+      };
+      i = identity.rowEnd;
       continue;
     }
     const match = text.match(code);

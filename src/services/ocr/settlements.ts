@@ -6,9 +6,9 @@ import type {
 } from "../orderScreenshotTypes";
 import { baselines } from "../receiptLayout";
 import { priceParts } from "../priceLayout";
-import { orderCurrency } from "../screenshotPrice";
+import { comparableAmounts } from "../screenshotPrice";
 import { toFen } from "../shareText";
-import { benefit, shipping, original } from "./evidence";
+import { benefit, shipping, original } from "./fields";
 
 // No correction of arbitrary words, numbers, currency codes or merchant
 // names. Only a measure with an intact semantic stem can have a damaged
@@ -48,7 +48,7 @@ function readPair(row: OcrLine[]) {
     role,
     label,
     amount,
-    unit: orderCurrency(parts),
+    markers: parts.markers,
     cents,
     digits,
     negative,
@@ -76,8 +76,7 @@ export function reconcileColumn(rows: OcrLine[], mask: ReadonlySet<OcrLine>) {
       Math.max(box.height, right.height)
     );
   });
-  if (!aligned || new Set(pairs.map((p) => p.unit).filter(Boolean)).size > 1)
-    return;
+  if (!aligned || !comparableAmounts(...pairs)) return;
   if (gross.cents - saving.cents + (fee?.cents ?? 0) !== paid.cents) return;
   // Only rewrite parser-owned working cells. The numeric observations,
   // source rectangles, original input, statuses and privacy mask survive.

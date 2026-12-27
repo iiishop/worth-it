@@ -1,5 +1,5 @@
 import type { priceParts } from "./priceLayout";
-import { fromHundredths, type Currency } from "../domain/currency";
+import { currencies, fromHundredths, type Currency } from "../domain/currency";
 import type {
   OcrResult,
   OrderScreenshotParseResult,
@@ -17,6 +17,8 @@ const units = new Map<string, Currency>([
   ["元", "CNY"],
   ["RMB", "CNY"],
   ["CNY", "CNY"],
+  ["CN¥", "CNY"],
+  ["JP¥", "JPY"],
   ["JPY", "JPY"],
   ["日元", "JPY"],
   ["日圆", "JPY"],
@@ -55,6 +57,22 @@ export function orderCurrency({
   if (markers.includes("¥") && unit !== "JPY" && unit !== "CNY") return;
   if (markers.includes("$") && unit !== "USD" && unit !== "HKD") return;
   return unit;
+}
+
+// Arithmetic is valid only if the intersection of permitted units is
+// nonempty. This never supplies a guessed currency to the draft.
+export function comparableAmounts(
+  ...values: ({ markers: string[] } | undefined)[]
+) {
+  const markers = values.flatMap((value) => value?.markers ?? []);
+  return currencies.some(
+    (unit) =>
+      orderCurrency({
+        markers: [...markers, unit],
+        digits: "1",
+        markerOnly: false,
+      }) === unit,
+  );
 }
 
 export function screenshotPrice(order: Price, target: Currency): number | null;

@@ -60,11 +60,7 @@ export function cardProperties(body: string[], symbol: string) {
         .some((t) => measure(t))
     )
       return;
-    if (
-      key.role === "name" &&
-      (!/^(?:证券|基金|股票)/.test(key.text) || /\s/.test(value))
-    )
-      return;
+    if (key.role === "name" && !/^(?:证券|基金|股票)/.test(key.text)) return;
     values.set(key.role, value);
   }
   if (values.has("name") && values.size > 2) return values;
@@ -112,14 +108,24 @@ function tokenize(text: string) {
   }
   return parts;
 }
-function columns(cells: OcrLine[], level: number) {
-  return cells.flatMap(({ text, box }) => {
+function columns(cells: OcrLine[], level: number, retainUnknown = false) {
+  return cells.flatMap<Column>(({ text, box }) => {
     const labels = text
       .normalize("NFKC")
       .replace(/\s|\([^()]*\)/g, "")
       .split(/[\/|\n]/);
     return labels.flatMap((label, index) => {
       const parts = tokenize(label);
+      if (!parts.length && retainUnknown)
+        return [
+          {
+            role: "other" as const,
+            text: label,
+            level: level + index,
+            x: box.x,
+            width: box.width,
+          },
+        ];
       return parts.map((p, j) => ({
         ...p,
         level: level + index,
@@ -168,7 +174,8 @@ function nearest<T extends { x: number; width: number }>(
 
 function mapCells(cols: Column[], cells: OcrLine[]) {
   const values =
-    cells.length === cols.length
+    cells.length === cols.length ||
+    (cells.length > 1 && cols.at(-1)!.x >= cells[1].box.x)
       ? cells.map((c) => ({ ...c, text: c.text.normalize("NFKC").trim() }))
       : tokens(cells);
   const map = new Map<Role, string>();
@@ -213,7 +220,15 @@ function mapCells(cols: Column[], cells: OcrLine[]) {
     const occupied = new Set<Column>();
     for (const { text, box } of values) {
       const col = nearest(cols, box);
-      if (!col || occupied.has(col)) return;
+      if (!col || col.role === "other") continue;
+      if (occupied.has(col)) {
+        // A split issuer name may occupy several boxes in one column.
+        // Ambiguous measures invalidate that cell only.
+        const prior = map.get(col.role);
+        if (col.role === "name" && prior) map.set(col.role, prior + " " + text);
+        else map.delete(col.role);
+        continue;
+      }
       occupied.add(col);
       map.set(col.role, text);
     }
@@ -241,7 +256,7 @@ export function readGrid(
   const matrix: OcrLine[][] = [];
   for (let i = start; i < rows.length; i++) {
     const row = rows[i];
-    if (stop(row) || !row.cells.length) break;
+    if (stop(row) || row.excluded || !row.cells.length) break;
     const cells =
       row.cells.length > 1
         ? [...row.cells]
@@ -260,7 +275,13 @@ export function readGrid(
         box: cells[1].box,
       });
     }
-    const key = columns(cells.slice(0, 1), 0);
+    const key = columns(
+      cells.slice(0, 1),
+      0,
+      vertical.length > 0 &&
+        cells.length === matrix[0]?.length + 1 &&
+        /^\p{L}+$/u.test(cells[0].text),
+    );
     if (
       key.length !== 1 ||
       cells.length < 2 ||
@@ -304,14 +325,40 @@ export function readGrid(
     }
     return { records, end: start + matrix.length };
   }
-  let cols = raw;
+  let cols = columns(first.cells, 0, true);
   end++;
   const second = rows[end];
   if (second && !stop(second)) {
-    const next = columns(second.cells, 1);
-    if (next.length && valid([...cols, ...next])) {
-      cols = [...cols, ...next];
-      end++;
+    const children = columns(second.cells, 0);
+    // In a grouped header, more specific leaf labels replace a parent
+    // spanning their x interval. In a stacked header, each level owns a
+    // separate data baseline. Distinguish them by the next body row.
+    if (children.length) {
+      const leaves = [
+        ...cols.filter(
+          (c) =>
+            !children.some(
+              (d) =>
+                Math.abs(c.x - d.x) < Math.min(c.width, d.width) / 2 ||
+                (d.x > c.x && d.x + d.width <= c.x + c.width),
+            ),
+        ),
+        ...children,
+      ].sort((a, b) => a.x - b.x);
+      const body = rows[end + 1]?.cells ?? [];
+      const stacked = [...cols, ...children.map((c) => ({ ...c, level: 1 }))];
+      if (
+        valid(leaves) &&
+        (!valid(stacked) ||
+          (body.length >= leaves.length &&
+            leaves.length > Math.max(cols.length, children.length)))
+      ) {
+        cols = leaves;
+        end++;
+      } else if (valid(stacked)) {
+        cols = stacked;
+        end++;
+      }
     }
   }
   if (!valid(cols)) return;
@@ -321,7 +368,13 @@ export function readGrid(
     const bands = rows.slice(end, end + levels);
     if (
       bands.length !== levels ||
-      bands.some((r) => stop(r) || columns(r.cells, 0).length)
+      bands.some(
+        (r) =>
+          stop(r) ||
+          columns(r.cells, 0).some(
+            (c) => c.role === "symbol" || c.role === "name",
+          ),
+      )
     )
       break;
     const values = new Map<Role, string>();

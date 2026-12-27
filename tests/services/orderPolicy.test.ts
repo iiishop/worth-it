@@ -106,7 +106,7 @@ it("allows a verified merchant following a destination without borrowing its pla
     "实付 ¥88",
   );
   expect(r).toMatchObject({
-    channel: "京东",
+    channel: null,
     storeName: "京东自营",
     name: "合成 1号耳机",
     purchasePriceCents: 8800,
@@ -134,7 +134,7 @@ it("收货地址中含平台和类别", () =>
 it("联系方式后保留商户", () =>
   expect(
     order("联系方式", "幻星丁", "京东超市", "合成耳机", "实付 ¥88"),
-  ).toMatchObject({ name: "合成耳机", channel: "京东" }));
+  ).toMatchObject({ name: "合成耳机", channel: null }));
 it("区号与手机同行", () =>
   expect(
     JSON.stringify(
