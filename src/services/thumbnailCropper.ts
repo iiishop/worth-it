@@ -38,6 +38,7 @@ const grid = 96;
 export function refineThumbnail(
   region: Square,
   pixels: Uint8ClampedArray,
+  fullSlot = false,
 ): Square | null {
   let left = grid,
     top = grid,
@@ -79,6 +80,7 @@ export function refineThumbnail(
       right = i + 1;
     }
   }
+  if (fullSlot) return count > n * 0.08 ? region : null;
   if (Math.min(right - left, bottom - top) < grid * 0.24) return null;
   const side = Math.min(grid, Math.max(right - left, bottom - top) + 6);
   const scale = region.size / grid;
@@ -99,6 +101,7 @@ export async function cropThumbnail(
   sourceDataUrl: string,
   box: NormalizedBox | null,
   mode: RecognitionMode = "order_screenshot",
+  fullSlot = false,
 ) {
   if (
     !box ||
@@ -142,6 +145,7 @@ export async function cropThumbnail(
     const refined = refineThumbnail(
       region,
       ctx.getImageData(0, 0, grid, grid).data,
+      fullSlot,
     );
     if (!refined) return null;
     draw(ctx, refined, Math.min(1024, refined.size));

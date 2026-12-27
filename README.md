@@ -6,9 +6,9 @@
 每一触，都有弹簧与马达的回响。
 
 [![CI](https://github.com/iiishop/worth-it/actions/workflows/ci.yml/badge.svg)](https://github.com/iiishop/worth-it/actions/workflows/ci.yml)
-![Android 7+](https://img.shields.io/badge/Android-7%2B-195645?logo=android&logoColor=white)
-![React](https://img.shields.io/badge/React-19-356688?logo=react&logoColor=white)
-![Local first](https://img.shields.io/badge/Local--first-IndexedDB-8B5B29)
+![Android 7+](https://img.shields.io/badge/Android-7%2B-3055D6?logo=android&logoColor=white)
+![React](https://img.shields.io/badge/React-19-6441C5?logo=react&logoColor=white)
+![Local first](https://img.shields.io/badge/Local--first-IndexedDB-005977)
 
 [下载 Android 版](https://github.com/iiishop/worth-it/releases) · [快速上手](#三步看懂一件物品) · [本地构建](#本地构建) · [English](#worthit-in-english)
 
@@ -16,6 +16,14 @@
 
 > 一副 ¥320 的耳机，陪你走过 400 天，最后卖了 ¥120。<br>
 > **这 400 天的音乐，每天花了 ¥0.50。**
+
+## v1.1.0 · 从一张图开始
+
+从相册把订单截图分享给记物，或打开「记一物 → 订单截图 / 拍物识图」。Android 安装包内置中文识字与物体标签模型，**断网也能识别，无需配置云端 AI，截图不会上传**。扫描光束经过缩图后，核对实付、日期和名称。标题可能截断或识错，手改过的字段会保留。保存前检查裁出的封面，避开地址与订单号。
+
+- **一件礼物值多少？** 切换归属、按标签查找，或在详情更新现价。估算市值只计算已填现价的在役物品，未填价不会算作亏损。
+- **从暗夜钛金到冷调瓷白**　切换外观或跟随系统。滚轮金额、原位展开和图表动效支持减弱动态效果。
+- **升级**　Android 启动后按 12 小时间隔检查 GitHub 正式版。下载前由你确认，默认最多 16 路，校验 SHA-256 后交给系统安装器。网页预览支持手填与选封面。
 
 ## 三步看懂一件物品
 
@@ -25,15 +33,15 @@
 
 | 日常记录 | 看懂投入 | 留在自己手里 |
 | --- | --- | --- |
-| **贴链接** · 从淘宝、京东、拼多多等分享文案取线索，公开页面可用时补充标题、封面和参考价。遇到登录或验证即停，实付由你确认。 | **日均成本** · 按本地日历计天，最少一天。未来购买暂不计入。全库日均加总每件已舍入到分的日均。 | **离线物品库** · 无需账号。可自定义分类与配色，删除分类时物品迁往「其他」。 |
-| **KitesMotion + Haptics** · 卡片原位展开、滚轮数字、弹簧分段和可关闭的 Android 触觉反馈，支持减弱动效。 | **回血与趋势** · 购入减回血得到净成本。环图和趋势按购入额统计，按年、月追溯，比较最值与最贵 Top 5。 | **本地备份** · 导出 v2 JSON，兼读 v1。替换前核对日期、数量和偏好。货币符号只改变显示。 |
+| **贴链接** · 从淘宝、京东、拼多多等分享文案取线索，公开页面可用时补充标题、封面和参考价。遇到登录或验证即停，实付由你确认。 | **日均成本** · 按本地日历计天，最少一天。未来购买暂不计入。全库日均先按精确分数相加，再统一四舍五入到分。单品正日均不足一分显示「&lt; ¥0.01」。 | **离线物品库** · 无需账号。可自定义分类与配色，删除分类时物品迁往「其他」。 |
+| **KitesMotion + Haptics** · 卡片原位展开、滚轮数字、弹簧分段和可关闭的 Android 触觉反馈，支持减弱动效。 | **回血与趋势** · 购入减回血得到净成本。环图和趋势按购入额统计，按年、月追溯，比较最值与最贵 Top 5。 | **本地备份** · 导出 v3 JSON，兼读 v1 / v2。替换前核对日期、数量和偏好。货币符号只改变显示。 |
 
 ### 安装与备份
 
 在 [GitHub Releases](https://github.com/iiishop/worth-it/releases) 选择已发布版本，下载 APK 和同版 `SHA256SUMS`。核对 SHA-256 后在 Android 打开 APK，按系统提示安装。建议使用更新的 Android System WebView。换设备、卸载或更换签名证书前，先在「设置 → 本地备份」导出并妥善保存。
 
 - 本机数据库包含记录与本地照片。解析或刷新链接时会请求公开页面，显示网络封面时会联系图片来源。离线时外链可能不可用。
-- 备份为**明文**，含备注、照片与设置，外链只保存地址。确认恢复会替换整个本机库，无法撤销。草稿与撤销仅当前会话有效。
+- 备份为**明文**，含备注、封面、归属、标签、本机推荐历史与设置，外链只保存地址。确认恢复会替换整个本机库，无法撤销。草稿与撤销仅当前会话有效。
 
 ## 本地构建
 
@@ -71,7 +79,13 @@ cd android
 
 ## WorthIt in English
 
-**What did a year of daily use really cost?** WorthIt is a local-first Android inventory built with React, TypeScript, Motion and Capacitor. Track purchases, subtract resale proceeds, and compare daily costs. Tap a spending category or a month to see the actual items behind it.
+**What did a year of daily use really cost?** WorthIt is a local-first Android inventory built with React, TypeScript, Motion and Capacitor. Track purchases, subtract resale proceeds, and compare daily costs. The library total sums exact daily fractions before rounding once. Tap a spending category or a month to see the actual items behind it.
+
+### New in v1.1.0
+
+Share a receipt screenshot or photograph an item on Android. **Bundled Chinese OCR and object labeling work entirely offline.** No cloud AI setup or screenshot uploads. Check truncated titles and amounts, then fine-tune the cover crop before saving. Local tag suggestions learn from your library.
+
+Switch between your own items and gifts. Compare your original spend with the estimated market value of active items that have a reference price. Obsidian Glass and Cool Studio themes support system appearance and reduced motion. Android checks GitHub for stable releases every 12 hours and verifies the APK checksum before opening the system installer.
 
 Download a signed APK from [Releases](https://github.com/iiishop/worth-it/releases) and check its SHA-256 before installation. No account is required. Product previews use public metadata and stop at access checks. Remote covers may require a connection. Export a plain-text JSON backup before uninstalling or restoring. A confirmed restore replaces the local library.
 

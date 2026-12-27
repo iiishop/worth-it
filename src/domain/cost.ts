@@ -80,6 +80,25 @@ function record(
   totals.net = add(totals.net, net);
   map.set(key, totals);
 }
+function gcd(a: bigint, b: bigint) {
+  while (b !== 0n) [a, b] = [b, a % b];
+  return a;
+}
+// Group identical day counts before combining the fractions. Only the
+// portfolio total is rounded, with the same tie rule as individual items.
+function roundedDaily(totals: Map<number, bigint>) {
+  let numerator = 0n,
+    denominator = 1n;
+  for (const [days, net] of totals) {
+    const divisor = BigInt(days);
+    const common = gcd(denominator, divisor);
+    numerator = numerator * (divisor / common) + net * (denominator / common);
+    denominator *= divisor / common;
+  }
+  const magnitude = numerator < 0n ? -numerator : numerator;
+  const rounded = (2n * magnitude + denominator) / (2n * denominator);
+  return Number(numerator < 0n ? -rounded : rounded);
+}
 export function summary(
   items: readonly ItemRecord[],
   today: string,
@@ -89,8 +108,8 @@ export function summary(
     tags = new Map<string, Totals>();
   let investment = 0,
     resale = 0,
-    active = 0,
-    daily = 0;
+    active = 0;
+  const dailyByDays = new Map<number, bigint>();
   const groups = new Map<string, number>(),
     periods = new Map<string, number>();
   const entries = [];
@@ -107,7 +126,7 @@ export function summary(
     investment = add(investment, item.purchasePrice);
     resale = add(resale, item.purchasePrice - c.net);
     active += Number(item.status === "active");
-    daily = add(daily, c.daily);
+    dailyByDays.set(c.days, (dailyByDays.get(c.days) ?? 0n) + BigInt(c.net));
     accumulate(groups, item.categoryId, item.purchasePrice);
     accumulate(periods, item.purchaseDate.slice(0, 7), item.purchasePrice);
     entries.push({ id: item.id, price: item.purchasePrice, ...c });
@@ -117,7 +136,7 @@ export function summary(
     resale,
     net: investment - resale,
     active,
-    daily,
+    daily: roundedDaily(dailyByDays),
     ownerBreakdown: shares(
       new Map([...owners].map(([id, t]) => [id, t.investment])),
       investment,

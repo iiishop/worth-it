@@ -4,7 +4,11 @@ import tailwind from "@tailwindcss/vite";
 export default defineConfig({
   plugins: [react(), tailwind()],
   build: {
-    rollupOptions: { output: { manualChunks: { storage: ["dexie", "zod"] } } },
+    rollupOptions: {
+      output: {
+        manualChunks: { storage: ["dexie", "zod"], motion: ["motion/react"] },
+      },
+    },
   },
   test: {
     coverage: {
@@ -14,6 +18,7 @@ export default defineConfig({
         "src/services/appUpdater.ts",
         "src/services/releaseHttp.ts",
         "src/services/orderScreenshotParser.ts",
+        "src/services/orderScope.ts",
         "src/services/orderScreenshotPrivacy.ts",
       ],
       thresholds: { 100: true },

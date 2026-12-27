@@ -136,3 +136,38 @@ it("breaks equal spending and frequency ties by stable identifiers", () => {
     "other",
   ]);
 });
+
+it.each([
+  [6, 120],
+  [4, 80],
+])(
+  "rounds 200 items at %i cents over ten days only after summing",
+  (purchasePrice, expected) => {
+    const rows = Array.from({ length: 200 }, (_, id) => ({
+      ...item,
+      id: String(id),
+      purchasePrice,
+      purchaseDate: "2024-02-20",
+    }));
+    expect(summary(rows, today).daily).toBe(expected);
+  },
+);
+it("rounds a negative half-cent away from zero after adding unlike denominators", () => {
+  expect(
+    summary(
+      [
+        { ...item, purchasePrice: 1, purchaseDate: "2024-02-27" },
+        {
+          ...item,
+          id: "b",
+          status: "sold",
+          purchaseDate: "2024-02-24",
+          purchasePrice: 0,
+          resalePrice: 5,
+          soldDate: today,
+        },
+      ],
+      today,
+    ).daily,
+  ).toBe(-1);
+});

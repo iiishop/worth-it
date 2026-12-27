@@ -27,6 +27,7 @@ it("seeds once, persists edits and protects category references across connectio
     currencySymbol: "¥",
     hapticsEnabled: true,
     downloadLanes: 16,
+    themeMode: "dark",
   });
   await db.saveCategory(custom);
   await db.saveCategory({ ...custom, name: "旅途" });
@@ -140,7 +141,8 @@ it("previews v3 and legacy v1/v2 without writing, then restores each", async () 
   await db.saveCategory(custom);
   await db.saveItem({ ...item, categoryId: custom.id });
   const current = await db.exportBackup();
-  const { exportedAt, owners, tagAffinity, ...snapshot } = JSON.parse(current);
+  const { exportedAt, owners, tagAffinity, categoryAffinity, ...snapshot } =
+    JSON.parse(current);
   expect(snapshot.version).toBe(3);
   expect(exportedAt).toBe("2026-12-26T20:00:00.000Z");
   const { tags, ownerId, ...oldItem } = snapshot.items[0];
@@ -254,12 +256,17 @@ it("upgrades legacy preferences and all three backup formats without losing upda
   await db.initialize();
   const legacy = { currencySymbol: "$", hapticsEnabled: false };
   await db.settings.put(legacy, "app");
-  expect(await db.preferences()).toEqual({ ...legacy, downloadLanes: 16 });
+  expect(await db.preferences()).toEqual({
+    ...legacy,
+    downloadLanes: 16,
+    themeMode: "dark",
+  });
   const snapshot = JSON.parse(await db.exportBackup());
   snapshot.settings = legacy;
   for (const version of [3, 2, 1]) {
     if (version === 2) {
       delete snapshot.owners;
+      delete snapshot.categoryAffinity;
       delete snapshot.tagAffinity;
     }
     if (version === 1) delete snapshot.exportedAt;
@@ -269,6 +276,7 @@ it("upgrades legacy preferences and all three backup formats without losing upda
   const updated = {
     ...legacy,
     downloadLanes: 4 as const,
+    themeMode: "system" as const,
     ignoredUpdateVersion: "1.2.0",
     lastUpdateCheckAt: 123,
   };

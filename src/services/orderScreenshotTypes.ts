@@ -24,6 +24,7 @@ export type OrderCategoryId =
   "digital" | "clothes" | "home" | "peripheral" | "daily" | "hobby" | "other";
 
 export interface OrderScreenshotParseResult {
+  reviewReason: import("./orderScope").ReviewReason | null;
   recognitionMode: RecognitionMode;
   imageLabels: ImageLabel[]; // filtered summary only
   name: string | null;

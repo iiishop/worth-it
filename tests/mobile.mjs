@@ -44,8 +44,9 @@ async function scenario(width, height, quiet) {
       });
   }
   const share = find(".layer:not([inert]) .paste textarea");
-  const paste = (text) =>
-    share.evaluate((el, value) => {
+  const paste = async (text) => {
+    if (!(await share.isVisible())) await click("粘贴商品链接");
+    return share.evaluate((el, value) => {
       const clipboardData = new DataTransfer();
       clipboardData.setData("text/plain", value);
       el.dispatchEvent(
@@ -56,6 +57,7 @@ async function scenario(width, height, quiet) {
         }),
       );
     }, text);
+  };
   const card = find(".card").filter({ hasText: "耳机" });
   let price = 279;
   await page.route("https://item.jd.com/**", (route) => {
@@ -173,9 +175,26 @@ async function scenario(width, height, quiet) {
   await click("保存");
   await page.getByRole("heading", { name: "旅行耳机" }).waitFor();
   price = 198;
+  const rates = () => find(".dailyPair .sr-only").allTextContents();
+  assert.deepEqual(await rates(), ["¥320.00", "¥41.00"]);
   await click("刷新现价");
+  await button("采用现价").waitFor();
+  assert.deepEqual(await rates(), ["¥320.00", "¥122.00"]);
+  assert.deepEqual(await find(".pricePreview .sr-only").allTextContents(), [
+    "¥279.00",
+    "¥198.00",
+    "−¥81.00",
+    "−¥122.00",
+  ]);
+  await capture("candidate");
+  await click("取消");
+  assert.deepEqual(await rates(), ["¥320.00", "¥41.00"]);
+  assert.equal(await find(".valuePanel dd .sr-only").textContent(), "¥279.00");
+  await click("刷新现价");
+  await click("采用现价");
   await page.getByText("现价已更新").waitFor();
   assert.ok((await find("dd .sr-only").allTextContents()).includes("¥198.00"));
+  assert.deepEqual(await rates(), ["¥320.00", "¥122.00"]);
   if (width === 390 || quiet) {
     await find(".detail").evaluate((el) => (el.scrollTop = 0));
     const session = await page.context().newCDPSession(page);

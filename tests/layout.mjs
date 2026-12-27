@@ -161,8 +161,10 @@ export async function layout(browser, url, width, height) {
     await tap("取消");
   }
   await tap("编辑");
+  await tap("粘贴商品链接");
   const paste = find(".sheet .paste textarea");
   await paste.fill("https://item.jd.com/blocked");
+  await tap("完成");
   const warning = page.getByText(/新链接未读取到价格和图片/);
   await warning.waitFor();
   await warning.evaluate((el) => el.scrollIntoView({ block: "center" }));
@@ -174,10 +176,12 @@ export async function layout(browser, url, width, height) {
     await settle();
     await tap("继续填写");
     await settle();
+    await tap("粘贴商品链接");
     check(
       (await paste.inputValue()) === "https://item.jd.com/blocked",
       "draft",
     );
+    await tap("完成");
     await tap("关闭");
   } else {
     errors.push("close");
