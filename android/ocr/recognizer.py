@@ -6,14 +6,40 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+import numpy as np
 import onnx
 import paddle2onnx
 import yaml
 
-from bundle import fetch, pack, verify
+from onnx import TensorProto, helper, numpy_helper
+
+from bundle import fetch, verify
 
 SOURCE = "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/v3.0.3"
 MODEL = "https://paddle-model-ecology.bj.bcebos.com/paddlex/official_inference_model/paddle3.0.0/PP-OCRv5_mobile_rec_infer.tar"
+
+
+def pack_recognizer(source, dest):
+    """Store large weight tensors in binary16, retaining FP32 operator inputs."""
+    model = onnx.load(source)
+    for node in model.graph.node:
+        if node.op_type != "Constant":
+            continue
+        tensor = node.attribute[0].t
+        if (
+            tensor.data_type != TensorProto.FLOAT
+            or len(tensor.dims) < 2
+            or len(tensor.raw_data) < 4096
+        ):
+            continue
+        output = node.output[0]
+        name = output + "__fp16"
+        with np.errstate(over="raise", invalid="raise"):
+            weights = numpy_helper.to_array(tensor).astype(np.float16)
+        model.graph.initializer.append(numpy_helper.from_array(weights, name))
+        node.CopyFrom(helper.make_node("Cast", [name], [output], to=TensorProto.FLOAT))
+    onnx.checker.check_model(model)
+    onnx.save(model, dest)
 
 
 def bundle_recognizer(output):
@@ -47,9 +73,9 @@ def bundle_recognizer(output):
         if shape[-1].dim_value != len(alphabet) + 2:
             raise ValueError("CTC output must include blank and space")
         packed = root / "rec.onnx"
-        pack(graph, packed)
+        pack_recognizer(graph, packed)
         model = verify("rec", packed.read_bytes(),
-                       "09afd277dce4490178bf500aaebf56836cbf86e60b7912fe61e130d203a0e0b3")
+                       "2aa792e3574a88841fe2c088ace790baa574292dd8a3c4e162da8ffa84bd0523")
     output.mkdir(parents=True, exist_ok=True)
     (output / "rec.onnx").write_bytes(model)
     (output / "keys.txt").write_bytes(keys)

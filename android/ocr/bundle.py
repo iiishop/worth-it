@@ -109,7 +109,7 @@ def bundle(output):
             )
     (output / "NOTICE").write_text(
         "PaddleOCR ch_PP-OCRv4_det and PP-OCRv5_mobile_rec, converted to ONNX with "
-        "INT8 weight storage by WorthIt. See PaddleOCR-LICENSE and PaddleOCR-v5-LICENSE.\n"
+        "INT8 detector and FP16 recognizer weight storage by WorthIt. See PaddleOCR-LICENSE and PaddleOCR-v5-LICENSE.\n"
         "ONNX Runtime 1.22.0. See ONNXRuntime-LICENSE and ONNXRuntime-ThirdPartyNotices.\n",
         encoding="utf-8",
     )
