@@ -54,6 +54,7 @@ export function Tickets({
   const [confirm, ask] = useState<{
     text: string;
     label: string;
+    waiver?: { date: string; restoreFocus: () => HTMLElement | null };
     run: () => Promise<void>;
   }>();
   const [manual, setManual] = useState<{ scope: string; value: string }>();
@@ -434,7 +435,10 @@ export function Tickets({
                   </small>
                   {history.map((h) => (
                     <div key={h.periodKey} className="payLine">
-                      <span>
+                      <span
+                        tabIndex={h.reversed && h.refund === h.amount ? 0 : -1}
+                        role="status"
+                      >
                         {h.date}
                         <small>
                           {h.skipped
@@ -460,18 +464,30 @@ export function Tickets({
                         <button
                           className="soft"
                           disabled={busy}
-                          onClick={() =>
-                            confirmAction(
-                              "确认取消分摊",
-                              r.name +
-                                " · " +
-                                h.date +
-                                " 本期未付？取消后整期成本归零，保留原流水和冲正记录，不再补记，不影响其他期次。此操作无法撤销。",
-                              async () => {
-                                await cancelChargeShare(library, h);
+                          onClick={({ currentTarget: button }) => {
+                            const status =
+                              button.parentElement!.querySelector<HTMLElement>(
+                                '[role="status"]',
+                              );
+                            let saved = false;
+                            report("");
+                            ask({
+                              label: "确认取消分摊",
+                              text: r.name,
+                              waiver: {
+                                date: h.date,
+                                restoreFocus: () =>
+                                  saved || !button.isConnected
+                                    ? status
+                                    : button,
                               },
-                            )
-                          }
+                              run: async () => {
+                                await cancelChargeShare(library, h);
+                                saved = true;
+                              },
+                            });
+                            pulse();
+                          }}
                         >
                           取消本期分摊
                         </button>
@@ -542,28 +558,51 @@ export function Tickets({
       {confirm && (
         <Layer
           label="确认操作"
+          restoreFocus={confirm.waiver?.restoreFocus}
           blocked={busy}
           close={() => {
             if (!busy) ask(undefined);
           }}
         >
-          <div className="stack">
-            <h2>{confirm.text}</h2>
+          <div className={confirm.waiver ? "waiverConfirm" : "stack"}>
+            {confirm.waiver ? (
+              <>
+                <div className="waiverCopy">
+                  <h2>
+                    {confirm.text} · {confirm.waiver.date}
+                  </h2>
+                  <p>
+                    本期未付？成本将归零，无法撤销。保留流水与冲正，不补记，不影响其他期次。
+                  </p>
+                </div>
+                <button
+                  className="soft"
+                  disabled={busy}
+                  onClick={() => ask(undefined)}
+                >
+                  保留分摊
+                </button>
+              </>
+            ) : (
+              <h2>{confirm.text}</h2>
+            )}
             {error && <em role="alert">{error}</em>}
             <button
-              className="primary"
+              className={confirm.waiver ? "danger" : "primary"}
               disabled={busy}
               onClick={() => run(confirm.run)}
             >
               {confirm.label}
             </button>
-            <button
-              className="soft"
-              disabled={busy}
-              onClick={() => ask(undefined)}
-            >
-              取消
-            </button>
+            {!confirm.waiver && (
+              <button
+                className="soft"
+                disabled={busy}
+                onClick={() => ask(undefined)}
+              >
+                取消
+              </button>
+            )}
           </div>
         </Layer>
       )}
