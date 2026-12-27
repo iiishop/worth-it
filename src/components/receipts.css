@@ -40,6 +40,7 @@
 }
 :is(main, .chargeDock) .receipts.islands .island {
   background: var(--card) var(--ui-pane);
+  backdrop-filter: none;
   max-height: none;
   overflow: hidden;
   gap: 4px;

@@ -137,6 +137,28 @@ async function check(zone, stamp, date, time, width, price, light) {
   await tap("物品");
   await tap("账本");
   for (const key of ["极速记一笔", "午餐", "1", "8", "记一笔"]) await tap(key);
+  const island = page.locator(".islands .island").first();
+  await island.waitFor();
+  assert.equal(
+    await island.evaluate((el) => getComputedStyle(el).backdropFilter),
+    "none",
+  );
+  if (light) {
+    const bar = island.locator(".islandTrack i");
+    const changes = await bar.evaluate(async (el) => {
+      let updates = 0;
+      const observer = new MutationObserver(() => updates++);
+      observer.observe(el, { attributes: true, attributeFilter: ["style"] });
+      await new Promise((resolve) => setTimeout(resolve, 1600));
+      observer.disconnect();
+      return { updates, animations: el.getAnimations().length };
+    });
+    assert.equal(changes.animations, 0);
+    assert(
+      changes.updates >= 1 && changes.updates <= 2,
+      JSON.stringify(changes),
+    );
+  }
   const meal = page.locator(".journal .entry").filter({ hasText: "午餐" });
   await meal.waitFor();
   assert.ok((await meal.innerText()).includes(time));
