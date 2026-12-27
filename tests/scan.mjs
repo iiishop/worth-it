@@ -4,9 +4,12 @@ import assert from "node:assert/strict";
 const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const browser = await chromium.launch();
 try {
-  for (const [width, height, swap] of [
+  for (const [width, height, swap, refund] of [
     [320, 480, "payment"],
-    [360, 780, "refund"],
+    [360, 780, "manual-refund", ["当前状态 支付成功（已退款）"]],
+    [390, 844, "refund", ["当前状态 已退至原支付方式"]],
+    [320, 480, "refund", ["当前状态 支付成功", "实际退款 ¥18.50"]],
+    [412, 915, "refund", ["当前状态 支付成功", "已退金额 ¥18.50"]],
     [390, 844, "payment"],
     [320, 480, "takeout"],
     [390, 844, "camera"],
@@ -178,8 +181,8 @@ try {
       page.locator(".layer:not([inert]) input[name=" + n + "]");
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).last().click();
-    if (swap === "refund") {
-      async function bill(index, status) {
+    if (refund) {
+      async function bill(index, ...status) {
         if (index) {
           await page.evaluate((n) => window.sendImage("bill" + n), index);
           await click("用于当前草稿");
@@ -190,9 +193,10 @@ try {
             window.jobs[index](false, 1, [
               "支付宝",
               "账单详情",
-              status,
-              "商户全称 示例餐厅",
+              ...status,
               "实付 ¥18.50",
+              "商户全称",
+              "示例咖啡店",
               "付款时间 2026-02-03 09:05",
             ]),
           { index, status },
@@ -203,25 +207,43 @@ try {
       }
       await bill(0, "支付成功");
       assert.equal(await field("paid").inputValue(), "18.50");
-      await bill(1, "当前状态 支付成功（已退款）");
+      await bill(1, ...refund);
       assert.equal(await field("paid").inputValue(), "");
-      assert.equal(await field("name").inputValue(), "示例餐厅");
+      assert.equal(await field("name").inputValue(), "示例咖啡店");
       assert.equal(await field("date").inputValue(), "2026-02-03");
-      if (process.env.SCREENSHOTS)
+      if (process.env.SCREENSHOTS) {
+        await page.waitForTimeout(400);
         await page.screenshot({
-          path: process.env.SCREENSHOTS + "/refund-review.png",
+          path: process.env.SCREENSHOTS + "/" + width + "-refund-review.png",
         });
+      }
       await click("记一笔");
       await page
         .getByText(/请填写非负金额/)
         .first()
         .waitFor();
       assert.equal(await page.locator(".entry").count(), 0);
+      if (swap === "refund") {
+        // A hidden editor can conceal a committed row. Check the live
+        // ledger again in a fresh document with the same IndexedDB.
+        await page.reload();
+        await click("账本");
+        await page.locator(".journal").waitFor();
+        assert.equal(await page.locator(".entry").count(), 0);
+        assert.deepEqual(errors, []);
+        console.log(
+          refund.join(" / "),
+          "blocked; zero ledger rows after reload",
+        );
+        await page.close();
+        continue;
+      }
       await field("paid").fill("7");
       await bill(2, "当前状态 已原路退回");
       assert.equal(await field("paid").inputValue(), "7");
       await click("记一笔");
       await page.locator(".sheet").waitFor({ state: "detached" });
+      await page.reload();
       await click("账本");
       const entries = page.locator(".entry");
       await entries.first().waitFor();

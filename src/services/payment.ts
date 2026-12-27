@@ -83,17 +83,26 @@ const action =
 const dishName =
   /(?:面|饭|粥|汤|粉|饺|堡|套餐|沙拉|奶茶|拿铁|鸡腿|披萨|米线|馄饨)$/;
 
+// A merchant can be the actor of a refund. A wrapped dish label can
+// also be followed by a new field when OCR misses the dish itself.
+const refundField =
+  /^(?:已退|(?:实际|累计|部分|全额|正在|已完成)(?:退款|退回|退还)|(?:退款|退回|退还)(?:金额|去向|状态|结果|成功|完成|中|至|到|已|[:¥\d]|$))/;
+function isRefundField(text: string) {
+  return refundField.test(text.replace(merchant, "").replace(/\s/g, ""));
+}
+
 function vetoed(rows: OcrLine[]) {
   const fields: string[] = [];
   for (const [i, { text }] of rows.entries()) {
     const value = text.replace(/[\s\p{Cf}]/gu, "");
     const previous = rows[i - 1]?.text ?? "";
     if (
-      (merchant.test(value) && !/^商户(?:已|正在|部分|全额)/.test(value)) ||
-      dish.test(value) ||
       business.test(value) ||
       dishName.test(value.replace(/[×xX*¥].*$/, "")) ||
-      (dishField.test(previous) && safeLabel(text))
+      (!isRefundField(value) &&
+        (merchant.test(value) ||
+          dish.test(value) ||
+          (dishField.test(previous) && safeLabel(text))))
     ) {
       fields.push("");
       continue;
@@ -263,6 +272,7 @@ export function parsePayment(
         .trim();
       if (
         safeLabel(dishText) &&
+        !isRefundField(dishText) &&
         (dish.test(text) ||
           (dishName.test(dishText) &&
             (/[×xX*¥]/.test(text) || /^[×xX*¥]\s*\d/.test(next))))

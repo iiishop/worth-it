@@ -699,3 +699,40 @@ for (const app of ["支付宝", "微信支付", "美团外卖", "饿了么"]) {
     ).toMatchObject({ purchasePriceCents: 1850, reviewReason: null });
   });
 }
+
+it("separates a wrapped dish label from an actual refund field", () => {
+  const receipt = (...fields: string[]) =>
+    parse("美团外卖", "当前状态 支付成功", "菜品", ...fields, "实付 ¥18.50");
+  expect(receipt("退款甜品")).toMatchObject({
+    name: "退款甜品",
+    purchasePriceCents: 1850,
+    reviewReason: null,
+  });
+  expect(receipt("实际退款 ¥5")).toMatchObject({
+    purchasePriceCents: null,
+    reviewReason: "payment",
+  });
+});
+
+it.each([
+  ["商家已退款"],
+  ["商户退款金额 ¥18.50"],
+  ["商家部分退款", "¥5"],
+  ["菜品", "实际退款", "¥5"],
+  ["菜品", "已退至原账户"],
+  ["菜品", "退款金额", "¥5"],
+])("keeps settlement fields distinct from names %j", (...fields) => {
+  expect(
+    parse(
+      "美团外卖",
+      "当前状态 支付成功",
+      ...fields,
+      "实付 ¥18.50",
+      "商户全称 示例咖啡店",
+    ),
+  ).toMatchObject({
+    name: "示例咖啡店",
+    purchasePriceCents: null,
+    reviewReason: "payment",
+  });
+});
