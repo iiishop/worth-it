@@ -244,6 +244,34 @@ export function Scanner({
   const title =
     scan?.truncated && d.name === scan.fields.name && !d.manual.has("name");
   const waiting = inbox.waiting;
+  const receipt = useRef<HTMLDivElement>(null);
+  const offer = useRef<HTMLDivElement>(null);
+  // The body scrolls below the header on tall screens. In compact mode
+  // the sheet itself scrolls and the sticky header stays in normal flow.
+  // Reveal the leading action without moving focus or interrupting typing.
+  useLayoutEffect(() => {
+    const body = (offer.current ?? receipt.current)?.closest<HTMLElement>(
+      ".body",
+    );
+    if (!body) return;
+    const scroller = body.closest<HTMLElement>(".singleScroll") ?? body;
+    const input = body.querySelector<HTMLElement>(
+      "input:focus, textarea:focus",
+    );
+    if (!input) {
+      scroller.scrollTop = 0;
+      return;
+    }
+    // Keep the active field below the receipt even when the automatic
+    // values disappear and the cover and name exchange positions.
+    const bar = receipt.current;
+    if (!bar || getComputedStyle(bar).position !== "sticky") return;
+    const field = input.getBoundingClientRect();
+    const top = bar.getBoundingClientRect().bottom + 6;
+    const bottom = scroller.getBoundingClientRect().bottom - 6;
+    if (field.top < top) scroller.scrollTop += field.top - top;
+    else if (field.bottom > bottom) scroller.scrollTop += field.bottom - bottom;
+  }, [waiting, running, message]);
   return (
     <>
       {inbox.failed && (
@@ -261,7 +289,7 @@ export function Scanner({
         </div>
       )}
       {waiting && !later && (
-        <div className="hint">
+        <div ref={offer} className="hint scanOffer">
           收到图片 · {d.base?.name ?? "当前草稿"}
           <div className="row wrap">
             <button
@@ -356,7 +384,12 @@ export function Scanner({
         )}
       </div>
       {(message || scan) && (
-        <div className="scanReceipt" data-ready={!!scan && !running}>
+        <div
+          ref={receipt}
+          className="scanReceipt"
+          data-ready={!!scan}
+          data-feedback={!!message && !message.startsWith("本地离线")}
+        >
           <div className="row">
             {preview && (
               <button

@@ -284,14 +284,14 @@ export function Editor({
     ]),
   ];
   useLayoutEffect(() => {
-    const sheet = body.current?.closest(".sheet");
+    const sheet = body.current?.closest<HTMLElement>(".sheet");
     if (!sheet) return;
     const ends = Array.from(
       sheet.querySelectorAll<HTMLElement>(":scope > header,:scope > footer"),
     );
     // Compact headers change their own height. Base the breakpoint on the
     // viewport and text scale so resizing the header cannot flip it back.
-    const measure = () =>
+    const measure = () => {
       sheet.classList.toggle(
         "singleScroll",
         innerHeight <=
@@ -301,6 +301,8 @@ export function Editor({
               parseFloat(getComputedStyle(document.documentElement).fontSize),
           ),
       );
+      sheet.style.setProperty("--editor-header", ends[0].offsetHeight + "px");
+    };
     const observer = new ResizeObserver(measure);
     ends.forEach((e) => observer.observe(e));
     window.addEventListener("resize", measure);

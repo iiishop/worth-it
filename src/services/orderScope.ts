@@ -31,7 +31,11 @@ const count = new RegExp(
     ")(?=件(?!套|装)|$|[,，;；\\s])",
   "g",
 );
-const standalone = /^(?:×|[xX*]\s*\d)\d*$/;
+// orderLines has already applied NFKC. Drop OCR spacing only inside a
+// structural quantity token, never across words in a title or price.
+const standalone = /^(?:数量:?[×xX*]?|[×xX*])\d+(?:件)?$/;
+const multiplier = /^[×xX*]$/;
+const compactToken = (text: string) => text.replace(/[\s\p{Cf}]/gu, "");
 const variant = /(?:规格|颜色|尺码|容量|已选|色|码|款|版|GB|TB|毫升|厘米|寸)$/i;
 function counts(text: string) {
   const result: string[] = [];
@@ -131,12 +135,26 @@ export function reviewOrder(
   // Never reintroduce masked data into fields or combine fragments across
   // a mask. A suppressed quantity column invalidates payment attribution.
   const visible: OcrLine[] = [];
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
+    const compact = compactToken(line.text);
+    const token = standalone.test(compact);
     if (!mask.has(line)) {
-      visible.push(line);
+      visible.push(token ? { ...line, text: compact } : line);
       continue;
     }
-    if (standalone.test(line.text)) return "quantity";
+    // The mask can swallow a dimension together with its multiplier.
+    // Only veto attribution here. No masked text goes into visible rows.
+    const next = lines[index + 1];
+    if (
+      token ||
+      compact === "×" ||
+      (multiplier.test(compact) &&
+        next &&
+        mask.has(next) &&
+        /^\d+$/.test(compactToken(next.text))) ||
+      /\d[×xX*]\d+[×xX*]\d+$/.test(compact)
+    )
+      return "quantity";
     visible.push({ box: line.box, text: "" });
   }
   const rows = purchaseRows(visible);

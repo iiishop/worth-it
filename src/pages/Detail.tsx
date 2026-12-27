@@ -18,7 +18,7 @@ import type { ItemRecord } from "../domain/model";
 import { cost } from "../domain/cost";
 import { parseLink } from "../services/linkParser";
 import { pulse } from "../services/haptics";
-import { cardExpandSpring, useQuiet } from "../theme/motion";
+import { useQuiet } from "../theme/motion";
 import { Layer } from "../components/Layer";
 import {
   Badge,
@@ -27,7 +27,6 @@ import {
   Money,
   ItemDaily,
   Original,
-  shared,
 } from "../components/Parts";
 import { Settlement } from "./Editor";
 import {
@@ -202,6 +201,14 @@ export function Detail({
     ? { ...quick.base, currentPrice: candidate.value }
     : item;
   const estimated = computeItemValuation(value, today)?.estimatedDailyCostCents;
+  // A grid title may wrap to a different height in the detail view.
+  // Keep its baseline and the metadata in the same coordinate system.
+  const reveal = {
+    initial: quiet ? (false as const) : { opacity: 0, y: 8 },
+    animate: { opacity: 1, y: 0 },
+    transition: quiet ? { duration: 0 } : { delay: 0.12, duration: 0.16 },
+    exit: { opacity: 0, transition: { duration: 0.06 } },
+  };
   const detailTitle = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
     const el = detailTitle.current?.closest<HTMLElement>(".detail");
@@ -271,22 +278,10 @@ export function Detail({
         </Actions>
       )}
       <Cover id={origin} category={item.categoryId} image={item.imageDataUrl} />
-      <motion.h1
-        ref={detailTitle}
-        tabIndex={-1}
-        layout="position"
-        layoutId={quiet ? undefined : shared(origin, "title")}
-        transition={cardExpandSpring}
-      >
+      <motion.h1 ref={detailTitle} tabIndex={-1} {...reveal}>
         {item.name}
       </motion.h1>
-      <motion.section
-        className="stack"
-        initial={quiet ? false : { opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={quiet ? { duration: 0 } : { delay: 0.17, duration: 0.12 }}
-        exit={{ opacity: 0, transition: { duration: 0.06 } }}
-      >
+      <motion.section className="stack" {...reveal}>
         <div className="row wrap">
           <Mark id={item.categoryId} />
           {category} · {statuses[item.status]}

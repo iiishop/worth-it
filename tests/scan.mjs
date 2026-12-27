@@ -5,6 +5,8 @@ const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const browser = await chromium.launch();
 try {
   for (const [width, height, swap] of [
+    [320, 480, "receipt"],
+    [390, 844, "receipt"],
     [390, 844, true],
     [360, 780],
     [390, 844],
@@ -161,6 +163,77 @@ try {
       page.locator(".layer:not([inert]) input[name=" + n + "]");
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).last().click();
+    if (swap === "receipt") {
+      await page.addStyleTag({ content: "html{font-size:200% !important}" });
+      const button = (name) => page.getByRole("button", { name, exact: true });
+      async function visible(locator, state) {
+        await locator.waitFor();
+        const box = await locator.evaluate((el) => {
+          const { top, bottom, left, width, height } =
+            el.getBoundingClientRect();
+          const header = document
+            .querySelector(".editorHeader")
+            .getBoundingClientRect();
+          return {
+            top,
+            bottom,
+            below: top >= header.bottom,
+            hit: el.contains(
+              document.elementFromPoint(left + width / 2, top + height / 2),
+            ),
+          };
+        });
+        console.log(width, state, box);
+        assert.ok(box.below && box.hit && box.bottom <= height);
+        if (process.env.SCREENSHOTS)
+          await page.screenshot({
+            path: process.env.SCREENSHOTS + "/" + width + "-" + state + ".png",
+          });
+      }
+      await page.waitForFunction(() => window.jobs?.length === 1);
+      await page.evaluate(() =>
+        window.jobs[0](false, 1, [
+          "京东",
+          "合成手机 vivo X200",
+          "蓝色 ×1",
+          "共1件",
+          "实付款 ¥88",
+        ]),
+      );
+      await page.locator(".preview img").waitFor();
+      await page.evaluate(() => window.sendImage("pending"));
+      const accept = button("用于当前草稿");
+      await accept.evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await accept.click();
+      await visible(button("停止识别"), "pending");
+      await click("停止识别");
+      await visible(button("重试识图"), "stopped");
+      await visible(page.getByText("未替换 · 已保留原草稿"), "retained");
+      assert.equal(await field("paid").inputValue(), "88.00");
+      await click("重试识图");
+      await visible(button("停止识别"), "retry");
+      await page.waitForFunction(() => window.jobs.length === 3);
+      await page.evaluate(() => window.jobs[2](false, 2));
+      await visible(page.getByText("有多件商品，请核对单件实付"), "review");
+      assert.equal(await field("paid").inputValue(), "");
+      await page.evaluate(() => window.sendImage("manual"));
+      await accept.click();
+      await page.waitForFunction(() => window.jobs.length === 4);
+      await field("paid").fill("17");
+      await field("paid").evaluate((el) =>
+        el.scrollIntoView({ block: "center" }),
+      );
+      await page.evaluate(() => window.jobs[3](false, 2));
+      await visible(page.getByText("有多件商品，请核对单件实付"), "typing");
+      await visible(field("paid"), "active");
+      assert.ok(
+        await field("paid").evaluate((el) => el === document.activeElement),
+      );
+      assert.equal(await field("paid").inputValue(), "17");
+      assert.deepEqual(errors, []);
+      await page.close();
+      continue;
+    }
     if (swap) {
       const amount = field("paid"),
         cover = page.locator(".preview img");

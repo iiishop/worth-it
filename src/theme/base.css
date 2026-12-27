@@ -2393,8 +2393,11 @@ main > section:first-of-type {
 .body:has(.scanReceipt[data-ready="true"]) .scanTools {
   order: 0;
 }
-.body:has(.scanReceipt[data-ready="true"]) .scanReceipt {
-  order: -4;
+.body > .scanOffer {
+  order: -6;
+}
+.body > .scanReceipt {
+  order: -5;
 }
 .body:has(.scanReceipt[data-ready="true"]) .identity {
   order: -3;
@@ -3036,7 +3039,16 @@ main .feedback:not(:empty) {
   height: 24px;
 }
 .singleScroll {
-  scroll-padding-top: 80px;
+  scroll-padding-top: calc(var(--editor-header, 76px) + 4px);
+}
+.body:has(:is(input, textarea):focus) > .scanReceipt[data-feedback="true"] {
+  position: sticky;
+  z-index: 2;
+  top: var(--receipt-top, 0px);
+  background: var(--raised);
+}
+.singleScroll .body {
+  --receipt-top: calc(var(--editor-header, 76px) + 4px);
 }
 .dock .nav {
   border: 0;

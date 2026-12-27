@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 export async function review(browser, url) {
+  for (const theme of ["dark", "light"])
+    await detailTransition(browser, url, theme);
+  await detailTransition(browser, url);
+}
+async function detailTransition(browser, url, theme) {
   const page = await browser.newPage({
     viewport: { width: 390, height: 844 },
     isMobile: true,
@@ -10,7 +15,7 @@ export async function review(browser, url) {
     button = (name) => page.getByRole("button", { name, exact: true });
   await page.goto(url);
   await button("记一物").waitFor();
-  await page.evaluate(async () => {
+  await page.evaluate(async (large) => {
     const db = await new Promise((resolve) => {
       const req = indexedDB.open("WorthIt");
       req.onsuccess = () => resolve(req.result);
@@ -19,7 +24,7 @@ export async function review(browser, url) {
     for (let n = 0; n < 12; n++)
       tx.objectStore("items").add({
         id: String(n).padStart(2, "0"),
-        name: "样品" + n,
+        name: large ? "合成手机 vivo X200 防摔软壳 透明磨砂版" : "样品" + n,
         categoryId: n === 11 ? "home" : "digital",
         purchasePrice: n === 1 ? 1299900 : n === 11 ? 6800 : 10000,
         purchaseDate: new Date().toLocaleDateString("sv-SE"),
@@ -32,10 +37,13 @@ export async function review(browser, url) {
       });
     await new Promise((resolve) => (tx.oncomplete = resolve));
     db.close();
-  });
+  }, !!theme);
   await page.reload();
   const right = find(".card").nth(1);
   await right.waitFor();
+  if (theme === "light") await button("切换昼夜").tap();
+  if (theme)
+    await page.addStyleTag({ content: "html{font-size:200% !important}" });
   await page.waitForTimeout(350);
   const trace = async () =>
     page.evaluate(() => {
@@ -71,8 +79,18 @@ export async function review(browser, url) {
     return page.evaluate(() => window.framesLog);
   };
   await trace();
-  await right.click();
+  if (theme) await right.locator(".title").tap();
+  else await right.click();
   const enter = await result();
+  if (theme) {
+    const visible = enter.filter((frame) => frame[6] >= 10);
+    assert.ok(
+      visible.length > 2 && visible.every((frame) => frame[5] <= 1),
+      theme + " large title overlaps metadata",
+    );
+    await page.close();
+    return;
+  }
   await trace();
   await button("返回").click();
   const exit = await result();
