@@ -1,4 +1,6 @@
+import { isAutomatic } from "../domain/settlement";
 import { z } from "zod";
+import type { engineSchema } from "../domain/recurring";
 import { cashFlowSchema, sale, type CashFlowRecord } from "../domain/cashflow";
 import { fxSchema, type Currency } from "../domain/currency";
 import { holdingSchema, snapshotSchema } from "../domain/holdings";
@@ -62,5 +64,21 @@ export function consistent(
     unique(holdings.map((h) => h.id)) &&
     unique(netWorthSnapshots.map((s) => s.date)) &&
     unique(fxCache.map((r) => r.currency + r.baseCurrency))
+  );
+}
+
+export function salaryFlow(f: CashFlowRecord) {
+  return f.category === "salary" || f.category === "bonus";
+}
+export function consistentEngine(
+  data: Finance & { engine?: z.infer<typeof engineSchema> },
+) {
+  const { engine, cashFlows } = data;
+  if (!engine) return !cashFlows.some(isAutomatic);
+  return (
+    engine.containsSalary ===
+    (!!engine.profiles.length ||
+      !!engine.payRuns.length ||
+      cashFlows.some(salaryFlow))
   );
 }

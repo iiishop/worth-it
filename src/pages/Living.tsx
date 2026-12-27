@@ -1,3 +1,4 @@
+import { withFixedCosts } from "../data/posting";
 import { purchase } from "../domain/currency";
 import { useState, useLayoutEffect, useRef } from "react";
 import { motion } from "motion/react";
@@ -89,7 +90,7 @@ export function Living({
               today,
             );
   const days = (Date.parse(today) - Date.parse(start)) / day + 1;
-  let daily, spending, trend;
+  let daily, spending, trend, total;
   const currentCategory = data.categories.find(
     (c) =>
       c.id === category &&
@@ -104,6 +105,15 @@ export function Living({
   );
   try {
     daily = computeDailyLivingCost(items, days, today);
+    total = withFixedCosts(
+      daily.totalDailyLivingCents,
+      data.postings,
+      data.flows,
+      today,
+      owner,
+      tag,
+      data.charges,
+    );
     spending = spendingSummary(items, today, { range });
     trend = spendingSummary(visible, today);
     if (!Number.isSafeInteger(daily.totalDailyLivingCents)) throw Error();
@@ -199,15 +209,28 @@ export function Living({
       <section className="sunrise">
         <h2>每日开机成本</h2>
         <div className="display">
-          <Money value={daily.totalDailyLivingCents} daily />
+          {total === null ? "待核" : <Money value={total} daily />}
         </div>
         <small>
           {start} — {today}
           <br />
-          {items.length
-            ? "在役好物按今天，消耗和日常按有效 " + daily.effectiveDays + " 天"
-            : "暂无记录"}
+          {total === null
+            ? "周期扣费待核，请检查汇率或扣费计划"
+            : items.length
+              ? "在役好物按今天，消耗和日常按有效 " +
+                daily.effectiveDays +
+                " 天"
+              : total
+                ? "周期扣费按服务天数分摊"
+                : "暂无记录"}
         </small>
+        {total !== null && total !== daily.totalDailyLivingCents && (
+          <small>
+            含周期扣费{" "}
+            <Money value={total - daily.totalDailyLivingCents} daily /> ·
+            下方为物品与日常占比
+          </small>
+        )}
         <div className="livingBar">
           {sections.map(
             ([k, name, , n]) =>

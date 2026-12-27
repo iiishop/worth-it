@@ -28,6 +28,8 @@ import {
 import { liveQuery } from "dexie";
 import { AnimatePresence, MotionConfig } from "motion/react";
 import { ChartPie, LayoutGrid, Settings } from "lucide-react";
+import { scanDue } from "../data/posting";
+import { shanghaiDate } from "../domain/civil";
 import { library } from "../data/library";
 import { localDay } from "../domain/cost";
 import type { CategoryRecord, ItemRecord } from "../domain/model";
@@ -51,6 +53,8 @@ import { commit, Conflict, startDraft, type Draft } from "./workflow";
 export type Snapshot = {
   holdings: import("../domain/holdings").HoldingRecord[];
   cache: FxRecord[];
+  charges: import("../domain/recurring").RecurringChargeRecord[];
+  postings: import("../domain/recurring").Posting[];
   flows: CashFlowRecord[];
   items: ItemRecord[];
   owners: import("../domain/model").OwnerRecord[];
@@ -70,6 +74,10 @@ function useLibrary() {
           ? await library.holdings.toArray()
           : [],
         cache: await library.fxCache.toArray(),
+        charges: await library.charges.toArray(),
+        postings: await library.postings
+          .filter((p) => p.kind === "charge")
+          .toArray(),
         flows: await library.cashFlows.toArray(),
         items: await library.items.toArray(),
         categories: await library.categories.orderBy("order").toArray(),
@@ -242,11 +250,42 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   const base = data?.settings.baseCurrency;
   useEffect(() => {
     if (!base) return;
+    let active = true;
+    function reconcile() {
+      if (!active || document.hidden) return;
+      void scanDue(library, shanghaiDate(Date.now())).catch(() => {
+        if (active) notify({ message: "自动记账失败，请重新打开重试" });
+      });
+    }
+    document.addEventListener("visibilitychange", reconcile);
+    // Listen only to inputs, never our own receipt or cash-flow writes.
+    const input = liveQuery(() =>
+      library.transaction(
+        "r",
+        library.fxCache,
+        library.charges,
+        library.payRuns,
+        async () =>
+          Promise.all([
+            library.fxCache.toArray(),
+            library.charges.toArray(),
+            library.payRuns.toArray(),
+          ]),
+      ),
+    ).subscribe({
+      next: reconcile,
+      error: () => notify({ message: "自动记账监听失败，请重新打开重试" }),
+    });
     for (const currency of currencies)
       if (currency !== base)
         void refreshRate(library, { currency, baseCurrency: base }).catch(
           () => {},
         );
+    return () => {
+      active = false;
+      input.unsubscribe();
+      document.removeEventListener("visibilitychange", reconcile);
+    };
   }, [base, today]);
   const cache = stored?.cache.filter((r) => r.baseCurrency === base) ?? [];
   const item = data?.items.find((i) => i.id === id);

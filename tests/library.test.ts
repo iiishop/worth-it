@@ -59,7 +59,8 @@ it("restores a complete snapshot and rejects damaged or inconsistent input", asy
   for (const bad of [
     "{",
     null,
-    { version: 6 },
+    { version: 7 },
+    { engine: undefined },
     { version: 1 },
     { exportedAt: undefined },
     { exportedAt: "2026-02-30T00:00:00Z" },
@@ -138,7 +139,7 @@ it("rejects malformed image payloads and duplicate category names", async () => 
     db.saveItem({ ...item, imageDataUrl: "data:image/png;base64,a===" }),
   ).rejects.toThrow();
 });
-it("previews v5 and legacy v1/v2 without writing, then restores each", async () => {
+it("previews v6, v3 and legacy v1/v2 without writing, then restores each", async () => {
   await db.initialize();
   await db.saveCategory(custom);
   await db.saveItem({ ...item, categoryId: custom.id });
@@ -152,21 +153,31 @@ it("previews v5 and legacy v1/v2 without writing, then restores each", async () 
     holdings,
     netWorthSnapshots,
     fxCache,
+    engine,
     ...snapshot
   } = JSON.parse(current);
-  expect(snapshot.version).toBe(5);
+  expect(snapshot.version).toBe(6);
+  const v3 = JSON.stringify({
+    ...snapshot,
+    owners,
+    tagAffinity,
+    exportedAt,
+    version: 3,
+  });
   expect(exportedAt).toBe("2026-12-26T20:00:00.000Z");
   const { isReceivedGift, itemKind, tags, ownerId, ...oldItem } =
     snapshot.items[0];
   snapshot.items = [oldItem];
   const v2 = JSON.stringify({ ...snapshot, version: 2, exportedAt });
   const legacy = JSON.stringify({ ...snapshot, version: 1 });
-  for (const json of [current, legacy, v2]) {
+  for (const json of [current, legacy, v2, v3]) {
     await db.removeItem(item.id);
     await db.removeCategory(custom.id);
     const before = await db.exportBackup();
     expect(db.previewBackup(json)).toEqual({
       exportedAt: json === legacy ? null : exportedAt,
+      containsSalary: false,
+      redacted: false,
       itemCount: 1,
       categoryCount: 8,
       ownerCount: 2,
@@ -275,8 +286,14 @@ it("upgrades legacy preferences and all three backup formats without losing upda
     downloadLanes: 16,
     themeMode: "dark",
   });
-  const { cashFlows, holdings, netWorthSnapshots, fxCache, ...snapshot } =
-    JSON.parse(await db.exportBackup());
+  const {
+    engine,
+    cashFlows,
+    holdings,
+    netWorthSnapshots,
+    fxCache,
+    ...snapshot
+  } = JSON.parse(await db.exportBackup());
   snapshot.settings = legacy;
   for (const version of [3, 2, 1]) {
     if (version === 2) {

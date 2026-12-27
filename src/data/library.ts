@@ -1,3 +1,5 @@
+import { isAutomatic, reconcile } from "../domain/settlement";
+import type { PayrollProfile } from "../domain/payroll";
 import {
   cashFlowSummary,
   cashFlowSchema,
@@ -16,13 +18,29 @@ import {
   type NetWorthSnapshotRecord,
 } from "../domain/holdings";
 import type { FxRecord, Currency, Rates } from "../domain/currency";
-import { financeFields, consistent, legacyFinance } from "./finance";
+import {
+  financeFields,
+  consistent,
+  legacyFinance,
+  consistentEngine,
+  salaryFlow,
+} from "./finance";
 import { localDay } from "../domain/cost";
 import {
   categoryAffinitySchema,
   updateCategories,
   type CategoryTable,
 } from "./categoryStats";
+import type { CachedYear } from "../services/cnHolidaySync";
+import {
+  engineSchema,
+  changeRenewal,
+  type Posting,
+  type RecurringChargeRecord,
+  type PayRun,
+} from "../domain/recurring";
+import { scanDue, trialDue, type Lookup } from "./posting";
+import { shanghaiDate } from "../domain/civil";
 import Dexie, { type Table } from "dexie";
 import { z } from "zod";
 import {
@@ -134,17 +152,26 @@ const backup = z
       version: z.literal(5),
       items: z.array(itemSchema),
     }),
+    z.strictObject({
+      ...modernFields,
+      ...financeFields,
+      version: z.literal(6),
+      engine: engineSchema,
+      items: z.array(itemSchema),
+    }),
   ])
   .transform((snapshot) =>
     "owners" in snapshot ? snapshot : { ...snapshot, owners: defaultOwners },
   )
   .transform((snapshot) =>
-    snapshot.version === 5
+    "cashFlows" in snapshot
       ? snapshot
       : { ...snapshot, ...legacyFinance(snapshot.items) },
   )
+  .refine(consistentEngine, "自动流水与周期记录不一致")
   .refine(consistent, "资金记录或币种不一致")
-  .refine(({ items, categories, owners }) => {
+  .refine((snapshot) => {
+    const { items, categories, owners } = snapshot;
     const ownerIds = new Set(owners.map((o) => o.id));
     const self = owners.find((o) => o.id === "self");
     if (
@@ -161,6 +188,11 @@ const backup = z
     if (new Set(parents).size !== parents.length) return false;
     const ids = new Map(categories.map((c) => [c.id, c]));
     return (
+      (snapshot.version !== 6 ||
+        snapshot.engine.charges.every(
+          (r) =>
+            ownerIds.has(r.ownerId) && (!r.categoryId || ids.has(r.categoryId)),
+        )) &&
       ids.size === categories.length &&
       new Set(categories.map((c) => c.name)).size === categories.length &&
       new Set(items.map((i) => i.id)).size === items.length &&
@@ -170,8 +202,28 @@ const backup = z
     );
   }, "重复记录、分类或归属引用无效或内置记录已改变");
 
+function checkedBackup(input: unknown, mode: "export" | "restore") {
+  const data = backup.parse(input);
+  if (data.version === 6) {
+    const ledger = reconcile(data.engine, data.cashFlows);
+    if (ledger.conflicts.size) throw Error("自动流水与周期记录不一致");
+    if (mode === "restore") {
+      const { invalid } = trialDue(
+        shanghaiDate(Date.now()),
+        data.settings.baseCurrency,
+        data.fxCache,
+        data.engine.charges,
+        data.engine.payRuns,
+        ledger,
+      );
+      if (invalid.length) throw RangeError("备份自动记账金额超出范围");
+    }
+  }
+  return data;
+}
+
 function parseBackup(json: string) {
-  return backup.parse(JSON.parse(json));
+  return checkedBackup(JSON.parse(json), "restore");
 }
 
 type LocalInput<T> = T extends unknown
@@ -204,6 +256,12 @@ export class Library extends Dexie {
     string
   >;
   declare fxCache: Table<FxRecord, [Currency, Currency]>;
+  declare holidayAttempts: Table<number, number>;
+  declare holidays: Table<CachedYear, number>;
+  declare charges: Table<RecurringChargeRecord, string>;
+  declare profiles: Table<PayrollProfile, string>;
+  declare payRuns: Table<PayRun, string>;
+  declare postings: Table<Posting, string>;
   declare owners: Table<OwnerRecord, string>;
   declare categoryAffinity: CategoryTable;
   declare tagAffinity: AffinityTable;
@@ -214,6 +272,7 @@ export class Library extends Dexie {
       this.categories,
       this.tagAffinity,
       this.categoryAffinity,
+      this.charges,
       this.cashFlows,
       this.fxCache,
       this.settings,
@@ -284,6 +343,15 @@ export class Library extends Dexie {
           .toArray();
         await tx.table("cashFlows").bulkAdd(legacyFinance(sold).cashFlows);
       });
+    this.version(6).stores({
+      cashFlows: "id,date,ownerId,linkedItemId,&periodKey",
+      holidays: "year",
+      holidayAttempts: "",
+      charges: "id,ownerId,categoryId",
+      profiles: "id",
+      payRuns: "id,date",
+      postings: "periodKey,date",
+    });
     this.on("populate", (tx) => tx.table("owners").bulkAdd(defaultOwners));
   }
   listOwners() {
@@ -316,6 +384,7 @@ export class Library extends Dexie {
       this.owners,
       this.items,
       this.cashFlows,
+      this.charges,
       async () => {
         if (id === "self" || !(await this.owners.get("self")))
           throw Error("不可删除默认归属");
@@ -327,6 +396,10 @@ export class Library extends Dexie {
           .where("ownerId")
           .equals(id)
           .modify({ ownerId: "self" });
+        await this.charges
+          .where("ownerId")
+          .equals(id)
+          .modify({ ownerId: "self" });
         await this.owners.delete(id);
       },
     );
@@ -334,7 +407,20 @@ export class Library extends Dexie {
   historyStats(input: Parameters<typeof historyStats>[1]) {
     return historyStats(this.tagAffinity, input);
   }
-  async initialize() {
+  async setChargeActive(
+    id: string,
+    active: boolean,
+    effective = shanghaiDate(Date.now()),
+  ) {
+    return this.transaction("rw", this.charges, async () => {
+      const rule = await this.charges.get(id);
+      if (!rule) throw Error("计划不存在");
+      const next = changeRenewal(rule, active, effective);
+      await this.charges.put(next);
+      return next;
+    });
+  }
+  async initialize(lookup?: Lookup) {
     await this.transaction("rw", this.categories, this.settings, async () => {
       for (const category of builtins) {
         if (!(await this.categories.get(category.id)))
@@ -343,6 +429,7 @@ export class Library extends Dexie {
       if (!(await this.settings.get("app")))
         await this.settings.add(defaults, "app");
     });
+    await scanDue(this, shanghaiDate(Date.now()), lookup);
   }
   async preferences() {
     return settingsSchema.parse(await this.settings.get("app"));
@@ -374,6 +461,8 @@ export class Library extends Dexie {
       async () => {
         const { baseCurrency } = await this.preferences();
         const row = cashFlowSchema.parse(withBase(value, baseCurrency));
+        if (isAutomatic(row) || (await this.cashFlows.get(row.id))?.periodKey)
+          throw Error("自动流水需通过对应计划修改");
         if (row.id.startsWith("resale:")) throw Error("请编辑卖出物品");
         if (
           !(await this.owners.get(row.ownerId)) ||
@@ -483,7 +572,14 @@ export class Library extends Dexie {
         );
         await updateCategories(this.categoryAffinity, before, []);
         await items.modify({ categoryId: "other" });
-      } else if (await items.first()) {
+        await this.charges
+          .where("categoryId")
+          .equals(id)
+          .modify({ categoryId: "other" });
+      } else if (
+        (await items.first()) ||
+        (await this.charges.where("categoryId").equals(id).first())
+      ) {
         throw new Error("分类仍有物品");
       }
       await this.categories.delete(id);
@@ -639,30 +735,56 @@ export class Library extends Dexie {
       },
     );
   }
-  exportBackup() {
-    return this.transaction("r", this.tables, async () =>
-      JSON.stringify(
-        backup.parse({
-          version: 5,
-          cashFlows: await this.cashFlows.toArray(),
-          holdings: await this.holdings.toArray(),
-          netWorthSnapshots: await this.netWorthSnapshots.toArray(),
-          fxCache: await this.fxCache.toArray(),
-          owners: await this.listOwners(),
-          categoryAffinity: await this.categoryAffinity.toArray(),
-          tagAffinity: await this.tagAffinity.toArray(),
-          exportedAt: new Date().toISOString(),
-          items: await this.items.toArray(),
-          categories: await this.categories.toArray(),
-          settings: await this.preferences(),
-        }),
-      ),
-    );
+  exportBackup(includeSalary = false) {
+    return this.transaction("r", this.tables, async () => {
+      const flows = await this.cashFlows.toArray();
+      const sensitive =
+        !!(await this.profiles.count()) ||
+        !!(await this.payRuns.count()) ||
+        flows.some(salaryFlow);
+      const redact = !includeSalary && sensitive;
+      return JSON.stringify(
+        checkedBackup(
+          {
+            cashFlows: redact ? flows.filter((f) => !salaryFlow(f)) : flows,
+            holdings: await this.holdings.toArray(),
+            netWorthSnapshots: redact
+              ? []
+              : await this.netWorthSnapshots.toArray(),
+            fxCache: await this.fxCache.toArray(),
+            version: 6,
+            engine: {
+              redacted: redact,
+              containsSalary: includeSalary && sensitive,
+              charges: await this.charges.toArray(),
+              profiles: includeSalary ? await this.profiles.toArray() : [],
+              payRuns: includeSalary ? await this.payRuns.toArray() : [],
+              postings: (await this.postings.toArray()).filter(
+                (p) => includeSalary || p.kind === "charge",
+              ),
+            },
+            owners: await this.listOwners(),
+            categoryAffinity: await this.categoryAffinity.toArray(),
+            tagAffinity: await this.tagAffinity.toArray(),
+            exportedAt: new Date().toISOString(),
+            items: await this.items.toArray(),
+            categories: await this.categories.toArray(),
+            settings: await this.preferences(),
+          },
+          "export",
+        ),
+      );
+    });
   }
   previewBackup(json: string) {
     const snapshot = parseBackup(json);
     return {
       exportedAt: snapshot.version === 1 ? null : snapshot.exportedAt,
+      containsSalary:
+        snapshot.version === 6
+          ? snapshot.engine.containsSalary
+          : snapshot.cashFlows.some(salaryFlow),
+      redacted: snapshot.version === 6 && snapshot.engine.redacted,
       itemCount: snapshot.items.length,
       ownerCount: snapshot.owners.length,
       tagCount: new Set(snapshot.items.flatMap((i) => i.tags)).size,
@@ -683,6 +805,16 @@ export class Library extends Dexie {
       await this.netWorthSnapshots.bulkAdd(snapshot.netWorthSnapshots);
       await this.fxCache.clear();
       await this.fxCache.bulkAdd(snapshot.fxCache);
+      await this.charges.clear();
+      await this.profiles.clear();
+      await this.payRuns.clear();
+      await this.postings.clear();
+      if (snapshot.version === 6) {
+        await this.charges.bulkAdd(snapshot.engine.charges);
+        await this.profiles.bulkAdd(snapshot.engine.profiles);
+        await this.payRuns.bulkAdd(snapshot.engine.payRuns);
+        await this.postings.bulkAdd(snapshot.engine.postings);
+      }
       await this.tagAffinity.clear();
       await this.owners.clear();
       await this.owners.bulkAdd(snapshot.owners);

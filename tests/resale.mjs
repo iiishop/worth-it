@@ -49,7 +49,7 @@ export async function resale(browser, url) {
     const out = page.waitForEvent("download");
     await click("导出 JSON");
     const data = JSON.parse(await readFile(await (await out).path(), "utf8"));
-    assert.equal(data.version, 5);
+    assert.equal(data.version, 6);
     const soldDate = "2026-01-11";
     data.items = [
       {

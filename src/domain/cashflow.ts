@@ -1,3 +1,4 @@
+import { share } from "./recurring";
 import { z } from "zod";
 import {
   resaleLock,
@@ -16,6 +17,7 @@ const fields = {
   ...lockedFields,
   id,
   ownerId: id,
+  periodKey: id.optional(),
   linkedItemId: z.string().min(1).optional(),
   amountCents: z.int().nonnegative(),
   date: day,
@@ -37,6 +39,13 @@ export const cashFlowSchema = z
         "investment_gain",
         "other_in",
       ]),
+    }),
+    z.strictObject({
+      ...fields,
+      direction: z.literal("living"),
+      category: z.literal("recurring"),
+      periodKey: id,
+      shareBps: z.int().min(0).max(10000),
     }),
     z.strictObject({
       ...fields,
@@ -74,6 +83,10 @@ export function sale(item: ItemRecord): CashFlowRecord | undefined {
     category: "resale",
   });
 }
+export function flowAmount(f: CashFlowRecord) {
+  const full = convert(f.amountCents, f);
+  return f.direction === "living" ? share(full, f.shareBps) : full;
+}
 export function cashFlowSummary(
   items: readonly ItemRecord[],
   flows: readonly CashFlowRecord[],
@@ -91,8 +104,9 @@ export function cashFlowSummary(
   // resale from living purchases or synthesize a second income here.
   for (const f of flows) {
     if (!within(f.date)) continue;
-    const amount = convert(f.amountCents, f);
+    const amount = flowAmount(f);
     if (f.direction === "income") incomeCents = add(incomeCents, amount);
+    else if (f.direction === "living") livingCents = add(livingCents, amount);
     else nonLivingCents = add(nonLivingCents, amount);
   }
   return {

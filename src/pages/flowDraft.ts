@@ -2,7 +2,10 @@ import { cashFlowSchema, type CashFlowRecord } from "../domain/cashflow";
 import type { Locked } from "../domain/currency";
 
 type Income = Extract<CashFlowRecord, { direction: "income" }>["category"];
-type Expense = Exclude<CashFlowRecord["category"], Income>;
+type Expense = Extract<
+  CashFlowRecord,
+  { direction: "non_living_outflow" }
+>["category"];
 export const incomeTypes: Record<Income, string> = {
   salary: "工资",
   bonus: "奖金",
@@ -19,7 +22,7 @@ export const expenses: Record<Expense, string> = {
   loss_damage: "丢失损耗",
   other_out: "其他出账",
 };
-export const flowNames = { ...incomeTypes, ...expenses };
+export const flowNames = { ...incomeTypes, ...expenses, recurring: "周期扣费" };
 export type Selection = {
   direction: "living" | CashFlowRecord["direction"];
   income: Income;

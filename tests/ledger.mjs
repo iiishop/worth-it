@@ -1,3 +1,4 @@
+import {recurringRecovery} from "./recurringRecovery.mjs"
 import { dock } from "./dock.mjs";
 import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
@@ -8,6 +9,7 @@ const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const url = server.resolvedUrls.local[0];
 const browser = await chromium.launch();
 try {
+  await recurringRecovery(browser,url)
   for (const [width, height] of [
     [320, 480],
     [360, 780],
@@ -187,32 +189,34 @@ try {
         updatedAt: 1,
       };
       const { categories, settings, owners, exportedAt } = original;
-      const { cashFlows, holdings, netWorthSnapshots, fxCache, ...old } =
-        original;
-      for (const version of [1, 2, 3, 4, 5]) {
+      const { engine, ...v5 } = original;
+      const { cashFlows, holdings, netWorthSnapshots, fxCache, ...old } = v5;
+      for (const version of [1, 2, 3, 4, 5, 6]) {
         const snapshot =
           version === 5
-            ? original
-            : version === 4
-              ? {
-                  ...old,
-                  version,
-                  items: old.items.map(
-                    ({ currency, baseCurrency, fxRateToBase, ...row }) => row,
-                  ),
-                }
-              : {
-                  version,
-                  settings,
-                  categories,
-                  exportedAt: version > 1 ? exportedAt : undefined,
-                  owners: version === 3 ? owners : undefined,
-                  items: [
-                    version === 3
-                      ? { ...legacy, ownerId: "partner", tags: ["纪念"] }
-                      : legacy,
-                  ],
-                };
+            ? { ...v5, version }
+            : version === 6
+              ? original
+              : version === 4
+                ? {
+                    ...old,
+                    version,
+                    items: old.items.map(
+                      ({ currency, baseCurrency, fxRateToBase, ...row }) => row,
+                    ),
+                  }
+                : {
+                    version,
+                    settings,
+                    categories,
+                    exportedAt: version > 1 ? exportedAt : undefined,
+                    owners: version === 3 ? owners : undefined,
+                    items: [
+                      version === 3
+                        ? { ...legacy, ownerId: "partner", tags: ["纪念"] }
+                        : legacy,
+                    ],
+                  };
         await page.locator(".preferences input[type=file]").setInputFiles({
           name: "same.json",
           mimeType: "application/json",
@@ -221,7 +225,7 @@ try {
         await click("确认替换本机数据");
         await page.locator(".sheet").waitFor({ state: "detached" });
         const restored = await backup();
-        assert.equal(restored.version, 5);
+        assert.equal(restored.version, 6);
         if (version >= 4) assert.deepEqual(restored.items, original.items);
         else {
           assert.equal(restored.items[0].itemKind, "durable");

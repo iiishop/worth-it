@@ -9,7 +9,7 @@ import {
 import { controlSpring, useQuiet } from "../theme/motion";
 import { pulse } from "../services/haptics";
 import type { CashFlowRecord } from "../domain/cashflow";
-import { convert } from "../domain/currency";
+import { flowAmount } from "../domain/cashflow";
 import type { ItemRecord } from "../domain/model";
 import { Actions } from "../components/Actions";
 import { Layer } from "../components/Layer";
@@ -19,7 +19,7 @@ import { entryInfo, itemTypes, ledgerMonth } from "./ledgerModel";
 import type { Filter } from "./Grid";
 const allTypes = { ...itemTypes, ...flowNames };
 const types = {
-  living: itemTypes,
+  living: { ...itemTypes, recurring: flowNames.recurring },
   income: incomeTypes,
   non_living_outflow: expenses,
 };
@@ -59,10 +59,7 @@ export function FlowDetail({
         </small>
         <div className="display flowDetailAmount">
           <Net
-            value={
-              (row.direction === "income" ? 1 : -1) *
-              convert(row.amountCents, row)
-            }
+            value={(row.direction === "income" ? 1 : -1) * flowAmount(row)}
           />
         </div>
         <p>
