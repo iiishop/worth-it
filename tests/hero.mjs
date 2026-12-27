@@ -54,8 +54,63 @@ try {
               rect(host.querySelector('[data-anchor="' + k + '"]')),
             );
           window.samples = [];
+          window.violations = [];
+          window.checkGeometry = (panel) => {
+            if (!panel.hasAttribute("data-flight")) return;
+            const cover = panel.querySelector(".cover").getBoundingClientRect();
+            const title = panel.querySelector("h1").getBoundingClientRect();
+            const full = panel.querySelector("h1 > span");
+            const small = panel.querySelector(".dailyPair small");
+            const amount = panel.querySelector('[data-anchor="metric"]');
+            const short =
+              panel.parentElement.querySelector("[data-short-title]");
+            const shell = document
+              .querySelector(".flightSurface")
+              .getBoundingClientRect();
+            const record = (message) => window.violations.push(message);
+            if (
+              cover.bottom > title.top + 0.25 &&
+              cover.right > title.left - 9.5
+            )
+              record("cover crosses title");
+            if (
+              +getComputedStyle(full).opacity > 0 &&
+              [...full.getClientRects()].some(
+                (box) => box.right > Math.min(innerWidth, shell.right) + 0.25,
+              )
+            )
+              record("full title clipped");
+            if (
+              short &&
+              +getComputedStyle(short).opacity > 0 &&
+              +getComputedStyle(full).opacity > 0
+            ) {
+              const smallSize =
+                (parseFloat(getComputedStyle(short).fontSize) *
+                  short.getBoundingClientRect().width) /
+                parseFloat(getComputedStyle(short).width);
+              const largeSize =
+                (parseFloat(getComputedStyle(full).fontSize) * title.width) /
+                parseFloat(getComputedStyle(panel.querySelector("h1")).width);
+              if (Math.abs(smallSize - largeSize) > 0.25)
+                record("mismatched title runs");
+            }
+            if (
+              amount &&
+              +getComputedStyle(small).opacity > 0 &&
+              small.getBoundingClientRect().bottom >
+                amount.getBoundingClientRect().top + 1
+            )
+              record("label crosses amount");
+            if (
+              getComputedStyle(panel).clipPath === "none" &&
+              +getComputedStyle(panel.querySelector("header")).opacity > 0
+            )
+              record("unclipped header");
+          };
           function sample(t) {
             const panel = document.querySelector(".detail");
+            if (panel) window.checkGeometry(panel);
             if (panel)
               window.samples.push([
                 t,
@@ -82,6 +137,10 @@ try {
         await closed();
         const samples = await page.evaluate(() => window.samples);
         frames.push({ scale, id, start, mid, samples });
+        assert.deepEqual(
+          await page.evaluate(() => [...new Set(window.violations)]),
+          [],
+        );
         const end = samples[mid - 1];
         if (id === 22) assert.ok(Math.abs(original.y - 320) < 1);
         assert.ok(Math.abs((await card.boundingBox()).y - original.y) < 1);
@@ -126,6 +185,56 @@ try {
         );
         assert.equal(await page.locator("[data-flight]").count(), 0);
       }
+      // Return from a scrolled detail. Keep visible anchors, fade missing
+      // source content, and never mask the entire card with an empty shell.
+      const scrolled = page.locator('.card[data-item-id="22"]');
+      await scrolled.evaluate((el) =>
+        scrollBy(0, el.getBoundingClientRect().top - 320),
+      );
+      await page.waitForTimeout(350);
+      for (const partial of [false, true]) {
+        await scrolled.tap();
+        await page.waitForTimeout(400);
+        await detail.evaluate((el, partial) => {
+          el.scrollTop = partial
+            ? Math.ceil(
+                el.querySelector(".cover").getBoundingClientRect().bottom,
+              ) + 2
+            : el.scrollHeight;
+          window.returns = [];
+          function sample() {
+            if (!el.isConnected) return;
+            const shell = document.querySelector(".flightSurface");
+            const photo = el.parentElement.querySelector(
+              '[data-caption="photo"]',
+            );
+            window.returns.push([
+              !!shell,
+              !!el.querySelector("h1[data-flight-target]"),
+              photo ? +getComputedStyle(photo).opacity : null,
+              +getComputedStyle(el.parentElement).opacity,
+            ]);
+            requestAnimationFrame(sample);
+          }
+          requestAnimationFrame(sample);
+        }, partial);
+        await back();
+        await closed();
+        const rows = await page.evaluate(() => window.returns);
+        frames.push({ scale, partial, returns: rows });
+        if (partial) {
+          assert.ok(
+            rows.some(
+              ([shell, title, opacity]) =>
+                shell && title && opacity > 0 && opacity < 1,
+            ),
+          );
+          assert.ok(rows.some(([, , opacity]) => opacity > 0.9));
+        } else {
+          assert.ok(rows.every(([shell]) => !shell));
+          assert.ok(rows.some((r) => r[3] > 0 && r[3] < 1));
+        }
+      }
     }
     if (dir)
       await writeFile(dir + "/" + theme + ".json", JSON.stringify(frames));
@@ -140,11 +249,22 @@ try {
         document.querySelector("[data-flight] .cover")?.getBoundingClientRect()
           .top < 285,
     );
+    await page.evaluate(() => {
+      window.violations = [];
+      function frame() {
+        const panel = document.querySelector(".detail");
+        if (!panel) return;
+        window.checkGeometry(panel);
+        requestAnimationFrame(frame);
+      }
+      frame();
+    });
     const halfway = await detail.locator(".cover").boundingBox();
     await back();
     const reverse = await detail.locator(".cover").boundingBox();
     assert.ok(halfway.y > 74 && reverse.y > 74 && reverse.y < 337);
     await closed();
+    assert.deepEqual(await page.evaluate(() => window.violations), []);
     await card.tap();
     await page.waitForTimeout(450);
     await page.evaluate(() => scrollTo(0, 0));

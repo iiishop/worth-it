@@ -38,20 +38,29 @@ function pair(
   to: HTMLElement,
   layer: HTMLElement,
   cleanupList: Array<() => void>,
+  turn: number,
+  sourceEdge: number,
+  targetEdge: number,
 ): Draw {
   const a = from.getBoundingClientRect(),
     b = to.getBoundingClientRect();
   const start = getComputedStyle(from),
     end = getComputedStyle(to);
   const photo = to.classList.contains("cover");
+  const title = to.matches("h1");
+  const metric = to.closest(".dailyPair");
+  if (metric instanceof HTMLElement) metric.dataset.movingAmount = "";
   const ratio = parseFloat(start.fontSize) / parseFloat(end.fontSize);
   // The expanded title can occupy several lines even while the frozen
   // single-line label is still visible. Reserve its moving bottom edge.
-  const stack = to.matches("h1")
+  const stack = title
     ? to.parentElement?.querySelector<HTMLElement>(":scope > .stack")
     : null;
   const clearance = stack
     ? Math.max(0, a.top + b.height * ratio - b.bottom)
+    : 0;
+  const lineOffset = title
+    ? (parseFloat(end.lineHeight) * ratio - parseFloat(start.lineHeight)) / 2
     : 0;
   const image = photo ? from.querySelector("img") : null;
   const aspect =
@@ -65,6 +74,7 @@ function pair(
   // Keep the ellipsized line at its original width; never reflow a moving title.
   const line = document.createElement("span");
   if (!photo) {
+    if (title) line.dataset.shortTitle = "";
     line.textContent = from.firstChild?.textContent ?? "";
     Object.assign(line.style, {
       position: "absolute",
@@ -104,15 +114,30 @@ function pair(
     delete to.dataset.flightTarget;
     line.remove();
     stack?.style.removeProperty("--flight-clearance");
+    metric?.removeAttribute("data-moving-amount");
+    if (metric instanceof HTMLElement)
+      metric.style.removeProperty("--amount-offset");
     for (const key of ["transform", "radius", "media", "alpha"])
       to.style.removeProperty("--flight-" + key);
   });
   return (p, lift) => {
-    const x = mix(a.x, b.x, p),
+    // Above a horizontal card, lift first. Only spend the remaining
+    // vertical clearance on widening the photo and sliding the text left.
+    const lateral = photo || title ? clamp((p - turn) / (1 - turn)) : p;
+    const x = mix(a.x, b.x, lateral),
       y = mix(a.y, b.y - lift, p);
-    const sx = photo ? mix(a.width / b.width, 1, p) : mix(ratio, 1, p);
+    const available = mix(sourceEdge, targetEdge, p) - x;
+    const sx = photo
+      ? mix(a.width / b.width, 1, lateral)
+      : mix(ratio, 1, lateral);
+    if (metric instanceof HTMLElement) {
+      metric.style.setProperty(
+        "--amount-offset",
+        Math.min(0, y - b.y + lift) + "px",
+      );
+    }
     stack?.style.setProperty("--flight-clearance", clearance * (1 - p) + "px");
-    const sy = photo ? mix(a.height / b.height, 1, p) : sx;
+    const sy = photo ? mix(a.height / b.height, 1, lateral) : sx;
     to.style.setProperty(
       "--flight-transform",
       `translate3d(${x - b.x}px,${y - b.y + lift}px,0) scale(${sx},${sy})`,
@@ -120,11 +145,21 @@ function pair(
     if (photo) {
       const r = mix(radius, targetRadius, p);
       to.style.setProperty("--flight-radius", `${r / sx}px / ${r / sy}px`);
-      const size = mix(mediaScale, 1, p);
+      const size = mix(mediaScale, 1, lateral);
       to.style.setProperty("--flight-media", `${size / sx} ${size / sy}`);
     } else {
-      const blend = clamp((p - 0.32) / 0.46);
-      line.style.transform = `translate3d(${x}px,${y}px,0) scale(${sx / ratio})`;
+      // Keep both runs at the same effective glyph size and baseline.
+      // On the right column the expanded line may not yet fit the shell.
+      const space = clamp(
+        (available - b.width * sx) / Math.max(1, targetEdge - b.right),
+      );
+      const blend = title
+        ? clamp((lateral - 0.58) / 0.37) * space
+        : clamp((p - 0.32) / 0.46);
+      const shortScale = title
+        ? Math.min(available / a.width, sx / ratio)
+        : sx / ratio;
+      line.style.transform = `translate3d(${x}px,${y + lineOffset * shortScale * lateral}px,0) scale(${shortScale})`;
       line.style.opacity = String(1 - blend);
       if (line.lastElementChild instanceof HTMLElement)
         line.lastElementChild.style.opacity = String(1 - clamp(p * 4));
@@ -140,6 +175,7 @@ function prepare(panel: HTMLElement, source: HTMLElement) {
   const radius = parseFloat(getComputedStyle(source).borderRadius) || 0;
   const clean: Array<() => void> = [];
   const tracks: Draw[] = [];
+  const pairs = new Map<string, { origin: HTMLElement; target: HTMLElement }>();
   for (const target of panel.querySelectorAll<HTMLElement>("[data-anchor]")) {
     const anchor = source.querySelector<HTMLElement>(
       '[data-anchor="' + target.dataset.anchor + '"]',
@@ -150,24 +186,45 @@ function prepare(panel: HTMLElement, source: HTMLElement) {
       visible(origin.getBoundingClientRect()) &&
       visible(target.getBoundingClientRect())
     ) {
-      tracks.push(pair(origin, target, layer, clean));
+      pairs.set(target.dataset.anchor!, { origin, target });
     }
   }
+  // With no remaining anchors a shrinking shell would cover a blank card.
+  if (!pairs.size) return null;
+  const cover = pairs.get("photo"),
+    title = pairs.get("title");
+  let turn = 0;
+  if (cover && title) {
+    const start = cover.origin.getBoundingClientRect();
+    const overlap = start.bottom - title.origin.getBoundingClientRect().top;
+    const clearance =
+      title.target.getBoundingClientRect().top -
+      cover.target.getBoundingClientRect().top -
+      start.height;
+    if (overlap > 0 && clearance > 0) turn = overlap / (overlap + clearance);
+  }
+  for (const { origin, target } of pairs.values())
+    tracks.push(pair(origin, target, layer, clean, turn, a.right, b.right));
   // Keep the original button painted and focusable under an opaque surface.
-  // Only unpaired captions and badges need a copy above that surface.
+  // Fade unmatched source parts above the shell, including scrolled-out pairs.
   const card = source.matches(".cardFace");
   if (card) {
     for (const part of source.querySelectorAll<HTMLElement>(
-      ".cardSub,.corner,.cardMetric",
+      ".cardSub,.corner,.cardMetric,.title,.cover",
     )) {
-      if (
-        part.dataset.anchor &&
-        panel.querySelector('[data-flight-target][data-anchor="metric"]')
-      )
-        continue;
+      const key = part.closest<HTMLElement>("[data-anchor]")?.dataset.anchor;
+      if (key && pairs.get(key)?.origin === part) continue;
       const box = part.getBoundingClientRect();
       const caption = part.cloneNode(true) as HTMLElement;
       caption.removeAttribute("data-anchor");
+      caption.dataset.caption = key ?? "";
+      if (part.matches(".title"))
+        Object.assign(caption.style, {
+          whiteSpace: "nowrap",
+          overflow: "hidden",
+          textOverflow: "ellipsis",
+          fontWeight: getComputedStyle(part).fontWeight,
+        });
       caption.setAttribute("aria-hidden", "true");
       const style = getComputedStyle(part);
       Object.assign(caption.style, {
@@ -186,8 +243,31 @@ function prepare(panel: HTMLElement, source: HTMLElement) {
         pointerEvents: "none",
       });
       layer.append(caption);
+      // A returning title can still cross the source image slot when
+      // the detail image has scrolled away. Wait for space at either edge.
+      const startTitle =
+        key === "photo" ? title?.origin.getBoundingClientRect() : null;
+      const endTitle =
+        key === "photo" ? title?.target.getBoundingClientRect() : null;
       tracks.push((p) => {
-        caption.style.opacity = String(1 - clamp(p * 4));
+        let alpha = 1 - clamp(p * 4);
+        if (startTitle && endTitle) {
+          const gapX = mix(startTitle.left, endTitle.left, p) - box.right;
+          const gapY = mix(startTitle.top, endTitle.top, p) - box.bottom;
+          const gap = Math.max(gapX, gapY);
+          alpha = Math.min(
+            alpha,
+            clamp(
+              (2 * gap) /
+                Math.max(
+                  1,
+                  startTitle.left - box.right,
+                  startTitle.top - box.bottom,
+                ),
+            ),
+          );
+        }
+        caption.style.opacity = String(alpha);
       });
       clean.push(() => caption.remove());
     }
@@ -200,17 +280,27 @@ function prepare(panel: HTMLElement, source: HTMLElement) {
     draw(p: number, header: number, extras: number, lift: number) {
       const w = mix(a.width, b.width, p),
         h = mix(a.height, b.height, p);
+      const left = mix(a.x, b.x, p) - b.x,
+        top = mix(a.y, b.y - lift, p) - b.y + lift;
+      panel.style.clipPath = `inset(${top}px ${b.width - w - left}px ${b.height - h - top}px ${left}px round ${radius * (1 - p)}px)`;
       shell.style.transform = `translate3d(${mix(a.x, b.x, p)}px,${mix(a.y, b.y - lift, p)}px,0) scale(${w / b.width},${h / b.height})`;
       shell.style.borderRadius = `${(radius * (1 - p) * b.width) / w}px / ${(radius * (1 - p) * b.height) / h}px`;
       if (card)
         shell.style.setProperty("--card-tint", String(1 - clamp(p * 3)));
       else shell.style.opacity = String(clamp(p * 3));
       for (const track of tracks) track(p, lift);
-      panel.style.setProperty("--header", String(header));
-      panel.style.setProperty("--extras", String(extras));
+      panel.style.setProperty(
+        "--header",
+        String(header * clamp((p - 0.88) / 0.115)),
+      );
+      panel.style.setProperty(
+        "--extras",
+        String(extras * clamp((p - 0.945) / 0.05)),
+      );
     },
     clear() {
       shell.remove();
+      panel.style.removeProperty("clip-path");
       clean.forEach((fn) => fn());
       delete panel.dataset.flight;
       panel.style.removeProperty("--header");
@@ -275,7 +365,7 @@ export function useDetailFlight(
       const step = done
         ? 1
         : shared
-          ? spring(Math.max(0, ms - delay))
+          ? spring(Math.max(0, ms - delay)) / spring(duration - delay)
           : ms / duration;
       const value = mix(start.value, present ? 1 : 0, step);
       const fade = (v: number, offset: number) =>

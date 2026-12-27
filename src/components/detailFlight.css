@@ -56,3 +56,10 @@ html:has(.detail[data-detail-id]) {
 .detail[data-flight] > .stack [data-flight-target] {
   translate: 0 calc(-1 * var(--flight-clearance, 0px));
 }
+/* The label must never descend through a rising amount. */
+.detail[data-flight]
+  .dailyPair[data-moving-amount]
+  > .display
+  > small:first-child {
+  translate: 0 calc(var(--amount-offset) - var(--flight-clearance, 0px));
+}
