@@ -1,3 +1,4 @@
+import { completed } from "./ocr/fields";
 import { amount } from "./priceLayout";
 import { baselines } from "./receiptLayout";
 import type { OcrLine } from "./orderScreenshotTypes";
@@ -166,6 +167,7 @@ export function reviewOrder(
     const label = paymentLabel.exec(compact);
     if (
       label &&
+      !completed.test(compact) &&
       newTitle &&
       !/方式$/.test(rows[i - 1].text) &&
       rows.slice(0, i).every((r) => r.text && !/实付|成交价/.test(r.text))

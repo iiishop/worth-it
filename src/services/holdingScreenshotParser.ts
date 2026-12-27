@@ -1,10 +1,16 @@
 import { sameBaseline } from "./receiptLayout";
-import { cardProperties, readGrid, type RecordCells } from "./ocr/positions";
+import {
+  privateHolding,
+  startsMetric,
+  cardProperties,
+  readGrid,
+  type RecordCells,
+} from "./ocr/positions";
 import type { Currency } from "../domain/currency";
 import { orderCurrency } from "./screenshotPrice";
 import { priceParts } from "./priceLayout";
 import type { EodRequest } from "./eodProvider";
-import { isPrivateOrderText, privateRows } from "./orderScreenshotPrivacy";
+import { privateRows } from "./orderScreenshotPrivacy";
 import type { OcrLine, OcrResult } from "./orderScreenshotTypes";
 
 export interface HoldingCandidate {
@@ -115,7 +121,7 @@ const position =
   /持仓数量|持有数量|持股数量|持股数|持有份额|持仓份额|份额|持仓|持有|持股/;
 const price = /(?:单位|平均|每股|每份)?成本(?:均价|价)?/;
 const code =
-  /^(A股|港股|美股|基金)?\s*((?:证券|股票|基金)?代码)?[:\s]*([A-Z]{1,6}(?:\.[A-Z])?|\d{5,6})(?=\s|[\p{Script=Han}]|$)/u;
+  /^(A股|港股|美股|基金)?\s*((?:证券|股票|基金)?代码)?[:\s]*((?:(?:SH|SZ|HK|BJ)[.:-]?)?\d{5,6}(?:[.:-](?:SH|SZ|HK|BJ))?|(?:US[.:-])?[A-Z]{1,6}(?:\.[A-Z])?(?:\.US)?)(?=\s|[\p{Script=Han}]|$)/u;
 const title = /(?:^|\s)(?:证券|股票|基金)?名称[:\s]*([^\s]+)/;
 const nameToken =
   /^(?=.*[\p{Script=Han}A-Za-z])[\p{Script=Han}A-Za-z0-9().-]{2,32}$/u;
@@ -124,7 +130,7 @@ function securityName(name: string) {
   return (
     /^(?=.*\p{L})[\p{L}\d().&·+\- ]+$/u.test(name) &&
     !personal.test(name) &&
-    !isPrivateOrderText(name) &&
+    !privateHolding(name) &&
     !/(?:持仓|持有|数量|代码|份额|市值|成本|推荐|自选|历史|关注)/.test(name)
   );
 }
@@ -136,20 +142,16 @@ function cardIdentity(rows: ReturnType<typeof visualRows>, i: number) {
   const next = rows[i + 1];
   if (!next || next.excluded || row.excluded) return;
   const line = row.line.normalize("NFKC").trim();
-  const symbolPattern = { test: (text: string) => !!instrument(text, "") };
+  const isSymbol = (text: string) => !!instrument(text, "");
   const words = line.split(/\s+/);
   const second = next.line
     .normalize("NFKC")
     .trim()
     .replace(/^(?:证券|股票|基金|标的)?代码[:\s]*/, "");
-  const vertical =
-    symbolPattern.test(second) ||
-    (symbolPattern.test(line) && securityName(second));
+  const vertical = isSymbol(second) || (isSymbol(line) && securityName(second));
   const parts = vertical ? [line, second] : words;
   const last = parts.at(-1)!;
-  const reverse =
-    symbolPattern.test(last) &&
-    (!symbolPattern.test(parts[0]) || /^\d/.test(last));
+  const reverse = isSymbol(last) && (!isSymbol(parts[0]) || /^\d/.test(last));
   const symbol = reverse ? last : parts[0];
   const name = (reverse ? parts.slice(0, -1) : parts.slice(1))
     .join(" ")
@@ -159,11 +161,9 @@ function cardIdentity(rows: ReturnType<typeof visualRows>, i: number) {
   if (
     !measure ||
     measure.excluded ||
-    !symbolPattern.test(symbol) ||
+    !isSymbol(symbol) ||
     !securityName(name) ||
-    !/^(?:当前|目前)?(?:持仓|持有|持股|份额|股数|数量|市值|成本|单位成本|现价|最新价)/.test(
-      measure.line,
-    )
+    !startsMetric(measure.line)
   )
     return;
   const item = instrument(
@@ -462,6 +462,9 @@ export function parseHoldingScreenshot({
 }: Pick<OcrResult, "lines">): HoldingCandidate[] {
   const blocked = privateRows(
     [...lines].sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x),
+    privateHolding,
+    // A decimal separator in a quote is not a telephone separator.
+    (text) => text.normalize("NFKC").replace(/[\s\p{Cf}\p{Pd}()]/gu, ""),
   );
   const result: HoldingCandidate[] = [];
   // Resolve once per instrument, across wrapped fields and repeated rows.
@@ -503,6 +506,8 @@ export function parseHoldingScreenshot({
       .replace(/\p{Cf}/gu, "")
       .trim();
     const compact = text.replace(/\s/g, "");
+    if (privateHolding(compact) && /地址|收货/.test(compact))
+      privateSection = true;
     if (personal.test(compact)) {
       // An unfilled private label owns subsequent ambiguous rows. Only an
       // explicit instrument or column header can start a new section.
@@ -547,7 +552,7 @@ export function parseHoldingScreenshot({
       continue;
     }
 
-    if (excluded || isPrivateOrderText(text)) {
+    if (excluded || privateHolding(text)) {
       finish();
       list.flush(result);
 

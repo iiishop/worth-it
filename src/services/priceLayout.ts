@@ -1,4 +1,5 @@
-import { linked } from "./receiptLayout";
+import { isCurrencyMarker } from "./screenshotPrice";
+import { linked, sameBaseline } from "./receiptLayout";
 import type { OcrLine } from "./orderScreenshotTypes";
 
 // A cell may span several boxes (receiptLayout) or be one of several
@@ -27,7 +28,20 @@ export function withoutNotes(value: string) {
     .normalize("NFKC")
     .replace(/\(([^()]+?)计价\)/g, "($1)")
     .replace(/\((?:[^()]*含|共|其中|免运费)[^()]*\)/g, "")
-    .replace(/免运费/g, "");
+    .replace(/免运费/g, "")
+    .replace(/\(([^()0-9]+)\)/g, (note, inside: string) => {
+      const unit = inside.trim();
+      // Keep ISO codes and monetary nouns even if unsupported. A
+      // descriptive parenthesis is not evidence against a visible unit.
+      if (
+        isCurrencyMarker(unit) ||
+        /^[a-z]{3}(?:\s*\/\s*[a-z]{3})*$|[\p{Sc}元币圆镑]|卢布|法郎|比索|克朗|卢比|泰铢/iu.test(
+          unit,
+        )
+      )
+        return note;
+      return "";
+    });
 }
 export function priceParts(value: string) {
   const text = withoutNotes(value).replace(/^[:\s]*[-−]?/, "");
@@ -62,6 +76,18 @@ export function assemblePrices(cells: PriceCell[], role: RegExp) {
     const value = cell.text.slice(key?.length ?? 0);
     const { markerOnly: marker, digits } = priceParts(value);
     const number = !!digits;
+    if (
+      open &&
+      hasNumber &&
+      /^\.\d{1,2}$/.test(cell.text) &&
+      /\d$/.test(open.text) &&
+      !/\d\.\d+$/.test(open.text) &&
+      sameBaseline(open.sources.at(-1)!, cell.sources[0])
+    ) {
+      open.text += cell.text;
+      open.sources.push(...cell.sources);
+      continue;
+    }
     if (
       !key &&
       open &&

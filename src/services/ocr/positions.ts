@@ -1,5 +1,17 @@
 import type { OcrLine } from "../orderScreenshotTypes";
-import { isPrivateOrderText } from "../orderScreenshotPrivacy";
+// An issuer name may contain a bank or a building. Use identity and
+// contact evidence here, leaving address heuristics to the order reader.
+export function privateHolding(text: string) {
+  const compact = text.normalize("NFKC").replace(/[\s\p{Cf}]/gu, "");
+  // Preserve separators between different numeric table columns.
+  return (
+    /\d{11,}/.test(text.normalize("NFKC")) ||
+    /^1\d{10}$/.test(compact.replace(/[.\p{Pd}()]/gu, "")) ||
+    /[账帐]户|[账帐]号|姓名|持有人|户名|股东代码|银行卡|卡号|尾号|客户号|证件|身份证|收货|地址|电话|手机|联系|邮箱|@|\d{3}[*×•]+\d{2}/u.test(
+      compact,
+    )
+  );
+}
 
 // Header words describe measures, never an instrument. Repeated columns of
 // the same measure are ambiguous (available shares are a different measure).
@@ -22,16 +34,23 @@ const grammar: [Role, RegExp][] = [
   ["name", /^(?:证券|股票|基金|标的)?(?:名称|简称|名字|name)/i],
   [
     "other",
-    /^(?:可用|可卖|冻结|可取)(?:数量|股数|份额)?|^(?:累计|持仓|当日|今日|浮动)?(?:涨跌幅?|占比|操作|盈亏|收益)(?:率|额)?|^总成本/,
+    /^(?:币种|可用|可卖|冻结|可取)(?:数量|股数|份额)?|^(?:累计|持仓|当日|今日|浮动)?(?:涨跌幅?|占比|操作|盈亏|收益)(?:率|额)?|^总成本/,
   ],
   [
     "shares",
     /^(?:当前|目前)?(?:(?:持仓|持有|持股)(?:数?量|股数|数|份额)?|数量|股数|份额|shares|qty)/i,
   ],
-  ["cost", /^(?:(?:每股|每份|持仓|单位|平均)?成本(?:均价|价)?|均价|cost)/i],
+  [
+    "cost",
+    /^(?:(?:每股|每份|持仓|单位|平均|建仓|摊薄|参考)?成本(?:均价|价)?|买入价|(?:买入|持仓|开仓)?均价|cost)/i,
+  ],
   ["value", /^(?:(?:持有|持仓|参考|当前|总)?市值|市场价值|marketvalue)/i],
   ["quote", /^(?:现价|最新价|当前价|单位净值|净值|price)/i],
 ];
+export function startsMetric(text: string) {
+  const key = measure(text);
+  return key && key.role !== "symbol" && key.role !== "name";
+}
 function measure(text: string) {
   return grammar
     .flatMap(([role, re]) => {
@@ -48,7 +67,12 @@ export function cardProperties(body: string[], symbol: string) {
   for (let i = 0; i < body.length; i++) {
     const line = body[i].trim();
     if (!line) continue;
-    const cells = line.split("\t");
+    const cells = line.split("\t").map((c) =>
+      c
+        .normalize("NFKC")
+        .replace(/\([^()]*\)$/, "")
+        .trim(),
+    );
     const heads = cells.map((c) => measure(c));
     if (cells.length > 1 && heads.every((h, j) => h?.text === cells[j])) {
       const row = body[i + 1]?.split("\t");
@@ -86,10 +110,20 @@ export function cardProperties(body: string[], symbol: string) {
 // whole labels, require a unique role at edit distance one, and never
 // correct the contents of a data cell (including an issuer's name).
 const measures: Partial<Record<Role, string[]>> = {
+  name: ["证券名称", "股票名称", "基金名称"],
+  symbol: ["证券代码", "股票代码", "基金代码"],
   shares: ["持仓数量", "持有数量", "持有份额", "持仓份额"],
-  cost: ["成本价", "单位成本", "平均成本", "成本均价"],
+  cost: [
+    "成本价",
+    "单位成本",
+    "平均成本",
+    "成本均价",
+    "持仓成本",
+    "参考成本",
+    "买入均价",
+  ],
   quote: ["最新价", "单位净值"],
-  value: ["持有市值", "参考市值"],
+  value: ["持有市值", "参考市值", "持仓市值"],
 };
 function tokenize(text: string) {
   const parts: { role: Role; text: string }[] = [];
@@ -104,10 +138,7 @@ function tokenize(text: string) {
     const start = i - (previous?.text.length ?? 0);
     const choices = Object.entries(measures).flatMap(([role, words]) =>
       words.flatMap((word) => {
-        const index =
-          previous && role === previous.role && word.startsWith(previous.text)
-            ? start
-            : i;
+        const index = previous && word.startsWith(previous.text) ? start : i;
         const token = text.slice(index, index + word.length);
         if (token.length !== word.length || !/^[\p{Script=Han}]+$/u.test(token))
           return [];
@@ -188,6 +219,52 @@ function nearest<T extends { x: number; width: number }>(
   return ranked[0].c;
 }
 
+// Columns covered by a merged box are an ordered interval. Bind only if
+// token boundaries account for every column. Never split a digit run into
+// two numeric measures by length, even if one of them looks like a code.
+function unpack(span: Column[], text: string) {
+  if (span.length < 2) return;
+  const identity = span.findIndex((c) => c.role === "name");
+  const code = span.findIndex((c) => c.role === "symbol");
+  const words = text
+    .replace(/\s*([|｜])\s*/g, " ")
+    .replace(/([股份]|\d)(?=(?:[A-Z]{3}|\p{Sc})\s*\d)/gu, "$1 ")
+    .replace(/(\d)\s+(股|份|元)(?=\s|$)/g, "$1$2")
+    .replace(/(\p{Sc}|[A-Z]{3})\s+(?=\d)/gu, (s, k) =>
+      code < 0 || k.length === 1 ? k : s,
+    )
+    .split(/\s+/);
+  if (identity >= 0 && code >= 0 && words.length < span.length) {
+    const pair = words[Math.min(code, identity)];
+    const match = pair?.match(
+      code < identity ? /^(\d{5,6})(\p{L}.*)$/u : /^(.*\p{L})(\d{5,6})$/u,
+    );
+    if (match) words.splice(Math.min(code, identity), 1, match[1], match[2]);
+  }
+  if (words.length > span.length && identity >= 0) {
+    const size = words.length - span.length + 1;
+    words.splice(
+      identity,
+      size,
+      words.slice(identity, identity + size).join(" "),
+    );
+  }
+  if (words.length !== span.length) return;
+  if (
+    span.some(({ role }, i) => {
+      const w = words[i];
+      if (role === "name") return !/\p{L}/u.test(w);
+      if (role === "symbol")
+        return !/^(?:(?:SH|SZ|BJ|HK)[.:-]?)?\d{5,6}(?:[.:-][A-Z]{2})?$|^[A-Z]{1,6}(?:\.[A-Z]+)?$/.test(
+          w,
+        );
+      return role !== "other" && !/[\d—-]/.test(w);
+    })
+  )
+    return;
+  return words;
+}
+
 function mapCells(cols: Column[], cells: OcrLine[]) {
   const values =
     cells.length === cols.length ||
@@ -198,7 +275,7 @@ function mapCells(cols: Column[], cells: OcrLine[]) {
   if (
     !cols.length ||
     !values.length ||
-    values.some((c) => isPrivateOrderText(c.text))
+    values.some((c) => privateHolding(c.text))
   )
     return;
   // Use geometry when both axes are observable. With only one joined
@@ -210,6 +287,11 @@ function mapCells(cols: Column[], cells: OcrLine[]) {
     cols.some((c) => c.width === 0) ||
     (cols.length > 1 && cols.at(-1)!.x + cols.at(-1)!.width <= cells[1]?.box.x)
   ) {
+    const split = unpack(cols, values.map((v) => v.text).join(" "));
+    if (split) {
+      split.forEach((v, i) => map.set(cols[i].role, v));
+      return map;
+    }
     if (values.length !== cols.length) {
       // Without observable gaps only the leading identity pair survives.
       const prefix = cols.slice(0, 2);
@@ -235,6 +317,17 @@ function mapCells(cols: Column[], cells: OcrLine[]) {
   } else {
     const fragments = new Map<Column, string[]>();
     for (const { text, box } of values) {
+      const span = cols.filter(
+        (c) =>
+          c.x + c.width / 2 >= box.x && c.x + c.width / 2 <= box.x + box.width,
+      );
+      const split = unpack(span, text);
+      if (split) {
+        span.forEach((c, i) =>
+          fragments.set(c, [...(fragments.get(c) ?? []), split[i]]),
+        );
+        continue;
+      }
       const col = nearest(cols, box);
       if (!col || col.role === "other") continue;
       const words = fragments.get(col) ?? [];
@@ -244,6 +337,24 @@ function mapCells(cols: Column[], cells: OcrLine[]) {
     for (const [col, words] of fragments) {
       // Several boxes can spell a single measure. A second numeric
       // fragment is ambiguous and must not be concatenated into a value.
+      if (
+        col.role === "symbol" &&
+        words.length > 1 &&
+        words.every((w) => /^\d+$/.test(w)) &&
+        /^\d{5,6}$/.test(words.join(""))
+      ) {
+        map.set(col.role, words.join(""));
+        continue;
+      }
+      if (
+        words.length === 2 &&
+        /^\d+$/.test(words[0]) &&
+        /^\.\d+$/.test(words[1]) &&
+        ["shares", "cost", "value", "quote"].includes(col.role)
+      ) {
+        map.set(col.role, words.join(""));
+        continue;
+      }
       if (col.role !== "name" && words.filter((t) => /\d/.test(t)).length > 1)
         continue;
       map.set(col.role, words.join(" "));
@@ -294,7 +405,7 @@ function headerTree(rows: Band[], start: number, stop: (row: Band) => boolean) {
     if (
       aligned &&
       valid(stacked) &&
-      (leaves.length === children.length ||
+      (leaves.length >= children.length ||
         !valid(merged) ||
         rows[end + 1]?.cells.length < merged.length)
     ) {
@@ -351,9 +462,7 @@ export function readGrid(
     const key = columns(
       cells.slice(0, 1),
       0,
-      vertical.length > 0 &&
-        cells.length === matrix[0]?.length + 1 &&
-        /^\p{L}+$/u.test(cells[0].text),
+      vertical.length > 0 && /^[\p{L}%()（）\s]+$/u.test(cells[0].text),
     );
     if (
       key.length !== 1 ||
@@ -387,7 +496,7 @@ export function readGrid(
           values.set(vertical[i].role, fragments.map((c) => c.text).join(" "));
         }
       }
-      if (cells.some((c) => isPrivateOrderText(c.text))) continue;
+      if (cells.some((c) => privateHolding(c.text))) continue;
       records.push({
         values,
         fund: vertical.some((c) => c.text.includes("基金")),
@@ -409,12 +518,17 @@ export function readGrid(
       bands.some(
         (r) =>
           stop(r) ||
-          columns(r.cells, 0).some(
-            (c) => c.role === "symbol" || c.role === "name",
-          ),
+          (!/\d/.test(r.line) &&
+            columns(r.cells, 0).some(
+              (c) => c.role === "symbol" || c.role === "name",
+            )),
       )
     )
       break;
+    if (bands.some((r) => r.excluded)) {
+      end += levels;
+      continue;
+    }
     const values = new Map<Role, string>();
     for (let l = 0; l < levels; l++) {
       const local = cols.filter((c) => c.level === l);
@@ -439,7 +553,8 @@ export function readGrid(
       next.cells.every(
         (c) =>
           nearest(cols, c.box)?.role === "name" &&
-          !isPrivateOrderText(c.text) &&
+          !/\d{5,}|\d\s+\d/.test(c.text) &&
+          !privateHolding(c.text) &&
           /\p{L}/u.test(c.text) &&
           !measure(c.text),
       ) &&

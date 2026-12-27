@@ -6,6 +6,7 @@ import { orderCurrency } from "../screenshotPrice";
 import { toFen } from "../shareText";
 import {
   completed,
+  conditionalRows,
   due,
   productPayment,
   documentUnit,
@@ -44,9 +45,9 @@ function dates(rows: OcrLine[], visible: Set<OcrLine>) {
         return [];
       const rank = /付款|支付/.test(label)
         ? 4
-        : /成交|交易|消费|结算/.test(label)
+        : /成交|交易|消费|结算|结账|记账|收款/.test(label)
           ? 3
-          : /下单|拼单|购买|创建/.test(label)
+          : /下单|拼单|购买|创建|开单|出票/.test(label)
             ? 2
             : 1;
       if (rank === 1 && prefix && !timestamp.test(prefix)) return [];
@@ -59,9 +60,9 @@ function dates(rows: OcrLine[], visible: Set<OcrLine>) {
       const tail =
         text.slice(match.index! + match[0].length).trim() ||
         (next && visible.has(next) && linked(r, next) ? next.text : "");
-      const time = tail.match(
-        /^([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?(?![:\d])/,
-      );
+      const time = tail
+        .replace(/^(?:T|\(\s*(?:星期|周)[一二三四五六日天]\s*\))\s*/i, "")
+        .match(/^([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?(?![:\d])/);
       return [
         {
           rank,
@@ -132,13 +133,30 @@ export function analyzeDocument(
 ) {
   const blocked = new Set(rows.filter((r) => !visible.has(r)));
   const unit = documentUnit(rows, blocked);
-  const cells = monetaryRows(rows, (r) => visible.has(r) && !date.test(r.text));
+  const conditional = conditionalRows(
+    rows,
+    new Set(fields.filter((f) => f.masked).flatMap((f) => f.sources)),
+  );
+  const cells = monetaryRows(
+    rows,
+    (r) => !conditional.has(r) && visible.has(r) && !date.test(r.text),
+  );
   const singleItem =
     rows.filter((r) => visible.has(r) && productPayment.test(r.text)).length ===
     1;
+  // A consumption amount on its own is nominal. On an itemized
+  // receipt with a separate settlement it is the gross amount.
+  const itemized = cells.some((c) =>
+    ["actual", "total", "basket"].includes(
+      roleOf(c.text.match(keyPattern)?.[0] ?? ""),
+    ),
+  );
   const principal = prominentQuote([...visible], cells);
   const settled = fields.some(
-    (f) => !f.masked && completed.test(f.key + f.value),
+    (f) =>
+      !f.masked &&
+      !f.sources.some((r) => conditional.has(r)) &&
+      completed.test(f.key + f.value),
   );
   const detached = new Set(
     fields.filter((f) => f.zone === "footer").flatMap((f) => f.sources),
@@ -155,7 +173,11 @@ export function analyzeDocument(
     const { text, sources } = cell;
     const key = text.match(keyPattern)?.[0] ?? "";
     const role =
-      singleItem && productPayment.test(key) ? "actual" : roleOf(key);
+      singleItem && productPayment.test(key)
+        ? "actual"
+        : /^消费(?:金额|总额)$/.test(key) && !itemized
+          ? "nominal"
+          : roleOf(key);
     const value = text.slice(key.length).replace(/^[:\s]+/, "");
     const parts = priceParts(value);
     const match = value.match(amount);

@@ -33,9 +33,13 @@ function phonePart(compact: string) {
 
 const inlineName =
   /^(?:[\p{Script=Han}]{2,6}|[a-zA-Z]{2,32})(?=\+?0{0,2}86|1)/u;
-export function privateRows(rows: OcrLine[]) {
-  const blocked = new Set(rows.filter((row) => isPrivateOrderText(row.text)));
-  const parts = rows.map((row) => phonePart(compactText(row.text)));
+export function privateRows(
+  rows: OcrLine[],
+  sensitive = isPrivateOrderText,
+  normalize = compactText,
+) {
+  const blocked = new Set(rows.filter((row) => sensitive(row.text)));
+  const parts = rows.map((row) => phonePart(normalize(row.text)));
   for (let start = 0; start < rows.length; start++) {
     let number = "";
     for (let end = start; end < rows.length && end - start < 18; end++) {

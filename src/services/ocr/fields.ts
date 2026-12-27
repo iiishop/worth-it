@@ -17,27 +17,47 @@ export const current =
   /(?:当前|即时|现在|现售)(?:售价|价格?|卖价)|现价|(?<![原促])售价/;
 export const offer = /(?:活动|促销|折后|券后|优惠|特惠)价|到手价?/;
 export const original =
-  /(?:商品|订单|餐品)(?:总价|总额|金[额額]|小计)|原价|划线价|小计/;
+  /(?:商品|货品|订单|餐品|菜品|明细|消费)(?:原价|总价|总额|合计|金[额額]|小计)|折前(?:总价|金额|价)?|原价|划线价|小计/;
 export const benefit =
-  /(?:支付|商家|平台)?优惠(?!价)(?:金额|合计)?|满减|共减|已减|(?:\p{Script=Han}+)?抵扣|折扣|立减|减免/u;
-export const shipping = /(?:餐盒|包装|配送|运输|运|快递|邮)费/;
+  /(?:支付|商家|店铺|平台|会员)?(?:优惠(?!价)券?|红包|折扣)(?:金额|合计)?|满减|共减|已减|(?:\p{Script=Han}+)?抵扣|立减|减免/u;
+export const shipping =
+  /(?:餐盒|包装|配送|打包|物流|派送|送货|运输|运|快递|邮)费/;
 export const net = /退款后(?:实付|支付|金额)|净(?:支出|额)/;
-export const refund =
-  /(?:部分|全额|实际|累计|已)?(?:退款|退回|退还|返还)(?:金额|额)?|已退/;
+// Keep the event, amount and settlement state separate. A status must
+// stand on its own or belong to an explicit status/result field. A future
+// consequence of a payment cannot certify that it has happened.
+export const refundSubject = /(?:退货款|退差价|退费|返款|退款|退回|退还|返还)/;
+const credited = /(?:已?(?:入账|到账|完成|成功)|已退|已获|已返还)/;
+export const refund = new RegExp(
+  "(?:部分|全额|实际|累计|已)?" +
+    refundSubject.source +
+    "(?:金额|额)?(?:[:\\s]*" +
+    credited.source +
+    ")?(?:金额|额)?|已退",
+);
 export const total = /(?:订单)?(?:合计|总计)/;
 export const completed =
-  /(?<!未)(?:交易|支付|付款|扣款|结算|订单)(?:状态|结果)?[:\s]*(?:已)?(?:成功|完成)|已(?:支付|付款?|扣款|结算)/;
-export const reversal =
-  /(?:已(?:经)?(?:(?!申请|如何|查看|规则)[^。！？,，])*?(?:退[还回款]|返还)|(?:退[还款回]|返还)(?:已)?(?:成功|到账|完成)|(?:全额|部分|实际|累计)(?:退[还回款]|返还))/;
+  /^(?:(?:当前|交易|支付|付款|扣款|结算|订单)?(?:状态|结果)[:\s]*)?(?:(?:交易|支付|付款|扣款|结算|订单)(?:已)?(?:成功|完成)|已(?:支付|付款?|扣款|结算|完成|送达|结账|签收))(?=\s*(?:$|[,，。!！·(]|[-−\d\p{Sc}]))/u;
+export const reversal = new RegExp(
+  "(?:已(?:经)?(?:(?!申请|如何|查看|规则)[^。！？,，])*?|全额|部分|实际|累计)" +
+    refundSubject.source +
+    "|" +
+    refundSubject.source +
+    credited.source,
+);
 export const timestamp =
-  /^(?:下单|拼单|付款|支付|交易|成交|消费|结算|创建|购买)(?:时间|日期)[:\s]*/;
+  /^(?:下单|拼单|付款|支付|交易|成交|消费|结算|创建|购买|账单|订单|结账|开单|记账|出票|收款)?(?:时间|日期)[:\s]*/;
 export const obligation =
-  /(?:(?:交易|支付|付款|订单|扣款)?(?:状态|结果)[:\s]*)?(?:(?:等待|待|还需|尚未|未|请|去).*(?:付款|支付|结算|扣款)|(?:扣款|扣费|支付|付款|交易)(?:已)?(?:失败|未成功|倒计时|剩余|超时|截止)|剩余.*(?:支付|付款).*时间)/;
+  /预订(?:单)?|待付尾款|(?:尚未|还未|未|待|等待|仍需|需)(?:付清|结清|缴清|支付|付款|结算|扣款|完成|全额)|(?:等待|待|还需|尚未|未|请|去).*(?:付款|支付|结算|扣款)|(?:扣款|扣费|支付|付款|交易)(?:已)?(?:失败|未成功|倒计时|剩余|超时|截止)|剩余.*(?:支付|付款).*时间/;
+export const unsettled = new RegExp(
+  obligation.source +
+    "|处理中|(?:支付|付款|交易|结算)中|失败|关闭|取消|撤销|超时|未成功|不成功",
+);
 export const merchantLabel =
-  /^(?:交易对方|门店|收款商家|收款单位|店铺|商家|商户|卖家|卖方|销售方|收款方|收款商户)(?:全称|名称)?(?:[:\s]+|$|(?=[A-Za-z\d]))/;
+  /^(?:交易对方|门店|店名|商铺|商店|餐厅|消费商户|交易商户|收款门店|收款商家|收款单位|店铺|商家|商户|卖家|卖方|销售方|收款方|收款商户)(?:全称|名称)?(?:[:\s]+|$|(?=[A-Za-z\d]))/;
 export const productLabel = /^(?:商品|物品|产品)(?:名称|名|标题)?(?:[:\s]+|$)/;
 export const declaration =
-  /^(?:(?:订单|结算|交易|支付|付款|金额|价格|标价|计价|货币|报价|显示))?(?:币种|单位|货币|币别)[:\s]*/;
+  /^(?:(?:订单|结算|交易|支付|付款|金额|价格|标价|计价|货币|报价|计费|显示))?(?:币种|单位|货币|币别)[:\s]*/;
 const nonPurchase =
   /^(?:(?:常见|常用)问题|(?:帮助|客服)(?:中心|文档)|(?:支付|付款|费用|价格|交易|订单|计费)(?:计算)?(?:说明|示例|指南|教程|帮助)|示例[:\s]|(?:案例|示范|演示)(?:[:\s]|$))/;
 export function nonTransaction(rows: OcrLine[]) {
@@ -51,7 +71,7 @@ export function bareDeclaration(text: string) {
   return declaration.test(text) && !text.replace(declaration, "");
 }
 function declaredSuffix(text: string) {
-  const prefix = text.split(/\s*计价/);
+  const prefix = text.split(/\s*(?:计价|结算|标价|报价|计费)/);
   if (prefix.length === 1) return;
   const chars = Array.from(prefix[0].trim());
   // Prefer the longest recognized suffix (人民币 before a bare symbol).
@@ -65,7 +85,9 @@ export function documentUnit(rows: OcrLine[], blocked: ReadonlySet<OcrLine>) {
     rows.flatMap((r, i) => {
       if (blocked.has(r)) return [];
       const suffix = declaredSuffix(r.text);
-      const label = r.text.match(/(?:货币单位|币种|单位|货币|币别)[:\s]*(.*)/);
+      const label =
+        r.text.match(/(?:货币单位|币种|单位|货币|币别)[:\s]*(.*)/) ??
+        r.text.match(/(?:结算|标价|报价|计费)[:\s]*(.*)/);
       if (!label && !suffix) return [];
       const value =
         suffix ??
@@ -74,7 +96,7 @@ export function documentUnit(rows: OcrLine[], blocked: ReadonlySet<OcrLine>) {
       const raw =
         value ||
         (next && !blocked.has(next) && linked(r, next) ? next.text : "");
-      const parts = priceParts(raw);
+      const parts = priceParts(raw.replace(/\s*\/\s*/g, " "));
       return parts.markerOnly ? [orderCurrency({ ...parts, digits: "1" })] : [];
     }),
   );
@@ -124,11 +146,52 @@ export function roleOf(key: string): Role {
   }
   return "unlabelled";
 }
+export function hypothetical(text: string) {
+  return /(?:如果|假如|若|如已|预计|一旦).*(?:支付|付款|已付|交易|扣款|退|返款)/.test(
+    text,
+  );
+}
+// Keep a split condition out of both status and amount evidence. Only
+// attach a conditional fragment when the original boxes are adjacent.
+export function conditionalRows(rows: OcrLine[], masked: ReadonlySet<OcrLine>) {
+  return new Set(
+    rows.filter((row, i) => {
+      if (hypothetical(row.text)) return true;
+      if (
+        /(?:已付(?:款)?|已支付|(?:支付|交易|付款|扣款)(?:成功|完成))\s*后/.test(
+          row.text,
+        ) &&
+        !reversal.test(row.text)
+      )
+        return true;
+      if (!/(?:支付|付款|已付|交易|扣款|完成|成功)/.test(row.text))
+        return false;
+      const previous = rows[i - 1],
+        next = rows[i + 1];
+      if (
+        previous &&
+        !masked.has(previous) &&
+        /(?:如果|假如|若|一旦)$/.test(previous.text) &&
+        linked(previous, row)
+      )
+        return true;
+      return (
+        next &&
+        !masked.has(next) &&
+        /^后/.test(next.text) &&
+        completed.test(row.text) &&
+        linked(row, next)
+      );
+    }),
+  );
+}
 // Consume a whole role at a time, so an embedded stem is never split
 // again (e.g. the paid suffix of a net amount).
 function spans(row: OcrLine, allowed: boolean) {
   const text =
-    allowed && !/^(?:含|包含|已含|其中含)[^\d]+$/.test(row.text)
+    allowed &&
+    !/(?:如何|怎么|可|支持|点击).*申请(?:退|返)/.test(row.text) &&
+    !/^(?:含|包含|已含|其中含)[^\d]+$/.test(row.text)
       ? withoutNotes(row.text).replace(/^\D+?\(\d+项\)/, (m) =>
           m.slice(0, m.indexOf("(")),
         )
@@ -148,7 +211,21 @@ export function monetaryRows(
   rows: OcrLine[],
   allowed: (r: OcrLine) => boolean,
 ) {
-  const cells = rows.flatMap((r) => spans(r, allowed(r)));
+  const cells: PriceCell[] = [];
+  const predicate = new RegExp("^" + credited.source);
+  for (const cell of rows.flatMap((r) => spans(r, allowed(r)))) {
+    const previous = cells.at(-1);
+    if (
+      previous &&
+      refundSubject.test(previous.text) &&
+      !/[0-9]/.test(previous.text) &&
+      predicate.test(cell.text) &&
+      linked(previous.sources.at(-1)!, cell.sources[0])
+    ) {
+      previous.text += cell.text;
+      previous.sources.push(...cell.sources);
+    } else cells.push(cell);
+  }
   return assemblePrices(
     cells.filter((c, i) => {
       if (!allowed(c.sources[0])) return true;

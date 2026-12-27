@@ -1,12 +1,16 @@
 import { analyzeDocument, debit } from "./ocr/document";
 import {
+  obligation,
+  completed,
+  unsettled,
+  refundSubject,
+  hypothetical,
   merchantLabel as merchant,
   timestamp,
   reversal,
   keyPattern,
   settlementLabel as totalLabel,
 } from "./ocr/fields";
-import { obligation, completed } from "./ocr/fields";
 import {
   continuesValue,
   follows,
@@ -23,10 +27,11 @@ import type {
   OrderScreenshotParseResult,
 } from "./orderScreenshotTypes";
 
-const delivery = /外卖|餐饮|配送费|餐盒费|^(?:主菜|菜品)/;
+const delivery =
+  /外卖|餐饮|配送费|餐盒费|^(?:主菜|菜品|餐品|餐厅|配送(?:中|完成|明细))/;
 const methodName = /^(?:\p{L}+支付|支付\p{L}+|\p{L}+钱包)$/u;
 const receiptHeader =
-  /^(?:账单详情|(?:支付|付款)凭证|支付成功|付款成功|交易(?:成功|完成|详情))/;
+  /^(?:电子小票|付款回单|消费明细|账单详情|(?:支付|付款)凭证|支付成功|付款成功|交易(?:成功|完成|详情))/;
 const orderHeader =
   /^(?:订单详情|订单信息|商品详情|商品信息|下单时间|拼单时间)/;
 const paymentMethod = /^(?:支付|付款)方式[:\s]*/;
@@ -41,7 +46,7 @@ function receiptPage(texts: string[], rejected: boolean) {
   const first = fields[0] ?? "";
   const takeout =
     (!fields.some((t) => /^(?:订单|商品)(?:详情|信息)/.test(t)) ||
-      fields.some((t) => /外卖|餐饮|菜品|餐盒/.test(t))) &&
+      fields.some((t) => /外卖|餐饮|菜品|餐品|餐盒/.test(t))) &&
     (fields.some((t) => delivery.test(t)) ||
       (fields.some((t) => merchant.test(t)) &&
         fields.some((t) => quantity.test(t))));
@@ -50,7 +55,7 @@ function receiptPage(texts: string[], rejected: boolean) {
   );
   const bill = fields.some(
     (t) =>
-      /^(?:(?:当前|交易|支付|付款)状态|商户全称|商户名称|收款|(?:支付|付款|消费|交易)金额)/.test(
+      /^(?:(?:当前|交易|支付|付款)状态|商户全称|商户名称|收款|交易对方|门店|消费商户|交易商户|(?:支付|付款|消费|交易)金额)/.test(
         t,
       ) || debit.test(t),
   );
@@ -83,6 +88,7 @@ function receiptPage(texts: string[], rejected: boolean) {
     texts[0] &&
     ((heading && (!first.startsWith("支付") || pageTitle)) ||
       ((pageTitle || takeout) &&
+        fields.slice(1).some((t) => merchant.test(t) || dish.test(t)) &&
         /^\p{L}+$/u.test(first) &&
         !merchant.test(first) &&
         !receiptHeader.test(first) &&
@@ -103,8 +109,6 @@ function receiptPage(texts: string[], rejected: boolean) {
 const status = /^(?:当前|交易|支付|付款|订单|结算)?(?:状态|结果)/;
 const refund =
   /^(?:商户|商家)?(?:(?:实际|累计|部分|全额|正在|已完成)?(?:退款|退回|退还)(?:金额|去向|状态|结果|成功|完成|中|至|到|已|申请|[:\p{Sc}\d]|$)|已退)/u;
-const unsettled =
-  /处理中|(?:支付|付款|交易|结算)中|失败|关闭|取消|撤销|超时|未成功|未完成|未结算|未支付|未付款|不成功|(?:等待|待)(?:支付|付款|结算)/;
 const stateContext =
   /状态|结果|(?:交易|支付|付款|订单|结算)(?:处理中|中|成功|完成|已|未|失败|取消|关闭|撤销)|^(?:已|未|尚|待|等待|失败|取消|关闭|撤销|超时|不成功)/;
 const evidence = /(?:部分|全额|实际|累计)退款|原路退[回还]|原路返还|退款到账/;
@@ -213,6 +217,7 @@ function vetoed(fields: Field[]): PaymentVeto | undefined {
     if (refundSlot.test(key) || statusValue(key, value)) return true;
     if (contentSlot(field)) return false;
     let text = compact(key + value);
+    if (hypothetical(text)) return false;
     if (refundEvent.test(text)) return true;
     if (field.guidance && !refundSlot.test(text)) return false;
     if (status.test(key)) text = text.replace(request, "");
@@ -220,6 +225,7 @@ function vetoed(fields: Field[]): PaymentVeto | undefined {
     if (
       run &&
       (statusValue(key, run) ||
+        (refundSubject.test(text) && reversal.test(run) && !help.test(run)) ||
         confirmed(run.replace(request, "")) ||
         evidence.test(run.replace(request, "")))
     )
@@ -259,7 +265,7 @@ function vetoed(fields: Field[]): PaymentVeto | undefined {
   );
   const code = predicates.some((v) => /部分退/.test(v))
     ? "partial_refund"
-    : predicates.some((v) => /退款|退[回还]|返还|已退/.test(v))
+    : predicates.some((v) => refundSubject.test(v) || /已退/.test(v))
       ? "refunded"
       : "unpaid";
   return {
@@ -421,8 +427,13 @@ export function readDocument(
       (explicit ||
         (!storeName &&
           !restricted &&
-          zone === "hero" &&
+          (zone === "hero" ||
+            (zone === "detail" &&
+              document.settled &&
+              !key &&
+              !merchant.test(fields[index - 1].key))) &&
           text !== channel &&
+          !keyPattern.test(text) &&
           !delivery.test(text) &&
           !receiptHeader.test(text) &&
           !counted &&

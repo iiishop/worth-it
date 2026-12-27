@@ -1,11 +1,18 @@
 import type { DocumentFacts } from "./ocr/document";
-import { current, offer, productPayment, productLabel } from "./ocr/fields";
+import {
+  actual,
+  completed,
+  current,
+  offer,
+  productPayment,
+  productLabel,
+} from "./ocr/fields";
 import { baselines, sameBaseline } from "./receiptLayout";
 import { priceParts } from "./priceLayout";
 import { orderCurrency } from "./screenshotPrice";
 import { toFen } from "./shareText";
 import type { OcrLine, OrderCandidate } from "./orderScreenshotTypes";
-import { isPrivateOrderText } from "./orderScreenshotPrivacy";
+import { isPrivateOrderText, identityKey } from "./orderScreenshotPrivacy";
 import { sources } from "./ocr/evidence";
 
 export function screenContent({ text }: OcrLine) {
@@ -121,52 +128,127 @@ function allocate(
   return list;
 }
 
-// Repeated item-level keys identify independent cards. Bind vertically
-// within the same column before comparing any item to the document total.
+// A price may sit under its title, in a separate labelled band, or
+// next to its title. Resolve candidates before order-wide price ranking.
+// A summary or repeated item keys distinguish a basket from competing
+// offers for a single product.
+const itemKey = new RegExp(
+  "^(?:" +
+    [productPayment, current, offer, /单价/].map((p) => p.source).join("|") +
+    ")[:\\s]*",
+);
 export function cardPayments(
   rows: OcrLine[],
   doc: DocumentFacts,
   title: (text: string) => boolean,
 ) {
   const bands = baselines(rows);
-  const keys = rows.filter(
-    (r) => doc.visible.includes(r) && productPayment.test(r.text),
+  const visible = new Set(doc.visible);
+  const labelled = rows.filter(
+    (r) => visible.has(r) && productPayment.test(r.text),
   );
-  if (keys.length < 2) return;
+  const gross = doc.observations.filter(
+    (o) => o.role === "original" && /合计/.test(o.key),
+  );
+  const summary =
+    doc.observations.find(
+      (o) =>
+        o.cents === doc.orderTotal &&
+        ["actual", "basket", "total"].includes(o.role),
+    ) ??
+    (gross.length === 1 &&
+    !doc.observations.some((o) =>
+      ["benefit", "shipping", "actual", "basket", "total"].includes(o.role),
+    )
+      ? gross[0]
+      : undefined);
+  if (
+    labelled.length < 2 &&
+    !summary &&
+    !doc.visible.some((r) => /订单|商品/.test(r.text))
+  )
+    return;
   const list: OrderCandidate[] = [];
-  for (const key of keys) {
-    const i = bands.findIndex((b) => b.includes(key));
-    const aligned = (band: OcrLine[] = []) =>
-      band.filter(
-        (r) =>
-          doc.visible.includes(r) &&
-          Math.max(r.box.x, key.box.x) <
-            Math.min(r.box.x + r.box.width, key.box.x + key.box.width),
+  const financial = new Set(
+    doc.observations
+      .filter(
+        (o) =>
+          o.role !== "unlabelled" &&
+          o.role !== "current" &&
+          o.role !== "offer" &&
+          o.role !== "item",
+      )
+      .flatMap((o) => o.sources),
+  );
+  const consumed = new Set<OcrLine>();
+  const names = new Set<OcrLine>();
+  const overlaps = (a: OcrLine, b: OcrLine) =>
+    Math.max(a.box.x, b.box.x) <
+    Math.min(a.box.x + a.box.width, b.box.x + b.box.width);
+  const eligible = (r: OcrLine) =>
+    visible.has(r) && !financial.has(r) && title(r.text) && !names.has(r);
+  for (const [i, band] of bands.entries()) {
+    if (band.some((r) => summary?.sources.includes(r))) break;
+    for (const key of band) {
+      if (!visible.has(key) || financial.has(key) || consumed.has(key))
+        continue;
+      const prefix = key.text.match(itemKey)?.[0];
+      if (!prefix && !unitAmount.test(key.text)) continue;
+      const inline = key.text.slice(prefix?.length ?? 0).trim();
+      const below = (bands[i + 1] ?? []).filter(
+        (r) => visible.has(r) && overlaps(key, r) && priceParts(r.text).digits,
       );
-    const names = aligned(bands[i - 1]).filter((r) => title(r.text));
-    const values = aligned(bands[i + 1]).filter(
-      (r) => priceParts(r.text).digits,
-    );
-    const inline = key.text.split(productPayment).at(-1)!.trim();
-    const value = inline ? key : values.length === 1 ? values[0] : undefined;
-    const name =
-      names.length === 1 ? names[0].text.replace(productLabel, "").trim() : "";
-    if (!name || isPrivateOrderText(name)) continue;
-    const parts = priceParts(inline || value?.text || "");
-    const priceCurrency =
-      orderCurrency(parts) ??
-      (doc.unit &&
-        orderCurrency({ ...parts, markers: [...parts.markers, doc.unit] }));
-    list.push({
-      name,
-      priceCurrency,
-      purchasePriceCents: toFen(parts.digits) ?? null,
-      sourceBoxes: sources([...names, key, ...(value ? [value] : [])]),
-    });
+      const value = inline ? key : below.length === 1 ? below[0] : undefined;
+      const previous = band[band.indexOf(key) - 1];
+      const above = (bands[i - 1] ?? []).filter(
+        (r) => eligible(r) && overlaps(key, r),
+      );
+      const heading =
+        previous && eligible(previous)
+          ? previous
+          : above.length === 1
+            ? above[0]
+            : undefined;
+      if (!heading) continue;
+      const name = heading.text.replace(productLabel, "").trim();
+      if (!name || isPrivateOrderText(name)) continue;
+      names.add(heading);
+      if (value) consumed.add(value);
+      const parts = priceParts(inline || value?.text || "");
+      const priceCurrency =
+        orderCurrency(parts) ??
+        (doc.unit &&
+          orderCurrency({ ...parts, markers: [...parts.markers, doc.unit] }));
+      const marker = [...band, ...(bands[i + 1] ?? [])].find(
+        (r) => visible.has(r) && counter.test(r.text) && overlaps(r, key),
+      );
+      list.push({
+        name,
+        priceCurrency,
+        purchasePriceCents:
+          marker && Number(marker.text.slice(1)) !== 1
+            ? null
+            : (toFen(parts.digits) ?? null),
+        sourceBoxes: sources([
+          heading,
+          key,
+          ...(value ? [value] : []),
+          ...(marker ? [marker] : []),
+        ]),
+      });
+    }
   }
+  if (list.length < 2 && labelled.length < 2) return;
   const total =
-    doc.rejected || keys.length !== list.length ? undefined : doc.orderTotal;
-  return { items: allocate(list, total, doc.priceCurrency) };
+    doc.rejected || labelled.length > list.length ? undefined : summary?.cents;
+  const items = allocate(list, total, summary?.unit);
+  return {
+    items,
+    currency: summary?.unit,
+    total:
+      doc.orderTotal ??
+      (items?.every((c) => c.purchasePriceCents !== null) ? total : undefined),
+  };
 }
 
 // A secondary grid repeats title and quote bands below a unique larger
@@ -198,4 +280,136 @@ export function relatedStart(rows: OcrLine[], heading: RegExp) {
       return rows.indexOf(names[0]);
   }
   return explicit;
+}
+
+// Only reopen an independently supported block after a private section.
+// Never let an unfilled identity label lend its adjoining value to a card.
+export function supportedBlocks(
+  rows: OcrLine[],
+  mask: Set<OcrLine>,
+  eligible: (s: string) => boolean,
+  spec: RegExp,
+) {
+  const result = new Set<OcrLine>();
+  const bands = baselines(rows);
+  for (const [i, titles] of bands.entries()) {
+    const prices = bands[i + 1];
+    if (titles.length < 2 || prices?.length !== titles.length) continue;
+    if (
+      titles.every(
+        (r, j) =>
+          eligible(r.text) &&
+          !mask.has(r) &&
+          !mask.has(prices[j]) &&
+          continuation(r, prices[j]) &&
+          (unitAmount.test(prices[j].text) || itemKey.test(prices[j].text)),
+      )
+    ) {
+      for (const cell of [...titles, ...prices]) result.add(cell);
+    }
+  }
+  let start = -1;
+  for (const [i, row] of rows.entries()) {
+    if (mask.has(row)) {
+      start = i + 1;
+      continue;
+    }
+    if (start < 0) continue;
+    if (completed.test(row.text) && !actual.test(row.text)) {
+      start = i + 1;
+      continue;
+    }
+    const anchor =
+      spec.test(row.text) || counter.test(row.text) || /^数量/.test(row.text);
+    const charge =
+      productPayment.test(row.text) ||
+      actual.test(row.text) ||
+      unitAmount.test(row.text);
+    if (!anchor && !charge) continue;
+    const block = rows.slice(start, i);
+    const barrier = rows[start - 1];
+    const before = rows.slice(0, start);
+    start = -1;
+    if (
+      block.length < 2 ||
+      /编号|单号|订单号|交易号/.test(barrier.text) ||
+      identityKey(barrier.text) ||
+      /^(?:收货|收件|配送|联系|联络|寄件)(?:人|信息|方式|地址)?[:\s]*$/.test(
+        barrier.text.replace(/\s/g, ""),
+      )
+    )
+      continue;
+    const [heading, ...body] = block;
+    if (!safeHeading(heading.text) || !body.every((r) => eligible(r.text)))
+      continue;
+    if (
+      !anchor &&
+      body.length === 1 &&
+      !before.some((r) => /订单详情|订单信息/.test(r.text))
+    )
+      continue;
+    if (!body.slice(1).every((r, j) => continuation(body[j], r))) continue;
+    for (const line of [...block, row]) result.add(line);
+  }
+  return result;
+}
+
+function safeHeading(text: string) {
+  return (
+    !isPrivateOrderText(text) &&
+    /^(?=.*\p{L})[\p{L}\d &·.'-]+$/u.test(text) &&
+    !/\d{6}/.test(text)
+  );
+}
+export function flowingTitle(a: OcrLine, b: OcrLine) {
+  // An inset column with a free gutter has room for a thumbnail and separate heading.
+  return (
+    a.box.x <= 1 - a.box.x - a.box.width &&
+    continuation(a, b) &&
+    /[\s\d色码]/.test(b.text)
+  );
+}
+function continuation(a: OcrLine, b: OcrLine) {
+  const scale = Math.max(a.box.height, b.box.height);
+  return (
+    Math.abs(a.box.x - b.box.x) < scale &&
+    b.box.y > a.box.y &&
+    b.box.y - a.box.y <= 2.2 * scale
+  );
+}
+export function titleRun(
+  title: OcrLine,
+  nearby: OcrLine[],
+  candidates: OcrLine[],
+  anchors: Set<OcrLine>,
+  spec: RegExp,
+) {
+  const parts: OcrLine[] = [];
+  for (const row of nearby) {
+    if (unitAmount.test(row.text) || row.box.x < title.box.x - title.box.height)
+      continue;
+    if (
+      !candidates.includes(row) ||
+      anchors.has(row) ||
+      spec.test(row.text) ||
+      productLabel.test(row.text)
+    )
+      break;
+    const previous = parts.at(-1) ?? title;
+    const labelled = anchors.has(title) || productLabel.test(title.text);
+    const independent =
+      /^\p{L}*色(?:\s*[a-z]+)?$|^(?:颜色|尺码|容量)[:\s]/iu.test(row.text);
+    if (!labelled && (independent || /[×*]\s*\d/.test(row.text))) break;
+    if (
+      !continuation(previous, row) &&
+      !(
+        labelled &&
+        row.box.y - previous.box.y <= 3 * previous.box.height &&
+        Math.abs(row.box.x - previous.box.x) < previous.box.height
+      )
+    )
+      break;
+    parts.push(row);
+  }
+  return parts;
 }

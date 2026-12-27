@@ -7,6 +7,9 @@ import type { BuiltInTag } from "../domain/tagTaxonomy";
 import { readDocument, safeLabel } from "./payment";
 import { orderMarker, reviewOrder, readingOrder } from "./orderScope";
 import {
+  flowingTitle,
+  supportedBlocks,
+  titleRun,
   relatedStart,
   productSlots,
   productCandidates,
@@ -30,6 +33,11 @@ import type {
 
 import { annotate } from "./ocr/evidence";
 import {
+  keyPattern,
+  roleOf,
+  refund,
+  net,
+  reversal,
   original,
   benefit,
   shipping,
@@ -115,11 +123,13 @@ const paid = new RegExp(
   "u",
 );
 const discount = new RegExp(
-  [original, benefit, shipping, /挂牌|退款/].map((r) => r.source).join("|"),
+  [original, benefit, shipping, refund, net, /挂牌/]
+    .map((r) => r.source)
+    .join("|"),
   "u",
 );
 const controls =
-  /商品(?:详情|信息)|单价|^数量|感谢使用|订单|配送|发货|预售|时间|支付|付款|收货|交易|物流|售后|评价|包邮|复制|小票|成功|^详情$|状态|待付|未付|取消|关闭|币种|货币单位|拼单|渠道|平台|帮助|指南|说明/i;
+  /商品(?:详情|信息)|单价|^数量|感谢使用|订单|配送|发货|预售|时间|支付|付款|收货|交易|物流|售后|评价|包邮|复制|^(?:电子)?小票(?:详情|明细)?$|成功|^详情$|状态|待付|未付|取消|关闭|币种|货币单位|拼单|渠道|平台|帮助|指南|说明/i;
 const skuPrefix =
   /^(?:数量\s*)?[×xX*]\s*\d+[,，\s]*|^(?:规格|颜色分类|已选|型号)[:\s]*/;
 const trimEnd = /[\s∨>›»]+$/;
@@ -213,6 +223,7 @@ function titleText(text: string) {
     !store.test(text) &&
     !declaration.test(text) &&
     !obligation.test(text) &&
+    !completed.test(text) &&
     !paid.test(text) &&
     !discount.test(text) &&
     !date.test(text) &&
@@ -228,7 +239,10 @@ function confirmedCards(
   blocked: Set<OcrLine>,
   anchors: Set<OcrLine>,
 ) {
-  const confirmed = new Set(anchors);
+  const confirmed = new Set([
+    ...anchors,
+    ...supportedBlocks(rows, blocked, titleText, skuPrefix),
+  ]);
   let protectedBy: OcrLine | undefined;
   for (const [i, title] of rows.entries()) {
     if (blocked.has(title)) {
@@ -315,6 +329,7 @@ function pageRows(input: OcrResult) {
       !store.test(content[i + 1].text) &&
       !orderMarker(content[i + 1].text) &&
       !timeLabel.test(content[i + 1].text) &&
+      !keyPattern.test(content[i + 1].text) &&
       !/[×xX*]\s*\d/.test(content[i + 1].text)
     )
       mask.add(content[i + 1]);
@@ -403,13 +418,18 @@ function orderLines({
     const part = priceParts(text);
     if (
       paid.test(text) ||
+      reversal.test(text) ||
       discount.test(text) ||
       amount.test(text) ||
       timeLabel.test(text) ||
       (timeLabel.test(previous) && date.test(text)) ||
       (date.test(previous) && /^\d\d?:\d\d/.test(text)) ||
       part.markerOnly ||
-      ((wrappedLabel.test(previous) || priceParts(previous).markerOnly) &&
+      ((wrappedLabel.test(previous) ||
+        keyPattern.test(previous) ||
+        reversal.test(previous) ||
+        discount.test(previous) ||
+        priceParts(previous).markerOnly) &&
         part.digits)
     )
       factLines.push(line);
@@ -434,6 +454,7 @@ function orderLines({
     const next = lines[lines.indexOf(first) + 1];
     if (
       next &&
+      !flowingTitle(first, next) &&
       (/订单详情|商品信息|评价/.test(next.text) ||
         (titleText(next.text) &&
           !productLabel.test(next.text) &&
@@ -441,13 +462,14 @@ function orderLines({
             next.box.x > first.box.x + first.box.height ||
             lines.indexOf(first) > 0 ||
             blocked.size > 0 ||
-            lines
-              .slice(2)
-              .some((r) =>
-                /^(?:支付|付款|账单|交易|颜色|数量|规格)|色(?:\s|$)|[×*]\s*\d/.test(
-                  r.text,
-                ),
-              )))) &&
+            (first.box.x > 1 - first.box.x - first.box.width &&
+              lines
+                .slice(2)
+                .some((r) =>
+                  /^(?:(?:支付|付款|交易)(?!时间|日期)|账单|颜色|数量|规格)|色(?:\s|$)|[×*]\s*\d/.test(
+                    r.text,
+                  ),
+                ))))) &&
       !/^\p{L}*色/u.test(next.text) &&
       !counter.test(next.text)
     )
@@ -525,10 +547,13 @@ function parseSingle(input: OcrResult): OrderScreenshotParseResult {
   } = document;
   const merchant = merchantSources?.at(-1);
   const merchantIndex = merchant ? lines.indexOf(merchant) : -1;
-  const totalIndex = lines.findIndex(
-    (r) =>
-      paid.test(r.text) && !completed.test(r.text) && !obligation.test(r.text),
-  );
+  const totalIndex = lines.findIndex((r) => {
+    const key = r.text.match(keyPattern)?.[0] ?? "";
+    return (
+      ["basket", "total", "actual", "nominal"].includes(roleOf(key)) &&
+      (!completed.test(r.text) || /\d/.test(r.text))
+    );
+  });
   const candidates = lines.filter(
     ({ text }, i) =>
       lines[i] !== masthead &&
@@ -542,7 +567,6 @@ function parseSingle(input: OcrResult): OrderScreenshotParseResult {
       (i > merchantIndex || productLabel.test(text)) &&
       (titleText(text) ||
         (!merchant &&
-          !mask.size &&
           !lines.slice(0, i).some((r) => titleText(r.text)) &&
           /^[\p{L}\d]+$/u.test(text) &&
           /\d/.test(text) &&
@@ -574,12 +598,17 @@ function parseSingle(input: OcrResult): OrderScreenshotParseResult {
       (!mask.size &&
         first === rows[0] &&
         second === rows[1] &&
+        !flowingTitle(first, second) &&
         second.box.y - first.box.y >=
           1.5 * first.box.height - Number.EPSILON) ||
       page.cards.has(first) ||
       lines
         .slice(0, lines.indexOf(first))
-        .some((r) => /订单详情|订单信息|发货|配送/.test(r.text))) &&
+        .some(
+          (r) =>
+            completed.test(r.text) ||
+            /订单详情|订单信息|发货|配送/.test(r.text),
+        )) &&
     second.box.y > first.box.y &&
     !/(?:色(?:\s|$)|^规格)/.test(second.text)
       ? candidates.shift()
@@ -630,27 +659,19 @@ function parseSingle(input: OcrResult): OrderScreenshotParseResult {
       ({ box, text }) =>
         !unitAmount.test(text) && box.x >= title.box.x - title.box.height,
     );
-  const wrap =
+  const continuation =
+    name &&
     title &&
-    next &&
-    (page.anchors.has(title) ||
-      productLabel.test(title.text) ||
-      (next.box.y - title.box.y < 1.5 * title.box.height &&
-        title.box.height > 0)) &&
-    !/^(?:商品|物品)名称[:\s]/.test(next.text) &&
-    candidates.includes(next) &&
-    !page.anchors.has(next) &&
-    Math.abs(next.box.x - title.box.x) < title.box.height &&
-    !skuPrefix.test(next.text) &&
-    next.box.y - title.box.y <= 3 * title.box.height;
-
-  const spec = wrap ? nearby.find((r) => skuPrefix.test(r.text)) : next;
+    !input.lines.some((r) => r.box === title.box && /[∨>›»]\s*$/.test(r.text))
+      ? titleRun(title, nearby, candidates, page.anchors, skuPrefix)
+      : [];
+  const last = continuation.at(-1);
+  const spec = last ? nearby.find((r) => skuPrefix.test(r.text)) : next;
   const skuSpec =
     !photo &&
     title &&
     spec &&
-    spec.box.y - (wrap ? next : title).box.y <=
-      (wrap ? 4 : 3) * title.box.height &&
+    spec.box.y - (last ?? title).box.y <= (last ? 4 : 3) * title.box.height &&
     (skuPrefix.test(spec.text) ||
       (candidates.includes(spec) &&
         Math.abs(spec.box.x - title.box.x) < title.box.height &&
@@ -661,18 +682,11 @@ function parseSingle(input: OcrResult): OrderScreenshotParseResult {
           .replace(/^【/, "")
           .trim() || null
       : null;
-  if (
-    name &&
-    title &&
-    next &&
-    candidates.includes(next) &&
-    !page.anchors.has(next) &&
-    (wrap || !skuSpec) &&
-    Math.abs(next.box.x - title.box.x) < title.box.height &&
-    (wrap || next.box.y - title.box.y <= 1.5 * title.box.height) &&
-    !isPrivateOrderText(name + next.text)
-  )
-    name += " " + next.text;
+  for (const part of continuation) {
+    if (!isPrivateOrderText(name + part.text)) name += " " + part.text;
+  }
+  if (!name && merchantName && document.settled && !document.rejected)
+    name = merchantName;
   const titleTruncated = !!name && /(?:…|\.{2,})$/.test(name);
   const cue =
     title &&
@@ -684,7 +698,7 @@ function parseSingle(input: OcrResult): OrderScreenshotParseResult {
       ? inferBox(input, title, nearby, blocked, page.anchors.has(title))
       : null;
   const thumbnailCropBox = reviewReason ? null : cue;
-  const confirmedTotal = document.orderTotal;
+  const confirmedTotal = basket ? basket.total : document.orderTotal;
   const modelHints: string[] = [];
   const specification =
     /^(?:\d{1,5}(?:W(?:快充)?|mAh|GB|TB|Hz|英寸)|[A-Z]{1,6}[- ]?\d{1,4}(?:Pro|Max|Plus)?)$/i;
@@ -733,7 +747,7 @@ function parseSingle(input: OcrResult): OrderScreenshotParseResult {
       imageLabels,
       name,
       titleTruncated,
-      priceCurrency,
+      priceCurrency: basket ? basket.currency : priceCurrency,
       purchasePriceCents,
       purchaseDate,
       channel,
