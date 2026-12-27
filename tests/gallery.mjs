@@ -12,8 +12,8 @@ const page = await browser.newPage({
 });
 page.setDefaultTimeout(5000);
 const card = page.locator(".card");
-async function seed() {
-  await page.evaluate(async () => {
+async function seed(size = 6) {
+  await page.evaluate(async (size) => {
     const db = await new Promise((resolve) => {
       const r = indexedDB.open("WorthIt");
       r.onsuccess = () => resolve(r.result);
@@ -44,6 +44,7 @@ async function seed() {
       "退役键盘",
       "手表",
       "台灯",
+      ...Array.from({ length: size - 6 }, (_, i) => "样品 " + i),
     ].entries()) {
       tx.objectStore("items").put({
         id: String(i),
@@ -82,7 +83,7 @@ async function seed() {
     }
     await new Promise((resolve) => (tx.oncomplete = resolve));
     db.close();
-  });
+  }, size);
   await page.reload();
   await card.nth(5).waitFor();
 }
@@ -295,6 +296,28 @@ try {
         await page.locator(".summaryLine").tap();
         assert.equal(await card.count(), 6);
       }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await seed(40);
+  await card.nth(39).waitFor();
+  await page.evaluate(() => scrollTo(0, 1310));
+  async function firstVisible() {
+    await page.waitForTimeout(180);
+    return card.evaluateAll((cards) => {
+      const el = cards.find((el) => el.getBoundingClientRect().bottom > 0);
+      return { id: el.dataset.itemId, top: el.getBoundingClientRect().top };
+    });
+  }
+  const before = await firstVisible();
+  for (const scale of [200, 100]) {
+    await page.evaluate(
+      (scale) => (document.documentElement.style.fontSize = scale + "%"),
+      scale,
+    );
+    const after = await firstVisible();
+    console.log("scroll anchor", scale, before, after);
+    assert.equal(after.id, before.id);
+    assert.ok(Math.abs(after.top - before.top) <= 1);
+  }
 } finally {
   await browser.close();
   await server.close();

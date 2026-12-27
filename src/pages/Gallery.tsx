@@ -16,6 +16,7 @@ type Props = {
 };
 export function Gallery({ items, today, open, source }: Props) {
   const host = useRef<HTMLDivElement>(null);
+  const previousTop = useRef<number>(undefined);
   // Measure intrinsic text, independent of the current column count or fit.
   useLayoutEffect(() => {
     const grid = host.current!;
@@ -32,14 +33,27 @@ export function Gallery({ items, today, open, source }: Props) {
         rem >= 24 ||
         widths.some((w) => w > column - 24) ||
         Math.min((column - 16) * 0.6, 99) + 4.125 * rem + 20 > 190;
+      // ResizeObserver runs after the header has reflowed. Reconstruct the
+      // pre-resize viewport before selecting a card in the old column layout.
+      const top = grid.getBoundingClientRect().top + window.scrollY;
+      const shift = top - (previousTop.current ?? top);
+      previousTop.current = top;
       if (grid.hasAttribute("data-single") !== single) {
-        const anchor = values
-          .find((v) => v.closest("button")!.getBoundingClientRect().bottom > 0)
-          ?.closest("button");
-        const top = anchor?.getBoundingClientRect().top;
+        const anchor = window.scrollY
+          ? values
+              .find(
+                (v) =>
+                  v.closest("button")!.getBoundingClientRect().bottom > shift,
+              )
+              ?.closest("button")
+          : null;
+        const offset = anchor ? anchor.getBoundingClientRect().top - shift : 0;
         grid.toggleAttribute("data-single", single);
-        if (anchor && top !== undefined && top < innerHeight && window.scrollY)
-          window.scrollBy(0, anchor.getBoundingClientRect().top - top);
+        if (anchor && offset < innerHeight)
+          window.scrollBy(0, anchor.getBoundingClientRect().top - offset);
+      } else if (shift && window.scrollY > top - shift) {
+        // Digit fitting can resize the overview again in the same frame.
+        window.scrollBy(0, shift);
       }
       const lines = Array.from(grid.querySelectorAll<HTMLElement>(".cardSub"));
       const fallback = lines.map(
@@ -68,6 +82,7 @@ export function Gallery({ items, today, open, source }: Props) {
     }
     const observer = new ResizeObserver(measure);
     observer.observe(grid);
+    if (grid.parentElement) observer.observe(grid.parentElement);
     values.forEach((v) => observer.observe(v));
     measure();
     return () => observer.disconnect();
