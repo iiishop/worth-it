@@ -19,6 +19,7 @@ it("rejects superseded link results and protects edits including intentional cle
   expect(
     recognize(d, 1, d.share, {
       status: "success",
+      priceCurrency: "CNY",
       channel: "淘宝",
       title: "旧",
       currentPrice: 105,
@@ -27,6 +28,7 @@ it("rejects superseded link results and protects edits including intentional cle
   expect(
     recognize(d, 2, d.share, {
       status: "success",
+      priceCurrency: "CNY",
       channel: "京东",
       title: "新",
       currentPrice: 102,
@@ -65,6 +67,7 @@ it("keeps the paid amount independent, freezes a sale and removes settlement fie
   const first = recognize(d, 1, "京东 ¥350 https://jd.com/a");
   const parsed = recognize(first, 1, first.share, {
     status: "success",
+    priceCurrency: "CNY",
     title: "产品",
     channel: "京东",
     currentPrice: 31500,
@@ -109,6 +112,7 @@ it("serializes concurrent submissions for the same identity", async () => {
 const url = "https://item.jd.com/second";
 const product = {
   status: "success",
+  priceCurrency: "CNY",
   sourceUrl: url,
   title: "乙商品",
   imageUrl: "https://item.jd.com/photo",

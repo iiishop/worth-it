@@ -1,6 +1,6 @@
 import type { EodRequest } from "./eodProvider";
 import { isPrivateOrderText, privateRows } from "./orderScreenshotPrivacy";
-import type { OcrResult } from "./orderScreenshotTypes";
+import type { OcrLine, OcrResult } from "./orderScreenshotTypes";
 
 export interface HoldingCandidate {
   market: EodRequest["market"];
@@ -12,6 +12,80 @@ export interface HoldingCandidate {
 
 const personal =
   /账|帐|户名|客户|持有人|股东|投资者|用户名|会员|证件|实名|姓名|昵称|密码|证号|联系方式|手机|(?:account|client|user|email|owner|identity|name|id)[:#\d]|account|[＊*×•●@]/i;
+
+// Order OCR boxes geometrically. Only coalesce non-overlapping columns
+// on the same baseline, never two vertically adjacent values.
+function visualRows(lines: OcrLine[], blocked: Set<OcrLine>) {
+  const rows: OcrLine[][] = [];
+  for (const line of [...lines].sort((a, b) => a.box.y - b.box.y)) {
+    const row = rows.at(-1);
+    const top = row?.[0].box;
+    if (
+      row &&
+      top &&
+      line.box.y - top.y < Math.min(top.height, line.box.height) / 2 &&
+      row.every(
+        ({ box }) =>
+          box.x + box.width <= line.box.x ||
+          line.box.x + line.box.width <= box.x,
+      )
+    )
+      row.push(line);
+    else rows.push([line]);
+  }
+  return rows.flatMap((row) =>
+    row
+      .sort((a, b) => a.box.x - b.box.x)
+      .map((l) => l.text)
+      .join(" ")
+      .split(/[\r\n]+/)
+      .map((line) => ({ line, excluded: row.some((l) => blocked.has(l)) })),
+  );
+}
+
+// A value belongs only to its preceding label. A separator or another
+// label cannot stand in for the value of an unfinished identity field.
+function incompleteIdentity(text: string) {
+  const fields = text.split(/[,，;；|]+/u);
+  let seen = 0;
+  for (const field of fields) {
+    const tokens = field.match(/[\p{L}]+|\d+|[:#]|[^\s]/gu) ?? [];
+    for (const [index, label] of tokens.entries()) {
+      if (!personal.test(label + ":")) continue;
+      seen++;
+      let next = index + 1;
+      if (/^[:#]$/.test(tokens[next])) next++;
+      const value = tokens[next];
+      if (
+        !value ||
+        personal.test(value + ":") ||
+        /^[:#]$/.test(tokens[next + 1])
+      )
+        return true;
+      // A free-form word after an account label might itself be the next
+      // field. Only a name field may own an unmarked Han name.
+      if (
+        !/^[a-z0-9]+$/i.test(value) &&
+        !(
+          /名|持有人|股东|投资者/.test(label) &&
+          nameToken.test(value) &&
+          !position.test(value) &&
+          !price.test(value)
+        )
+      )
+        return true;
+    }
+  }
+  // Any additional marker visible only after joining split glyphs is
+  // ambiguous. Do not let a different completed field clear it.
+  const compact = text.replace(/\s/g, "");
+  return (
+    !seen ||
+    [...compact.matchAll(new RegExp(personal.source, "gi"))].length > seen
+  );
+}
+const quantityHeader = /^(?:持仓数量|持股数|持有份额|持仓份额|份额)$/;
+const costHeader = /^(?:成本价|成本均价|单位成本|平均成本)$/;
 const position =
   /持仓数量|持有数量|持股数量|持股数|持有份额|持仓份额|份额|持仓|持有/;
 const price = /成本价|成本均价|单位成本|平均成本价?|每股成本|每份成本/;
@@ -79,8 +153,8 @@ function tableRow(headers: string[], cells: string[]) {
     fill(
       row,
       value(/^(?:证券|基金|股票)?名称$/),
-      value(/^(?:持仓数量|持股数|持有份额|持仓份额|份额)$/),
-      value(/^(?:成本价|成本均价|单位成本|平均成本)$/),
+      value(quantityHeader),
+      value(costHeader),
     );
   return row;
 }
@@ -94,21 +168,25 @@ export function parseHoldingScreenshot({
   let current: HoldingCandidate | undefined;
   let headers: string[] | undefined;
   let privateSection = false;
-  for (const line of lines) {
-    const text = line.text
+  for (const { line, excluded } of visualRows(lines, blocked)) {
+    const text = line
       .normalize("NFKC")
       .replace(/\p{Cf}/gu, "")
       .trim();
     if (personal.test(text.replace(/\s/g, ""))) {
       // An unfilled private label owns subsequent ambiguous rows. Only an
       // explicit instrument or column header can start a new section.
-      privateSection = privateSection || !/[0-9]{5,}/.test(text);
+      privateSection ||= incompleteIdentity(text);
       current = undefined;
       headers = undefined;
       continue;
     }
     const cells = text.split(/\s+/);
-    if (/^(证券|股票|基金)代码$/.test(cells[0]) && cells[1]?.endsWith("名称")) {
+    if (
+      /^(证券|股票|基金)代码$/.test(cells[0]) &&
+      /^(证券|股票|基金)?名称$/.test(cells[1]) &&
+      cells.slice(2).some((c) => quantityHeader.test(c) || costHeader.test(c))
+    ) {
       privateSection = false;
       headers = cells;
       current = undefined;
@@ -122,7 +200,7 @@ export function parseHoldingScreenshot({
       continue;
     }
 
-    if (blocked.has(line)) {
+    if (excluded || isPrivateOrderText(text)) {
       current = undefined;
       headers = undefined;
       continue;
@@ -130,7 +208,6 @@ export function parseHoldingScreenshot({
     const match = text.match(code);
     if (privateSection) {
       if (!match?.[1] && (!match?.[2] || match[2] === "代码")) continue;
-      privateSection = false;
     }
     if (!match && /^(?:(?:证券|股票|基金)?代码|A股|港股|美股)/.test(text))
       current = undefined;
@@ -144,7 +221,10 @@ export function parseHoldingScreenshot({
         market || label || sharesField.test(text) || costField.test(text)
           ? instrument(symbol, hint)
           : undefined;
-      if (current) result.push(current);
+      if (current) {
+        privateSection = false;
+        result.push(current);
+      }
     }
     if (current)
       fill(

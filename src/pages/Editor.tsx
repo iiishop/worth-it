@@ -14,7 +14,8 @@ import {
 } from "lucide-react";
 import { motion } from "motion/react";
 import { type CategoryRecord, type ItemRecord } from "../domain/model";
-import { cost, formatMoney } from "../domain/cost";
+import { formatCurrency, currencyPrefix } from "../domain/currency";
+import { cost } from "../domain/cost";
 import { parseLink, extractShare } from "../services/linkParser";
 import { pulse } from "../services/haptics";
 import { compress } from "../services/photo";
@@ -49,6 +50,10 @@ type Fields = {
   errors: Record<string, string>;
 };
 export function Settlement({ d, change, today, errors }: Fields) {
+  const currency =
+    (d.base?.status === "sold" ? d.base.resaleCurrency : undefined) ??
+    d.base?.currency ??
+    d.baseCurrency;
   const symbol = useContext(Display).currencySymbol;
   if (d.status === "active")
     return d.base && d.base.status !== "active" ? (
@@ -65,7 +70,11 @@ export function Settlement({ d, change, today, errors }: Fields) {
                 name="refund"
                 inputMode="decimal"
                 value={d.refund}
-                placeholder={symbol + " 0.00"}
+                placeholder={
+                  currencyPrefix(currency, symbol) +
+                  " " +
+                  formatCurrency(0, currency)
+                }
                 onChange={(e) => change({ refund: e.target.value })}
               />
               <em>{errors.refund}</em>
@@ -171,6 +180,7 @@ export function Editor({
     cancel();
     close(d.manual.size || d.share || d.scan ? d : undefined);
   }
+  const currency = d.base?.currency ?? d.baseCurrency;
   async function identify(text: string, typed = false) {
     stop();
     const n = sequence.current;
@@ -192,7 +202,7 @@ export function Editor({
     }
     const task = new AbortController();
     link.current = task;
-    const result = await parseLink(text, task.signal);
+    const result = await parseLink(text, task.signal, currency);
     if (task.signal.aborted || n !== sequence.current) return;
     set((old) => recognize(old, n, text, result));
     loading(false);
@@ -274,7 +284,7 @@ export function Editor({
     current:
       result?.currentPrice === undefined
         ? undefined
-        : formatMoney(result.currentPrice),
+        : formatCurrency(result.currentPrice, currency),
   };
   const channels = [
     ...new Set([
@@ -561,7 +571,10 @@ export function Editor({
               )}
               {(
                 [
-                  ["文案价", d.hints?.priceHint],
+                  [
+                    "文案价",
+                    currency === "CNY" ? d.hints?.priceHint : undefined,
+                  ],
                   ["参考现价", result?.currentPrice],
                 ] as const
               ).map(
@@ -569,11 +582,11 @@ export function Editor({
                   value !== undefined && (
                     <div className="between" key={label}>
                       <span>
-                        {label} <Money value={value} />
+                        {label} <Money currency={currency} value={value} />
                       </span>
                       <button
                         onClick={() => {
-                          change({ paid: formatMoney(value) });
+                          change({ paid: formatCurrency(value, currency) });
                           pulse();
                         }}
                       >
@@ -714,9 +727,17 @@ export function Editor({
                 <input
                   name="paid"
                   inputMode="decimal"
-                  placeholder={symbol + " 0.00"}
+                  placeholder={
+                    currencyPrefix(currency, symbol) +
+                    " " +
+                    formatCurrency(0, currency)
+                  }
                   disabled={d.kind === "durable" && d.gift}
-                  value={d.kind === "durable" && d.gift ? "0.00" : d.paid}
+                  value={
+                    d.kind === "durable" && d.gift
+                      ? formatCurrency(0, currency)
+                      : d.paid
+                  }
                   onChange={(e) => change({ paid: e.target.value })}
                 />
                 <em>{errors.paid}</em>
@@ -876,7 +897,10 @@ export function Editor({
                 {d.kind === "instant" ? (
                   <>
                     <small>记入账本 · {item.tags.length} 个标签</small>
-                    <Money value={preview ? item.purchasePrice : undefined} />
+                    <Money
+                      currency={currency}
+                      value={preview ? item.purchasePrice : undefined}
+                    />
                   </>
                 ) : (
                   <>
@@ -885,7 +909,7 @@ export function Editor({
                       {computed?.days === 0 ? (
                         "待生效 · 0 天"
                       ) : computed ? (
-                        <ItemDaily {...computed} />
+                        <ItemDaily currency={item.baseCurrency} {...computed} />
                       ) : (
                         <>—</>
                       )}

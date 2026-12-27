@@ -1,7 +1,8 @@
 import { Add, Quick, quickDraft, type QuickDraft, type Kind } from "./Quick";
 import type { BatchAction } from "./Journal";
 import { sameItem } from "../domain/model";
-import { cost, formatMoney } from "../domain/cost";
+import { currencyPrefix, formatCurrency } from "../domain/currency";
+import { cost } from "../domain/cost";
 
 import { recordPrice } from "../services/priceTracker";
 import { Updates } from "./Updates";
@@ -399,9 +400,13 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
         notify({
           message:
             (finish ? row.name + "已用完 · " : "已复购" + row.name + " ") +
-            data!.settings.currencySymbol +
-            formatMoney(
+            currencyPrefix(
+              finish ? after.baseCurrency : after.currency,
+              data!.settings.currencySymbol,
+            ) +
+            formatCurrency(
               finish ? cost(after, today).daily : after.purchasePrice,
+              finish ? after.baseCurrency : after.currency,
             ) +
             (finish ? "/天" : ""),
           view: after.id,
@@ -422,8 +427,11 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
             "已记" +
             row.name +
             " " +
-            data!.settings.currencySymbol +
-            formatMoney(row.purchasePrice).replace(/\B(?=(\d{3})+\.)/g, ",") +
+            currencyPrefix(row.currency, data!.settings.currencySymbol) +
+            formatCurrency(row.purchasePrice, row.currency).replace(
+              /\B(?=(\d{3})+\.)/g,
+              ",",
+            ) +
             " · " +
             data!.owners.find((o) => o.id === row.ownerId)?.name +
             ((filter.owner && filter.owner !== row.ownerId) ||

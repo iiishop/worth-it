@@ -1,4 +1,4 @@
-import { fromHundredths, type Currency } from "../domain/currency";
+import { type Currency } from "../domain/currency";
 import {
   useContext,
   useEffect,
@@ -14,7 +14,7 @@ import { Layer, useBack } from "../components/Layer";
 import { OwnerChoice } from "./Labels";
 import { localDay } from "../domain/cost";
 import { itemSchema, type ItemRecord, type QuickPreset } from "../domain/model";
-import { toFen } from "../services/shareText";
+import { parseAmount } from "../services/shareText";
 import { pulse } from "../services/haptics";
 
 export const presets: Record<QuickPreset, string> = {
@@ -158,7 +158,7 @@ export function calculate(expression: string, currency: Currency = "CNY") {
   if (!expression || /[.+-]$/.test(expression)) return;
   let total = 0;
   for (const term of expression.split(/(?=[+-])/)) {
-    const cents = fromHundredths(toFen(term.replace(/^[+-]/, "")), currency);
+    const cents = parseAmount(term.replace(/^[+-]/, ""), currency);
     if (cents === undefined) return;
     total += term.startsWith("-") ? -cents : cents;
     if (!Number.isSafeInteger(total)) return;
@@ -363,13 +363,7 @@ export function Quick({
           <button aria-label="清空金额" onClick={() => key("清空")}>
             {d.expression || "输入金额"}
           </button>
-          <Money
-            value={
-              amount !== undefined && baseCurrency === "JPY"
-                ? amount * 100
-                : amount
-            }
-          />
+          <Money currency={baseCurrency} value={amount} />
         </div>
         <div className="quickOwner">
           <OwnerChoice

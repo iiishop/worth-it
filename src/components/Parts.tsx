@@ -26,7 +26,11 @@ import {
   fade,
   useQuiet,
 } from "../theme/motion";
-import { formatMoney } from "../domain/cost";
+import {
+  currencyPrefix,
+  formatCurrency,
+  type Currency,
+} from "../domain/currency";
 import { pulse } from "../services/haptics";
 import type { CategoryRecord } from "../domain/model";
 export const Display = createContext({
@@ -309,17 +313,19 @@ export function Count({ n }: { n: number }) {
 }
 export function Money({
   value,
+  currency = "CNY",
   daily = false,
 }: {
   value?: number;
+  currency?: Currency;
   daily?: boolean;
 }) {
   const { currencySymbol } = useContext(Display);
   if (value === undefined) return <>—</>;
   const text =
     (value < 0 ? "−" : "") +
-    currencySymbol +
-    formatMoney(Math.abs(value)).replace(/\B(?=(\d{3})+\.)/g, ",");
+    currencyPrefix(currency, currencySymbol) +
+    formatCurrency(Math.abs(value), currency).replace(/\B(?=(\d{3})+\.)/g, ",");
   return (
     <strong className="money">
       <Wheel value={value} text={text} />
@@ -328,10 +334,12 @@ export function Money({
   );
 }
 export function ItemDaily({
+  currency = "CNY",
   days,
   net,
   daily,
 }: {
+  currency?: Currency;
   days: number;
   net: number;
   daily: number;
@@ -340,11 +348,18 @@ export function ItemDaily({
   if (days > 0 && net > 0 && BigInt(net) < BigInt(days))
     return (
       <strong className="money">
-        <Wheel value={1} text={"< " + currencySymbol + "0.01"} />
+        <Wheel
+          value={1}
+          text={
+            "< " +
+            currencyPrefix(currency, currencySymbol) +
+            formatCurrency(1, currency)
+          }
+        />
         <small>/天</small>
       </strong>
     );
-  return <Money daily value={daily} />;
+  return <Money currency={currency} daily value={daily} />;
 }
 export function Badge({
   days,

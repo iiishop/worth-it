@@ -54,6 +54,9 @@ export function fromHundredths(amount: number | undefined, c: Currency) {
   if (c !== "JPY" || amount === undefined) return amount;
   return amount % 100 === 0 ? amount / 100 : undefined;
 }
+export function currencyPrefix(c: Currency, symbol: string) {
+  return c === "CNY" ? symbol : c + " ";
+}
 export function formatCurrency(amount: number, c: Currency) {
   const n = BigInt(integer.parse(amount));
   const digits = (n < 0n ? -n : n).toString().padStart(3, "0");

@@ -4,17 +4,13 @@ import type { Library } from "../data/library";
 import { initializePrice, priceFields } from "../services/priceTracker";
 import { historyForItem } from "../domain/priceHistory";
 import { day, isDurable, sameItem, type ItemRecord } from "../domain/model";
-import {
-  formatCurrency,
-  fromHundredths,
-  type Currency,
-} from "../domain/currency";
+import { formatCurrency, type Currency } from "../domain/currency";
 import {
   extractShare,
   type LinkResult,
   type ShareHints,
 } from "../services/linkParser";
-import { publicUrl, toFen } from "../services/shareText";
+import { publicUrl, parseAmount } from "../services/shareText";
 
 export const statuses = {
   active: "服役中",
@@ -188,7 +184,10 @@ function fillEmpty(d: Draft): Draft {
       !d.current &&
       hints.currentPrice !== undefined
     ) {
-      next.current = amount(hints.currentPrice);
+      next.current = amount(
+        hints.currentPrice,
+        d.base?.currency ?? d.baseCurrency,
+      );
       next.stamp = Date.now();
     }
     if (!d.manual.has("image") && !d.image && hints.imageUrl)
@@ -208,6 +207,8 @@ export function recognize(
   const url = preview.hints?.sourceUrl;
   if (!url) return preview;
   if (result?.sourceUrl && result.sourceUrl !== url) return d;
+  if (result && result.priceCurrency !== (d.base?.currency ?? d.baseCurrency))
+    result = { ...result, currentPrice: undefined };
   const next = result
     ? { ...preview, hints: { ...result, sourceUrl: url } }
     : preview;
@@ -235,27 +236,30 @@ export function validate(draft: Draft, today: string) {
       ? switchSource(draft, draft.url, "submit")
       : draft;
   const errors: Record<string, string> = {};
-  const moneyError = "请填写非负金额，最多两位小数且不超出范围";
+  const moneyError = (unit: Currency) =>
+    unit === "JPY"
+      ? "请填写范围内的非负整数日元"
+      : "请填写非负金额，最多两位小数且不超出范围";
   const currency = d.base?.currency ?? d.baseCurrency;
   const resaleCurrency =
     d.base?.status === "sold" ? (d.base.resaleCurrency ?? currency) : currency;
-  const price = durable && d.gift ? 0 : fromHundredths(toFen(d.paid), currency),
-    current = durable ? fromHundredths(toFen(d.current), currency) : undefined,
-    refund = fromHundredths(toFen(d.refund), resaleCurrency);
+  const price = durable && d.gift ? 0 : parseAmount(d.paid, currency),
+    current = durable ? parseAmount(d.current, currency) : undefined,
+    refund = parseAmount(d.refund, resaleCurrency);
   if (instant && d.time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(d.time))
     errors.time = "请填写有效时间";
   if (instant && d.date > today) errors.date = "不能晚于今天";
   if (!d.name.trim()) errors.name = "请填写物品名称";
-  if (price === undefined) errors.paid = moneyError;
+  if (price === undefined) errors.paid = moneyError(currency);
   if (!day.safeParse(d.date).success) errors.date = "请填写有效购买日期";
   if (d.status !== "active") {
     if (d.status === "sold" && !d.unknown && refund === undefined)
-      errors.refund = moneyError;
+      errors.refund = moneyError(resaleCurrency);
     if (!day.safeParse(d.end).success || d.end < d.date || d.end > today)
       errors.end = "结束日须在购入日至今天之间";
   }
   if (durable && d.current && current === undefined)
-    errors.current = moneyError;
+    errors.current = moneyError(currency);
   if (durable && d.url && !publicUrl(d.url))
     errors.url = "请填写有效的公开商品链接";
   const now = Math.max(Date.now(), (d.base?.updatedAt ?? 0) + 1);
@@ -410,11 +414,15 @@ export function applyScan(
   d: Draft,
   result: import("../services/orderScreenshotTypes").OrderScreenshotParseResult,
   image?: string,
+  scanCurrency: Currency = "CNY",
 ): Draft {
   const fields: Scan["fields"] = {};
   if (result.name) fields.name = result.name;
-  if (result.purchasePriceCents !== null)
-    fields.paid = amount(result.purchasePriceCents);
+  if (
+    result.purchasePriceCents !== null &&
+    scanCurrency === (d.base?.currency ?? d.baseCurrency)
+  )
+    fields.paid = amount(result.purchasePriceCents, scanCurrency);
   if (result.purchaseDate) fields.date = result.purchaseDate;
   if (result.channel) fields.channel = result.channel;
   if (result.suggestedCategoryId && result.suggestedCategoryId !== "other")

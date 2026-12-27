@@ -36,7 +36,7 @@ export async function priceWindows(browser, url) {
       await quote;
       return route.fulfill({
         contentType: "text/html",
-        body: '<script type="application/ld+json">{"@type":"Product","offers":{"price":199}}</script>',
+        body: '<script type="application/ld+json">{"@type":"Product","offers":{"priceCurrency":"CNY","price":199}}</script>',
       });
     }
     await new Promise((resolve) => setTimeout(resolve, 700));

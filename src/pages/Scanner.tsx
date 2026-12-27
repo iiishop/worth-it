@@ -16,6 +16,7 @@ import {
   recognizeText,
   type SharedScreenshot,
 } from "../services/nativeScreenshot";
+import { screenshotPrice } from "../services/screenshotPrice";
 import { privateRows } from "../services/orderScreenshotPrivacy";
 import { parseOrderScreenshot } from "../services/orderScreenshotParser";
 import { cropThumbnail } from "../services/thumbnailCropper";
@@ -173,6 +174,9 @@ export function Scanner({
         mode === "photo"
           ? parseOrderScreenshot({ ...raw, lines: [] })
           : original;
+      const currency = d.base?.currency ?? d.baseCurrency;
+      result.purchasePriceCents = screenshotPrice(raw, result, currency);
+      if (currency !== "CNY") result.orderTotalCents = undefined;
       if (mode === "order" && original.recognitionMode === "product_photo") {
         result.recognitionMode = "order_screenshot";
         result.name = null;
@@ -220,7 +224,7 @@ export function Scanner({
         privateBoxes,
       });
       if (result.reviewReason && !result.itemKind) {
-        set((old) => applyScan(old, result));
+        set((old) => applyScan(old, result, undefined, currency));
         highlight(id);
         tell(
           result.reviewReason === "payment"
@@ -238,7 +242,7 @@ export function Scanner({
             result.confidence >= 0.8))
           ? dataUrl
           : crop?.dataUrl;
-      set((old) => applyScan(old, result, cover));
+      set((old) => applyScan(old, result, cover, currency));
       highlight(id);
       if (result.itemKind && result.purchasePriceCents === null) {
         tell("本地离线 · 付款待核对，请确认实付金额");

@@ -32,3 +32,10 @@ it.each([
   );
   expect(html).toContain('<span class="sr-only">' + text + "</span>");
 });
+it("uses one yen as the minimum display unit for yen daily costs", () => {
+  expect(
+    renderToStaticMarkup(
+      <ItemDaily currency="JPY" net={3} days={4} daily={1} />,
+    ),
+  ).toContain("&lt; JPY 1");
+});

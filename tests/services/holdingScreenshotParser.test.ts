@@ -248,3 +248,86 @@ it("does not treat a standalone code label as a security field inside a private 
     [{ market: "CN_A", symbol: "000001", shares: "3" }],
   );
 });
+
+it.each([
+  "资金账号：",
+  "客户号 123456 资金账号：",
+  "客户号 1234 资金账号：",
+  "资金账号 2 客户号：",
+  "客户号： 资金账号 123456",
+  "客户号１２３４５６７８资金账号：",
+  "客户号 12 姓名：",
+  "资金账号： 持仓 200",
+  "客户号 123456 资金 账 号：",
+  "客户号 12 姓 名：",
+  "客户号 123456\n资金账号：",
+  "资金账号 23 客户号：",
+])("isolates each private field in %s", (label) => {
+  expect(
+    parse(
+      "证券代码 000001",
+      label,
+      "600123 持仓 20",
+      "名称 合成甲 成本价 12",
+      "证券代码 证券名称",
+      "00700 持仓 20",
+      "证券代码 600519",
+      "持仓 10",
+    ),
+  ).toEqual([
+    { market: "CN_A", symbol: "000001" },
+    { market: "CN_A", symbol: "600519", shares: "10" },
+  ]);
+});
+it.each([
+  "客户号 1 资金账号 23",
+  "资金账号：123456 客户号：1234",
+  "姓名 合成甲",
+  "资金账号 23",
+])("keeps holdings after complete fields %s", (label) => {
+  expect(parse(label, "600519 持仓 10")).toEqual([
+    { market: "CN_A", symbol: "600519", shares: "10" },
+  ]);
+});
+it("groups boxes by visual row before separating fields and table columns", () => {
+  const lines = [
+    ["客户号", "123456", "资金账号："],
+    ["600123", "持仓", "20"],
+    ["证券代码", "证券名称", "持仓数量"],
+    ["00700", "合成科技", "30"],
+  ]
+    .flatMap((row, i) =>
+      row.map((text, j) => ({
+        text,
+        box: { x: j * 0.25, y: i * 0.1, width: 0.2, height: 0.05 },
+      })),
+    )
+    .reverse();
+  expect(parseHoldingScreenshot({ lines })).toEqual([
+    { market: "HK", symbol: "00700", name: "合成科技", shares: "30" },
+  ]);
+});
+it("restores a valid table after a private continuation", () => {
+  expect(
+    parse(
+      "资金账号：",
+      "600123 持仓 20",
+      "证券代码 证券名称 持仓数量",
+      "00700 合成科技 30",
+    ),
+  ).toEqual([
+    { market: "HK", symbol: "00700", name: "合成科技", shares: "30" },
+  ]);
+});
+it("accepts cost-only columns after delimited identity fields", () => {
+  expect(
+    parse(
+      "客户号 12 | | 资金账号：",
+      "600123 持仓 20",
+      "证券代码 证券名称 成本价",
+      "00700 合成科技 30",
+    ),
+  ).toEqual([
+    { market: "HK", symbol: "00700", name: "合成科技", avgCost: "30" },
+  ]);
+});

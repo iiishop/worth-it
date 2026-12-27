@@ -129,7 +129,7 @@ async function refresh(
     if (snapshot && !sameItem(snapshot, item))
       return { status: "stale" } as const;
     const openUrl = item.sourceUrl;
-    const result = await parseLink(openUrl, signal);
+    const result = await parseLink(openUrl, signal, item.currency);
     if (signal?.aborted) return { status: "cancelled" } as const;
 
     // Keep HTTP outside IndexedDB. Compare the persisted snapshot inside the
