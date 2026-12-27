@@ -23,6 +23,9 @@ async function detailTransition(browser, url, theme) {
     const tx = db.transaction("items", "readwrite");
     for (let n = 0; n < 12; n++)
       tx.objectStore("items").add({
+        currency: "CNY",
+        baseCurrency: "CNY",
+        fxRateToBase: "1",
         id: String(n).padStart(2, "0"),
         name: large ? "合成手机 vivo X200 防摔软壳 透明磨砂版" : "样品" + n,
         categoryId: n === 11 ? "home" : "digital",
@@ -241,7 +244,7 @@ export async function sources(browser, url) {
       ? r.fulfill({ status: 403 })
       : r.fulfill({
           contentType: "text/html",
-          body: '<script type="application/ld+json">{"@type":"Product","name":"乙商品","offers":{"price":765}}</script>',
+          body: '<script type="application/ld+json">{"@type":"Product","name":"乙商品","offers":{"priceCurrency":"CNY","price":765}}</script>',
         }),
   );
   await page.goto(url);
@@ -331,7 +334,7 @@ export async function sourceEdits(browser, url) {
               JSON.stringify({
                 "@type": "Product",
                 image,
-                offers: { price: 765 },
+                offers: { priceCurrency: "CNY", price: 765 },
               }) +
               "</script>",
           },

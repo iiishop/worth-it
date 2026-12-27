@@ -56,3 +56,8 @@ it("separates kind-specific fields, restores a finished draft and preserves hand
     name: "抽纸",
   });
 });
+it("keeps the opening base in quick drafts and rejects fractional yen", () => {
+  expect(quickDraft([], "JPY").baseCurrency).toBe("JPY");
+  expect(calculate("20+5", "JPY")).toBe(25);
+  expect(calculate("20.01", "JPY")).toBeUndefined();
+});

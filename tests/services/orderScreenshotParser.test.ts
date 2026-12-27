@@ -41,6 +41,7 @@ it("anchors the JD cover to the product and preserves truncation", () => {
     name: "CUKTEC…",
     titleTruncated: true,
     purchasePriceCents: 28980,
+    priceCurrency: "CNY",
     purchaseDate: "2026-04-26",
     channel: "京东",
     storeName: "CUKTECH京东自...",

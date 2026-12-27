@@ -1,9 +1,10 @@
 import { JournalDetail, type BatchAction } from "./Journal";
 import { Actions } from "../components/Actions";
 import { Labels, Tags } from "./Labels";
-import { toFen } from "../services/shareText";
+import { parseAmount } from "../services/shareText";
 import { computeItemValuation } from "../domain/valuation";
-import { formatMoney } from "../domain/cost";
+import { formatCurrency } from "../domain/currency";
+import { screenshotPrice } from "../services/screenshotPrice";
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -25,7 +26,6 @@ import { historyForItem } from "../domain/priceHistory";
 import { isDurable } from "../domain/model";
 import { PriceTrendChart } from "../components/PriceTrendChart";
 import { MilestoneProgress } from "../components/MilestoneProgress";
-import { Display } from "../components/Parts";
 import { compress } from "../services/photo";
 import { recognizeText } from "../services/nativeScreenshot";
 import { parseOrderScreenshot } from "../services/orderScreenshotParser";
@@ -36,6 +36,7 @@ import {
   Badge,
   Cover,
   Mark,
+  Display,
   Money,
   ItemDaily,
   Original,
@@ -100,9 +101,11 @@ export function Detail({
       source: "auto_fetch" | "screenshot_ocr";
     };
   }>();
+  const manualPrice = quick && parseAmount(quick.price, quick.base.currency);
   async function update() {
     if (!quick) return;
     const { base, price, tags, candidate } = quick;
+    if (price && manualPrice === undefined) return;
     const now = Math.max(Date.now(), base.updatedAt + 1);
     if (
       await write(
@@ -118,7 +121,7 @@ export function Detail({
             : tags
               ? { tags }
               : {
-                  currentPrice: price ? toFen(price) : undefined,
+                  currentPrice: manualPrice,
                   currentPriceUpdatedAt: price ? now : undefined,
                   ...(!price &&
                   !base.priceHistory?.length &&
@@ -134,7 +137,7 @@ export function Detail({
       if (candidate) report("现价已更新");
     }
   }
-  const { currencySymbol } = useContext(Display);
+  const { currencySymbol, baseCurrency } = useContext(Display);
   const screenshot = useRef<HTMLInputElement>(null);
   const [touched, touch] = useState(false);
   const [more, menu] = useState(false),
@@ -243,8 +246,9 @@ export function Detail({
       if (task.signal.aborted) return;
       const result = await recognizeText({ dataUrl });
       if (task.signal.aborted) return;
-      const value = result && parseOrderScreenshot(result).purchasePriceCents;
-      if (value === null) report("未识别到明确价格，请手动改价");
+      const value =
+        result && screenshotPrice(parseOrderScreenshot(result), item.currency);
+      if (value === null) report("未识别到明确价格或币种不符，请手动改价");
       else
         change({
           base: item,
@@ -404,6 +408,7 @@ export function Detail({
             item={value}
             today={today}
             currencySymbol={currencySymbol}
+            baseCurrency={baseCurrency}
           />
           <div className="tiles" data-edit={!!quick}>
             <div className="valuePanel" ref={compare}>
@@ -422,7 +427,7 @@ export function Detail({
               <dl>
                 <dt>参考现价</dt>
                 <dd>
-                  <Money value={item.currentPrice} />
+                  <Money currency={item.currency} value={item.currentPrice} />
                 </dd>
               </dl>
               {item.currentPriceUpdatedAt !== undefined && (
@@ -452,7 +457,7 @@ export function Detail({
                         price:
                           item.currentPrice === undefined
                             ? ""
-                            : formatMoney(item.currentPrice),
+                            : formatCurrency(item.currentPrice, item.currency),
                       });
                     }}
                   >
@@ -493,14 +498,23 @@ export function Detail({
                         <small>截图识别 · 请核对价格</small>
                       )}
                       <div>
-                        原现价 <Money value={quick.base.currentPrice} />
+                        原现价{" "}
+                        <Money
+                          currency={quick.base.currency}
+                          value={quick.base.currentPrice}
+                        />
                       </div>
                       <div>
-                        候选 <Money value={candidate.value} />
+                        候选{" "}
+                        <Money
+                          currency={quick.base.currency}
+                          value={candidate.value}
+                        />
                       </div>
                       <small>
                         与原现价差额{" "}
                         <Money
+                          currency={quick.base.currency}
                           value={
                             quick.base.currentPrice === undefined
                               ? undefined
@@ -511,6 +525,7 @@ export function Detail({
                       <small>
                         与购入价差额{" "}
                         <Money
+                          currency={quick.base.currency}
                           value={candidate.value - quick.base.purchasePrice}
                         />
                       </small>
@@ -537,8 +552,7 @@ export function Detail({
                     <button
                       className="primary"
                       disabled={
-                        busy ||
-                        (!!quick.price && toFen(quick.price) === undefined)
+                        busy || (!!quick.price && manualPrice === undefined)
                       }
                       onClick={update}
                     >
@@ -555,11 +569,16 @@ export function Detail({
             <dl className="paper">
               <dt>购入价</dt>
               <dd>
-                <Money value={item.purchasePrice} />
+                <Money currency={item.currency} value={item.purchasePrice} />
               </dd>
               <dt>回血价</dt>
               <dd>
                 <Money
+                  currency={
+                    item.status === "sold"
+                      ? (item.resaleCurrency ?? item.currency)
+                      : item.currency
+                  }
                   value={item.status === "sold" ? item.resalePrice : undefined}
                 />
               </dd>
@@ -571,6 +590,7 @@ export function Detail({
           </div>
           {isDurable(item) && (
             <PriceTrendChart
+              currency={item.currency}
               key={item.updatedAt}
               history={historyForItem(item)}
               purchasePriceCents={item.purchasePrice}

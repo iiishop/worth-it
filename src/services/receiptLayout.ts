@@ -114,9 +114,31 @@ function* splitFields(row: OcrLine[], grammar: Grammar) {
   yield { cells, text };
 }
 
+// Some OCR bridges emit one evenly spaced box per line. A repeated
+// pitch in a single column distinguishes wide leading from a section gap.
+export function regularColumn(rows: OcrLine[]) {
+  if (rows.length < 4) return false;
+  const first = rows[0].box;
+  const pitch = rows[1].box.y - first.y;
+  return (
+    pitch > 0 &&
+    rows.every(({ box }, i) => {
+      const tolerance = Math.min(box.height, first.height);
+      return (
+        pitch <= 4 * tolerance + Number.EPSILON &&
+        Math.abs(box.x - first.x) < tolerance &&
+        Math.abs(box.y - first.y - i * pitch) < tolerance / 2
+      );
+    })
+  );
+}
+
 // Text-only rows have zero height and preserve adjacency by input order.
 // A section gap ends an empty label's claim on the following baseline.
-export function follows(field: Field, next: Field) {
+export function follows(
+  field: Pick<Field, "sources">,
+  next: Pick<Field, "sources">,
+) {
   const a = field.sources[field.sources.length - 1].box;
   const b = next.sources[0].box;
   const height = Math.max(a.height, b.height);
@@ -125,7 +147,10 @@ export function follows(field: Field, next: Field) {
 
 // A key may bind a distant value. Once bound, continuation belongs to
 // the value column, using the most recent source (also for inline KVs).
-export function continuesValue(field: Field, next: Field) {
+export function continuesValue(
+  field: Pick<Field, "sources">,
+  next: Pick<Field, "sources">,
+) {
   const a = field.sources[field.sources.length - 1];
   const b = next.sources[0];
   return follows(field, next) && neighbours(a, b) && neighbours(b, a);

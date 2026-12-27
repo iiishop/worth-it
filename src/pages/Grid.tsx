@@ -1,3 +1,4 @@
+import { purchase } from "../domain/currency";
 import { Journal, Batches, type BatchAction } from "./Journal";
 import { kinds, type Kind, presets } from "./Quick";
 import { Actions } from "../components/Actions";
@@ -269,7 +270,7 @@ export function Grid({
         case "price":
           return (
             (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity) ||
-            b.purchasePrice - a.purchasePrice ||
+            purchase(b) - purchase(a) ||
             tie
           );
         case "days":

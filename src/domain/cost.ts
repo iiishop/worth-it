@@ -1,3 +1,4 @@
+import { purchase, convert, resaleLock } from "./currency";
 import { day, type ItemRecord } from "./model";
 
 export function localDay(date: Date) {
@@ -19,7 +20,7 @@ export function formatMoney(cents: number) {
 }
 export function cost(item: ItemRecord, today: string) {
   if (item.itemKind === "instant")
-    return { days: 0, net: item.purchasePrice, daily: 0 };
+    return { days: 0, net: purchase(item), daily: 0 };
   const end =
     item.status === "active"
       ? today
@@ -37,7 +38,10 @@ export function cost(item: ItemRecord, today: string) {
           ordinal(end) - start + Number(item.itemKind === "consumable"),
         );
   const net =
-    item.purchasePrice - (item.status === "sold" ? (item.resalePrice ?? 0) : 0);
+    purchase(item) -
+    (item.status === "sold" && item.resalePrice !== undefined
+      ? convert(item.resalePrice, resaleLock(item)!)
+      : 0);
   const divisor = BigInt(days);
   const daily = days
     ? roundRatio(BigInt(Math.abs(net)), divisor) * Math.sign(net)
@@ -139,17 +143,18 @@ export function summary(
       continue;
     const c = cost(item, today);
     if (!c.days) continue;
-    record(owners, item.ownerId, item.purchasePrice, c.net);
-    for (const tag of item.tags) record(tags, tag, item.purchasePrice, c.net);
-    investment = add(investment, item.purchasePrice);
-    resale = add(resale, item.purchasePrice - c.net);
+    const price = purchase(item);
+    record(owners, item.ownerId, price, c.net);
+    for (const tag of item.tags) record(tags, tag, price, c.net);
+    investment = add(investment, price);
+    resale = add(resale, price - c.net);
     if (item.status === "active") {
       active++;
       addDaily(dailyByDays, c.days, BigInt(c.net));
     }
-    accumulate(groups, item.categoryId, item.purchasePrice);
-    accumulate(periods, item.purchaseDate.slice(0, 7), item.purchasePrice);
-    entries.push({ id: item.id, price: item.purchasePrice, ...c });
+    accumulate(groups, item.categoryId, price);
+    accumulate(periods, item.purchaseDate.slice(0, 7), price);
+    entries.push({ id: item.id, price, ...c });
   }
   return {
     investment,
@@ -235,7 +240,7 @@ export function instantLedger(
       items: [] as ItemRecord[],
     };
     group.items.push(row);
-    group.subtotalCents = add(group.subtotalCents, row.purchasePrice);
+    group.subtotalCents = add(group.subtotalCents, purchase(row));
     groups.set(date, group);
   }
   return [...groups.values()];
@@ -263,10 +268,11 @@ export function spendingSummary(
   for (const item of selected(items, filter)) {
     const date = ordinal(item.purchaseDate);
     if (item.isReceivedGift || date < start || date > end) continue;
-    totalCents = add(totalCents, item.purchasePrice);
-    accumulate(categories, item.categoryId, item.purchasePrice);
-    accumulate(months, item.purchaseDate.slice(0, 7), item.purchasePrice);
-    accumulate(days, item.purchaseDate, item.purchasePrice);
+    const price = purchase(item);
+    totalCents = add(totalCents, price);
+    accumulate(categories, item.categoryId, price);
+    accumulate(months, item.purchaseDate.slice(0, 7), price);
+    accumulate(days, item.purchaseDate, price);
   }
   return {
     totalCents,
@@ -304,7 +310,7 @@ export function computeDailyLivingCost(
     first = Math.min(first, bought);
     if (row.itemKind === "instant") {
       if (bought >= start) {
-        instant = add(instant, row.purchasePrice);
+        instant = add(instant, purchase(row));
         contributions.push({ row, days: 1, overlap: 1 });
       }
     } else if (row.itemKind === "consumable") {
@@ -318,11 +324,11 @@ export function computeDailyLivingCost(
       addDaily(
         consumed,
         last - bought + 1,
-        BigInt(row.purchasePrice) * BigInt(overlap),
+        BigInt(purchase(row)) * BigInt(overlap),
       );
     } else if (row.status === "active") {
       contributions.push({ row, days: cost(row, today).days, overlap: 1 });
-      addDaily(durable, cost(row, today).days, BigInt(row.purchasePrice));
+      addDaily(durable, cost(row, today).days, BigInt(purchase(row)));
     }
   }
   const days = end - Math.max(first, start) + 1;

@@ -1,7 +1,8 @@
 import { Add, Quick, quickDraft, type QuickDraft, type Kind } from "./Quick";
 import type { BatchAction } from "./Journal";
 import { sameItem } from "../domain/model";
-import { cost, formatMoney } from "../domain/cost";
+import { currencyPrefix, formatCurrency } from "../domain/currency";
+import { cost } from "../domain/cost";
 
 import { recordPrice } from "../services/priceTracker";
 import { Updates } from "./Updates";
@@ -161,7 +162,9 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     [savedQuick, remember] = useState<QuickDraft>();
   function startQuick() {
     report("");
-    remember(savedQuick ?? quickDraft(data!.items));
+    remember(
+      savedQuick ?? quickDraft(data!.items, data!.settings.baseCurrency),
+    );
     showQuick(true);
     pulse("Medium");
   }
@@ -347,7 +350,13 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     newSession((n) => n + 1);
     show(
       drafts.current.get(key) ??
-        startDraft(today, base, filter.category || "other", kind),
+        startDraft(
+          today,
+          base,
+          filter.category || "other",
+          kind,
+          data!.settings.baseCurrency,
+        ),
     );
     report("");
     pulse("Medium");
@@ -391,9 +400,13 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
         notify({
           message:
             (finish ? row.name + "已用完 · " : "已复购" + row.name + " ") +
-            data!.settings.currencySymbol +
-            formatMoney(
+            currencyPrefix(
+              finish ? data!.settings.baseCurrency : after.currency,
+              data!.settings.currencySymbol,
+            ) +
+            formatCurrency(
               finish ? cost(after, today).daily : after.purchasePrice,
+              finish ? data!.settings.baseCurrency : after.currency,
             ) +
             (finish ? "/天" : ""),
           view: after.id,
@@ -414,8 +427,11 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
             "已记" +
             row.name +
             " " +
-            data!.settings.currencySymbol +
-            formatMoney(row.purchasePrice).replace(/\B(?=(\d{3})+\.)/g, ",") +
+            currencyPrefix(row.currency, data!.settings.currencySymbol) +
+            formatCurrency(row.purchasePrice, row.currency).replace(
+              /\B(?=(\d{3})+\.)/g,
+              ",",
+            ) +
             " · " +
             data!.owners.find((o) => o.id === row.ownerId)?.name +
             ((filter.owner && filter.owner !== row.ownerId) ||
@@ -596,6 +612,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     <Display.Provider
       value={{
         owners: data.owners,
+        baseCurrency: data.settings.baseCurrency,
         currencySymbol: data.settings.currencySymbol,
         categories: data.categories,
       }}

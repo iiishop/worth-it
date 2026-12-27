@@ -19,11 +19,11 @@ import {
   averageConsumptionDays,
   instantLedger,
   spendingSummary,
-  formatMoney,
 } from "../domain/cost";
 import type { ItemRecord } from "../domain/model";
 import { pulse } from "../services/haptics";
-import { toFen } from "../services/shareText";
+import { formatCurrency, purchase } from "../domain/currency";
+import { parseAmount } from "../services/shareText";
 import { useQuiet, controlSpring } from "../theme/motion";
 import { Labels } from "./Labels";
 import { presets } from "./Quick";
@@ -95,7 +95,7 @@ export function Journal({ items, today, open }: ListProps) {
                     {owners.find((o) => o.id === i.ownerId)?.name}
                   </small>
                 </div>
-                <Money value={i.purchasePrice} />
+                <Money currency={i.currency} value={i.purchasePrice} />
               </button>
             );
           })}
@@ -121,8 +121,9 @@ export function Cycle({
 }) {
   const { owners } = useContext(Display);
   const [editing, edit] = useState(false),
-    [price, set] = useState(formatMoney(item.purchasePrice)),
+    [price, set] = useState(formatCurrency(item.purchasePrice, item.currency)),
     [quantity, change] = useState(item.quantity ?? "");
+  const paid = parseAmount(price, item.currency);
   const c = cost(item, today),
     done = item.status === "finished",
     quiet = useQuiet();
@@ -224,7 +225,8 @@ export function Cycle({
       {done && !successor && (
         <div className="between">
           <small>
-            按上次 <Money value={item.purchasePrice} /> · 今天 · {owner}
+            按上次 <Money currency={item.currency} value={item.purchasePrice} />{" "}
+            · 今天 · {owner}
             <br />
             只在记物新增记录
           </small>
@@ -259,15 +261,12 @@ export function Cycle({
           </label>
           <button
             className="primary"
-            disabled={busy || toFen(price) === undefined}
+            disabled={busy || paid === undefined}
             onClick={async (e) => {
               const rect = e.currentTarget.getBoundingClientRect();
+              if (paid === undefined) return;
               edit(false);
-              await action(
-                item,
-                { purchasePrice: toFen(price)!, quantity },
-                rect,
-              );
+              await action(item, { purchasePrice: paid, quantity }, rect);
             }}
           >
             确认复购
@@ -291,7 +290,7 @@ export function Batches({
   );
   const totals = new Map<number, bigint>();
   for (const i of active)
-    addDaily(totals, cost(i, today).days, BigInt(i.purchasePrice));
+    addDaily(totals, cost(i, today).days, BigInt(purchase(i)));
   const finishedOnly =
     items.length > 0 && items.every((i) => i.status === "finished");
   return (
@@ -299,7 +298,7 @@ export function Batches({
       {finishedOnly ? (
         <small>
           已用完 {items.length} 件 · 购入合计{" "}
-          <Money value={items.reduce((sum, r) => sum + r.purchasePrice, 0)} />
+          <Money value={items.reduce((sum, r) => sum + purchase(r), 0)} />
         </small>
       ) : (
         <small>
@@ -342,7 +341,7 @@ export function JournalDetail({
         · {item.channel}
       </small>
       <div className="display">
-        <Money value={item.purchasePrice} />
+        <Money currency={item.currency} value={item.purchasePrice} />
       </div>
       <p>
         {item.purchaseDate}{" "}

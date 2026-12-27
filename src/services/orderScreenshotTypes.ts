@@ -34,6 +34,8 @@ export interface OrderScreenshotParseResult {
   name: string | null;
   titleTruncated: boolean;
   purchasePriceCents: number | null;
+  /** Unit of the selected order amount in hundredths, when established. */
+  priceCurrency?: "CNY" | "JPY";
   purchaseDate: string | null;
   channel: string | null;
   storeName: string | null;

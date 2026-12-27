@@ -1,3 +1,5 @@
+import type { Currency } from '../domain/currency'
+
 const domains = {
   淘宝: ['taobao.com', 'tb.cn', 'tb.com'],
   天猫: ['tmall.com', 'tmall.hk'],
@@ -45,11 +47,16 @@ function channelFor(text: string, url?: URL): ShareHints['channel'] {
 }
 
 export function toFen(value: unknown): number | undefined {
+  return parseAmount(value, 'CNY')
+}
+
+export function parseAmount(value: unknown, currency: Currency): number | undefined {
   if (typeof value !== 'string' && typeof value !== 'number') return
   const decimal = String(value).trim()
   if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(decimal)) return
   const [yuan, fraction = ''] = decimal.replaceAll(',', '').split('.')
-  const result = Number(yuan + fraction.padEnd(2, '0'))
+  if (currency === 'JPY' && /[1-9]/.test(fraction)) return
+  const result = Number(currency === 'JPY' ? yuan : yuan + fraction.padEnd(2, '0'))
   return Number.isSafeInteger(result) ? result : undefined
 }
 

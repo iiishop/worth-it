@@ -1,0 +1,333 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { parseHoldingScreenshot } from "../../src/services/holdingScreenshotParser";
+
+function parse(...texts: string[]) {
+  const lines = texts.map((text, i) => ({
+    text,
+    box: { x: 0.2, y: i * 0.05, width: 0.6, height: 0.03 },
+  }));
+  return parseHoldingScreenshot({ lines });
+}
+afterEach(() => vi.unstubAllGlobals());
+
+it("keeps only typed position clues across wrapped labels and multiple markets, entirely offline", () => {
+  const network = vi.fn();
+  vi.stubGlobal("fetch", network);
+  const result = parse(
+    "资金帐号：６００１２３",
+    "股东姓名：合成甲",
+    "手机号 13900000000",
+    "证券代码：６００５１９ 证券名称：合成股份",
+    "持仓数量 1,200 股",
+    "成本价 ￥９．０００１",
+    "现价 67.90 市值 81480.00",
+    "港股 00700 名称 合成科技 持有 30股 成本均价 HK$ 330.100",
+    "美股 AAPL 持仓 0.1250 股 当前价 34.88",
+    "基金代码 110011 基金名称 合成混合(QDII)A",
+    "持有份额：2,010.1009 份 单位成本 1.403600",
+    "账号 600001 姓名 合成乙 持仓 800 股",
+  );
+  expect(result).toEqual([
+    {
+      market: "CN_A",
+      symbol: "600519",
+      name: "合成股份",
+      shares: "1200",
+      avgCost: "9.0001",
+    },
+    {
+      market: "HK",
+      symbol: "00700",
+      name: "合成科技",
+      shares: "30",
+      avgCost: "330.100",
+    },
+    { market: "US", symbol: "AAPL", shares: "0.1250" },
+    {
+      market: "CN_FUND",
+      symbol: "110011",
+      name: "合成混合(QDII)A",
+      shares: "2010.1009",
+      avgCost: "1.403600",
+    },
+  ]);
+  expect(network).not.toHaveBeenCalled();
+});
+
+it("uses explicit table columns and ignores market value, P/L and current price", () => {
+  expect(
+    parse(
+      "证券代码 证券名称 持仓数量 现价 成本价 市值",
+      "000001 合成实业 100 9.90 8.400 990.00",
+      "00700 合成集团 2 430 -- 860",
+      "AAPL 合成科技 0.3100 117.0 111.684 36.27",
+      "600009 合成 30 40",
+    ),
+  ).toEqual([
+    {
+      market: "CN_A",
+      symbol: "000001",
+      name: "合成实业",
+      shares: "100",
+      avgCost: "8.400",
+    },
+    { market: "HK", symbol: "00700", name: "合成集团", shares: "2" },
+    {
+      market: "US",
+      symbol: "AAPL",
+      name: "合成科技",
+      shares: "0.3100",
+      avgCost: "111.684",
+    },
+  ]);
+});
+
+it("keeps partial candidates, never borrowing values across boundaries", () => {
+  expect(
+    parse(
+      "基金代码 000001",
+      "昨日收益 1.67",
+      "持有市值 3000",
+      "股票代码 000001",
+      "持仓 20",
+      "资金账号 123456",
+      "成本价 60",
+      "BRK.B 持仓 2.450 每股成本 $550.0200",
+      "110011 持有份额 17.40 份 净值 3.010",
+    ),
+  ).toEqual([
+    { market: "CN_FUND", symbol: "000001" },
+    { market: "CN_A", symbol: "000001", shares: "20" },
+    { market: "US", symbol: "BRK.B", shares: "2.450", avgCost: "550.0200" },
+    { market: "CN_FUND", symbol: "110011", shares: "17.40" },
+  ]);
+});
+
+it("drops account rows, unlabeled contacts, and split or masked identifiers", () => {
+  expect(
+    parse(
+      "账户名称 合成甲",
+      "资金 账 号 600519 持仓 1",
+      "客户号 00700 持仓 90",
+      "用户名 AAPL 持有 90",
+      "姓名",
+      "合成乙",
+      "账号",
+      "600000",
+      "账户余额 200",
+      "证券代码 600111 名称 合成丙 手机号 139 0000 0000",
+      "资金帐号 123****456 持仓 100",
+      "股东代码 600222",
+      "会员ID 000001",
+      "证券代码 600888",
+      "合成丁",
+      "持股数 25",
+      "成本价 9.99",
+      "持有人 合成戊",
+      "基金代码 110011 名称 合成己@demo.test",
+      "代码 600333 证券名称 6222222222222222222",
+      "Account AAPL 持仓 33",
+      "证券代码 600777 姓 名 合成庚",
+    ),
+  ).toEqual([
+    { market: "CN_A", symbol: "600888", shares: "25", avgCost: "9.99" },
+  ]);
+});
+
+it.each(["0", "1,2", "-23", "1.2.3", "5%", "100万元", "1e9", "0.000"])(
+  "does not salvage a prefix from %s",
+  (value) => {
+    expect(parse("港股 00700 持仓 " + value + " 成本价 " + value)).toEqual([
+      { market: "HK", symbol: "00700" },
+    ]);
+  },
+);
+it("does not guess ambiguous instruments, copy arbitrary free text, or invent zero cost", () => {
+  expect(
+    parse(
+      "代码 123456",
+      "HKD 300.50",
+      "USD 持仓 5",
+      "600001",
+      "证券代码 ABCDEFG",
+      "基金代码 110011",
+      "名称 合成*甲",
+      "持有金额 2345",
+      "总成本 2000",
+      "最新净值 4.1234",
+      "A股 00700 持仓 1",
+      "港股 AAPL 持仓 10",
+    ),
+  ).toEqual([{ market: "CN_FUND", symbol: "110011" }]);
+});
+
+it("drops mismatched fund codes, private fields in a table, and account names on adjacent lines", () => {
+  expect(
+    parse(
+      "基金代码 00700",
+      "股票代码 600222 名称 合成制造",
+      "姓名：合成甲",
+      "证券代码 600333",
+      "名称 合成乙",
+      "持仓 10",
+      "证券代码 证券名称 持仓数量 成本价",
+      "000001 13900000000 100 2",
+      "000003 客户姓名 123 40",
+      "Account Name: Test",
+      "持仓 80",
+    ),
+  ).toEqual([
+    { market: "CN_A", symbol: "600222", name: "合成制造" },
+    { market: "CN_A", symbol: "600333", shares: "10" },
+  ]);
+});
+
+it("never moves an orphan price or quantity past an unknown instrument", () => {
+  expect(
+    parse(
+      "证券代码 600519",
+      "证券代码 ??",
+      "成本价 100",
+      "持有 50",
+      "港股 00700",
+      "基金代码 000001 基金名称 合成成长",
+      "单位净值 10",
+      "成本价 0.9123",
+    ),
+  ).toEqual([
+    { market: "CN_A", symbol: "600519" },
+    { market: "HK", symbol: "00700" },
+    {
+      market: "CN_FUND",
+      symbol: "000001",
+      name: "合成成长",
+      avgCost: "0.9123",
+    },
+  ]);
+});
+
+it("uses the fund header even when the ticker also exists in Shenzhen", () => {
+  expect(
+    parse(
+      "基金代码 基金名称 持有份额 单位成本 累计收益",
+      "000001 合成精选A 821.009 0.8246 50.00",
+      "AAPL 合成 30 20 40",
+    ),
+  ).toEqual([
+    {
+      market: "CN_FUND",
+      symbol: "000001",
+      name: "合成精选A",
+      shares: "821.009",
+      avgCost: "0.8246",
+    },
+  ]);
+});
+it("keeps wrapped private values out until a new instrument or table starts", () => {
+  expect(
+    parse("资金账号", "600123 持仓 20", "证券代码 600519", "持仓 10"),
+  ).toEqual([{ market: "CN_A", symbol: "600519", shares: "10" }]);
+  expect(
+    parse(
+      "姓名：",
+      "ABC 持仓 3",
+      "00700 成本价 2",
+      "美股 AAPL 持仓 1",
+      "资金 账 号：",
+      "600123 持有 5",
+      "基金代码 基金名称 持有份额",
+      "000001 合成 2",
+    ),
+  ).toEqual([
+    { market: "US", symbol: "AAPL", shares: "1" },
+    { market: "CN_FUND", symbol: "000001", name: "合成", shares: "2" },
+  ]);
+});
+it("does not treat a standalone code label as a security field inside a private section", () => {
+  expect(parse("客户", "代码 600123 持仓 2", "股票代码 000001 持仓 3")).toEqual(
+    [{ market: "CN_A", symbol: "000001", shares: "3" }],
+  );
+});
+
+it.each([
+  "资金账号：",
+  "客户号 123456 资金账号：",
+  "客户号 1234 资金账号：",
+  "资金账号 2 客户号：",
+  "客户号： 资金账号 123456",
+  "客户号１２３４５６７８资金账号：",
+  "客户号 12 姓名：",
+  "资金账号： 持仓 200",
+  "客户号 123456 资金 账 号：",
+  "客户号 12 姓 名：",
+  "客户号 123456\n资金账号：",
+  "资金账号 23 客户号：",
+])("isolates each private field in %s", (label) => {
+  expect(
+    parse(
+      "证券代码 000001",
+      label,
+      "600123 持仓 20",
+      "名称 合成甲 成本价 12",
+      "证券代码 证券名称",
+      "00700 持仓 20",
+      "证券代码 600519",
+      "持仓 10",
+    ),
+  ).toEqual([
+    { market: "CN_A", symbol: "000001" },
+    { market: "CN_A", symbol: "600519", shares: "10" },
+  ]);
+});
+it.each([
+  "客户号 1 资金账号 23",
+  "资金账号：123456 客户号：1234",
+  "姓名 合成甲",
+  "资金账号 23",
+])("keeps holdings after complete fields %s", (label) => {
+  expect(parse(label, "600519 持仓 10")).toEqual([
+    { market: "CN_A", symbol: "600519", shares: "10" },
+  ]);
+});
+it("groups boxes by visual row before separating fields and table columns", () => {
+  const lines = [
+    ["客户号", "123456", "资金账号："],
+    ["600123", "持仓", "20"],
+    ["证券代码", "证券名称", "持仓数量"],
+    ["00700", "合成科技", "30"],
+  ]
+    .flatMap((row, i) =>
+      row.map((text, j) => ({
+        text,
+        box: { x: j * 0.25, y: i * 0.1, width: 0.2, height: 0.05 },
+      })),
+    )
+    .reverse();
+  expect(parseHoldingScreenshot({ lines })).toEqual([
+    { market: "HK", symbol: "00700", name: "合成科技", shares: "30" },
+  ]);
+});
+it("restores a valid table after a private continuation", () => {
+  expect(
+    parse(
+      "资金账号：",
+      "600123 持仓 20",
+      "证券代码 证券名称 持仓数量",
+      "00700 合成科技 30",
+    ),
+  ).toEqual([
+    { market: "HK", symbol: "00700", name: "合成科技", shares: "30" },
+  ]);
+});
+it("accepts cost-only columns after delimited identity fields", () => {
+  expect(
+    parse(
+      "客户号 12 | | 资金账号：",
+      "600123 持仓 20",
+      "证券代码 证券名称 成本价",
+      "00700 合成科技 30",
+    ),
+  ).toEqual([
+    { market: "HK", symbol: "00700", name: "合成科技", avgCost: "30" },
+  ]);
+});

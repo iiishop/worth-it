@@ -57,7 +57,9 @@ it("upgrades v2 records without changing owner and tags", async () => {
 });
 it("imports v3 and rejects corrupt v4 without changing stored rows", async () => {
   await db.initialize();
-  const snapshot = JSON.parse(await db.exportBackup());
+  const { cashFlows, holdings, netWorthSnapshots, fxCache, ...snapshot } =
+    JSON.parse(await db.exportBackup());
+  snapshot.version = 4;
   const { itemKind, isReceivedGift, ...legacy } = item;
   await db.importBackup(
     JSON.stringify({ ...snapshot, version: 3, items: [legacy] }),
@@ -109,7 +111,7 @@ it("freezes once and serializes competing reorders across connections", async ()
     expect(await db.items.count()).toBe(2);
     await db.saveItem(meal);
     const json = await db.exportBackup();
-    expect(JSON.parse(json).version).toBe(4);
+    expect(JSON.parse(json).version).toBe(5);
     await db.removeItem(meal.id);
     await db.importBackup(json);
     expect(await db.items.get(meal.id)).toEqual(meal);
@@ -326,7 +328,8 @@ it("keeps received gifts distinct from legacy free purchases across edits and ba
   await db.importBackup(json);
   expect(await db.items.get(gift.id)).toEqual(edited);
   await expect(db.saveItem({ ...gift, purchasePrice: 1 })).rejects.toThrow();
-  const snapshot = JSON.parse(json);
+  const { cashFlows, holdings, netWorthSnapshots, fxCache, ...snapshot } =
+    JSON.parse(json);
   const { itemKind, isReceivedGift, giftFrom, ...legacy } = gift;
   await db.importBackup(
     JSON.stringify({ ...snapshot, version: 3, items: [legacy] }),
@@ -399,16 +402,14 @@ it("includes only active daily costs but all historical cash amounts", () => {
 });
 it("migrates a populated v3 custom category and rebuilds both caches on repeated imports", async () => {
   const old = new Dexie(db.name);
-  old
-    .version(3)
-    .stores({
-      items: "id,categoryId,purchaseDate,status,updatedAt,ownerId,*tags",
-      categories: "id,&name,order",
-      settings: "",
-      owners: "id,&name,order",
-      tagAffinity: "[key+tag],key",
-      categoryAffinity: "[key+categoryId],key",
-    });
+  old.version(3).stores({
+    items: "id,categoryId,purchaseDate,status,updatedAt,ownerId,*tags",
+    categories: "id,&name,order",
+    settings: "",
+    owners: "id,&name,order",
+    tagAffinity: "[key+tag],key",
+    categoryAffinity: "[key+categoryId],key",
+  });
   const { itemKind, isReceivedGift, ...legacy } = item;
   const row = {
     ...legacy,
@@ -425,16 +426,14 @@ it("migrates a populated v3 custom category and rebuilds both caches on repeated
     color: "red",
     builtin: false,
   };
-  await old
-    .table("owners")
-    .add({
-      id: "self",
-      name: "我的",
-      icon: "user",
-      colorToken: "warm",
-      isBuiltIn: true,
-      order: 0,
-    });
+  await old.table("owners").add({
+    id: "self",
+    name: "我的",
+    icon: "user",
+    colorToken: "warm",
+    isBuiltIn: true,
+    order: 0,
+  });
   await old.table("categories").add(category);
   await old.table("items").add(row);
   const aff = { key: "object:相机", categoryId: "custom", count: 1 };
@@ -444,14 +443,15 @@ it("migrates a populated v3 custom category and rebuilds both caches on repeated
     .add({ key: "category:custom", tag: "摄影", count: 1 });
   old.close();
   await db.initialize();
-  expect(db.verno).toBe(4);
+  expect(db.verno).toBe(5);
   expect(await db.items.get(item.id)).toMatchObject({
     ...row,
     itemKind: "durable",
   });
   expect(await db.categoryAffinity.toArray()).toEqual([aff]);
   expect(await db.tagAffinity.count()).toBe(1);
-  const snapshot = JSON.parse(await db.exportBackup());
+  const { cashFlows, holdings, netWorthSnapshots, fxCache, ...snapshot } =
+    JSON.parse(await db.exportBackup());
   for (const categoryAffinity of [[aff], undefined]) {
     const json = JSON.stringify({
       ...snapshot,

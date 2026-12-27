@@ -24,6 +24,7 @@ const original = {
 };
 const product = {
   status: "success",
+  priceCurrency: "CNY",
   channel: "京东",
   title: "乙商品",
   currentPrice: 76500,

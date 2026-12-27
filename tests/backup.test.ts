@@ -7,8 +7,17 @@ test("Preview uses the validated original, never the file modification time", as
   const db = new Library("preview");
   await db.initialize();
   const raw = await db.exportBackup();
-  const { exportedAt, owners, tagAffinity, categoryAffinity, ...v1 } =
-    JSON.parse(raw);
+  const {
+    exportedAt,
+    owners,
+    tagAffinity,
+    categoryAffinity,
+    cashFlows,
+    holdings,
+    netWorthSnapshots,
+    fxCache,
+    ...v1
+  } = JSON.parse(raw);
   const filename = "WorthIt-20220102T030405Z.json";
   const preview = describeFile(filename, raw);
   expect(preview.json).toBe(raw);
@@ -34,6 +43,9 @@ test("restore requests durable IndexedDB commits before reporting success", asyn
   snapshot.items = [
     {
       name: "Lamp",
+      currency: "CNY",
+      fxRateToBase: "1",
+      baseCurrency: "CNY",
       ownerId: "self",
       tags: [],
       id: "1",

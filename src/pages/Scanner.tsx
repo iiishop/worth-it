@@ -16,6 +16,7 @@ import {
   recognizeText,
   type SharedScreenshot,
 } from "../services/nativeScreenshot";
+import { screenshotPrice } from "../services/screenshotPrice";
 import { privateRows } from "../services/orderScreenshotPrivacy";
 import { parseOrderScreenshot } from "../services/orderScreenshotParser";
 import { cropThumbnail } from "../services/thumbnailCropper";
@@ -173,6 +174,8 @@ export function Scanner({
         mode === "photo"
           ? parseOrderScreenshot({ ...raw, lines: [] })
           : original;
+      const currency = d.base?.currency ?? d.baseCurrency;
+      const price = screenshotPrice(result, currency);
       if (mode === "order" && original.recognitionMode === "product_photo") {
         result.recognitionMode = "order_screenshot";
         result.name = null;
@@ -200,7 +203,7 @@ export function Scanner({
         !result.reviewReason &&
         !result.name &&
         !result.channel &&
-        result.purchasePriceCents === null &&
+        price === null &&
         !result.purchaseDate
       ) {
         tell("没认清，请重选图片或手动填写");
@@ -220,7 +223,7 @@ export function Scanner({
         privateBoxes,
       });
       if (result.reviewReason && !result.itemKind) {
-        set((old) => applyScan(old, result));
+        set((old) => applyScan(old, result, undefined, price));
         highlight(id);
         tell(
           result.reviewReason === "payment"
@@ -238,9 +241,9 @@ export function Scanner({
             result.confidence >= 0.8))
           ? dataUrl
           : crop?.dataUrl;
-      set((old) => applyScan(old, result, cover));
+      set((old) => applyScan(old, result, cover, price));
       highlight(id);
-      if (result.itemKind && result.purchasePriceCents === null) {
+      if (result.itemKind && price === null) {
         tell("本地离线 · 付款待核对，请确认实付金额");
         pulse("Warning", "scan");
         return;

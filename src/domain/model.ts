@@ -1,3 +1,10 @@
+import {
+  resaleLock,
+  decimal,
+  lockedFields,
+  validLock,
+  currency,
+} from "./currency";
 import { z } from "zod";
 const text = z.string().refine((value) => value.trim().length > 0);
 const money = z.int().nonnegative();
@@ -44,6 +51,7 @@ const preset = z.enum([
 ]);
 export type QuickPreset = z.infer<typeof preset>;
 const common = {
+  ...lockedFields,
   itemKind: z.enum(["durable", "consumable", "instant"]).default("durable"),
   isReceivedGift: z.boolean().default(false).optional(),
   giftFrom: text.optional(),
@@ -85,6 +93,10 @@ const common = {
   createdAt: z.int().nonnegative(),
   updatedAt: z.int().nonnegative(),
 };
+function validResale(item: Parameters<typeof resaleLock>[0]) {
+  const lock = resaleLock(item);
+  return !!lock && validLock(lock);
+}
 export const itemSchema = z
   .discriminatedUnion("status", [
     z.strictObject({ ...common, status: z.literal("active") }),
@@ -98,6 +110,12 @@ export const itemSchema = z
       status: z.literal("sold"),
       soldDate: day,
       resalePrice: money.optional(),
+      resaleCurrency: currency.optional(),
+      resaleFxRateToBase: z
+        .number()
+        .positive()
+        .refine((n) => decimal.safeParse(String(n)).success)
+        .optional(),
     }),
     z.strictObject({
       ...common,
@@ -107,6 +125,11 @@ export const itemSchema = z
   ])
   .refine(
     (i) =>
+      validLock(i) &&
+      (i.status !== "sold" ||
+        (i.resalePrice === undefined
+          ? i.resaleFxRateToBase === undefined
+          : validResale(i))) &&
       i.updatedAt >= i.createdAt &&
       (i.isReceivedGift ? i.purchasePrice === 0 : i.giftFrom === undefined) &&
       (i.itemKind === "durable" ||
@@ -136,6 +159,8 @@ export const stableVersion =
   /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 export const settingsSchema = z.strictObject({
   themeMode: z.enum(["dark", "light", "system"]).catch("dark").default("dark"),
+  baseCurrency: currency.default("CNY"),
+  investmentsEnabled: z.boolean().default(true),
   hapticsEnabled: z.boolean(),
   currencySymbol: text,
   downloadLanes: z.literal(downloadLanes).default(16),

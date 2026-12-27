@@ -185,22 +185,32 @@ try {
         updatedAt: 1,
       };
       const { categories, settings, owners, exportedAt } = original;
-      for (const version of [1, 2, 3, 4]) {
+      const { cashFlows, holdings, netWorthSnapshots, fxCache, ...old } =
+        original;
+      for (const version of [1, 2, 3, 4, 5]) {
         const snapshot =
-          version === 4
+          version === 5
             ? original
-            : {
-                version,
-                settings,
-                categories,
-                exportedAt: version > 1 ? exportedAt : undefined,
-                owners: version === 3 ? owners : undefined,
-                items: [
-                  version === 3
-                    ? { ...legacy, ownerId: "partner", tags: ["纪念"] }
-                    : legacy,
-                ],
-              };
+            : version === 4
+              ? {
+                  ...old,
+                  version,
+                  items: old.items.map(
+                    ({ currency, baseCurrency, fxRateToBase, ...row }) => row,
+                  ),
+                }
+              : {
+                  version,
+                  settings,
+                  categories,
+                  exportedAt: version > 1 ? exportedAt : undefined,
+                  owners: version === 3 ? owners : undefined,
+                  items: [
+                    version === 3
+                      ? { ...legacy, ownerId: "partner", tags: ["纪念"] }
+                      : legacy,
+                  ],
+                };
         await page.locator(".preferences input[type=file]").setInputFiles({
           name: "same.json",
           mimeType: "application/json",
@@ -209,8 +219,8 @@ try {
         await click("确认替换本机数据");
         await page.locator(".sheet").waitFor({ state: "detached" });
         const restored = await backup();
-        assert.equal(restored.version, 4);
-        if (version === 4) assert.deepEqual(restored.items, original.items);
+        assert.equal(restored.version, 5);
+        if (version >= 4) assert.deepEqual(restored.items, original.items);
         else {
           assert.equal(restored.items[0].itemKind, "durable");
           assert.equal(

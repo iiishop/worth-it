@@ -1,11 +1,13 @@
+import type { Currency } from '../domain/currency'
 import { requiresLogin } from './accessNotice'
-import { publicUrl, toFen } from './shareText'
+import { publicUrl, parseAmount } from './shareText'
 
 export interface PageMetadata {
   title?: string
   imageUrl?: string
-  /** Public Product offer in fen. This is independent of the share's priceHint. */
+  /** Public Product offer in target minor units. This is independent of the share's priceHint. */
   currentPrice?: number
+  priceCurrency?: Currency
 }
 
 function fields(value: unknown): Record<string, unknown> {
@@ -54,7 +56,7 @@ function hasAccessNotice(root: DocumentFragment) {
   return requiresLogin(root.textContent ?? '')
 }
 
-export function readMetadata(html: string, base: string): PageMetadata | 'blocked' {
+export function readMetadata(html: string, base: string, target?: Currency): PageMetadata | 'blocked' {
   // Parse in inert template content. Never attach remote nodes to the live document.
   const template = document.implementation.createHTMLDocument().createElement('template')
   template.innerHTML = html
@@ -91,10 +93,12 @@ export function readMetadata(html: string, base: string): PageMetadata | 'blocke
   }
   for (const entry of list(product['offers'])) {
     const offer = fields(entry)
-    if (offer['priceCurrency'] != null && offer['priceCurrency'] !== 'CNY') continue
-    const fen = toFen(offer['price'])
-    if (fen !== undefined) {
-      result.currentPrice = fen
+    // Only read-only legacy callers may show a currency-less clue.
+    if ((target || offer['priceCurrency'] != null) && offer['priceCurrency'] !== (target ?? 'CNY')) continue
+    const minor = parseAmount(offer['price'], target ?? 'CNY')
+    if (minor !== undefined) {
+      result.currentPrice = minor
+      if (target) result.priceCurrency = target
       break
     }
   }

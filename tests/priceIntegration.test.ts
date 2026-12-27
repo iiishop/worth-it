@@ -68,6 +68,7 @@ it("tracks public offers separately from overriding edits", () => {
   const draft = edit(startDraft(today), { name: "样品", paid: "4" });
   const parsed = recognize(recognize(draft, 1, url), 1, url, {
     status: "success",
+    priceCurrency: "CNY",
     channel: "京东",
     currentPrice: 230,
   });
@@ -156,3 +157,25 @@ it("shows both restored Shanghai days and re-exports both after an editor price 
     await db.delete();
   }
 });
+
+it.each(["CNY", undefined, "JPY"] as const)(
+  "only applies %s offer units to a JPY draft with CNY base",
+  (priceCurrency) => {
+    const draft = startDraft(today, {
+      ...item,
+      currency: "JPY",
+      fxRateToBase: "0.048",
+      sourceUrl: url,
+    });
+    const next = recognize(recognize(draft, 1, url), 1, url, {
+      status: "success",
+      priceCurrency,
+      currentPrice: 15,
+      channel: "京东",
+    });
+    expect(next.current).toBe(priceCurrency === "JPY" ? "15" : "");
+    expect(validate(next, today).item.currentPrice).toBe(
+      priceCurrency === "JPY" ? 15 : undefined,
+    );
+  },
+);

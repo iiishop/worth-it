@@ -1,5 +1,10 @@
 import { useContext, useId, useState, type PointerEvent } from "react";
-import { formatMoney, localDay } from "../domain/cost";
+import {
+  formatCurrency,
+  currencyPrefix,
+  type Currency,
+} from "../domain/currency";
+import { localDay } from "../domain/cost";
 import { summarizePriceTrend, type PricePoint } from "../domain/priceHistory";
 import { pulse } from "../services/haptics";
 import { useQuiet } from "../theme/motion";
@@ -14,9 +19,11 @@ const labels = {
 };
 
 export function PriceTrendChart({
+  currency = "CNY",
   history,
   purchasePriceCents,
 }: {
+  currency?: Currency;
   history: readonly PricePoint[];
   purchasePriceCents: number;
 }) {
@@ -24,7 +31,8 @@ export function PriceTrendChart({
   const quiet = useQuiet();
   const { currencySymbol } = useContext(Display);
   const [selected, select] = useState<number>();
-  const money = (value: number) => currencySymbol + formatMoney(value);
+  const money = (value: number) =>
+    currencyPrefix(currency, currencySymbol) + formatCurrency(value, currency);
   if (history.length < 2)
     return (
       <small className="trendHint">

@@ -1,3 +1,22 @@
+import {
+  cashFlowSummary,
+  cashFlowSchema,
+  sale,
+  saleId,
+  type CashFlowRecord,
+} from "../domain/cashflow";
+import {
+  snapshot,
+  holdingSchema,
+  quoteKey,
+  sameInstrument,
+  withoutQuote,
+  snapshotSchema,
+  type HoldingRecord,
+  type NetWorthSnapshotRecord,
+} from "../domain/holdings";
+import type { FxRecord, Currency, Rates } from "../domain/currency";
+import { financeFields, consistent, legacyFinance } from "./finance";
 import { localDay } from "../domain/cost";
 import {
   categoryAffinitySchema,
@@ -13,6 +32,7 @@ import {
   settingsSchema,
   categorySchema,
   type ItemRecord,
+  type AppSettings,
   type CategoryRecord,
 } from "../domain/model";
 
@@ -65,7 +85,12 @@ const builtins: CategoryRecord[] = [
   builtin: true,
 }));
 
-const legacyItem = itemSchema.refine(
+const legacyMoney = { currency: "CNY", fxRateToBase: "1", baseCurrency: "CNY" };
+const oldItem = z.preprocess(
+  (value) => ({ ...legacyMoney, ...(value as object) }),
+  itemSchema,
+);
+const legacyItem = oldItem.refine(
   (row) => row.itemKind === "durable" && !row.isReceivedGift,
 );
 const snapshotFields = {
@@ -101,12 +126,24 @@ const backup = z
     z.strictObject({
       ...modernFields,
       version: z.literal(4),
+      items: z.array(oldItem),
+    }),
+    z.strictObject({
+      ...modernFields,
+      ...financeFields,
+      version: z.literal(5),
       items: z.array(itemSchema),
     }),
   ])
   .transform((snapshot) =>
     "owners" in snapshot ? snapshot : { ...snapshot, owners: defaultOwners },
   )
+  .transform((snapshot) =>
+    snapshot.version === 5
+      ? snapshot
+      : { ...snapshot, ...legacyFinance(snapshot.items) },
+  )
+  .refine(consistent, "资金记录或币种不一致")
   .refine(({ items, categories, owners }) => {
     const ownerIds = new Set(owners.map((o) => o.id));
     const self = owners.find((o) => o.id === "self");
@@ -137,7 +174,36 @@ function parseBackup(json: string) {
   return backup.parse(JSON.parse(json));
 }
 
+type LocalInput<T> = T extends unknown
+  ? Omit<T, "currency" | "baseCurrency" | "fxRateToBase"> & {
+      currency?: never;
+      baseCurrency?: never;
+      fxRateToBase?: never;
+    }
+  : never;
+function withBase<T extends { currency?: Currency }>(
+  value: T,
+  baseCurrency: Currency,
+) {
+  if (value.currency !== undefined) return { baseCurrency, ...value };
+  return { currency: baseCurrency, fxRateToBase: "1", baseCurrency, ...value };
+}
 export class Library extends Dexie {
+  declare cashFlows: Table<CashFlowRecord, string>;
+  declare holdings: Table<HoldingRecord, string>;
+  declare netWorthSnapshots: Table<NetWorthSnapshotRecord, string>;
+  // Transient request receipts are deliberately invalidated by restore.
+  declare marketChecks: Table<
+    {
+      key: string;
+      token: string;
+      day: string;
+      reason?: string;
+      startedAt: number;
+    },
+    string
+  >;
+  declare fxCache: Table<FxRecord, [Currency, Currency]>;
   declare owners: Table<OwnerRecord, string>;
   declare categoryAffinity: CategoryTable;
   declare tagAffinity: AffinityTable;
@@ -148,6 +214,9 @@ export class Library extends Dexie {
       this.categories,
       this.tagAffinity,
       this.categoryAffinity,
+      this.cashFlows,
+      this.fxCache,
+      this.settings,
     ];
   }
   declare items: Table<ItemRecord, string>;
@@ -194,6 +263,27 @@ export class Library extends Dexie {
           .toCollection()
           .modify({ itemKind: "durable", isReceivedGift: false });
       });
+    this.version(5)
+      .stores({
+        cashFlows: "id,date,ownerId,linkedItemId",
+        holdings: "id,[market+symbol]",
+        netWorthSnapshots: "date",
+        marketChecks: "key",
+        fxCache: "[currency+baseCurrency]",
+      })
+      .upgrade(async (tx) => {
+        await tx
+          .table("settings")
+          .toCollection()
+          .modify({ baseCurrency: "CNY", investmentsEnabled: true });
+        await tx.table("items").toCollection().modify(legacyMoney);
+        const sold = await tx
+          .table("items")
+          .where("status")
+          .equals("sold")
+          .toArray();
+        await tx.table("cashFlows").bulkAdd(legacyFinance(sold).cashFlows);
+      });
     this.on("populate", (tx) => tx.table("owners").bulkAdd(defaultOwners));
   }
   listOwners() {
@@ -221,12 +311,25 @@ export class Library extends Dexie {
     });
   }
   async moveToSelfAndRemoveOwner(id: string) {
-    await this.transaction("rw", this.owners, this.items, async () => {
-      if (id === "self" || !(await this.owners.get("self")))
-        throw Error("不可删除默认归属");
-      await this.items.where("ownerId").equals(id).modify({ ownerId: "self" });
-      await this.owners.delete(id);
-    });
+    await this.transaction(
+      "rw",
+      this.owners,
+      this.items,
+      this.cashFlows,
+      async () => {
+        if (id === "self" || !(await this.owners.get("self")))
+          throw Error("不可删除默认归属");
+        await this.items
+          .where("ownerId")
+          .equals(id)
+          .modify({ ownerId: "self" });
+        await this.cashFlows
+          .where("ownerId")
+          .equals(id)
+          .modify({ ownerId: "self" });
+        await this.owners.delete(id);
+      },
+    );
   }
   historyStats(input: Parameters<typeof historyStats>[1]) {
     return historyStats(this.tagAffinity, input);
@@ -244,8 +347,100 @@ export class Library extends Dexie {
   async preferences() {
     return settingsSchema.parse(await this.settings.get("app"));
   }
-  async saveSettings(value: z.input<typeof settingsSchema>) {
-    await this.settings.put(settingsSchema.parse(value), "app");
+  async saveSettings(value: Partial<AppSettings>) {
+    await this.transaction(
+      "rw",
+      Dexie.currentTransaction
+        ? [this.settings]
+        : [this.settings, this.items, this.cashFlows, this.netWorthSnapshots],
+      async () => {
+        const old = await this.preferences();
+        const next = settingsSchema.parse({ ...old, ...value });
+        if (
+          next.baseCurrency !== old.baseCurrency &&
+          ((await this.items.count()) ||
+            (await this.cashFlows.count()) ||
+            (await this.netWorthSnapshots.count()))
+        )
+          throw Error("已有历史金额，无法直接更改主币种");
+        await this.settings.put(next, "app");
+      },
+    );
+  }
+  async saveCashFlow(value: CashFlowRecord | LocalInput<CashFlowRecord>) {
+    await this.transaction(
+      "rw",
+      [this.cashFlows, this.owners, this.items, this.settings],
+      async () => {
+        const { baseCurrency } = await this.preferences();
+        const row = cashFlowSchema.parse(withBase(value, baseCurrency));
+        if (row.id.startsWith("resale:")) throw Error("请编辑卖出物品");
+        if (
+          !(await this.owners.get(row.ownerId)) ||
+          (row.linkedItemId && !(await this.items.get(row.linkedItemId)))
+        )
+          throw Error("关联记录不存在");
+        if (row.baseCurrency !== baseCurrency) throw Error("主币种不符");
+        await this.cashFlows.put(row);
+      },
+    );
+  }
+  saveHolding(value: HoldingRecord) {
+    const row = holdingSchema.parse(value);
+    return this.transaction(
+      "rw",
+      this.holdings,
+      this.marketChecks,
+      async () => {
+        const old = await this.holdings.get(row.id);
+        if (old && row.updatedAt <= old.updatedAt) throw Error("持仓已更新");
+        if (old && !sameInstrument(old, row)) {
+          await this.marketChecks.delete(quoteKey(row.id));
+          await this.holdings.put(withoutQuote(row));
+          return;
+        }
+        if ((old?.latestCloseDate ?? "") > (row.latestCloseDate ?? ""))
+          throw Error("持仓已更新");
+        await this.holdings.put(row);
+      },
+    );
+  }
+  captureNetWorth(date: string) {
+    return this.transaction(
+      "rw",
+      [
+        this.settings,
+        this.items,
+        this.cashFlows,
+        this.fxCache,
+        this.holdings,
+        this.netWorthSnapshots,
+      ],
+      async () => {
+        const { baseCurrency } = await this.preferences();
+        const items = await this.items.toArray();
+        const flows = await this.cashFlows.toArray();
+        const rates: Rates = {};
+        for (const fx of await this.fxCache.toArray()) {
+          if (fx.baseCurrency === baseCurrency && fx.date <= date)
+            rates[fx.currency] = fx.rateToBase;
+        }
+        const { netCents } = cashFlowSummary(items, flows, "0001-01-01", date);
+        const row = snapshot(
+          date,
+          netCents,
+          items,
+          await this.holdings.toArray(),
+          rates,
+          baseCurrency,
+        );
+        await this.saveSnapshot(row);
+        return row;
+      },
+    );
+  }
+  async saveSnapshot(value: NetWorthSnapshotRecord) {
+    await this.netWorthSnapshots.put(snapshotSchema.parse(value));
   }
   async saveCategory(value: CategoryRecord) {
     const row = categorySchema.parse(value);
@@ -297,16 +492,22 @@ export class Library extends Dexie {
       await this.categories.bulkPut(rows);
     });
   }
-  async saveItem(value: ItemRecord) {
-    const row = itemSchema.parse(value);
+  async saveItem(value: ItemRecord | LocalInput<ItemRecord>) {
     await this.transaction("rw", this.itemWriteTables, async () => {
+      const { baseCurrency } = await this.preferences();
+      const row = itemSchema.parse(withBase(value, baseCurrency));
       if (!(await this.categories.get(row.categoryId)))
         throw new Error("分类不存在");
       if (!(await this.owners.get(row.ownerId))) throw Error("归属不存在");
       const old = await this.items.get(row.id);
       await updateCategories(this.categoryAffinity, old ? [old] : [], [row]);
       await updateAffinity(this.tagAffinity, old ? [old] : [], [row]);
+      if (row.baseCurrency !== baseCurrency) throw Error("主币种不符");
       await this.items.put(row);
+      const flow = sale(row);
+      if (flow) await this.cashFlows.put(flow);
+      else if (old?.status === "sold")
+        await this.cashFlows.delete(saleId(row.id));
     });
   }
   markConsumableFinished(id: string, date: string) {
@@ -330,7 +531,10 @@ export class Library extends Dexie {
   reorderConsumable(
     id: string,
     overrides: Partial<
-      Pick<ItemRecord, "purchasePrice" | "quantity" | "channel" | "note">
+      Pick<
+        ItemRecord,
+        "purchasePrice" | "quantity" | "channel" | "note" | "fxRateToBase"
+      >
     > = {},
   ) {
     return this.transaction("rw", this.itemWriteTables, async () => {
@@ -359,11 +563,16 @@ export class Library extends Dexie {
         objectClass,
         storeName,
         skuSpec,
+        currency,
+        fxRateToBase,
+        baseCurrency,
         purchasePrice,
         quantity,
         sourceUrl,
       } = source;
       const now = Date.now();
+      const purchaseDate = localDay(new Date(now));
+      const cached = await this.fxCache.get([currency, baseCurrency]);
       const next = itemSchema.parse({
         name,
         categoryId,
@@ -374,6 +583,12 @@ export class Library extends Dexie {
         objectClass,
         storeName,
         skuSpec,
+        currency,
+        fxRateToBase:
+          cached && cached.date <= purchaseDate
+            ? cached.rateToBase
+            : fxRateToBase,
+        baseCurrency,
         purchasePrice,
         quantity,
         sourceUrl,
@@ -382,7 +597,7 @@ export class Library extends Dexie {
         itemKind: "consumable",
         status: "active",
         reorderedFrom: id,
-        purchaseDate: localDay(new Date(now)),
+        purchaseDate,
         createdAt: now,
         updatedAt: now,
       });
@@ -395,12 +610,18 @@ export class Library extends Dexie {
       "rw",
       this.items,
       this.tagAffinity,
+      this.cashFlows,
       this.categoryAffinity,
       async () => {
         const old = await this.items.get(id);
         if (!old) return;
         await updateCategories(this.categoryAffinity, [old], []);
         await updateAffinity(this.tagAffinity, [old], []);
+        await this.cashFlows.delete(saleId(id));
+        await this.cashFlows
+          .where("linkedItemId")
+          .equals(id)
+          .modify({ linkedItemId: undefined });
         await this.items.delete(id);
       },
     );
@@ -409,7 +630,11 @@ export class Library extends Dexie {
     return this.transaction("r", this.tables, async () =>
       JSON.stringify(
         backup.parse({
-          version: 4,
+          version: 5,
+          cashFlows: await this.cashFlows.toArray(),
+          holdings: await this.holdings.toArray(),
+          netWorthSnapshots: await this.netWorthSnapshots.toArray(),
+          fxCache: await this.fxCache.toArray(),
           owners: await this.listOwners(),
           categoryAffinity: await this.categoryAffinity.toArray(),
           tagAffinity: await this.tagAffinity.toArray(),
@@ -436,6 +661,15 @@ export class Library extends Dexie {
     // Let any write error escape the transaction so IndexedDB aborts all clears.
     await this.transaction("rw", this.tables, async () => {
       await this.categoryAffinity.clear();
+      await this.marketChecks.clear();
+      await this.cashFlows.clear();
+      await this.cashFlows.bulkAdd(snapshot.cashFlows);
+      await this.holdings.clear();
+      await this.holdings.bulkAdd(snapshot.holdings);
+      await this.netWorthSnapshots.clear();
+      await this.netWorthSnapshots.bulkAdd(snapshot.netWorthSnapshots);
+      await this.fxCache.clear();
+      await this.fxCache.bulkAdd(snapshot.fxCache);
       await this.tagAffinity.clear();
       await this.owners.clear();
       await this.owners.bulkAdd(snapshot.owners);

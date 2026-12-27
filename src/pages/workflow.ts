@@ -1,16 +1,17 @@
+import { screenshotPrice } from "../services/screenshotPrice";
 import { recommendItemKind } from "../domain/itemKind";
 import { objectClass } from "../data/categoryStats";
 import type { Library } from "../data/library";
 import { initializePrice, priceFields } from "../services/priceTracker";
 import { historyForItem } from "../domain/priceHistory";
 import { day, isDurable, sameItem, type ItemRecord } from "../domain/model";
-import { formatMoney } from "../domain/cost";
+import { formatCurrency, type Currency } from "../domain/currency";
 import {
   extractShare,
   type LinkResult,
   type ShareHints,
 } from "../services/linkParser";
-import { publicUrl, toFen } from "../services/shareText";
+import { publicUrl, parseAmount } from "../services/shareText";
 
 export const statuses = {
   active: "服役中",
@@ -27,15 +28,19 @@ export function endDate(item: ItemRecord) {
         ? item.finishedDate
         : item.retiredDate;
 }
-const amount = (n?: number) => (n === undefined ? "" : formatMoney(n));
+const amount = (n?: number, currency: Currency = "CNY") =>
+  n === undefined ? "" : formatCurrency(n, currency);
 export function startDraft(
   today: string,
   base?: ItemRecord,
   category = "other",
   initialKind: ItemRecord["itemKind"] = "durable",
+  baseCurrency: ItemRecord["baseCurrency"] = base?.baseCurrency ?? "CNY",
 ) {
+  const currency = base?.currency ?? baseCurrency;
   return {
     base,
+    baseCurrency,
     initialKind,
     kind: base?.itemKind ?? initialKind,
     gift: base?.isReceivedGift ?? false,
@@ -64,9 +69,9 @@ export function startDraft(
     name: base?.name ?? "",
     category: base?.categoryId ?? category,
     channel: base?.channel ?? "其他",
-    paid: amount(base?.purchasePrice),
+    paid: amount(base?.purchasePrice, currency),
     date: base?.purchaseDate ?? today,
-    current: amount(base?.currentPrice),
+    current: amount(base?.currentPrice, currency),
     stamp: base?.currentPriceUpdatedAt,
     url: base?.sourceUrl ?? "",
     // The input can be incomplete. Only this source owns the current metadata.
@@ -82,7 +87,10 @@ export function startDraft(
     note: base?.note ?? "",
     status: base?.status ?? "active",
     end: (base && endDate(base)) || today,
-    refund: amount(base?.status === "sold" ? base.resalePrice : undefined),
+    refund: amount(
+      base?.status === "sold" ? base.resalePrice : undefined,
+      base?.status === "sold" ? (base.resaleCurrency ?? currency) : currency,
+    ),
     unknown: base?.status === "sold" && base.resalePrice === undefined,
     manual: new Set<string>(),
     share: "",
@@ -177,7 +185,10 @@ function fillEmpty(d: Draft): Draft {
       !d.current &&
       hints.currentPrice !== undefined
     ) {
-      next.current = amount(hints.currentPrice);
+      next.current = amount(
+        hints.currentPrice,
+        d.base?.currency ?? d.baseCurrency,
+      );
       next.stamp = Date.now();
     }
     if (!d.manual.has("image") && !d.image && hints.imageUrl)
@@ -197,6 +208,8 @@ export function recognize(
   const url = preview.hints?.sourceUrl;
   if (!url) return preview;
   if (result?.sourceUrl && result.sourceUrl !== url) return d;
+  if (result && result.priceCurrency !== (d.base?.currency ?? d.baseCurrency))
+    result = { ...result, currentPrice: undefined };
   const next = result
     ? { ...preview, hints: { ...result, sourceUrl: url } }
     : preview;
@@ -224,28 +237,37 @@ export function validate(draft: Draft, today: string) {
       ? switchSource(draft, draft.url, "submit")
       : draft;
   const errors: Record<string, string> = {};
-  const moneyError = "请填写非负金额，最多两位小数且不超出范围";
-  const price = durable && d.gift ? 0 : toFen(d.paid),
-    current = durable ? toFen(d.current) : undefined,
-    refund = toFen(d.refund);
+  const moneyError = (unit: Currency) =>
+    unit === "JPY"
+      ? "请填写范围内的非负整数日元"
+      : "请填写非负金额，最多两位小数且不超出范围";
+  const currency = d.base?.currency ?? d.baseCurrency;
+  const resaleCurrency =
+    d.base?.status === "sold" ? (d.base.resaleCurrency ?? currency) : currency;
+  const price = durable && d.gift ? 0 : parseAmount(d.paid, currency),
+    current = durable ? parseAmount(d.current, currency) : undefined,
+    refund = parseAmount(d.refund, resaleCurrency);
   if (instant && d.time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(d.time))
     errors.time = "请填写有效时间";
   if (instant && d.date > today) errors.date = "不能晚于今天";
   if (!d.name.trim()) errors.name = "请填写物品名称";
-  if (price === undefined) errors.paid = moneyError;
+  if (price === undefined) errors.paid = moneyError(currency);
   if (!day.safeParse(d.date).success) errors.date = "请填写有效购买日期";
   if (d.status !== "active") {
     if (d.status === "sold" && !d.unknown && refund === undefined)
-      errors.refund = moneyError;
+      errors.refund = moneyError(resaleCurrency);
     if (!day.safeParse(d.end).success || d.end < d.date || d.end > today)
       errors.end = "结束日须在购入日至今天之间";
   }
   if (durable && d.current && current === undefined)
-    errors.current = moneyError;
+    errors.current = moneyError(currency);
   if (durable && d.url && !publicUrl(d.url))
     errors.url = "请填写有效的公开商品链接";
   const now = Math.max(Date.now(), (d.base?.updatedAt ?? 0) + 1);
   const item: ItemRecord = {
+    currency,
+    fxRateToBase: d.base?.fxRateToBase ?? "1",
+    baseCurrency: d.base?.baseCurrency ?? d.baseCurrency,
     itemKind: d.kind,
     isReceivedGift: durable && d.gift,
     giftFrom: durable && d.gift ? d.from.trim() || undefined : undefined,
@@ -282,6 +304,12 @@ export function validate(draft: Draft, today: string) {
           status: "sold",
           soldDate: d.end,
           resalePrice: d.unknown ? undefined : refund,
+          resaleCurrency:
+            d.base?.status === "sold" ? d.base.resaleCurrency : undefined,
+          resaleFxRateToBase:
+            !d.unknown && d.base?.status === "sold"
+              ? d.base.resaleFxRateToBase
+              : undefined,
         }
       : d.status === "retired"
         ? { status: "retired", retiredDate: d.end }
@@ -345,7 +373,11 @@ export function commit(
   return db.transaction("rw", db.itemWriteTables, async () => {
     const id = (before ?? after)!.id;
     const stored = await db.items.get(id);
-    if (!sameItem(stored, before)) throw new Conflict();
+    if (
+      !sameItem(stored, before) ||
+      (after && after.baseCurrency !== (await db.preferences()).baseCurrency)
+    )
+      throw new Conflict();
     if (after) await db.saveItem(after);
     else await db.removeItem(id);
   });
@@ -383,11 +415,13 @@ export function applyScan(
   d: Draft,
   result: import("../services/orderScreenshotTypes").OrderScreenshotParseResult,
   image?: string,
+  priceMinor = screenshotPrice(result, d.base?.currency ?? d.baseCurrency),
 ): Draft {
   const fields: Scan["fields"] = {};
   if (result.name) fields.name = result.name;
-  if (result.purchasePriceCents !== null)
-    fields.paid = amount(result.purchasePriceCents);
+  const currency = d.base?.currency ?? d.baseCurrency;
+  if (priceMinor !== null && result.priceCurrency === currency)
+    fields.paid = amount(priceMinor, currency);
   if (result.purchaseDate) fields.date = result.purchaseDate;
   if (result.channel) fields.channel = result.channel;
   if (result.suggestedCategoryId && result.suggestedCategoryId !== "other")
@@ -422,7 +456,10 @@ export function applyScan(
     if (!next.manual.has("scene")) next.scene = result.quickPreset;
   }
   next.scan = {
-    orderTotalCents: result.orderTotalCents,
+    orderTotalCents:
+      currency === "CNY" && result.priceCurrency === currency
+        ? result.orderTotalCents
+        : undefined,
     payment: !!result.itemKind,
     suggestedTags: result.suggestedTags,
     fields,

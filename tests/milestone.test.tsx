@@ -144,3 +144,50 @@ it("uses elapsed calendar days for both purchase and depreciation countdowns", (
     });
   }
 });
+
+it("keeps resale in its own unit and compares quotes against converted net in yen", () => {
+  const foreign = {
+    ...active,
+    baseCurrency: "JPY" as const,
+    currency: "USD" as const,
+    fxRateToBase: "150",
+    purchasePrice: 200,
+  };
+  expect(
+    renderToStaticMarkup(
+      <MilestoneProgress
+        item={{ ...foreign, currentPrice: 100 }}
+        today={today}
+        currencySymbol="¥"
+      />,
+    ),
+  ).toContain("净成本 JPY 150 · JPY 75/天");
+  expect(
+    renderToStaticMarkup(
+      <MilestoneProgress
+        item={{
+          ...foreign,
+          status: "sold",
+          soldDate: today,
+          resalePrice: 100,
+          resaleCurrency: "EUR",
+          resaleFxRateToBase: 160,
+        }}
+        today={today}
+        currencySymbol="¥"
+      />,
+    ),
+  ).toContain("回血 EUR 1.00 · 定格 JPY 70/天");
+});
+
+it("inherits the purchase currency when the resale unit is unset", () => {
+  expect(
+    render({
+      ...sold,
+      currency: "USD",
+      fxRateToBase: "7",
+      resaleCurrency: undefined,
+      resalePrice: 100,
+    }),
+  ).toContain("回血 USD 1.00");
+});

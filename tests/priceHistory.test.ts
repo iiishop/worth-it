@@ -46,7 +46,7 @@ const point = (priceCents: number, time = now): PricePoint => ({
 const request = vi.fn<typeof fetch>();
 const product = () =>
   new Response(
-    '<script type="application/ld+json">{"@type":"Product","offers":{"price":"2.50"}}</script>',
+    '<script type="application/ld+json">{"@type":"Product","offers":{"price":"2.50","priceCurrency":"CNY"}}</script>',
   );
 beforeEach(async () => {
   vi.stubGlobal("fetch", request.mockReset());
@@ -397,3 +397,53 @@ it("does not enqueue a check for a removed row", async () => {
   expect((await maybeAutoRefreshPrice(item, now)).status).toBe("stale");
   expect(lock).not.toHaveBeenCalled();
 });
+
+it.each([
+  ["JPY", "JPY", "15", 15],
+  ["USD", "USD", "15", 1500],
+  ["JPY", "JPY", "15.50", undefined],
+  ["JPY", "CNY", "15", undefined],
+  ["JPY", undefined, "15", undefined],
+  ["CNY", undefined, "15", undefined],
+] as const)(
+  "checks %s against %s %s for preview and automatic fetch",
+  async (currency, priceCurrency, price, expected) => {
+    const row = {
+      ...item,
+      currency,
+      currentPrice: 8,
+      priceHistory: [purchase, point(8)],
+    };
+    const response = () =>
+      new Response(
+        '<script type="application/ld+json">' +
+          JSON.stringify({
+            "@type": "Product",
+            offers: { priceCurrency, price },
+          }) +
+          "</script>",
+      );
+    for (const preview of [true, false]) {
+      await library.items.put(row);
+      request.mockResolvedValueOnce(response());
+      const result = preview
+        ? await refreshPriceNow(row, undefined, true)
+        : await maybeAutoRefreshPrice(row, now + 1);
+      expect(result).toMatchObject(
+        expected === undefined
+          ? { status: "blocked_or_unavailable" }
+          : { status: preview ? "preview" : "success", currentPrice: expected },
+      );
+      const stored = await library.items.get(row.id);
+      if (preview || expected === undefined)
+        expect(stored).toMatchObject({
+          currentPrice: 8,
+          priceHistory: row.priceHistory,
+        });
+      else {
+        expect(stored?.currentPrice).toBe(expected);
+        expect(stored?.priceHistory?.at(-1)?.priceCents).toBe(expected);
+      }
+    }
+  },
+);

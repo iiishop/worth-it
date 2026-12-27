@@ -1,3 +1,4 @@
+import { type Currency } from "../domain/currency";
 import {
   useContext,
   useEffect,
@@ -13,7 +14,7 @@ import { Layer, useBack } from "../components/Layer";
 import { OwnerChoice } from "./Labels";
 import { localDay } from "../domain/cost";
 import { itemSchema, type ItemRecord, type QuickPreset } from "../domain/model";
-import { toFen } from "../services/shareText";
+import { parseAmount } from "../services/shareText";
 import { pulse } from "../services/haptics";
 
 export const presets: Record<QuickPreset, string> = {
@@ -153,18 +154,21 @@ export function Add({
   );
 }
 
-export function calculate(expression: string) {
+export function calculate(expression: string, currency: Currency = "CNY") {
   if (!expression || /[.+-]$/.test(expression)) return;
   let total = 0;
   for (const term of expression.split(/(?=[+-])/)) {
-    const cents = toFen(term.replace(/^[+-]/, ""));
+    const cents = parseAmount(term.replace(/^[+-]/, ""), currency);
     if (cents === undefined) return;
     total += term.startsWith("-") ? -cents : cents;
     if (!Number.isSafeInteger(total)) return;
   }
   return total;
 }
-export function quickDraft(items: ItemRecord[]) {
+export function quickDraft(
+  items: ItemRecord[],
+  baseCurrency: Currency = "CNY",
+) {
   const counts = new Map<QuickPreset, number>();
   for (const i of items)
     if (i.itemKind === "instant" && i.quickPreset)
@@ -174,6 +178,7 @@ export function quickDraft(items: ItemRecord[]) {
   );
   return {
     order,
+    baseCurrency,
     id: crypto.randomUUID(),
     date: localDay(new Date()),
     scene: undefined as QuickPreset | undefined,
@@ -209,7 +214,8 @@ export function Quick({
     erased = useRef(false);
 
   const note = useRef<HTMLInputElement>(null);
-  const amount = calculate(d.expression);
+  const { baseCurrency } = d;
+  const amount = calculate(d.expression, baseCurrency);
   const old = d.date !== today && confirmed !== today;
   const problem = old
     ? "请选择入账日期"
@@ -293,6 +299,9 @@ export function Quick({
     const now = new Date();
     save(
       itemSchema.parse({
+        currency: baseCurrency,
+        baseCurrency,
+        fxRateToBase: "1",
         id: d.id,
         itemKind: "instant",
         name: presets[d.scene],
@@ -354,7 +363,7 @@ export function Quick({
           <button aria-label="清空金额" onClick={() => key("清空")}>
             {d.expression || "输入金额"}
           </button>
-          <Money value={amount} />
+          <Money currency={baseCurrency} value={amount} />
         </div>
         <div className="quickOwner">
           <OwnerChoice

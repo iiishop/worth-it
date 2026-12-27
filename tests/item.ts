@@ -1,5 +1,8 @@
 import type { ItemRecord } from "../src/domain/model";
 export const item: ItemRecord = {
+  currency: "CNY",
+  fxRateToBase: "1",
+  baseCurrency: "CNY",
   itemKind: "durable",
   isReceivedGift: false,
   ownerId: "self",

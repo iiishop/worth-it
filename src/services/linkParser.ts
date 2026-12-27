@@ -1,3 +1,4 @@
+import type { Currency } from '../domain/currency'
 import { readMetadata, type PageMetadata } from './metadata'
 import { fetchPage, timeoutMs } from './publicPage'
 import { extractShare, type ShareHints } from './shareText'
@@ -28,7 +29,7 @@ function partial(hints: ShareHints, reason: keyof typeof messages): LinkResult {
 }
 
 /** Pass the original paste again. Only the validated URL leaves the device. */
-export async function parseLink(input: string, signal?: AbortSignal): Promise<LinkResult> {
+export async function parseLink(input: string, signal?: AbortSignal, target?: Currency): Promise<LinkResult> {
   const hints = extractShare(input)
   if (signal?.aborted) return partial(hints, 'cancelled')
   if (!hints.sourceUrl) return partial(hints, 'no_url')
@@ -44,7 +45,7 @@ export async function parseLink(input: string, signal?: AbortSignal): Promise<Li
     const page = await Promise.race([fetchPage(hints.sourceUrl, controller.signal), aborted])
     if (!page || controller.signal.aborted) return partial(hints, signal?.aborted ? 'cancelled' : 'timeout')
     if (typeof page === 'string') return partial(hints, page)
-    const metadata = readMetadata(page.html, page.url)
+    const metadata = readMetadata(page.html, page.url, target)
     if (metadata === 'blocked') return partial(hints, 'blocked')
     if (!Object.keys(metadata).length) return partial(hints, 'no_metadata')
     return { ...hints, ...metadata, status: 'success' }

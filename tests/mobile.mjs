@@ -81,7 +81,7 @@ async function scenario(width, height, quiet) {
           "@type": "Product",
           name: "降噪耳机",
           image: "/sample.svg",
-          offers: { price },
+          offers: { priceCurrency: "CNY", price },
         }) +
         "</script>",
     });
