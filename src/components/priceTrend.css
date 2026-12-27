@@ -1,0 +1,74 @@
+.priceTrend {
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.trendTitle,
+.trendRange {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.trendTitle strong {
+  color: var(--ink);
+  font-size: 0.9rem;
+}
+.trendTitle span::before {
+  content: "";
+  display: inline-block;
+  width: 18px;
+  border-top: 1px dashed;
+  vertical-align: middle;
+  margin-right: 5px;
+}
+.trendPlot {
+  position: relative;
+  margin: 4px 8px;
+  touch-action: pan-y;
+  cursor: crosshair;
+  user-select: none;
+}
+.trendPlot svg {
+  display: block;
+  width: 100%;
+  height: 108px;
+  overflow: visible;
+  color: var(--plot-1);
+}
+.trendPlot input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  width: 100%;
+  height: 100%;
+}
+.trendPlot:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 4px;
+}
+.priceTrend output {
+  display: block;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--raised);
+  color: var(--ink);
+  text-align: center;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .trendDraw {
+    stroke-dasharray: 1;
+    animation: trace-price 0.48s ease-out both;
+  }
+}
+@keyframes trace-price {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}

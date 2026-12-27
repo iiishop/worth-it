@@ -1,3 +1,4 @@
+import { recordPrice } from "../services/priceTracker";
 import { Updates } from "./Updates";
 import { SaveGuard } from "../components/SaveGuard";
 import { recoverPreferences, usePreferences } from "../theme/preferences";
@@ -320,9 +321,23 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       },
     );
   }
-  function write(before: ItemRecord, after?: ItemRecord) {
+  function write(
+    before: ItemRecord,
+    after?: ItemRecord,
+    source?: Parameters<typeof recordPrice>[2],
+  ) {
     return transact(
-      () => commit(library, before, after),
+      async () => {
+        if (source && after?.currentPrice !== undefined) {
+          const result = await recordPrice(
+            before,
+            after.currentPrice,
+            source,
+            after.currentPriceUpdatedAt,
+          );
+          if (result.status === "stale") throw new Conflict();
+        } else await commit(library, before, after);
+      },
       () => {
         if (
           after &&
@@ -691,7 +706,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                 write={write}
                 busy={busy}
                 error={error}
-                hasDraft={drafts.current.has(item.id)}
+                hasDraft={!!draft || drafts.current.has(item.id)}
               />
             )}
           </AnimatePresence>

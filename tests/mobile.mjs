@@ -1,3 +1,4 @@
+import { priceWindows } from "./priceWindows.mjs";
 import { layout } from "./layout.mjs";
 import { recovery } from "./recovery.mjs";
 import { insights } from "./insights.mjs";
@@ -170,6 +171,18 @@ async function scenario(width, height, quiet) {
   ]);
   await card.click();
   await capture("detail");
+  const chart = find(".priceTrend");
+  await chart
+    .locator("output")
+    .filter({ hasText: "自动抓取 · ¥279.00" })
+    .waitFor();
+  assert.equal(await chart.locator(".trendDraw").count(), quiet ? 0 : 1);
+  const plot = chart.locator(".trendPlot");
+  await plot.tap({ position: { x: 4, y: 50 } });
+  assert.match(await chart.locator("output").innerText(), /与购入价持平/);
+  await chart.getByRole("slider").press("End");
+  assert.match(await chart.locator("output").innerText(), /比购入低 ¥41.00/);
+  assert.match(await find(".milestone").innerText(), /今日卖出/);
   await click("编辑");
   await input("name").fill("旅行耳机");
   await click("保存");
@@ -227,6 +240,7 @@ async function scenario(width, height, quiet) {
   await click("确认已出");
   await button("恢复服役中").waitFor();
   assert.equal(await find(".display .sr-only").textContent(), "¥200.00");
+  assert.match(await find(".milestone").innerText(), /回血 ¥120.00/);
   await click("更多");
   await click("删除");
   await click("撤销");
@@ -239,6 +253,11 @@ async function scenario(width, height, quiet) {
   assert.equal(await card.locator(".rate .sr-only").textContent(), "¥200.00");
   if (width === 390) {
     await find(".card").filter({ hasText: "台灯" }).click();
+    await page.getByText(/暂时取不到现价/).waitFor();
+    assert.equal(
+      await page.getByText("去原 App 查看").getAttribute("href"),
+      "https://item.jd.com/blocked",
+    );
     await click("已退役");
     await click("确认退役");
     await button("恢复服役中").waitFor();
@@ -266,6 +285,7 @@ async function scenario(width, height, quiet) {
   await page.close();
 }
 try {
+  await priceWindows(browser, server.resolvedUrls.local[0]);
   await recovery(browser, server.resolvedUrls.local[0]);
   await sourceEdits(browser, server.resolvedUrls.local[0]);
   await sources(browser, server.resolvedUrls.local[0]);

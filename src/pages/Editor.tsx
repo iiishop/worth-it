@@ -520,7 +520,22 @@ export function Editor({
               ) : (
                 Object.entries(suggestions).map(([k, v]) =>
                   v && v !== d[k as keyof Draft] ? (
-                    <button key={k} onClick={() => change({ [k]: v })}>
+                    <button
+                      key={k}
+                      onClick={() => {
+                        if (k !== "current") return change({ [k]: v });
+                        set((old) => {
+                          const manual = new Set(old.manual);
+                          manual.delete("current");
+                          return {
+                            ...old,
+                            current: v,
+                            stamp: Date.now(),
+                            manual,
+                          };
+                        });
+                      }}
+                    >
                       采用识别值 · {k === "image" ? "封面" : v}
                     </button>
                   ) : null,

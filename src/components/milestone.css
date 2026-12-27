@@ -1,0 +1,58 @@
+.milestone {
+  display: grid;
+  gap: 6px;
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.milestone strong {
+  color: var(--ink, CanvasText);
+  font-size: 0.875rem;
+}
+.milestone-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.milestone [role="progressbar"] {
+  height: 4px;
+  background: var(--hairline, #7394db38);
+  border-radius: 6px;
+}
+.milestone i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  overflow: hidden;
+  background: linear-gradient(
+    90deg,
+    var(--brand, #486edc),
+    var(--value, #358bdf)
+  );
+}
+@media (prefers-reduced-motion: no-preference) {
+  .milestone i::after {
+    content: "";
+    display: block;
+    height: 100%;
+    background: linear-gradient(
+      110deg,
+      transparent 35%,
+      #ffffff99,
+      transparent 65%
+    );
+    animation: milestone-glint 950ms ease-out both;
+  }
+}
+@keyframes milestone-glint {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}

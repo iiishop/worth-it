@@ -32,7 +32,9 @@ try {
       ctx.fillRect(22, 180, 100, 100);
       const dataUrl = canvas.toDataURL();
       let wake,
-        queue = [{ id: "cold", dataUrl }];
+        queue = sessionStorage.coldAcknowledged
+          ? []
+          : [{ id: "cold", dataUrl }];
       window.sendImage = (id) => {
         queue.push({ id, dataUrl });
         wake();
@@ -129,6 +131,7 @@ try {
           if (method === "peekScreenshot") return queue[0] ?? {};
           if (method === "acknowledgeScreenshot") {
             window.acks.push(opts.id);
+            if (opts.id === "cold") sessionStorage.coldAcknowledged = "1";
             queue.shift();
           }
           if (method === "recognizeText")
@@ -232,6 +235,39 @@ try {
       await page.locator(".sheet").waitFor({ state: "detached" });
       assert.equal(await page.getByText(/草稿仅本次保留/).count(), 0);
       assert.equal(await page.evaluate(() => window.stale), false);
+      await page.locator(".card").click();
+      const screenshot = {
+        name: "synthetic.png",
+        mimeType: "image/png",
+        buffer: await page.screenshot(),
+      };
+      const picker = page.getByLabel("选择商品截图");
+      await picker.setInputFiles(screenshot);
+      await page.waitForFunction(() => window.jobs.length === 4);
+      await click("停止");
+      await picker.setInputFiles(screenshot);
+      await page.waitForFunction(() => window.jobs.length === 5);
+      await page.evaluate(() =>
+        window.jobs[4](false, 1, ["京东", "合成商品", "到手价 ¥12.80"]),
+      );
+      await page.getByText(/截图识别 · 请核对价格/).waitFor();
+      await page.evaluate(() => window.jobs[3](false));
+      await click("采用现价");
+      await page
+        .locator(".priceTrend output")
+        .filter({ hasText: "截图识别 · ¥12.80" })
+        .waitFor();
+      await click("更新现价");
+      await page.getByLabel("现价 · 清空可移除").fill("");
+      await click("保存现价");
+      await page.getByRole("button", { name: "更新现价" }).waitFor();
+      await page.reload();
+      await page.locator(".card").click();
+      await page
+        .locator(".priceTrend output")
+        .filter({ hasText: "截图识别 · ¥12.80" })
+        .waitFor();
+      assert.equal(await page.locator(".valuePanel dd").innerText(), "—");
       assert.deepEqual(errors, []);
       console.log(
         "camera cancellation, confirmed unlabeled photo, hand edits and save passed",
