@@ -34,6 +34,7 @@ import {
 import { pulse } from "../services/haptics";
 import type { CategoryRecord } from "../domain/model";
 export const Display = createContext({
+  baseCurrency: "CNY" as Currency,
   currencySymbol: "¥",
   owners: [] as import("../domain/model").OwnerRecord[],
   categories: [] as CategoryRecord[],
@@ -313,14 +314,15 @@ export function Count({ n }: { n: number }) {
 }
 export function Money({
   value,
-  currency = "CNY",
+  currency: original,
   daily = false,
 }: {
   value?: number;
   currency?: Currency;
   daily?: boolean;
 }) {
-  const { currencySymbol } = useContext(Display);
+  const { currencySymbol, baseCurrency } = useContext(Display);
+  const currency = original ?? baseCurrency;
   if (value === undefined) return <>—</>;
   const text =
     (value < 0 ? "−" : "") +
@@ -334,7 +336,7 @@ export function Money({
   );
 }
 export function ItemDaily({
-  currency = "CNY",
+  currency: original,
   days,
   net,
   daily,
@@ -344,7 +346,8 @@ export function ItemDaily({
   net: number;
   daily: number;
 }) {
-  const { currencySymbol } = useContext(Display);
+  const { currencySymbol, baseCurrency } = useContext(Display);
+  const currency = original ?? baseCurrency;
   if (days > 0 && net > 0 && BigInt(net) < BigInt(days))
     return (
       <strong className="money">
@@ -370,7 +373,9 @@ export function Badge({
   net: number;
   daily: number;
 }) {
-  const { currencySymbol } = useContext(Display);
+  const { currencySymbol, baseCurrency } = useContext(Display);
+  const prefix = currencyPrefix(baseCurrency, currencySymbol);
+  const unit = baseCurrency === "JPY" ? 1 : 100;
   const label = !days
     ? ""
     : net < 0
@@ -378,13 +383,13 @@ export function Badge({
       : !net
         ? "零成本"
         : net < days
-          ? "不足 " + currencySymbol + "0.01/天"
-          : daily < 100
-            ? "日均低于 " + currencySymbol + "1"
+          ? "不足 " + prefix + formatCurrency(1, baseCurrency) + "/天"
+          : daily < unit
+            ? "日均低于 " + prefix + "1"
             : "";
   const old = useRef(daily),
     quiet = useQuiet();
-  const shine = old.current >= 100 && daily < 100 && !quiet;
+  const shine = old.current >= unit && daily < unit && !quiet;
   useLayoutEffect(() => {
     old.current = daily;
   }, [daily]);

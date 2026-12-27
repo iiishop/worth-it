@@ -198,7 +198,7 @@ export function Cycle({
       <div className="between">
         <div>
           {done ? "定格 " : c.days ? "今天用完将定格为 " : ""}
-          {!!c.days && <ItemDaily currency={item.baseCurrency} {...c} />}
+          {!!c.days && <ItemDaily {...c} />}
         </div>
         {done && successor ? (
           <button
@@ -298,20 +298,13 @@ export function Batches({
       {finishedOnly ? (
         <small>
           已用完 {items.length} 件 · 购入合计{" "}
-          <Money
-            currency={items[0]?.baseCurrency}
-            value={items.reduce((sum, r) => sum + purchase(r), 0)}
-          />
+          <Money value={items.reduce((sum, r) => sum + purchase(r), 0)} />
         </small>
       ) : (
         <small>
           在用 {active.length} 件 · 在用日均{" "}
-          <Money
-            currency={items[0]?.baseCurrency}
-            value={roundedDaily(totals)}
-            daily
-          />{" "}
-          · 已用完 {items.filter((i) => i.status === "finished").length} 件
+          <Money value={roundedDaily(totals)} daily /> · 已用完{" "}
+          {items.filter((i) => i.status === "finished").length} 件
         </small>
       )}
       {items.map((item) => (

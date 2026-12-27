@@ -123,6 +123,90 @@ try {
     assert.equal(row.currentPrice, currency === "JPY" ? 15 : 1500);
     await p.close();
   }
+  // Fixed dates keep the two days in one month across time zones.
+  const page = await b.newPage({
+    timezoneId: "UTC",
+    reducedMotion: "reduce",
+    viewport: { width: 390, height: 844 },
+  });
+  await page.clock.setFixedTime(new Date("2026-05-02T12:00:00Z"));
+  page.setDefaultTimeout(5000);
+  const press = (name) =>
+    page.getByRole("button", { name, exact: true }).last().click();
+  const amounts = (selector) =>
+    page.locator(selector).locator(".money .sr-only").allTextContents();
+  await page.goto(s.resolvedUrls.local[0]);
+  await press("设置");
+  const out = page.waitForEvent("download");
+  await press("导出 JSON");
+  const backup = JSON.parse(await readFile(await (await out).path(), "utf8"));
+  backup.settings.baseCurrency = "JPY";
+  const usd = {
+    id: "usd",
+    name: "合成餐费",
+    categoryId: "other",
+    channel: "其他",
+    ownerId: "self",
+    tags: [],
+    isReceivedGift: false,
+    createdAt: 1,
+    updatedAt: 1,
+    status: "active",
+    itemKind: "instant",
+    currency: "USD",
+    baseCurrency: "JPY",
+    fxRateToBase: "150",
+    purchasePrice: 200,
+    purchaseDate: "2026-05-01",
+  };
+  backup.items = [
+    usd,
+    {
+      ...usd,
+      id: "yen",
+      name: "合成交通",
+      currency: "JPY",
+      fxRateToBase: "1",
+      purchasePrice: 20,
+      purchaseDate: "2026-05-02",
+    },
+    { ...usd, id: "batch", name: "合成消耗", itemKind: "consumable" },
+  ];
+  await page
+    .locator(".preferences input[type=file]")
+    .setInputFiles({
+      name: "mixed.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(backup)),
+    });
+  await press("确认替换本机数据");
+  await page.locator(".sheet").waitFor({ state: "detached" });
+  await page.reload();
+  await press("账本");
+  await page.locator(".journal .entry").first().waitFor();
+  assert.deepEqual(await amounts(".journal"), [
+    "JPY 20",
+    "JPY 320",
+    "JPY 20",
+    "JPY 300",
+    "USD 2.00",
+  ]);
+  await press("统计");
+  await press("总账视角");
+  await press("消耗品");
+  assert.deepEqual(await amounts(".sunrise .display"), ["JPY 310"]);
+  assert.deepEqual(await amounts(".sunrise .line"), ["JPY 150", "JPY 150"]);
+  await press("餐饮与日常");
+  assert.deepEqual(await amounts(".sunrise .line"), ["JPY 20", "USD 2.00"]);
+  await press("2026-05-01");
+  const period = ".living .histogram + div";
+  assert.deepEqual(await amounts(period), ["JPY 600", "USD 2.00", "USD 2.00"]);
+  await press("按月");
+  await press("2026-05");
+  const monthly = await amounts(period);
+  assert.equal(monthly[0], "JPY 620");
+  assert.deepEqual(monthly.slice(1).sort(), ["JPY 20", "USD 2.00", "USD 2.00"]);
+  await page.close();
 } finally {
   await b.close();
   s.httpServer.close();

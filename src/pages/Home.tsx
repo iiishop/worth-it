@@ -401,12 +401,12 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
           message:
             (finish ? row.name + "已用完 · " : "已复购" + row.name + " ") +
             currencyPrefix(
-              finish ? after.baseCurrency : after.currency,
+              finish ? data!.settings.baseCurrency : after.currency,
               data!.settings.currencySymbol,
             ) +
             formatCurrency(
               finish ? cost(after, today).daily : after.purchasePrice,
-              finish ? after.baseCurrency : after.currency,
+              finish ? data!.settings.baseCurrency : after.currency,
             ) +
             (finish ? "/天" : ""),
           view: after.id,
@@ -612,6 +612,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     <Display.Provider
       value={{
         owners: data.owners,
+        baseCurrency: data.settings.baseCurrency,
         currencySymbol: data.settings.currencySymbol,
         categories: data.categories,
       }}
