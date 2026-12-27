@@ -1,3 +1,4 @@
+import { parsePayment } from "./payment";
 import { reviewOrder, type Payment, readingOrder } from "./orderScope";
 import { productSlot, screenContent } from "./productSlot";
 import { day } from "../domain/model";
@@ -15,7 +16,7 @@ const channels: [string, RegExp][] = [
   ["拼多多", /拼多多|多多支付|拼单时间|来拼小圈|再次拼单/],
   ["京东", /京东|秒送|\bJD\b/i],
   ["天猫", /天猫/],
-  ["淘宝", /淘宝|支付宝交易号/],
+  ["淘宝", /淘宝/],
 ];
 const categories: [OrderCategoryId, RegExp][] = [
   ["peripheral", /键盘|鼠标|显示器|手柄|扩展坞|鼠垫/],
@@ -267,7 +268,6 @@ function confirmedCards(rows: OcrLine[], blocked: Set<OcrLine>) {
 // These markers may supply a fact but cannot authorize adjacent text.
 const markers: [string, RegExp][] = [
   ["拼多多", /^(?:多多支付|再次拼单|来拼小圈|拼单时间(?:[:\s\d./年月日-]*))$/],
-  ["淘宝", /^支付宝交易号/],
   ["闲鱼", /^(?:感谢使用闲鱼|卖家昵称|成交价)/],
   ["京东", /^(?:秒送|JD)$/i],
 ];
@@ -277,7 +277,7 @@ function platformFact(text: string) {
 }
 const timeLabel = /^(?:下单|拼单|付款|支付|创建)时间/;
 
-function orderLines(input: OcrResult) {
+function pageRows(input: OcrResult) {
   const ordered = readingOrder(
     input.lines
       .filter(screenContent)
@@ -301,6 +301,15 @@ function orderLines(input: OcrResult) {
   const cards = confirmedCards(rows, blocked);
   const slot = productSlot(rows, blocked);
   slot?.parts.forEach((row) => cards.add(row));
+  return { rows, mask, blocked, cards, slot, footer: ordered[cutoff] };
+}
+
+function orderLines({
+  rows,
+  blocked,
+  cards,
+  footer,
+}: ReturnType<typeof pageRows>) {
   const lines: OcrLine[] = [];
   const factLines: OcrLine[] = [];
   let channel: string | null = null;
@@ -333,11 +342,19 @@ function orderLines(input: OcrResult) {
       factLines.push(line);
     blocked.add(line);
   }
-  if (cutoff >= 0) {
-    channel ??= platformFact(ordered[cutoff].text);
-    blocked.add(ordered[cutoff]);
+  if (footer) {
+    channel ??= platformFact(footer.text);
+    blocked.add(footer);
   }
-  return { lines, factLines, channel, blocked, slot, rows, mask };
+  // A reference is a weak platform hint, never evidence of an order by itself.
+  if (
+    !channel &&
+    rows.some((row) => /^支付宝交易号/.test(row.text)) &&
+    (cards.size ||
+      lines.some((row) => /订单详情|商品总价|下单时间|规格/.test(row.text)))
+  )
+    channel = "淘宝";
+  return { lines, factLines, channel };
 }
 
 function summarizeLabels(input: OcrResult) {
@@ -360,15 +377,15 @@ function summarizeLabels(input: OcrResult) {
 export function parseOrderScreenshot(
   input: OcrResult,
 ): OrderScreenshotParseResult {
-  const {
-    lines,
-    factLines,
-    channel: platform,
-    rows,
-    mask,
-    blocked,
-    slot,
-  } = orderLines(input);
+  const page = pageRows(input);
+  const { rows, mask, blocked, slot, cards } = page;
+  // A validated product card owns its page. For all other pages, decide
+  // before orderLines infers a marketplace from a store or transaction ID.
+  if (!cards.size) {
+    const payment = parsePayment(rows, mask, platformFact);
+    if (payment) return payment;
+  }
+  const { lines, factLines, channel: platform } = orderLines(page);
   const channel = platform ?? (slot ? "拼多多" : null);
   const { imageLabels, visual } = summarizeLabels(input);
   const {

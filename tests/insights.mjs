@@ -80,7 +80,7 @@ export async function insights(browser, url, width = 390, height = 844) {
   await click("设置");
   await capture("categories");
   const snap = await exportFile();
-  assert.equal(snap.version, 3);
+  assert.equal(snap.version, 4);
   assert.deepEqual(snap.settings, {
     hapticsEnabled: false,
     downloadLanes: 16,
@@ -92,6 +92,7 @@ export async function insights(browser, url, width = 390, height = 844) {
   assert.equal(travel.icon, "hobby");
   const year = new Date().getFullYear();
   const row = {
+    itemKind: "durable",
     name: "耳机",
     ownerId: "self",
     tags: [],
@@ -213,6 +214,7 @@ export async function insights(browser, url, width = 390, height = 844) {
   delete snap.owners;
   delete snap.categoryAffinity;
   delete snap.tagAffinity;
+  delete row.itemKind;
   delete row.tags;
   delete row.ownerId;
   await load(

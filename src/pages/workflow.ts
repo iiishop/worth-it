@@ -15,13 +15,16 @@ export const statuses = {
   active: "服役中",
   sold: "已出闲置",
   retired: "已退役",
+  finished: "已用完",
 };
 export function endDate(item: ItemRecord) {
   return item.status === "active"
     ? undefined
     : item.status === "sold"
       ? item.soldDate
-      : item.retiredDate;
+      : item.status === "finished"
+        ? item.finishedDate
+        : item.retiredDate;
 }
 const amount = (n?: number) => (n === undefined ? "" : formatMoney(n));
 export function startDraft(
@@ -208,6 +211,13 @@ export function validate(draft: Draft, today: string) {
   if (d.url && !publicUrl(d.url)) errors.url = "请填写有效的公开商品链接";
   const now = Math.max(Date.now(), (d.base?.updatedAt ?? 0) + 1);
   const item: ItemRecord = {
+    itemKind: d.base?.itemKind ?? "durable",
+    isReceivedGift: d.base?.isReceivedGift ?? false,
+    giftFrom: d.base?.giftFrom,
+    quantity: d.base?.quantity,
+    reorderedFrom: d.base?.reorderedFrom,
+    quickPreset: d.base?.quickPreset,
+    occurredTime: d.base?.occurredTime,
     id: d.id,
     ownerId: d.ownerId,
     tags: d.tags,
@@ -218,7 +228,7 @@ export function validate(draft: Draft, today: string) {
     categoryId: d.category,
     channel: d.channel,
     purchaseDate: d.date,
-    purchasePrice: price ?? 0,
+    purchasePrice: d.base?.isReceivedGift ? 0 : (price ?? 0),
     sourceUrl: d.url || undefined,
     imageDataUrl: d.image || undefined,
     note: d.note || undefined,
@@ -239,7 +249,9 @@ export function validate(draft: Draft, today: string) {
         }
       : d.status === "retired"
         ? { status: "retired", retiredDate: d.end }
-        : { status: "active" }),
+        : d.status === "finished"
+          ? { status: "finished", finishedDate: d.end }
+          : { status: "active" }),
   };
   if (isDurable(item) && !errors.date && !errors.current && !errors.paid) {
     const base = d.base;

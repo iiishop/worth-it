@@ -18,6 +18,8 @@ export async function visual(page, width, shot) {
         channel: "京东",
         categoryId: "digital",
         status: "active",
+        itemKind: "durable",
+        isReceivedGift: false,
         ownerId: "self",
         tags: [],
         purchasePrice: i === 2 ? 0 : 10000,

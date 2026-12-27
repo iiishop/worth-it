@@ -57,8 +57,8 @@ try {
     await get("购买渠道 · 京东").waitFor();
     const field = (n) => page.locator(".sheet input[name=" + n + "]");
     await field("name").fill("合成相机");
-    await field("paid").fill("600");
-    await field("current").fill("720");
+    await field("paid").fill("7703.15");
+    await field("current").fill("9243.78");
     await field("date").fill("2025-12-07");
     await tap("送女朋友");
     await page.getByLabel("自定义标签").fill("纪念");
@@ -72,6 +72,31 @@ try {
     await page.locator(".card:visible").waitFor();
     assert.equal(await page.locator(".card").count(), 1);
     await shot("gift");
+    const amounts = page.locator(".passFigures .money");
+    assert.equal(
+      await amounts.first().locator(".sr-only").innerText(),
+      "¥7,703.15",
+    );
+    assert.equal(await amounts.count(), 2);
+    for (const amount of await amounts.all()) {
+      assert(
+        await amount.evaluate((el) => {
+          const groups = Array.from(
+            el.querySelectorAll(".wheelGroup"),
+            (group) => group.getBoundingClientRect(),
+          );
+          return (
+            groups.length > 0 &&
+            groups.every(
+              (box) =>
+                Math.abs(box.top - groups[0].top) < 1 &&
+                box.right <= el.getBoundingClientRect().right + 1,
+            )
+          );
+        }),
+        "single-line total and daily amount at " + width,
+      );
+    }
     assert.equal(await page.locator(".toast:visible").count(), 1);
     await tap("切换归属");
     await tap("送女朋友");
@@ -104,7 +129,7 @@ try {
     await tap("买最值");
     await page.locator(".valuation .rankRow").click();
     await tap("更新现价");
-    await page.getByLabel("现价 · 清空可移除").fill("480");
+    await page.getByLabel("现价 · 清空可移除").fill("6162.52");
     await tap("保存现价");
     await page.locator(".detail .value").filter({ hasText: "80%" }).waitFor();
     await page.keyboard.press("Escape");

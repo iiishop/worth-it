@@ -24,6 +24,10 @@ export type OrderCategoryId =
   "digital" | "clothes" | "home" | "peripheral" | "daily" | "hobby" | "other";
 
 export interface OrderScreenshotParseResult {
+  itemKind?: "instant";
+  occurredTime?: string;
+  quickPreset?: import("../domain/model").QuickPreset;
+  suggestedTags?: string[];
   reviewReason: import("./orderScope").ReviewReason | null;
   recognitionMode: RecognitionMode;
   imageLabels: ImageLabel[]; // filtered summary only

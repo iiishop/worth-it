@@ -20,6 +20,8 @@ export default defineConfig({
         "src/components/MilestoneProgress.tsx",
         "src/components/PriceTrendChart.tsx",
         "src/domain/cost.ts",
+        "src/domain/itemKind.ts",
+        "src/services/payment.ts",
         "src/services/appUpdater.ts",
         "src/services/releaseHttp.ts",
         "src/services/orderScreenshotParser.ts",

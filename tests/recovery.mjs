@@ -16,13 +16,11 @@ export async function recovery(browser, url) {
       p.getByRole("button", { name, exact: true }).last();
     const click = (p, name) => button(p, name).click();
     const load = (buffer) =>
-      a
-        .locator(".preferences input[type=file]")
-        .setInputFiles({
-          name: "same.json",
-          mimeType: "application/json",
-          buffer,
-        });
+      a.locator(".preferences input[type=file]").setInputFiles({
+        name: "same.json",
+        mimeType: "application/json",
+        buffer,
+      });
     const backup = async (p) => {
       const waiting = p.waitForEvent("download");
       await click(p, "导出 JSON");
@@ -63,6 +61,8 @@ export async function recovery(browser, url) {
           purchasePrice: 32000,
           channel: "官网",
           status: "active",
+          itemKind: "durable",
+          isReceivedGift: false,
           ownerId: "self",
           tags: [],
           createdAt: 1,

@@ -1,5 +1,11 @@
 import { expect, it } from "vitest";
-import { cost, summary, formatMoney, localDay } from "../src/domain/cost";
+import {
+  computeDailyLivingCost,
+  cost,
+  summary,
+  formatMoney,
+  localDay,
+} from "../src/domain/cost";
 import { item } from "./item";
 const today = "2024-03-01";
 it("counts local calendar boundaries including leap day and DST", () => {
@@ -150,9 +156,12 @@ it.each([
       purchaseDate: "2024-02-20",
     }));
     expect(summary(rows, today).daily).toBe(expected);
+    expect(computeDailyLivingCost(rows, 30, today).durableDailyCents).toBe(
+      expected,
+    );
   },
 );
-it("rounds a negative half-cent away from zero after adding unlike denominators", () => {
+it("excludes even a profitable sale from active daily costs", () => {
   expect(
     summary(
       [
@@ -169,5 +178,5 @@ it("rounds a negative half-cent away from zero after adding unlike denominators"
       ],
       today,
     ).daily,
-  ).toBe(-1);
+  ).toBe(0);
 });

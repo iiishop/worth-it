@@ -30,6 +30,8 @@ async function detailTransition(browser, url, theme) {
         purchaseDate: new Date().toLocaleDateString("sv-SE"),
         channel: "京东",
         status: "active",
+        itemKind: "durable",
+        isReceivedGift: false,
         ownerId: "self",
         tags: [],
         createdAt: 1,

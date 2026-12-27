@@ -203,6 +203,15 @@ it("anchors a two-line product under banners, a protected address and a short me
     thumbnailCropBox: { x: 0.03, y: 0.28 },
   });
   expect(r.thumbnailCropBox?.width).toBeCloseTo(0.21);
+  expect(
+    parse([
+      { text: "微信支付", box: { x: 0.1, y: 0.6, width: 0.2, height: 0.02 } },
+    ]),
+  ).toMatchObject({
+    channel: "拼多多",
+    name: r.name,
+    thumbnailCropBox: r.thumbnailCropBox,
+  });
   expect(r.thumbnailCropBox?.height).toBeCloseTo(0.105);
   expect(
     parse([
