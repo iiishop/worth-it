@@ -1,3 +1,4 @@
+import { Assets, type AssetProps } from "./Assets";
 import { purchase } from "../domain/currency";
 import { Living } from "./Living";
 import { isDurable } from "../domain/model";
@@ -28,7 +29,7 @@ import { pulse } from "../services/haptics";
 import type { Snapshot } from "./Home";
 
 export type Slice = { label: string; matches: (item: ItemRecord) => boolean };
-type Props = {
+type Props = AssetProps & {
   owner: string;
   selectOwner: (id: string) => void;
   data: Snapshot;
@@ -98,12 +99,20 @@ export function Insights({
   owner,
   selectOwner,
   data: raw,
+  active,
+  assets,
+  tell,
+  layer,
   today,
   open,
   show,
   add,
 }: Props) {
   const [view, switchView] = useState("goods");
+  const enabled = raw.settings.investmentsEnabled;
+  useLayoutEffect(() => {
+    if (!enabled && view === "assets") switchView("all");
+  }, [view, enabled]);
   const data = useMemo(
     () => ({ ...raw, items: raw.items.filter(isDurable) }),
     [raw],
@@ -267,15 +276,17 @@ export function Insights({
     <>
       <header className="pageHead">
         <h1>统计</h1>
-        <button
-          aria-label="统计筛选"
-          onClick={() => {
-            filter(true);
-            pulse();
-          }}
-        >
-          <SlidersHorizontal size={19} />
-        </button>
+        {view !== "assets" && (
+          <button
+            aria-label="统计筛选"
+            onClick={() => {
+              filter(true);
+              pulse();
+            }}
+          >
+            <SlidersHorizontal size={19} />
+          </button>
+        )}
       </header>
       {filtering && (
         <StatsFilter
@@ -313,8 +324,22 @@ export function Insights({
         options={[
           ["goods", "好物", "好物视角"],
           ["all", "总账", "总账视角"],
+          ...(enabled
+            ? [["assets", "净资产", "净资产视角"] as [string, string, string]]
+            : []),
         ]}
       />
+      {enabled && view === "assets" && (
+        <Assets
+          key={raw.settings.baseCurrency}
+          active={active}
+          assets={assets}
+          tell={tell}
+          layer={layer}
+          data={raw}
+          today={today}
+        />
+      )}
       <div hidden={view !== "all"}>
         <Living
           active={view === "all"}

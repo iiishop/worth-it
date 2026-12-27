@@ -144,7 +144,7 @@ try {
     await page.locator(".detail .value").filter({ hasText: "80%" }).waitFor();
     await page.keyboard.press("Escape");
     await tap("设置");
-    await page.getByRole("switch").evaluate((el) => {
+    await page.getByRole("switch", { name: "触觉反馈" }).evaluate((el) => {
       el.click();
       el.click();
       el.click();
@@ -159,7 +159,9 @@ try {
     await page.reload();
     await tap("设置");
     assert.equal(
-      await page.getByRole("switch").getAttribute("aria-checked"),
+      await page
+        .getByRole("switch", { name: "触觉反馈" })
+        .getAttribute("aria-checked"),
       "false",
     );
     assert.equal(await get("€").getAttribute("aria-pressed"), "true");

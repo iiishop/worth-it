@@ -1,4 +1,4 @@
-import { AnimatePresence } from "motion/react";
+import { AnimatePresence, useIsPresent } from "motion/react";
 import {
   useEffect,
   useState,
@@ -41,14 +41,16 @@ export function Sheet({
   children: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  const present = useIsPresent();
   useLayoutEffect(() => {
+    if (!present) return;
     const siblings = Array.from(document.body.children).filter(
       (el): el is HTMLElement =>
         el instanceof HTMLElement && el !== box.current && !el.inert,
     );
     siblings.forEach((el) => (el.inert = true));
     return () => siblings.forEach((el) => (el.inert = false));
-  }, []);
+  }, [present]);
   return createPortal(
     <div className="fxPortal" ref={box}>
       <Layer label={label} close={close}>

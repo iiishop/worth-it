@@ -1,3 +1,4 @@
+import { useInvestments } from "./useInvestments";
 import { currencies, type FxRecord } from "../domain/currency";
 import { refreshRate } from "../services/fxRates";
 import { type CashFlowRecord } from "../domain/cashflow";
@@ -48,6 +49,7 @@ import { Editor } from "./Editor";
 import { commit, Conflict, startDraft, type Draft } from "./workflow";
 
 export type Snapshot = {
+  holdings: import("../domain/holdings").HoldingRecord[];
   cache: FxRecord[];
   flows: CashFlowRecord[];
   items: ItemRecord[];
@@ -64,6 +66,9 @@ function useLibrary() {
     const query = liveQuery(() =>
       library.transaction("r", library.tables, async () => ({
         owners: await library.listOwners(),
+        holdings: (await library.preferences()).investmentsEnabled
+          ? await library.holdings.toArray()
+          : [],
         cache: await library.fxCache.toArray(),
         flows: await library.cashFlows.toArray(),
         items: await library.items.toArray(),
@@ -227,6 +232,13 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   }, [tab]);
   const today = useDay(),
     quiet = useQuiet();
+  const enabled = !!data?.settings.investmentsEnabled;
+  useLayoutEffect(() => {
+    if (!enabled || tab !== "统计")
+      queue((old) => old.filter((r) => !r.investment));
+  }, [enabled, tab]);
+  const assets = useInvestments(enabled ? stored : undefined, today);
+  const [assetLayer, setAssetLayer] = useState(false);
   const base = data?.settings.baseCurrency;
   useEffect(() => {
     if (!base) return;
@@ -270,7 +282,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     selectFlow(id);
     pulse("Medium");
   }
-  const modal = !!flow || quick || !!draft || !!item || updating;
+  const modal = assetLayer || !!flow || quick || !!draft || !!item || updating;
   useLayoutEffect(() => {
     if (!modal || item) return;
     const saved = document.body.style.overflow;
@@ -653,6 +665,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       !busy &&
       !updating &&
       !managing &&
+      !assetLayer &&
       !deferred &&
       !drafts.current.has("")
     )
@@ -667,6 +680,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     busy,
     updating,
     managing,
+    assetLayer,
     deferred,
   ]);
   useLayoutEffect(() => {
@@ -855,6 +869,10 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
           <section hidden={tab !== "统计"}>
             {visited && (
               <Insights
+                active={tab === "统计"}
+                assets={assets}
+                layer={setAssetLayer}
+                tell={(message) => notify({ message, investment: true })}
                 owner={filter.owner}
                 selectOwner={(owner) => update((f) => ({ ...f, owner }))}
                 data={data}

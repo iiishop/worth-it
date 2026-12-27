@@ -19,7 +19,9 @@ export function positiveDecimal(value: unknown): value is string {
 // outlive our deadline, so never continue a lookup after cancellation.
 export async function marketRequest<T extends object>(
   read: (get: (url: string) => Promise<string>) => Promise<T | undefined>,
+  parent?: AbortSignal,
 ): Promise<({ status: "ok" } & T) | PartialQuote> {
+  if (parent?.aborted) return unavailable("network");
   const controller = new AbortController();
   const { signal } = controller;
   let failure: Failure = "invalid_response";
@@ -33,8 +35,16 @@ export async function marketRequest<T extends object>(
     }
     return page.html;
   }
+  // A native GET cannot be recalled. Resolve the caller immediately and
+  // stop both redirect handling and subsequent exchange lookups.
+  let cancel: () => void;
   let timer: ReturnType<typeof setTimeout>;
   const deadline = new Promise<PartialQuote>((resolve) => {
+    cancel = () => {
+      controller.abort();
+      resolve(unavailable("network"));
+    };
+    parent?.addEventListener("abort", cancel, { once: true });
     timer = setTimeout(() => {
       controller.abort();
       resolve(unavailable("timeout"));
@@ -50,6 +60,7 @@ export async function marketRequest<T extends object>(
   } catch {
     return unavailable(failure);
   } finally {
+    parent?.removeEventListener("abort", cancel!);
     clearTimeout(timer!);
   }
 }

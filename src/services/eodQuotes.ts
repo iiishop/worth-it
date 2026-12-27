@@ -99,11 +99,13 @@ function priced(
   h: HoldingRecord,
   date: string,
   close: string,
+  closeSource: NonNullable<HoldingRecord["closeSource"]>,
   previous?: string,
 ) {
   const cents = (price: string) => marketAmount(price, "1", "1", h.currency);
   return holdingSchema.parse({
     ...h,
+    closeSource,
     latestCloseDate: date,
     latestClose: close,
     latestCloseCents: cents(close),
@@ -128,6 +130,7 @@ export function manualClose(
       h,
       date,
       close,
+      "manual",
       previous ??
         (date === h.latestCloseDate
           ? h.previousClose
@@ -137,21 +140,51 @@ export function manualClose(
     return row;
   });
 }
-type Options = { now?: Date; force?: boolean; fetch?: typeof fetchEodQuote };
+type Candidate = {
+  id: string;
+  updatedAt: number;
+  latestCloseDate: string;
+  latestClose: string;
+  closeSource: NonNullable<HoldingRecord["closeSource"]>;
+};
+type Options = {
+  signal?: AbortSignal;
+  confirmManual?: Candidate;
+  now?: Date;
+  force?: boolean;
+  fetch?: typeof fetchEodQuote;
+};
+type RefreshResult =
+  | { status: "ok"; holding: HoldingRecord }
+  | {
+      status: "partial";
+      reason: string;
+      holding?: HoldingRecord;
+      candidate?: Candidate;
+    };
 export async function refreshClose(
   db: Library,
   id: string,
-  { now = new Date(), force, fetch = fetchEodQuote }: Options = {},
-) {
+  {
+    now = new Date(),
+    force,
+    signal,
+    confirmManual,
+    fetch = fetchEodQuote,
+  }: Options = {},
+): Promise<RefreshResult> {
   const key = quoteKey(id),
     token = crypto.randomUUID();
   const request = await db.transaction(
     "rw",
     db.holdings,
+    db.settings,
     db.marketChecks,
     async () => {
       const h = await db.holdings.get(id);
       if (!h) return { status: "partial", reason: "missing" } as const;
+      if (signal?.aborted || !(await db.preferences()).investmentsEnabled)
+        return { status: "partial", reason: "disabled", holding: h } as const;
       const through = lastClose(h.market, now);
       if (!force && (h.latestCloseDate ?? "") >= through)
         return { status: "ok", holding: h } as const;
@@ -176,58 +209,92 @@ export async function refreshClose(
   if (request.status !== "fetch") return request;
   const { h, through } = request;
   const { market, symbol } = h;
-  const result = await fetch({ market, symbol, through });
-  return db.transaction("rw", db.holdings, db.marketChecks, async () => {
-    const current = await db.holdings.get(id);
-    const partial = (reason: string) =>
-      ({ status: "partial", reason, holding: current }) as const;
-    if ((await db.marketChecks.get(key))?.token !== token)
-      return partial("superseded");
-    await db.marketChecks.delete(key);
-    if (
-      !current ||
-      current.updatedAt !== h.updatedAt ||
-      !sameInstrument(current, h) ||
-      current.latestCloseDate !== h.latestCloseDate ||
-      current.latestClose !== h.latestClose
-    )
-      return partial("changed");
-    if (result.status === "partial") return partial(result.reason);
-    if (
-      result.market !== market ||
-      result.symbol !== symbol ||
-      result.currency !== h.currency
-    )
-      return partial("mismatch");
-    if (
-      result.tradeDate > through ||
-      result.tradeDate < (h.latestCloseDate ?? "")
-    )
-      return partial("stale");
-    if (result.tradeDate < through && result.tradeDate === h.latestCloseDate) {
-      await db.holdings.update(id, { checkedThrough: through });
-      return partial("pending");
-    }
-    let row: HoldingRecord;
-    try {
-      row = priced(
-        current,
-        result.tradeDate,
-        result.close,
-        adjacentClose(
-          market,
+  const result = await fetch({ market, symbol, through }, signal);
+  return db.transaction(
+    "rw",
+    db.holdings,
+    db.settings,
+    db.marketChecks,
+    async () => {
+      const current = await db.holdings.get(id);
+      const partial = (reason: string) =>
+        ({ status: "partial", reason, holding: current }) as const;
+      if ((await db.marketChecks.get(key))?.token !== token)
+        return partial("superseded");
+      await db.marketChecks.delete(key);
+      if (!(await db.preferences()).investmentsEnabled || signal?.aborted)
+        return partial("disabled");
+      if (
+        !current ||
+        current.updatedAt !== h.updatedAt ||
+        !sameInstrument(current, h) ||
+        current.latestCloseDate !== h.latestCloseDate ||
+        current.latestClose !== h.latestClose
+      )
+        return partial("changed");
+      if (result.status === "partial") return partial(result.reason);
+      if (
+        result.market !== market ||
+        result.symbol !== symbol ||
+        result.currency !== h.currency
+      )
+        return partial("mismatch");
+      if (
+        result.tradeDate > through ||
+        result.tradeDate < (h.latestCloseDate ?? "")
+      )
+        return partial("stale");
+      if (
+        result.tradeDate < through &&
+        result.tradeDate === h.latestCloseDate
+      ) {
+        await db.holdings.update(id, { checkedThrough: through });
+        return partial("pending");
+      }
+      let row: HoldingRecord;
+      try {
+        row = priced(
+          current,
           result.tradeDate,
-          result.previousTradeDate,
-          result.previousClose,
-        ),
-      );
-    } catch {
-      return partial("invalid_response");
-    }
-    row.checkedThrough = through;
-    await db.holdings.put(row);
-    return result.tradeDate === through
-      ? ({ status: "ok", holding: row } as const)
-      : ({ status: "partial", reason: "pending", holding: row } as const);
-  });
+          result.close,
+          result.source,
+          adjacentClose(
+            market,
+            result.tradeDate,
+            result.previousTradeDate,
+            result.previousClose,
+          ),
+        );
+      } catch {
+        return partial("invalid_response");
+      }
+      // Pre-source v5 rows may also be manual. Never infer consent from force.
+      if (
+        current.latestCloseDate === result.tradeDate &&
+        (!current.closeSource || current.closeSource === "manual")
+      ) {
+        const candidate: Candidate = {
+          id,
+          updatedAt: current.updatedAt,
+          latestCloseDate: result.tradeDate,
+          latestClose: result.close,
+          closeSource: result.source,
+        };
+        if (
+          !confirmManual ||
+          confirmManual.id !== id ||
+          confirmManual.updatedAt !== current.updatedAt ||
+          confirmManual.latestCloseDate !== result.tradeDate ||
+          confirmManual.latestClose !== result.close ||
+          confirmManual.closeSource !== result.source
+        )
+          return { ...partial("manual"), candidate };
+      }
+      row.checkedThrough = through;
+      await db.holdings.put(row);
+      return result.tradeDate === through
+        ? ({ status: "ok", holding: row } as const)
+        : ({ status: "partial", reason: "pending", holding: row } as const);
+    },
+  );
 }

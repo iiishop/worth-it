@@ -144,7 +144,10 @@ async function stockQuote(
     };
 }
 
-export async function fetchEodQuote({ market, symbol, through }: EodRequest) {
+export async function fetchEodQuote(
+  { market, symbol, through }: EodRequest,
+  signal?: AbortSignal,
+) {
   const input = { market, symbol, through };
   const key = ticker(input);
   if (!key || typeof symbol !== "string" || !day.safeParse(through).success)
@@ -158,5 +161,5 @@ export async function fetchEodQuote({ market, symbol, through }: EodRequest) {
           )
         : await stockQuote(get, key, input);
     if (quote) return { market, symbol, ...quote };
-  });
+  }, signal);
 }

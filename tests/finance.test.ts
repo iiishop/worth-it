@@ -15,7 +15,11 @@ import {
 } from "../src/domain/valuation";
 import { cashFlowSummary } from "../src/domain/cashflow";
 import { convert, formatCurrency, product } from "../src/domain/currency";
-import { holdingValue, snapshot } from "../src/domain/holdings";
+import {
+  holdingValue,
+  holdingProfitCents,
+  snapshot,
+} from "../src/domain/holdings";
 import {
   lastClose,
   refreshClose,
@@ -155,6 +159,7 @@ it("prices fractional holdings before rounding and stores a daily snapshot", asy
   const row = snapshot(date, -758, [usd, sold], [h], rates);
   expect(row).toEqual({
     date,
+    baseCurrency: "CNY",
     cashFlowNetCents: -758,
     durableMarketCents: 1600,
     holdingsMarketCents: 417464,
@@ -372,7 +377,10 @@ it("does not fabricate a zero price or currency when a valuation is unavailable"
   expect(snapshot(date, 0, [], [fund], {}).holdingsMarketCents).toBe(0);
   await db.saveHolding({ ...fund, currency: "USD" });
   const h = await manualClose(db, "f", date, "1");
-  expect(() => snapshot(date, 0, [], [h], {})).toThrow();
+  expect(snapshot(date, 0, [], [h], {})).toMatchObject({
+    holdingsMarketCents: 0,
+    missingRateCount: 1,
+  });
   expect(snapshot(date, 0, [], [h], { USD: "7" }).holdingsMarketCents).toBe(
     700175,
   );
@@ -774,6 +782,7 @@ it("invalidates quotes, previous close and receipts when a position is corrected
       for (const field of [
         "latestClose",
         "latestCloseDate",
+        "closeSource",
         "latestCloseCents",
         "previousClose",
         "previousCloseCents",
@@ -844,4 +853,135 @@ it("does not use an older provider bar as the previous session", async () => {
     }),
   });
   expect(holdingValue(result.holding!)?.changeCents).toBeNull();
+});
+
+it("persists partial totals and clears exclusions when prices and FX arrive", async () => {
+  await db.saveItem({ ...usd, currentPrice: undefined });
+  await db.saveHolding(fund);
+  await db.saveHolding({ ...fund, id: "us", currency: "USD" });
+  await db.saveHolding({ ...fund, id: "unpriced" });
+  await manualClose(db, "f", date, "1");
+  await manualClose(db, "us", date, "1");
+  const row = await db.captureNetWorth(date);
+  expect(row).toMatchObject({
+    baseCurrency: "CNY",
+    totalNetWorthCents: 99267,
+    missingRateCount: 1,
+    missingCloseCount: 1,
+    missingDurableCount: 1,
+  });
+  await db.importBackup(await db.exportBackup());
+  expect(await db.netWorthSnapshots.get(date)).toEqual(row);
+  await db.fxCache.put({
+    currency: "USD",
+    baseCurrency: "CNY",
+    date,
+    checkedOn: date,
+    rateToBase: "7",
+  });
+  await manualClose(db, "unpriced", date, "1");
+  const next = await db.captureNetWorth(date);
+  expect(next.holdingsMarketCents).toBe(900225);
+  expect(next.missingRateCount).toBeUndefined();
+  expect(next.missingCloseCount).toBeUndefined();
+});
+
+it("keeps unknown unit cost distinct from zero across backup and rounds the price difference once", async () => {
+  await db.saveHolding({ ...fund, avgCostCents: undefined, shares: "0.5" });
+  await manualClose(db, "f", date, "4.01");
+  await db.importBackup(await db.exportBackup());
+  const h = (await db.holdings.get("f"))!;
+  expect(holdingValue(h)?.marketCents).toBe(201);
+  expect(holdingProfitCents(h)).toBeNull();
+  expect(holdingProfitCents(fund)).toBeNull();
+  expect(holdingProfitCents({ ...h, avgCostCents: 0 })).toBe(201);
+  expect(holdingProfitCents({ ...h, avgCostCents: 402 })).toBe(-1);
+  expect(holdingProfitCents({ ...h, avgCostCents: 401 })).toBe(0);
+  expect(
+    holdingProfitCents({
+      ...h,
+      avgCostCents: 400,
+      currency: "JPY",
+      latestClose: "402",
+    }),
+  ).toBe(1);
+});
+
+it("requires confirmation of the exact same-session replacement after restore", async () => {
+  await db.saveHolding(fund);
+  const h = await manualClose(db, "f", date, "5");
+  await db.importBackup(await db.exportBackup());
+  const opts = { now, force: true, fetch: async () => quote };
+  const preview = await refreshClose(db, "f", opts);
+  expect(preview).toMatchObject({
+    status: "partial",
+    reason: "manual",
+    holding: { latestClose: "5", closeSource: "manual" },
+    candidate: { latestClose: quote.close },
+  });
+  expect(await db.holdings.get("f")).toEqual(h);
+  if (!("candidate" in preview) || !preview.candidate)
+    throw Error("missing candidate");
+  const confirm = { ...opts, confirmManual: preview.candidate };
+  expect(
+    (
+      await refreshClose(db, "f", {
+        ...confirm,
+        fetch: async () => ({ ...quote, close: "6" }),
+      })
+    ).status,
+  ).toBe("partial");
+  expect(await refreshClose(db, "f", confirm)).toMatchObject({
+    status: "ok",
+    holding: { latestClose: quote.close, closeSource: quote.source },
+  });
+  await manualClose(db, "f", "2026-12-28", "7");
+  expect(
+    await refreshClose(db, "f", {
+      now: new Date("2026-12-29T12:00Z"),
+      fetch: async () => ({ ...quote, tradeDate: "2026-12-29" }),
+    }),
+  ).toMatchObject({ status: "ok", holding: { closeSource: quote.source } });
+});
+
+it("drops cancelled responses even after reopening investments", async () => {
+  await db.saveHolding(fund);
+  const controller = new AbortController();
+  const result = await refreshClose(db, "f", {
+    now,
+    signal: controller.signal,
+    fetch: async () => {
+      controller.abort();
+      await db.saveSettings({ investmentsEnabled: false });
+      await db.saveSettings({ investmentsEnabled: true });
+      return quote;
+    },
+  });
+  expect(result.status).toBe("partial");
+  expect(await db.holdings.get("f")).toEqual(fund);
+});
+
+it("rejects stale same-day quote fields in a newer position edit", async () => {
+  await db.saveHolding(fund);
+  const stale = await manualClose(db, "f", date, "4");
+  const revised = await manualClose(db, "f", date, "5");
+  await expect(
+    db.saveHolding({ ...stale, shares: "3", updatedAt: revised.updatedAt + 1 }),
+  ).rejects.toThrow("持仓已更新");
+  expect(await db.holdings.get("f")).toEqual(revised);
+});
+
+it("blocks refresh while disabled and ignores an in-flight reply after disabling", async () => {
+  await db.saveHolding(fund);
+  const fetch = vi.fn(async () => {
+    await db.saveSettings({ investmentsEnabled: false });
+    return quote;
+  });
+  for (let i = 0; i < 2; i++)
+    expect(await refreshClose(db, "f", { now, fetch })).toMatchObject({
+      status: "partial",
+      reason: "disabled",
+    });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(await db.holdings.get("f")).toEqual(fund);
 });

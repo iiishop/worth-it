@@ -397,7 +397,7 @@ export function Preferences({
       <div inert={active || !!busy}>
         <header>
           <h1>设置</h1>
-          <small className="versionSeal">记物 · 1.2.0</small>
+          <small className="versionSeal">记物 · 1.3.0</small>
         </header>
         <div className="stack preferences">
           <ExchangeSettings
@@ -407,6 +407,25 @@ export function Preferences({
             drafts={drafts}
             tell={tell}
           />
+          <section className="paper stack">
+            <button
+              className="between feedbackToggle"
+              role="switch"
+              aria-checked={settings.investmentsEnabled}
+              onClick={() =>
+                preference({ investmentsEnabled: !settings.investmentsEnabled })
+              }
+            >
+              启用投资持仓与净资产视图
+              <span className="toggle">
+                <motion.span
+                  transition={controlSpring}
+                  animate={{ x: settings.investmentsEnabled ? 22 : 0 }}
+                />
+              </span>
+            </button>
+            <small>关闭后隐藏资产与持仓，保留本机数据</small>
+          </section>
           <section className="paper stack">
             <h2>手感与显示</h2>
             <b>
