@@ -23,6 +23,10 @@ async function scenario(width, height, reducedMotion, run) {
       });
   };
   try {
+    await page.route(
+      "https://api.frankfurter.dev/**",
+      run === reviewForeign ? mockRate : (route) => route.abort(),
+    );
     await page.goto(url);
     await run(page, click, btn, shot);
   } finally {
@@ -79,19 +83,19 @@ async function reviewDraft(page, click) {
   assert.equal(await field("refund").inputValue(), "356");
 }
 async function reviewForeign(page, click) {
-  await page.route("https://api.frankfurter.dev/**", (route) => {
-    const date = new URL(route.request().url()).searchParams.get("date");
-    return route.fulfill({
-      contentType: "text/csv",
-      body: "date,base,quote,rate\n" + date + ",USD,CNY,7.25",
-    });
-  });
   await click("记一物");
-  await page.getByLabel("实付币种").selectOption("USD");
+  await click("购入币种 CNY");
+  await page.locator(".fxOption").filter({ hasText: "USD" }).click();
   await page.getByText(/1 USD = 7.25 CNY/).waitFor();
   await page.locator("input[name=paid]").fill("10");
   await click("入账");
-  assert.equal(await page.getByLabel("流水币种").inputValue(), "USD");
+  assert.equal(
+    await page
+      .getByRole("button", { name: "流水币种 USD" })
+      .locator(".fxCode")
+      .textContent(),
+    "USD",
+  );
   await click("记入账", "账本");
   await page.locator(".entry").waitFor();
   await page.reload();
@@ -200,4 +204,12 @@ try {
 } finally {
   await browser.close();
   await server.close();
+}
+
+function mockRate(route) {
+  const date = new URL(route.request().url()).searchParams.get("date");
+  return route.fulfill({
+    contentType: "text/csv",
+    body: "date,base,quote,rate\n" + date + ",USD,CNY,7.25",
+  });
 }

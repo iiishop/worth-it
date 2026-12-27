@@ -1,9 +1,9 @@
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { motion, useInView } from "motion/react";
 import { Actions } from "../components/Actions";
-import { Cover, Display, Original } from "../components/Parts";
+import { Cover, Display, Original, groupedAmount } from "../components/Parts";
 import { cost } from "../domain/cost";
-import { currencyPrefix, formatCurrency } from "../domain/currency";
+import { purchase, currencyPrefix, formatCurrency } from "../domain/currency";
 import type { ItemRecord } from "../domain/model";
 import { pulse } from "../services/haptics";
 import { controlSpring, useQuiet } from "../theme/motion";
@@ -75,7 +75,7 @@ export function Gallery({ items, today, open, source }: Props) {
   useLayoutEffect(() => {
     const grid = host.current!;
     const values = Array.from(
-      grid.querySelectorAll<HTMLElement>(".cardMetric"),
+      grid.querySelectorAll<HTMLElement>(".cardMetric, .cardExchange"),
     );
     function measure() {
       const width = grid.clientWidth;
@@ -192,6 +192,14 @@ function Card({
         formatCurrency(price, original)
           .replace(/\.00$/, "")
           .replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const exchange =
+    item.currency !== baseCurrency
+      ? currencyPrefix(item.currency, currencySymbol) +
+        groupedAmount(item.purchasePrice, item.currency) +
+        " ≈ " +
+        prefix +
+        groupedAmount(purchase(item), baseCurrency)
+      : undefined;
   const metric = !days
     ? "待生效"
     : net > 0 && net < days
@@ -222,6 +230,7 @@ function Card({
           gift ? "受赠" : "",
           owner?.name,
           sub,
+          exchange,
           metric + (days ? "/天" : ""),
           "查看详情",
         ]
@@ -259,6 +268,7 @@ function Card({
             <span>{sub}</span>
             {sub !== duration && <span>{duration}</span>}
           </small>
+          {exchange && <span className="cardExchange">{exchange}</span>}
           <span className="metricLine">
             <strong
               className="cardMetric"

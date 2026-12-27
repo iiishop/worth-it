@@ -106,7 +106,7 @@ main {
   -webkit-touch-callout: none;
   user-select: none;
   width: 100%;
-  height: 190px;
+  height: calc(190px + var(--card-extra, 0px));
   padding: 0;
   display: block;
   scale: 1;
@@ -208,6 +208,18 @@ main {
   transform: scaleX(var(--fit, 1));
   transform-origin: left;
 }
+.cardExchange {
+  grid-column: 1 / -1;
+  width: max-content;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transform: scaleX(var(--fit, 1));
+  transform-origin: left;
+}
+.cardPosition:has(.cardExchange) .card {
+  --card-extra: 1.375rem;
+}
 .cardMetric small {
   margin-left: 3px;
 }
@@ -215,7 +227,7 @@ main {
   grid-template-columns: minmax(0, 1fr);
 }
 .gridlist[data-single] .card {
-  height: 162px;
+  height: calc(162px + var(--card-extra, 0px));
 }
 [data-single] .cardFace {
   display: grid;
@@ -372,10 +384,6 @@ main {
   justify-content: center;
   align-items: center;
   gap: 6px;
-}
-.paidUnit select {
-  background: var(--selected);
-  padding-left: 10px;
 }
 .amountInput {
   overflow-wrap: anywhere;

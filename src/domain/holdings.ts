@@ -65,6 +65,7 @@ export function withoutQuote({
 export const snapshotSchema = z
   .strictObject({
     date: day,
+    baseCurrency: currency.optional(),
     cashFlowNetCents: z.int(),
     durableMarketCents: cents,
     holdingsMarketCents: cents,

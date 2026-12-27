@@ -14,19 +14,27 @@ export function MilestoneProgress({
   item,
   today,
   currencySymbol,
+  marketRate = item.fxRateToBase,
   baseCurrency = item.baseCurrency,
   fractionDigits = baseCurrency === "JPY" ? 0 : 2,
 }: {
   item: ItemRecord;
   today: string;
   currencySymbol: string;
+  marketRate?: string;
   baseCurrency?: Currency;
   fractionDigits?: 0 | 2;
 }) {
   // The milestone compares a base-currency net with the quote directly.
   const priced =
     item.status === "active" && item.currentPrice !== undefined
-      ? { ...item, currentPrice: convert(item.currentPrice, item) }
+      ? {
+          ...item,
+          currentPrice: convert(item.currentPrice, {
+            ...item,
+            fxRateToBase: marketRate,
+          }),
+        }
       : item;
   const result = milestone(priced, today, fractionDigits);
   if (!result) return null;

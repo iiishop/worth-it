@@ -111,6 +111,7 @@ export const itemSchema = z
       soldDate: day,
       resalePrice: money.optional(),
       resaleCurrency: currency.optional(),
+      priorResaleRates: z.partialRecord(currency, decimal).optional(),
       resaleFxRateToBase: z
         .number()
         .positive()
@@ -196,7 +197,7 @@ export function sameItem(a?: ItemRecord, b?: ItemRecord) {
   return Object.keys({ ...a, ...b }).every((key) =>
     key === "priceHistory"
       ? true
-      : key === "tags"
+      : key === "tags" || key === "priorRates" || key === "priorResaleRates"
         ? JSON.stringify(Reflect.get(a, key)) ===
           JSON.stringify(Reflect.get(b, key))
         : Reflect.get(a, key) === Reflect.get(b, key),

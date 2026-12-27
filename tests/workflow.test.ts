@@ -360,8 +360,8 @@ it("changes a new purchase unit without reusing imported amounts or losing manua
     "USD",
   );
   expect(manual).toMatchObject({ paid: "20", current: "19" });
-  const quoted = { ...manual, quote: { rate: "7", source: "缓存" } };
-  const saved = validate(quoted, today);
+  const quote = { purchase: "7" };
+  const saved = validate(manual, today, quote);
   expect(saved.item).toMatchObject({
     currency: "USD",
     baseCurrency: "CNY",
@@ -369,7 +369,7 @@ it("changes a new purchase unit without reusing imported amounts or losing manua
     purchasePrice: 2000,
   });
   expect(
-    validate({ ...quoted, paid: "90071992547409" }, today).errors.paid,
+    validate({ ...manual, paid: "90071992547409" }, today, quote).errors.paid,
   ).toBeTruthy();
   const locked = startDraft(today, saved.item);
   expect(selectCurrency(locked, "GBP")).toBe(locked);

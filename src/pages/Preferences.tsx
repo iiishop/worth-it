@@ -1,3 +1,4 @@
+import { ExchangeSettings } from "./ExchangeSettings";
 import { UpdateSettings } from "./Updates";
 import { Owners } from "./Owners";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -196,8 +197,8 @@ function Inventory({
       {items} 件物品 · {categories} 个分类 · {photos} 张本地照片
       <br />
       <small>
-        触觉{settings.hapticsEnabled ? "开启" : "关闭"} · 货币{" "}
-        {settings.currencySymbol}
+        触觉{settings.hapticsEnabled ? "开启" : "关闭"} · 主币种{" "}
+        {settings.baseCurrency ?? "CNY"}
       </small>
     </p>
   );
@@ -379,9 +380,16 @@ export function Preferences({
     });
   }
   const receipt = (
-    <div role="status" className={error ? "inlineError" : "feedback"}>
+    <motion.div
+      key={message}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.08 }}
+      role="status"
+      className={error ? "inlineError" : "feedback"}
+    >
       {error ? <em>{error}</em> : busy || message}
-    </div>
+    </motion.div>
   );
   const backup = () => run("正在导出", saveFile);
   return (
@@ -392,6 +400,13 @@ export function Preferences({
           <small className="versionSeal">记物 · 1.2.0</small>
         </header>
         <div className="stack preferences">
+          <ExchangeSettings
+            key={settings.baseCurrency}
+            base={settings.baseCurrency}
+            cache={data.cache}
+            drafts={drafts}
+            tell={tell}
+          />
           <section className="paper stack">
             <h2>手感与显示</h2>
             <b>
@@ -483,7 +498,7 @@ export function Preferences({
             </div>
             <b>货币符号</b>
             <small>
-              只改变显示符号，不换算金额 · {settings.currencySymbol}128.00
+              仅自定义人民币 CNY 的显示符号 · {settings.currencySymbol}128.00
             </small>
             <Choice
               feedback={false}
@@ -752,7 +767,9 @@ export function Preferences({
                   photos={panel.file.photos}
                   settings={panel.file.settings}
                 />
-                <p>将替换本机数据，无法撤销。建议先导出当前备份。</p>
+                <p>
+                  将覆盖本机物品、流水、汇率、持仓、快照和设置。备份含明文个人数据，请妥善保管。
+                </p>
                 {(drafts > 0 || undo) && (
                   <em>
                     将清除 {drafts} 份未保存草稿及删除撤销记录，可取消返回处理。
