@@ -3,6 +3,7 @@ import { animate, motion, useMotionValue } from "motion/react";
 import { Check, X } from "lucide-react";
 import { toastSpring, useQuiet, fade } from "../theme/motion";
 import { pulse } from "../services/haptics";
+import { Money } from "./Parts";
 import type { ItemRecord } from "../domain/model";
 import type { CashFlowRecord } from "../domain/cashflow";
 export type Receipt = {
@@ -88,6 +89,12 @@ export function Receipts({
       time.current -= performance.now() - start;
     };
   }, [paused, visible, active, focus, drag, failed, r, remove]);
+  function inspect() {
+    if (!r.view || paused) return;
+    // The flow sheet pauses this receipt's remaining undo time.
+    if (!r.flow) remove(r);
+    view(r.view);
+  }
   function dismiss() {
     pulse();
     if (reversible && !failed) {
@@ -178,10 +185,7 @@ export function Receipts({
                 swiped.current = false;
               }}
               onClick={() => {
-                if (!swiped.current && r.view) {
-                  remove(r);
-                  view(r.view);
-                }
+                if (!swiped.current) inspect();
               }}
               onPanStart={() => {
                 swiped.current = true;
@@ -205,21 +209,28 @@ export function Receipts({
               }}
             >
               <Check size={16} />
-              {failed ? "操作失败，请核对后重试" : r.message}
+              {failed ? (
+                "操作失败，请核对后重试"
+              ) : (
+                <>
+                  {r.message}
+                  {r.flow && (
+                    <>
+                      {" "}
+                      <Money
+                        currency={r.flow.currency}
+                        value={r.flow.amountCents}
+                        sign={r.flow.direction === "income" ? "+" : "−"}
+                      />
+                    </>
+                  )}
+                </>
+              )}
               {queue.length > 1 && <small> · 另 {queue.length - 1} 条</small>}
             </motion.span>
             {reversible && <small aria-hidden>{seconds} 秒</small>}
             {reversible && <button onClick={restore}>撤销</button>}
-            {r.view && (
-              <button
-                onClick={() => {
-                  remove(r);
-                  view(r.view!);
-                }}
-              >
-                查看
-              </button>
-            )}
+            {r.view && <button onClick={inspect}>查看</button>}
             <button aria-label="收起提示" onClick={dismiss}>
               <X size={18} />
             </button>

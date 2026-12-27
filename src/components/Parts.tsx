@@ -208,7 +208,16 @@ export function Choice({
     </LayoutGroup>
   );
 }
-function Wheel({ value, text }: { value: number; text: string }) {
+function Wheel({
+  value,
+  text,
+  prefix = "",
+}: {
+  value: number;
+  text: string;
+  prefix?: string;
+}) {
+  const formatted = prefix + text;
   const ref = useRef<HTMLSpanElement>(null),
     visible = useInView(ref),
     quiet = useQuiet();
@@ -216,7 +225,9 @@ function Wheel({ value, text }: { value: number; text: string }) {
     const box = ref.current;
     if (
       !box?.closest(".money") ||
-      box.closest(".quick,.living,.journal,.batch")
+      box.closest(
+        ".quick,.living,.journal,.batch,.signedMoney,.flowDetailAmount",
+      )
     )
       return;
     const digits = box.lastElementChild as HTMLElement;
@@ -239,10 +250,10 @@ function Wheel({ value, text }: { value: number; text: string }) {
     <span ref={ref} className="wheel">
       <span className="sr-only">{text}</span>
       <span aria-hidden>
-        {visible && !quiet && text.length <= 10 ? (
-          <RollingDigits value={value} text={text} />
+        {visible && !quiet && formatted.length <= 10 ? (
+          <RollingDigits value={value} text={formatted} />
         ) : (
-          groups(text, (part) => part)
+          groups(formatted, (part) => part)
         )}
       </span>
     </span>
@@ -316,10 +327,12 @@ export function Money({
   value,
   currency: original,
   daily = false,
+  sign,
 }: {
   value?: number;
   currency?: Currency;
   daily?: boolean;
+  sign?: "+" | "−";
 }) {
   const { currencySymbol, baseCurrency } = useContext(Display);
   const currency = original ?? baseCurrency;
@@ -327,10 +340,17 @@ export function Money({
   const text =
     (value < 0 ? "−" : "") +
     currencyPrefix(currency, currencySymbol) +
-    formatCurrency(Math.abs(value), currency).replace(/\B(?=(\d{3})+\.)/g, ",");
+    formatCurrency(Math.abs(value), currency).replace(
+      /\B(?=(\d{3})+(?:\.|$))/g,
+      ",",
+    );
   return (
-    <strong className="money">
-      <Wheel value={value} text={text} />
+    <strong
+      className={sign ? "money signedMoney" : "money"}
+      role={sign ? "img" : undefined}
+      aria-label={sign ? sign + text : undefined}
+    >
+      <Wheel value={value} text={text} prefix={sign} />
       {daily && <small>/天</small>}
     </strong>
   );

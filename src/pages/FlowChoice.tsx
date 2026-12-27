@@ -3,7 +3,9 @@ import { incomeTypes, expenses, type Selection } from "./flowDraft";
 export function FlowChoice({
   value,
   select,
+  children,
 }: {
+  children?: React.ReactNode;
   value: Selection;
   select: (next: Selection) => void;
 }) {
@@ -31,7 +33,14 @@ export function FlowChoice({
           select({ ...value, direction: v as Selection["direction"] })
         }
       />
-      {direction !== "living" && (
+      {direction === "living" ? (
+        children && (
+          <>
+            <small>计入生活支出</small>
+            {children}
+          </>
+        )
+      ) : (
         <>
           <small className={income ? "incoming" : "outgoing"}>
             {income ? "增加结余" : "投资损益与非消费 · 减少结余"}

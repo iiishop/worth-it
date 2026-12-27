@@ -741,3 +741,30 @@ main .receipts .toast .grow {
     gap: 8px;
   }
 }
+
+/* Signed amounts break only between the existing thousands groups. */
+:is(.signedMoney, .flowDetailAmount .money) .wheel,
+:is(.signedMoney, .flowDetailAmount .money) .wheel > [aria-hidden] {
+  max-width: 100%;
+  white-space: normal;
+}
+.quickReview {
+  display: none;
+}
+@container (max-width:17rem) {
+  .pad .primary {
+    grid-column: 1/-1;
+    flex-direction: column;
+    padding: 10px;
+    gap: 4px;
+  }
+  .pad .primary > span {
+    white-space: nowrap;
+  }
+  .pad .quickReview {
+    display: block;
+    max-width: 100%;
+    color: inherit;
+    font-variant-numeric: tabular-nums;
+  }
+}

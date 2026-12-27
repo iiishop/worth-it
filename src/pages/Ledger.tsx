@@ -31,8 +31,7 @@ const labels = {
 function Net({ value }: { value: number }) {
   return (
     <span className={value < 0 ? "outgoing" : "incoming"}>
-      {value > 0 ? "+" : ""}
-      <Money value={value} />
+      <Money value={value} sign={value > 0 ? "+" : undefined} />
     </span>
   );
 }
@@ -58,7 +57,7 @@ export function FlowDetail({
           {row.date} · {owners.find((o) => o.id === row.ownerId)?.name} ·{" "}
           {labels[row.direction]}
         </small>
-        <div className="display">
+        <div className="display flowDetailAmount">
           <Net
             value={
               (row.direction === "income" ? 1 : -1) *
@@ -293,8 +292,10 @@ export function Ledger({
                   </small>
                 </div>
                 <div className="entryAmount">
-                  {info.base ? (income ? "+" : "−") : ""}
-                  <Money value={info.base} />
+                  <Money
+                    value={info.base}
+                    sign={info.base ? (income ? "+" : "−") : undefined}
+                  />
                   {row.currency !== baseCurrency && (
                     <small>
                       <Money value={info.original} currency={row.currency} />

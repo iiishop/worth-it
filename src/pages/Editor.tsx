@@ -37,6 +37,7 @@ import {
 import { Layer } from "../components/Layer";
 import {
   adoptSource,
+  hasItemContent,
   previewShare,
   changesSource,
   needsSourceChoice,
@@ -426,31 +427,19 @@ export function Editor({
                 }}
               />
             )}
-            {!living &&
-              (d.name ||
-                d.share ||
-                d.scan ||
-                d.image ||
-                d.url ||
-                d.current ||
-                d.scene ||
-                d.gift ||
-                d.quantity ||
-                d.status !== "active" ||
-                d.manual.has("category") ||
-                d.manual.has("channel")) && (
-                <button
-                  className="hint"
-                  onClick={() => {
-                    pulse();
-                    change({
-                      selection: { ...d.selection, direction: "living" },
-                    });
-                  }}
-                >
-                  保存流水将放弃本次物品内容 · 返回支出
-                </button>
-              )}
+            {!living && hasItemContent(d) && (
+              <button
+                className="hint"
+                onClick={() => {
+                  pulse();
+                  change({
+                    selection: { ...d.selection, direction: "living" },
+                  });
+                }}
+              >
+                保存流水将放弃本次物品内容 · 返回支出
+              </button>
+            )}
             {living && (
               <>
                 {!d.base && (

@@ -461,13 +461,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
         notify({
           flow: row,
           view: row.id,
-          message:
-            "已记" +
-            flowNames[row.category] +
-            " " +
-            (row.direction === "income" ? "+" : "−") +
-            currencyPrefix(row.currency, data!.settings.currencySymbol) +
-            formatCurrency(row.amountCents, row.currency),
+          message: "已记" + flowNames[row.category],
         });
       },
     );

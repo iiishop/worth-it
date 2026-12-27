@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --coverage",
     "sync": "npm run build && cap sync android",
-    "test:mobile": "node tests/mobile.mjs && node tests/edition.mjs && node tests/scan.mjs && node tests/ledger.mjs && node tests/itemCurrency.mjs && node tests/base-display.mjs && node tests/corrections.mjs && node tests/cashflow.mjs"
+    "test:mobile": "node tests/mobile.mjs && node tests/edition.mjs && node tests/scan.mjs && node tests/ledger.mjs && node tests/itemCurrency.mjs && node tests/base-display.mjs && node tests/corrections.mjs && node tests/cashflow.mjs && node tests/flowReview.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.7.2",

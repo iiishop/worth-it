@@ -385,14 +385,13 @@ export function Quick({
         <FlowChoice
           value={d.selection}
           select={(selection) => set({ ...d, selection })}
-        />
-        {living && (
+        >
           <Scenes
             value={d.scene}
             select={(scene) => set({ ...d, scene })}
             order={d.order}
           />
-        )}
+        </FlowChoice>
         <div className="between readout">
           <button aria-label="清空金额" onClick={() => key("清空")}>
             {d.expression || "输入金额"}
@@ -497,11 +496,29 @@ export function Quick({
                 {k === "退格" ? (
                   <Delete />
                 ) : k === "记一笔" ? (
-                  busy ? (
-                    "保存中…"
-                  ) : (
-                    label
-                  )
+                  <>
+                    <small className="quickReview">
+                      {direction === "living"
+                        ? d.scene
+                          ? presets[d.scene]
+                          : "支出"
+                        : flowNames[d.selection[direction]]}{" "}
+                      {amount !== undefined && amount >= 0 && (
+                        <Money
+                          currency={baseCurrency}
+                          value={amount}
+                          sign={
+                            amount
+                              ? direction === "income"
+                                ? "+"
+                                : "−"
+                              : undefined
+                          }
+                        />
+                      )}
+                    </small>
+                    <span>{busy ? "保存中…" : label}</span>
+                  </>
                 ) : (
                   k
                 )}
