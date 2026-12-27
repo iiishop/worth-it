@@ -6,6 +6,7 @@ import {
   adoptSource,
   hasItemContent,
   startDraft,
+  selectCurrency,
   validate,
   edit,
   recognize,
@@ -316,6 +317,7 @@ it("distinguishes shared cash fields from retained item-only drafts", () => {
     "quantity",
     "from",
     "refund",
+    "refundRate",
     "url",
     "image",
     "name",
@@ -324,4 +326,117 @@ it("distinguishes shared cash fields from retained item-only drafts", () => {
   ]) {
     expect(hasItemContent(edit(instant, { [field]: "1" })), field).toBe(true);
   }
+});
+
+it("changes a new purchase unit without reusing imported amounts or losing manual edits", () => {
+  const today = "2026-01-02";
+  const draft = startDraft(today);
+  const imported = {
+    ...draft,
+    name: "合成",
+    paid: "5.00",
+    current: "8.00",
+    stamp: 1,
+    scan: {
+      fields: { paid: "5.00" },
+      applied: ["paid" as const],
+      orderTotalCents: 500,
+      payment: false,
+      suggestedTags: [],
+      imageLabels: [],
+      modelHints: [],
+      truncated: false,
+      photo: false,
+    },
+  };
+  const switched = selectCurrency(imported, "JPY");
+  expect(switched.paid).toBe("");
+  expect(switched.current).toBe("");
+  expect(switched.scan?.fields.paid).toBeUndefined();
+  expect(switched.scan?.orderTotalCents).toBeUndefined();
+  expect(validate(switched, today).errors.currency).toBeTruthy();
+  const manual = selectCurrency(
+    edit(imported, { paid: "20", current: "19" }),
+    "USD",
+  );
+  expect(manual).toMatchObject({ paid: "20", current: "19" });
+  const quoted = { ...manual, quote: { rate: "7", source: "缓存" } };
+  const saved = validate(quoted, today);
+  expect(saved.item).toMatchObject({
+    currency: "USD",
+    baseCurrency: "CNY",
+    fxRateToBase: "7",
+    purchasePrice: 2000,
+  });
+  expect(
+    validate({ ...quoted, paid: "90071992547409" }, today).errors.paid,
+  ).toBeTruthy();
+  const locked = startDraft(today, saved.item);
+  expect(selectCurrency(locked, "GBP")).toBe(locked);
+});
+
+const sold = {
+  ...item,
+  status: "sold" as const,
+  soldDate: "2024-03-09",
+  currency: "USD" as const,
+  purchasePrice: 10000,
+  fxRateToBase: "8",
+  resaleCurrency: "USD" as const,
+  resalePrice: 4001,
+  resaleFxRateToBase: 7,
+};
+it.each([
+  ["8", 7, "11000000000000.00", true],
+  ["8", 7, "12000000000000.00", true],
+  ["7", 8, "11000000000000.00", true],
+  ["7", 8, "12000000000000.00", false],
+] as const)(
+  "checks purchase %s and sale %s independently for %s",
+  (fxRateToBase, resaleFxRateToBase, refund, safe) => {
+    const draft = startDraft(sold.soldDate, {
+      ...sold,
+      fxRateToBase,
+      resaleFxRateToBase,
+    });
+    const result = validate(edit(draft, { refund }), sold.soldDate);
+    expect(result.preview).toBe(safe);
+    expect(!!result.errors.refund).toBe(!safe);
+  },
+);
+it("requires a valid independent sale rate after clearing a third-currency refund", () => {
+  const today = sold.soldDate;
+  const base = {
+    ...sold,
+    currency: "JPY" as const,
+    fxRateToBase: "0.048",
+    resaleFxRateToBase: 7.125,
+  };
+  const cleared = validate(
+    edit(startDraft(today, base), { unknown: true }),
+    today,
+  ).item;
+  expect(cleared).toMatchObject({
+    resalePrice: undefined,
+    resaleFxRateToBase: undefined,
+    resaleCurrency: "USD",
+  });
+  const restore = edit(startDraft(today, cleared), {
+    unknown: false,
+    refund: "50",
+  });
+  expect(validate(restore, today).preview).toBe(false);
+  for (const refundRate of ["", "0", "-1", "1e2", "7.123456789123456789"]) {
+    const bad = validate(edit(restore, { refundRate }), today);
+    expect(bad.errors.refundRate).toBeTruthy();
+    expect(bad.preview).toBe(false);
+  }
+  const fixed = validate(edit(restore, { refundRate: "7.1250" }), today);
+  expect(fixed.errors).toEqual({});
+  expect(fixed.preview).toBe(true);
+  expect(cost(fixed.item, today).net).toBe(12375);
+  expect(fixed.item).toMatchObject({
+    resalePrice: 5000,
+    resaleFxRateToBase: 7.125,
+  });
 });

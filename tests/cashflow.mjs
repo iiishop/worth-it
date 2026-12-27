@@ -52,7 +52,10 @@ try {
     async function checkCosts() {
       await click("好物");
       await page.locator(".card").first().waitFor();
-      assert.deepEqual(await amounts(".passDaily"), ["¥20.00"]);
+      assert.deepEqual(
+        await page.locator(".overview > .money .sr-only").allTextContents(),
+        ["¥20.00"],
+      );
       await click("统计", "总账视角");
       await page.locator(".sunrise .display").waitFor();
       assert.deepEqual(await amounts(".sunrise .display"), ["¥20.00"]);
@@ -134,7 +137,7 @@ try {
     await balance("¥930.00");
     assert.equal(await page.locator(".entry").count(), 3);
     await shot("ledger");
-    await click("切换昼夜");
+    await click("设置", "浅色", "物品", "账本");
     await shot("light");
     await page.evaluate(
       () => (document.documentElement.style.fontSize = "200%"),

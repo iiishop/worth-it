@@ -78,6 +78,29 @@ async function reviewDraft(page, click) {
   await click("耐用品");
   assert.equal(await field("refund").inputValue(), "356");
 }
+async function reviewForeign(page, click) {
+  await page.route("https://api.frankfurter.dev/**", (route) => {
+    const date = new URL(route.request().url()).searchParams.get("date");
+    return route.fulfill({
+      contentType: "text/csv",
+      body: "date,base,quote,rate\n" + date + ",USD,CNY,7.25",
+    });
+  });
+  await click("记一物");
+  await page.getByLabel("实付币种").selectOption("USD");
+  await page.getByText(/1 USD = 7.25 CNY/).waitFor();
+  await page.locator("input[name=paid]").fill("10");
+  await click("入账");
+  assert.equal(await page.getByLabel("流水币种").inputValue(), "USD");
+  await click("记入账", "账本");
+  await page.locator(".entry").waitFor();
+  await page.reload();
+  await click("账本");
+  await page.locator(".entry").click();
+  await page.getByText(/已锁定 · 1 USD = 7.25 CNY/).waitFor();
+  assert.equal(await page.locator(".balance .sr-only").textContent(), "¥72.50");
+  console.log("shared USD draft and locked cash flow passed");
+}
 async function reviewLayout(page, click, btn, shot) {
   const loss = page.locator(".directions button").last();
   await click("账本", "极速记一笔");
@@ -155,6 +178,7 @@ try {
   for (const mode of ["reduce", "no-preference"])
     await scenario(390, 844, mode, reviewUndo);
   await scenario(390, 844, "reduce", reviewDraft);
+  await scenario(360, 780, "reduce", reviewForeign);
   console.log("receipt action + body undo, draft warning passed");
   for (const [w, h] of [
     [320, 480],

@@ -267,7 +267,7 @@ try {
       });
     }
     assert.equal(await spend.textContent(), "¥8.00");
-    await click("物品", "切换归属", "送女朋友", "统计");
+    await click("物品", "筛选与排序", "送女朋友", "应用", "统计");
     assert.equal(await spend.textContent(), "¥5.00");
   });
   await scenario(
@@ -311,7 +311,7 @@ try {
       assert.match(await row.innerText(), /1\.00/);
       const daily = p.locator(".sunrise .display .sr-only");
       assert.equal(await daily.textContent(), "¥11.00");
-      await click("本年");
+      await click("统计筛选", "本年", "应用");
       const category = p
         .locator(".living button.line")
         .filter({ hasText: "其他" });
@@ -324,7 +324,14 @@ try {
   await scenario(
     "large quick amount and receipt",
     async (p, click, button) => {
-      await click("切换归属", "我的", "极速记一笔", "咖啡奶茶", "送女朋友");
+      await click(
+        "筛选与排序",
+        "我的",
+        "应用",
+        "极速记一笔",
+        "咖啡奶茶",
+        "送女朋友",
+      );
       await p.addStyleTag({ content: "html{font-size:200%!important}" });
       await p.keyboard.type("1234567890.12");
       const wheel = p.locator(".readout .wheel");

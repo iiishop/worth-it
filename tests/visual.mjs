@@ -41,11 +41,12 @@ export async function visual(page, width, shot) {
     [0, "保值 80%"],
     [1, "保值 0%"],
     [2, "保值 —"],
-  ])
-    assert.equal(
-      (await card(i).locator(".glassBadge").innerText()).trim(),
-      text,
-    );
+  ]) {
+    await card(i).tap();
+    assert.ok((await find(".detail .value").innerText()).includes(text));
+    await tap("返回");
+    await find(".detail").waitFor({ state: "hidden" });
+  }
   await card(0).tap();
   await tap("更新现价");
   await page.getByLabel("现价 · 清空可移除").fill("120");
@@ -70,7 +71,9 @@ export async function visual(page, width, shot) {
   });
   await tap("筛选与排序");
   await tap("陪伴最久");
+  await tap("应用");
   await tap("筛选与排序");
+  await button("陪伴最久").scrollIntoViewIfNeeded();
   await shot("sort200");
   assert(
     await button("陪伴最久").evaluate((b) => {
@@ -84,7 +87,7 @@ export async function visual(page, width, shot) {
       );
     }),
   );
-  await tap("完成");
+  await tap("应用");
   await find(".card").last().tap();
   await tap("更多");
   await tap("删除");

@@ -46,7 +46,10 @@ async function scenario(width, height, quiet) {
   }
   const share = find(".layer:not([inert]) .paste textarea");
   const paste = async (text) => {
-    if (!(await share.isVisible())) await click("粘贴商品链接");
+    if (!(await share.isVisible())) {
+      await click("导入链接或图片");
+      await click("粘贴商品链接");
+    }
     return share.evaluate((el, value) => {
       const clipboardData = new DataTransfer();
       clipboardData.setData("text/plain", value);
@@ -106,6 +109,7 @@ async function scenario(width, height, quiet) {
   assert.equal(await input("current").inputValue(), "279.00");
   await capture("parsed");
   await input("paid").fill("320");
+  await page.locator(".selectRow").first().click();
   await click("数码");
   await click("关闭");
   await click("继续填写");
@@ -150,6 +154,7 @@ async function scenario(width, height, quiet) {
         ?.naturalWidth === 1440,
   );
   await click("填入购入价");
+  await page.locator(".selectRow").first().click();
   await click("家居");
   await click("保存");
   await find(".card").nth(1).waitFor();
@@ -163,11 +168,13 @@ async function scenario(width, height, quiet) {
       .evaluate((img) => img.naturalWidth),
     1440,
   );
+  await button("筛选与排序").click();
   await find(".strip button").filter({ hasText: "数码" }).click();
+  await button("应用").click();
   assert.equal(await find(".card").count(), 1);
-  assert.deepEqual(await find(".metrics .sr-only").allTextContents(), [
-    "¥320.00",
+  assert.deepEqual(await find(".overview .sr-only").allTextContents(), [
     "¥388.00",
+    "¥320.00",
   ]);
   await card.click();
   await capture("detail");
@@ -188,7 +195,8 @@ async function scenario(width, height, quiet) {
   await click("保存");
   await page.getByRole("heading", { name: "旅行耳机" }).waitFor();
   price = 198;
-  const rates = () => find(".dailyPair .sr-only").allTextContents();
+  const rates = () =>
+    find(".dailyPair .sr-only,.estimate .sr-only").allTextContents();
   assert.deepEqual(await rates(), ["¥320.00", "¥41.00"]);
   await click("刷新现价");
   await button("采用现价").waitFor();
@@ -250,7 +258,7 @@ async function scenario(width, height, quiet) {
     () => document.querySelector(".card img")?.naturalWidth,
   );
   assert.equal(await find(".card").count(), 2);
-  assert.equal(await card.locator(".rate .sr-only").textContent(), "¥200.00");
+  assert.equal(await card.locator(".cardMetric").textContent(), "¥200.00/天");
   if (width === 390) {
     await find(".card").filter({ hasText: "台灯" }).click();
     await page.getByText(/暂时取不到现价/).waitFor();
