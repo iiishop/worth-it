@@ -49,6 +49,28 @@ export async function recurringRecovery(browser, url) {
     autoPost: true,
     skip: [],
   };
+  const pay = { id: "jan", date, net: 10000, confirmed: true };
+  const orphan = {
+    id: "auto:" + JSON.stringify(["salary", pay.id]),
+    direction: "income",
+    category: "salary",
+    ownerId: "self",
+    date,
+    tags: [],
+    amountCents: pay.net,
+    currency: "CNY",
+    baseCurrency: "CNY",
+    fxRateToBase: "1",
+  };
+  await load({
+    ...backup,
+    engine: { ...backup.engine, containsSalary: true, payRuns: [pay] },
+    cashFlows: [orphan],
+  });
+  await page.getByText("无法恢复，本机数据未更改 · 重选文件").waitFor();
+  assert.equal(await button("确认替换本机数据").count(), 0);
+  await page.reload();
+  await button("设置").click();
   backup.fxCache = [];
   backup.engine.charges = [{ ...rule, unit: "days", step: 9999999 }];
   await load(backup);
@@ -89,30 +111,38 @@ export async function recurringRecovery(browser, url) {
   assert.ok((await amount.innerText()).includes(expected));
   // Simulate a rule accepted by a previous release. The library and the
   // restore action must remain available even on a cold start.
-  await page.evaluate(async (rule) => {
-    const db = await new Promise((resolve, reject) => {
-      const req = indexedDB.open("WorthIt");
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-    });
-    const tx = db.transaction("charges", "readwrite");
-    tx.objectStore("charges").add({
-      ...rule,
-      id: "overflow",
-      amountMinor: 2_000_000_000_000_000,
-    });
-    tx.objectStore("charges").add({
-      ...rule,
-      id: "old",
-      unit: "days",
-      step: 9999999,
-    });
-    await new Promise((resolve, reject) => {
-      tx.oncomplete = resolve;
-      tx.onabort = () => reject(tx.error);
-    });
-    db.close();
-  }, rule);
+  await page.evaluate(
+    async ({ rule, pay, orphan }) => {
+      const db = await new Promise((resolve, reject) => {
+        const req = indexedDB.open("WorthIt");
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      const tx = db.transaction(
+        ["charges", "payRuns", "cashFlows"],
+        "readwrite",
+      );
+      tx.objectStore("payRuns").add(pay);
+      tx.objectStore("cashFlows").add(orphan);
+      tx.objectStore("charges").add({
+        ...rule,
+        id: "overflow",
+        amountMinor: 2_000_000_000_000_000,
+      });
+      tx.objectStore("charges").add({
+        ...rule,
+        id: "old",
+        unit: "days",
+        step: 9999999,
+      });
+      await new Promise((resolve, reject) => {
+        tx.oncomplete = resolve;
+        tx.onabort = () => reject(tx.error);
+      });
+      db.close();
+    },
+    { rule, pay, orphan },
+  );
   await page.reload();
   await button("设置").click();
   await restore(backup);

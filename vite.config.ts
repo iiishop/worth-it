@@ -28,6 +28,8 @@ export default defineConfig({
         "src/domain/payroll.ts",
         "src/domain/civil.ts",
         "src/domain/recurring.ts",
+        "src/domain/settlement.ts",
+        "src/domain/chargeDates.ts",
         "src/domain/cnCalendar.ts",
         "src/data/posting.ts",
         "src/services/cnHolidaySync.ts",

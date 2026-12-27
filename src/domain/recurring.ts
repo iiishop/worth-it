@@ -1,8 +1,11 @@
+import { periodKey } from "./settlement";
+import { dueDate, nominalIndex } from "./chargeDates";
 import { profileSchema } from "./payroll";
 import { currency, decimal, convert } from "./currency";
 import { z } from "zod";
 import { day } from "./model";
-import { daysBetween, monthDay, plusDays } from "./civil";
+import { daysBetween, plusDays } from "./civil";
+export { periodKey, dueDate };
 const id = z.string().min(1),
   money = z.int().nonnegative();
 const chargeFields = z
@@ -113,40 +116,10 @@ const quote = z.strictObject({
   manual: z.boolean(),
 });
 export type Quote = z.infer<typeof quote>;
-function interval(rule: RecurringChargeRecord) {
-  if (rule.unit === "days")
-    return { days: z.int().positive().parse(rule.step) };
-  if (rule.unit === "week") return { days: 7 };
-  return {
-    months: { month: rule.step ?? 1, quarter: 3, halfYear: 6, year: 12 }[
-      rule.unit
-    ],
-  };
-}
-export function dueDate(rule: RecurringChargeRecord, index: number) {
-  if (!Number.isSafeInteger(index) || index < 0) throw RangeError("无效期数");
-  if (index === 0) return rule.firstDue;
-  const { days, months } = interval(rule);
-  if (days !== undefined) return plusDays(rule.firstDue, index * days);
-  return monthDay(
-    rule.firstDue,
-    index * months,
-    rule.anchorDay ?? Number(rule.firstDue.slice(-2)),
-  );
-}
-// Look up one service period in constant time for the live dashboard.
 export function currentDue(rule: RecurringChargeRecord, today: string) {
-  if (today < rule.firstDue) return;
-  const { days, months } = interval(rule);
-  const month = (d: string) =>
-    Number(d.slice(0, 4)) * 12 + Number(d.slice(5, 7));
-  const index = Math.floor(
-    days !== undefined
-      ? daysBetween(rule.firstDue, today) / days
-      : (month(today) - month(rule.firstDue)) / months,
-  );
-  const candidate = dueDate(rule, index);
-  const date = candidate > today ? dueDate(rule, index - 1) : candidate;
+  const index = nominalIndex(rule, today);
+  if (index === undefined) return;
+  const date = dueDate(rule, index);
   if (
     (rule.endInclusive && date > rule.endInclusive) ||
     renewalState(rule, date, today) !== "due"
@@ -190,9 +163,6 @@ export function share(amount: number, bps: number) {
   return Number((BigInt(money.parse(amount)) * BigInt(bps) + 5000n) / 10000n);
 }
 const common = { periodKey: id, sourceId: id, date: day, amount: money };
-export function periodKey(kind: string, id: string, date?: string) {
-  return JSON.stringify(date ? [kind, id, date] : [kind, id]);
-}
 export const postingSchema = z
   .discriminatedUnion("kind", [
     z.strictObject({ ...common, kind: z.enum(["salary", "fund"]) }),

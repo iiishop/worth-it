@@ -1,3 +1,4 @@
+import { automaticId, reconcile, pairLedger } from "../domain/settlement";
 import { computeDailyLivingCost } from "../domain/cost";
 import type { Library } from "./library";
 import { day } from "../domain/model";
@@ -49,7 +50,7 @@ export function trialDue(
   rates: FxRecord[],
   charges: RecurringChargeRecord[],
   payRuns: PayRun[],
-  seen: Set<string>,
+  { seen, conflicts }: ReturnType<typeof reconcile>,
   lookup?: Lookup,
 ) {
   function lock(
@@ -90,7 +91,7 @@ export function trialDue(
 
   const rows: Posting[] = [],
     flows: CashFlowRecord[] = [],
-    pending: string[] = [],
+    pending: string[] = [...conflicts],
     invalid: string[] = [];
   let missingToday = false;
   for (const r of charges) {
@@ -103,6 +104,10 @@ export function trialDue(
     }
     for (const p of periods(r, today)) {
       const key = periodKey("charge", r.id, p.date);
+      if (conflicts.has(key)) {
+        if (today < p.end) missingToday = true;
+        continue;
+      }
       if (seen.has(key)) continue;
       const fx = p.skipped
         ? undefined
@@ -136,7 +141,7 @@ export function trialDue(
       if (fx)
         flows.push(
           cashFlowSchema.parse({
-            id: "auto:" + key,
+            id: automaticId(key),
             periodKey: key,
             direction: "living",
             category: "recurring",
@@ -159,7 +164,7 @@ export function trialDue(
     for (const kind of ["salary", "fund"] as const) {
       const key = periodKey(kind, run.id),
         amount = kind === "fund" ? run.fund : run.net;
-      if (!amount || seen.has(key)) continue;
+      if (!amount || seen.has(key) || conflicts.has(key)) continue;
       if (kind === "salary") {
         const fx = lock("CNY", amount, run.date);
         if (!fx) {
@@ -172,7 +177,7 @@ export function trialDue(
         }
         flows.push(
           cashFlowSchema.parse({
-            id: "auto:" + key,
+            id: automaticId(key),
             periodKey: key,
             direction: "income",
             category: "salary",
@@ -210,13 +215,18 @@ export function scanDue(db: Library, today: string, lookup?: Lookup) {
       )
         throw Error("扣费计划归属或分类不存在");
     }
+    const payRuns = await db.payRuns.toArray();
+    const ledger = reconcile(
+      { charges, payRuns, postings: await db.postings.toArray() },
+      await db.cashFlows.toArray(),
+    );
     const { rows, flows, ...report } = trialDue(
       today,
       baseCurrency,
       rates,
       charges,
-      await db.payRuns.toArray(),
-      new Set(await db.postings.toCollection().primaryKeys()),
+      payRuns,
+      ledger,
       lookup,
     );
     await db.cashFlows.bulkAdd(flows);
@@ -246,6 +256,9 @@ export function openingCost(
       await db.postings.toArray(),
       await db.cashFlows.toArray(),
       today,
+      "",
+      "",
+      await db.charges.toArray(),
     );
   });
 }
@@ -256,25 +269,28 @@ export function withFixedCosts(
   today: string,
   owner = "",
   tag = "",
-  charges: RecurringChargeRecord[] = [],
+  charges?: RecurringChargeRecord[],
 ) {
   // Derive pending state from the same snapshot as the displayed cost. A
   // previous scan result may already be stale after a restore or FX update.
-  const settled = new Set(rows.map((p) => p.periodKey));
-  for (const r of charges) {
+  const { seen: settled, conflicts, paired } = pairLedger(rows, cash, charges);
+  for (const r of charges ?? []) {
     if ((owner && owner !== r.ownerId) || (tag && !r.tags?.includes(tag)))
       continue;
     if (!chargeSchema.safeParse(r).success) return null;
     const date = currentDue(r, today);
-    if (date && !settled.has(periodKey("charge", r.id, date))) return null;
+    if (date) {
+      const key = periodKey("charge", r.id, date);
+      if (!settled.has(key) || conflicts.has(key)) return null;
+    }
   }
-  const flows = new Map(cash.map((f) => [f.periodKey, f]));
+
   const current: Posting[] = [];
   for (const p of rows) {
     if (p.kind !== "charge" || p.skipped || p.date > today || p.end <= today)
       continue;
-    const flow = flows.get(p.periodKey);
-    if (!flow) throw Error("周期流水缺失");
+    const flow = paired.get(p.periodKey);
+    if (!flow || conflicts.has(p.periodKey)) return null;
     if ((owner && flow.ownerId !== owner) || (tag && !flow.tags.includes(tag)))
       continue;
     const amount = flowAmount(flow);

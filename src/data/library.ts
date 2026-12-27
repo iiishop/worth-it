@@ -1,3 +1,4 @@
+import { isAutomatic, reconcile } from "../domain/settlement";
 import type { PayrollProfile } from "../domain/payroll";
 import {
   cashFlowSummary,
@@ -201,21 +202,28 @@ const backup = z
     );
   }, "重复记录、分类或归属引用无效或内置记录已改变");
 
-function parseBackup(json: string) {
-  const data = backup.parse(JSON.parse(json));
+function checkedBackup(input: unknown, mode: "export" | "restore") {
+  const data = backup.parse(input);
   if (data.version === 6) {
-    const { charges, payRuns, postings } = data.engine;
-    const { invalid } = trialDue(
-      shanghaiDate(Date.now()),
-      data.settings.baseCurrency,
-      data.fxCache,
-      charges,
-      payRuns,
-      new Set(postings.map((p) => p.periodKey)),
-    );
-    if (invalid.length) throw RangeError("备份自动记账金额超出范围");
+    const ledger = reconcile(data.engine, data.cashFlows);
+    if (ledger.conflicts.size) throw Error("自动流水与周期记录不一致");
+    if (mode === "restore") {
+      const { invalid } = trialDue(
+        shanghaiDate(Date.now()),
+        data.settings.baseCurrency,
+        data.fxCache,
+        data.engine.charges,
+        data.engine.payRuns,
+        ledger,
+      );
+      if (invalid.length) throw RangeError("备份自动记账金额超出范围");
+    }
   }
   return data;
+}
+
+function parseBackup(json: string) {
+  return checkedBackup(JSON.parse(json), "restore");
 }
 
 type LocalInput<T> = T extends unknown
@@ -453,7 +461,7 @@ export class Library extends Dexie {
       async () => {
         const { baseCurrency } = await this.preferences();
         const row = cashFlowSchema.parse(withBase(value, baseCurrency));
-        if (row.periodKey || (await this.cashFlows.get(row.id))?.periodKey)
+        if (isAutomatic(row) || (await this.cashFlows.get(row.id))?.periodKey)
           throw Error("自动流水需通过对应计划修改");
         if (row.id.startsWith("resale:")) throw Error("请编辑卖出物品");
         if (
@@ -736,32 +744,35 @@ export class Library extends Dexie {
         flows.some(salaryFlow);
       const redact = !includeSalary && sensitive;
       return JSON.stringify(
-        backup.parse({
-          cashFlows: redact ? flows.filter((f) => !salaryFlow(f)) : flows,
-          holdings: await this.holdings.toArray(),
-          netWorthSnapshots: redact
-            ? []
-            : await this.netWorthSnapshots.toArray(),
-          fxCache: await this.fxCache.toArray(),
-          version: 6,
-          engine: {
-            redacted: redact,
-            containsSalary: includeSalary && sensitive,
-            charges: await this.charges.toArray(),
-            profiles: includeSalary ? await this.profiles.toArray() : [],
-            payRuns: includeSalary ? await this.payRuns.toArray() : [],
-            postings: (await this.postings.toArray()).filter(
-              (p) => includeSalary || p.kind === "charge",
-            ),
+        checkedBackup(
+          {
+            cashFlows: redact ? flows.filter((f) => !salaryFlow(f)) : flows,
+            holdings: await this.holdings.toArray(),
+            netWorthSnapshots: redact
+              ? []
+              : await this.netWorthSnapshots.toArray(),
+            fxCache: await this.fxCache.toArray(),
+            version: 6,
+            engine: {
+              redacted: redact,
+              containsSalary: includeSalary && sensitive,
+              charges: await this.charges.toArray(),
+              profiles: includeSalary ? await this.profiles.toArray() : [],
+              payRuns: includeSalary ? await this.payRuns.toArray() : [],
+              postings: (await this.postings.toArray()).filter(
+                (p) => includeSalary || p.kind === "charge",
+              ),
+            },
+            owners: await this.listOwners(),
+            categoryAffinity: await this.categoryAffinity.toArray(),
+            tagAffinity: await this.tagAffinity.toArray(),
+            exportedAt: new Date().toISOString(),
+            items: await this.items.toArray(),
+            categories: await this.categories.toArray(),
+            settings: await this.preferences(),
           },
-          owners: await this.listOwners(),
-          categoryAffinity: await this.categoryAffinity.toArray(),
-          tagAffinity: await this.tagAffinity.toArray(),
-          exportedAt: new Date().toISOString(),
-          items: await this.items.toArray(),
-          categories: await this.categories.toArray(),
-          settings: await this.preferences(),
-        }),
+          "export",
+        ),
       );
     });
   }

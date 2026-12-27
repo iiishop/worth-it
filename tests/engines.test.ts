@@ -317,7 +317,12 @@ it("uses all three daily cost components, including instant spend, and detects m
   });
   expect(await openingCost(db, date)).toBe(650);
   await db.cashFlows.clear();
-  await expect(openingCost(db, date)).rejects.toThrow();
+  const [receipt] = await db.postings.toArray();
+  expect((await scanDue(db, date)).pending).toEqual([receipt.periodKey]);
+  expect(await openingCost(db, date)).toBeNull();
+  expect(await db.postings.toArray()).toEqual([receipt]);
+  expect(await db.cashFlows.count()).toBe(0);
+  expect(withFixedCosts(0, [receipt], [], date)).toBeNull();
   await db.delete();
 });
 it("restores sensitive schedules only on opt-in and separates service and tax year", async () => {
