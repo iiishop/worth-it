@@ -1,13 +1,12 @@
+import { analyzeDocument, debit } from "./ocr/document";
 import {
-  obligation,
-  due,
-  completed,
-  actual,
-  monetaryRows,
+  merchantLabel as merchant,
+  timestamp,
+  reversal,
   keyPattern,
+  settlementLabel as totalLabel,
 } from "./ocr/fields";
-import { assemblePrices, priceParts } from "./priceLayout";
-import { orderCurrency } from "./screenshotPrice";
+import { obligation, completed } from "./ocr/fields";
 import {
   continuesValue,
   follows,
@@ -17,13 +16,12 @@ import {
   type Field,
 } from "./receiptLayout";
 import { recommendPaymentTags } from "./tagRecommender";
-import { day, type QuickPreset } from "../domain/model";
+import { type QuickPreset } from "../domain/model";
 import { isPrivateOrderText } from "./orderScreenshotPrivacy";
 import type {
   OcrLine,
   OrderScreenshotParseResult,
 } from "./orderScreenshotTypes";
-import { toFen } from "./shareText";
 
 const delivery = /外卖|餐饮|配送费|餐盒费|^(?:主菜|菜品)/;
 const methodName = /^(?:\p{L}+支付|支付\p{L}+|\p{L}+钱包)$/u;
@@ -32,11 +30,7 @@ const receiptHeader =
 const orderHeader =
   /^(?:订单详情|订单信息|商品详情|商品信息|下单时间|拼单时间)/;
 const paymentMethod = /^(?:支付|付款)方式[:\s]*/;
-const merchant =
-  /^(?:商户全称|商户名称|商家名称|收款商家|收款商户|收款方|收款单位|商家|店铺名称|店铺|商户)[:\s]*/;
 const dish = /^(?:主菜品?|菜品(?:名称)?|商品名称)[:\s]*/;
-const timestamp = /^(?:下单|付款|支付|交易|创建)(?:时间|日期)[:\s]*/;
-
 // Resolve the document before selecting an amount or a merchant.
 // An order can link to a bill or name a wallet as its payment method.
 function receiptPage(texts: string[], rejected: boolean) {
@@ -232,7 +226,7 @@ function vetoed(fields: Field[]): PaymentVeto | undefined {
       return true;
     if (confirmed(text) || obligation.test(text)) return true;
     if (help.test(text)) return false;
-    if (evidence.test(text)) return true;
+    if (reversal.test(text) || evidence.test(text)) return true;
     if (/^(?:退款|原路退回)$/.test(text)) {
       const previous = fields[i - 1];
       if (
@@ -265,7 +259,7 @@ function vetoed(fields: Field[]): PaymentVeto | undefined {
   );
   const code = predicates.some((v) => /部分退/.test(v))
     ? "partial_refund"
-    : predicates.some((v) => /退款|退[回还]|已退/.test(v))
+    : predicates.some((v) => /退款|退[回还]|返还|已退/.test(v))
       ? "refunded"
       : "unpaid";
   return {
@@ -274,101 +268,14 @@ function vetoed(fields: Field[]): PaymentVeto | undefined {
   };
 }
 
-// Each label is consumed once, including its immediately adjacent value.
-// The first capture identifies the final tier; the second is nominal.
-const totalLabel =
-  /^(?:((?:订单)?(?:实付|已付款?|已支付|实际(?:支付|付款|扣款))(?:款|金额)?)|((?:支付|付款|消费|交易)?金额)|(?:支付|付款)成功)[:\s]*/;
-const debit =
-  /^[-−]\s*(?:[A-Z]{3}|(?:[A-Z]{2})?\p{Sc})?\s*[\d,.]+\s*(?:元|[A-Z]{3})?$/iu;
 const excluded =
   /优惠|折扣|原价|减免|立减|运费|余额|配送费|订单金额|商品金额|小计/;
-// A detail can have trailing annotations. A count like "(2项)" alone
-// does not close the field and its amount may still wrap onto the next row.
-const inlineDetailAmount = /\p{Sc}\s*[-−]?\s*\d|\d\.\d|\d\s*(?:元|$)/u;
-function settledAmount(clean: string[], fields: Field[], takeout: boolean) {
-  const cells = assemblePrices(
-    clean.map((text, i) => ({ text, sources: fields[i].sources })),
-    totalLabel,
-  );
-  const values = cells.map((cell) => cell.text);
-
-  // Keep evidence in the same tier as the value. Excluded or superseded
-  // amounts cannot lend their unit to a settlement.
-  type Amount = {
-    cents: number | null;
-    parts: ReturnType<typeof priceParts>;
-  };
-  const actual: Amount[] = [];
-  const nominal: Amount[] = [];
-  const debits: Amount[] = [];
-  const success: Amount[] = [];
-  let restricted = false;
-  for (let i = 0; i < values.length; i++) {
-    const text = values[i];
-    if (!text) {
-      restricted = true;
-      continue;
-    }
-
-    // A wrapped amount belongs to its label, even when it has a minus sign.
-    // An inline value closes the field and leaves the next debit independent.
-    const label = text.match(totalLabel);
-    const detail = !label && text.match(excluded);
-    if (detail) {
-      const suffix = text.slice(detail.index! + detail[0].length);
-      if (
-        !inlineDetailAmount.test(suffix) &&
-        priceParts(values[i + 1] ?? "").digits
-      )
-        i++;
-      continue;
-    }
-
-    let raw = text;
-    let target = debits;
-    if (label) {
-      raw = text.slice(label[0].length);
-
-      if (label[1]) target = actual;
-      else if (label[2]) target = nominal;
-      else if (takeout) continue;
-      else if (!debit.test(raw)) target = success;
-    } else if (takeout || restricted || !debit.test(raw)) {
-      continue;
-    }
-    const parts = priceParts(raw);
-    if (!raw && completed.test(text)) continue;
-    const cents = toFen(parts.digits);
-    // A visible amount field establishes its tier before OCR resolves the value.
-    // A bare success heading, however, is not an amount field.
-    if (
-      label?.[1] ||
-      label?.[2] ||
-      cents !== undefined ||
-      (label && (parts.markerOnly || parts.digits))
-    )
-      target.push({ cents: cents ?? null, parts });
-  }
-
-  // Actual payment supersedes nominal figures. Independent debits must
-  // agree with each other and with whichever labelled amount applies.
-  const labelled = actual.length ? actual : nominal.length ? nominal : success;
-  const candidates = [...labelled, ...debits];
-  const selected = candidates[0];
-  if (!selected || candidates.some((row) => row.cents !== selected.cents))
-    return null;
-  const currencies = new Set(candidates.map((row) => orderCurrency(row.parts)));
-  return {
-    cents: selected.cents,
-    currency: currencies.size === 1 ? [...currencies][0] : undefined,
-  };
-}
-
 // Admit only merchant and dish slots. A wallet screenshot never falls back
 // to free-form product title, specification, OCR hints or a thumbnail.
-function safeLabel(text: string) {
+export function safeLabel(text: string) {
   return (
     !isPrivateOrderText(text) &&
+    !completed.test(text) &&
     /^(?=.*\p{L})[\p{L}\d&·() .'-]{1,48}$/u.test(text) &&
     !/\d{6}/.test(text) &&
     !/单号|编号|订单|支付|付款|配送|骑手|备注|收款人|收款方|转账|用户|详情|成功|状态|优惠|时间|金额|复制|联系|取餐|账号|客户|顾客|买家|商户|门牌/.test(
@@ -408,10 +315,11 @@ const head = new RegExp(
     .join("|"),
 );
 
-export function parsePayment(
+export function readDocument(
   rows: OcrLine[],
   blocked: ReadonlySet<OcrLine>,
-): { rejected?: PaymentVeto; result?: OrderScreenshotParseResult } {
+  orderLines: OcrLine[],
+) {
   const fields = receiptLayout(rows, blocked, {
     head,
     startsField,
@@ -445,87 +353,52 @@ export function parsePayment(
       fields.splice(i + 1, 1);
     }
   }
-  const requestField = fields.find(
-    (f) => !f.masked && due.test(f.key + f.value),
-  );
-  const completedPayment = fields.some(
-    (f) => !f.masked && completed.test(compact(f.key + f.value)),
-  );
-  // A stale or damaged label is not positive evidence of settlement.
-  // Resolve a payable amount only after a terminal state or an observed
-  // paid value. Status and refund vetoes apply equally to both readers.
-  const hasPaidValue = monetaryRows(rows, (r) => !blocked.has(r)).some(
-    ({ text }) => {
-      const key = text.match(keyPattern)?.[0];
-      return (
-        key &&
-        actual.test(key) &&
-        toFen(priceParts(text.slice(key.length)).digits) !== undefined
-      );
-    },
-  );
-  const rejected: PaymentVeto | undefined =
-    vetoed(fields) ??
-    (requestField && !completedPayment && !hasPaidValue
-      ? { code: "unpaid", sources: requestField.sources }
-      : undefined);
-  const blockedLabels = new Set(rejected?.sources);
+  const veto = vetoed(fields);
   const clean = fields.map((f) =>
-    f.masked || f.zone === "footer" ? "" : [f.key, f.value].join(" ").trim(),
+    f.masked ||
+    (f.zone === "footer" &&
+      !keyPattern.test(f.value) &&
+      !completed.test(f.value))
+      ? ""
+      : [f.key, f.value].join(" ").trim(),
   );
-  const page = receiptPage(clean, !!rejected);
-  if (!page) return { rejected };
+  const page = receiptPage(clean, !!veto);
+  const visible = new Set(
+    !page ? orderLines : rows.filter((r) => !blocked.has(r)),
+  );
+  const document = analyzeDocument(rows, visible, fields, page, veto);
+  const { rejected, purchaseDate, occurredTime, priceCurrency } = document;
+  const explicitStore = fields.find(
+    (f) =>
+      !f.masked && merchant.test(f.key) && contentSlot(f) && safeLabel(f.value),
+  );
+  const merchantName = explicitStore?.value;
+  if (!page)
+    return {
+      document,
+      rejected,
+      merchantName,
+      merchantSources: explicitStore?.sources,
+    };
+  const blockedLabels = new Set(rejected?.sources);
   const { channel, takeout } = page;
-  const receipt = clean.some((t) => receiptHeader.test(t));
   const businessContext =
-    takeout || receipt || hasPaidValue || completedPayment;
-  const selected = settledAmount(clean, fields, takeout);
-  const purchasePriceCents = rejected ? null : (selected?.cents ?? null);
-  const priceCurrency = selected?.currency;
+    takeout ||
+    clean.some((t) => receiptHeader.test(t)) ||
+    document.charge ||
+    document.settled;
+  const purchasePriceCents = rejected ? null : document.purchasePriceCents;
   let storeName: string | null = null,
-    name: string | null = null,
-    purchaseDate: string | null = null,
-    occurredTime: string | undefined;
+    name: string | null = null;
   let restricted = false;
-  let timeRank = 0;
   for (const [index, text] of clean.entries()) {
     if (fields[index].masked) restricted = true;
     if (!text) continue;
     const next = clean[index + 1] ?? "";
 
-    const rank = text.startsWith("创建")
-      ? 1
-      : /^(付款|支付)/.test(text)
-        ? 3
-        : 2;
-    if (timestamp.test(text) && rank > timeRank) {
-      const value = fields[index].value.replace(
-        /(\d{4}[-./年]\d\d?[-./月]\d\d)(?=\d\d:\d\d)/,
-        "$1 ",
-      );
-      const match = value.match(
-        /^((?:19|20)\d\d)[年./-](\d\d?)[月./-](\d\d?)日?(?!\d)/,
-      );
-      if (match) {
-        const date = [
-          match[1],
-          match[2].padStart(2, "0"),
-          match[3].padStart(2, "0"),
-        ].join("-");
-        if (day.safeParse(date).success) {
-          purchaseDate = date;
-          timeRank = rank;
-          occurredTime = undefined;
-          const time = (value.slice(match[0].length).trim() || next).match(
-            /^([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/,
-          );
-          if (time) occurredTime = time[1].padStart(2, "0") + ":" + time[2];
-        }
-      }
-    }
     const { key, value, zone } = fields[index];
     if (fields[index].sources.some((line) => blockedLabels.has(line))) continue;
-    const explicit = merchant.test(key) && contentSlot(fields[index]);
+    const explicit = fields[index] === explicitStore;
     const item = (dish.test(key) ? value : text).replace(unit, "").trim();
     const counted = unit.test(text) || /^[×xX*\p{Sc}]\s*\d/u.test(next);
     if (
@@ -557,7 +430,7 @@ export function parsePayment(
           !help.test(text))) &&
       safeLabel(candidate) &&
       (explicit
-        ? selected?.cents != null ||
+        ? document.purchasePriceCents != null ||
           !!rejected ||
           /^收款/.test(key) ||
           !fields.some((f) => f.masked)
@@ -576,7 +449,10 @@ export function parsePayment(
     [name, purchasePriceCents !== null, purchaseDate, channel].filter(Boolean)
       .length / 4;
   return {
+    document,
     rejected,
+    merchantName,
+    merchantSources: explicitStore?.sources,
     result: {
       recognitionMode: "order_screenshot",
       reviewReason: purchasePriceCents === null ? "payment" : null,
@@ -599,6 +475,20 @@ export function parsePayment(
       suggestedCategoryId: "other",
       confidence,
       warnings: confidence === 1 ? [] : ["partial"],
-    },
+    } satisfies OrderScreenshotParseResult,
   };
+}
+
+// Preserve the public receipt projection. Internal observations stay
+// local to the document reader and cannot escape through this API.
+export function parsePayment(
+  rows: OcrLine[],
+  blocked: ReadonlySet<OcrLine>,
+): { rejected?: PaymentVeto; result?: OrderScreenshotParseResult } {
+  const { rejected, result } = readDocument(
+    rows,
+    blocked,
+    rows.filter((r) => !blocked.has(r)),
+  );
+  return { rejected, result };
 }

@@ -1,4 +1,6 @@
-import { sameBaseline } from "./receiptLayout";
+import type { DocumentFacts } from "./ocr/document";
+import { current, offer, productPayment, productLabel } from "./ocr/fields";
+import { baselines, sameBaseline } from "./receiptLayout";
 import { priceParts } from "./priceLayout";
 import { orderCurrency } from "./screenshotPrice";
 import { toFen } from "./shareText";
@@ -90,6 +92,13 @@ export function productCandidates(
           : (value ?? null),
     });
   }
+  return allocate(list, total, currency);
+}
+function allocate(
+  list: OrderCandidate[],
+  total?: number,
+  currency?: OrderCandidate["priceCurrency"],
+) {
   if (list.length < 2) return;
   const allocated =
     currency !== undefined &&
@@ -110,4 +119,83 @@ export function productCandidates(
       ];
   }
   return list;
+}
+
+// Repeated item-level keys identify independent cards. Bind vertically
+// within the same column before comparing any item to the document total.
+export function cardPayments(
+  rows: OcrLine[],
+  doc: DocumentFacts,
+  title: (text: string) => boolean,
+) {
+  const bands = baselines(rows);
+  const keys = rows.filter(
+    (r) => doc.visible.includes(r) && productPayment.test(r.text),
+  );
+  if (keys.length < 2) return;
+  const list: OrderCandidate[] = [];
+  for (const key of keys) {
+    const i = bands.findIndex((b) => b.includes(key));
+    const aligned = (band: OcrLine[] = []) =>
+      band.filter(
+        (r) =>
+          doc.visible.includes(r) &&
+          Math.max(r.box.x, key.box.x) <
+            Math.min(r.box.x + r.box.width, key.box.x + key.box.width),
+      );
+    const names = aligned(bands[i - 1]).filter((r) => title(r.text));
+    const values = aligned(bands[i + 1]).filter(
+      (r) => priceParts(r.text).digits,
+    );
+    const inline = key.text.split(productPayment).at(-1)!.trim();
+    const value = inline ? key : values.length === 1 ? values[0] : undefined;
+    const name =
+      names.length === 1 ? names[0].text.replace(productLabel, "").trim() : "";
+    if (!name || isPrivateOrderText(name)) continue;
+    const parts = priceParts(inline || value?.text || "");
+    const priceCurrency =
+      orderCurrency(parts) ??
+      (doc.unit &&
+        orderCurrency({ ...parts, markers: [...parts.markers, doc.unit] }));
+    list.push({
+      name,
+      priceCurrency,
+      purchasePriceCents: toFen(parts.digits) ?? null,
+      sourceBoxes: sources([...names, key, ...(value ? [value] : [])]),
+    });
+  }
+  const total =
+    doc.rejected || keys.length !== list.length ? undefined : doc.orderTotal;
+  return { items: allocate(list, total, doc.priceCurrency) };
+}
+
+// A secondary grid repeats title and quote bands below a unique larger
+// primary quote. One more amount alone is still a real conflict.
+export function relatedStart(rows: OcrLine[], heading: RegExp) {
+  const explicit = rows.findIndex((r) => heading.test(r.text));
+  const bands = baselines(explicit < 0 ? rows : rows.slice(0, explicit));
+  const quote = (r: OcrLine) =>
+    current.test(r.text) || offer.test(r.text) || unitAmount.test(r.text);
+  const hero = bands.findIndex((b) => b.length === 1 && quote(b[0]));
+  if (hero < 0) return explicit;
+  const primary = bands[hero][0];
+  for (let i = hero + 1; i + 3 < bands.length; i++) {
+    const [names, prices, next, more] = bands.slice(i, i + 4);
+    const cols = names.length;
+    if (cols < 2 || ![prices, next, more].every((b) => b.length === cols))
+      continue;
+    if (
+      ![...prices, ...more].every(
+        (r) => quote(r) && r.box.height < primary.box.height,
+      )
+    )
+      continue;
+    if (
+      [prices, next, more].every((b) =>
+        b.every((r, j) => Math.abs(names[j].box.x - r.box.x) < r.box.height),
+      )
+    )
+      return rows.indexOf(names[0]);
+  }
+  return explicit;
 }

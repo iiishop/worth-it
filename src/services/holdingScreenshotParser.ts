@@ -1,3 +1,4 @@
+import { sameBaseline } from "./receiptLayout";
 import { cardProperties, readGrid, type RecordCells } from "./ocr/positions";
 import type { Currency } from "../domain/currency";
 import { orderCurrency } from "./screenshotPrice";
@@ -25,17 +26,20 @@ const personal =
 // on the same baseline, never two vertically adjacent values.
 function visualRows(lines: OcrLine[], blocked: Set<OcrLine>) {
   const rows: OcrLine[][] = [];
-  for (const line of [...lines].sort((a, b) => a.box.y - b.box.y)) {
+  for (const line of [...lines].sort(
+    (a, b) =>
+      a.box.y + a.box.height / 2 - b.box.y - b.box.height / 2 ||
+      a.box.x - b.box.x,
+  )) {
     const row = rows.at(-1);
-    const top = row?.[0].box;
+
     if (
       row &&
-      top &&
-      line.box.y - top.y < Math.min(top.height, line.box.height) / 2 &&
+      sameBaseline(row[0], line) &&
       row.every(
         ({ box }) =>
-          box.x + box.width <= line.box.x ||
-          line.box.x + line.box.width <= box.x,
+          Math.abs(box.x + box.width / 2 - line.box.x - line.box.width / 2) >=
+          Math.max(box.width, line.box.width) / 2,
       )
     )
       row.push(line);
@@ -132,7 +136,7 @@ function cardIdentity(rows: ReturnType<typeof visualRows>, i: number) {
   const next = rows[i + 1];
   if (!next || next.excluded || row.excluded) return;
   const line = row.line.normalize("NFKC").trim();
-  const symbolPattern = /^(?:[A-Z]{1,6}(?:\.[A-Z])?|\d{5,6})$/;
+  const symbolPattern = { test: (text: string) => !!instrument(text, "") };
   const words = line.split(/\s+/);
   const second = next.line
     .normalize("NFKC")
@@ -157,7 +161,7 @@ function cardIdentity(rows: ReturnType<typeof visualRows>, i: number) {
     measure.excluded ||
     !symbolPattern.test(symbol) ||
     !securityName(name) ||
-    !/^(?:当前|目前)?(?:持仓|持有|份额|股数|数量|市值|成本|单位成本|现价|最新价)/.test(
+    !/^(?:当前|目前)?(?:持仓|持有|持股|份额|股数|数量|市值|成本|单位成本|现价|最新价)/.test(
       measure.line,
     )
   )
@@ -174,11 +178,29 @@ function instrument(
   symbol: string,
   hint: string,
 ): HoldingCandidate | undefined {
-  if (hint === "基金") {
+  const qualified = symbol.match(
+    /^(?:(?:(SH|SZ|BJ|HK)[.:-]?(?=\d))|(?:US[.:-]))?([0-9]{5,6}|[A-Z]{1,6}(?:\.[A-Z])?)(?:[.:-](SH|SZ|BJ|HK|US))?$/i,
+  );
+  if (!qualified) return;
+  const venue =
+    qualified[1] ??
+    qualified[3] ??
+    (/^US[.:-]/i.test(symbol) ? "US" : undefined);
+  if (venue) {
+    const market = /^HK$/i.test(venue)
+      ? "港股"
+      : /^US$/i.test(venue)
+        ? "美股"
+        : "A股";
+    if (hint && hint !== market && hint !== "基金") return;
+    hint = market;
+    symbol = qualified[2];
+  }
+  if (hint === "基金" || (!hint && /^(?:5\d|1[56])\d{4}$/.test(symbol))) {
     if (/^\d{6}$/.test(symbol)) return { market: "CN_FUND", symbol };
     return;
   }
-  if ((!hint || hint === "A股") && /^(?:[03468]\d{5}|92\d{4})$/.test(symbol))
+  if ((!hint || hint === "A股") && /^(?:[034568]\d{5}|92\d{4})$/.test(symbol))
     return { market: "CN_A", symbol };
   if ((!hint || hint === "港股") && /^\d{5}$/.test(symbol))
     return { market: "HK", symbol };
@@ -232,7 +254,8 @@ function quantity(raw: string, market: HoldingCandidate["market"]) {
 }
 
 function unitCost(raw?: string) {
-  if (raw && !/[股份]$/.test(raw)) return decimal(raw);
+  if (raw && !/[^/][股份]$/.test(raw))
+    return decimal(raw.replace(/\/[股份]$/, ""));
 }
 
 // Only complete preceding fields establish the start of a bare label.
@@ -376,12 +399,17 @@ function tableRow({ values, fund, cells }: RecordCells) {
   const number = (key: "cost" | "quote" | "value") => {
     const raw = values.get(key);
     if (!raw) return;
-    const parts = priceParts(raw);
+    const parts = priceParts(
+      key === "cost" ? raw.replace(/\s*\/\s*(?:股|份)$/, "") : raw,
+    );
     const currency = orderCurrency(parts);
     if (currency) units.add(currency);
     return unitCost(parts.digits);
   };
-  const shares = quantity(values.get("shares") ?? "", row.market);
+  const shares = quantity(
+    (values.get("shares") ?? "").replace(/\s+(股|份|shares)$/, "$1"),
+    row.market,
+  );
   if (shares) row.shares = shares;
   else note(row, "请核对持仓数量");
   const cost = number("cost");

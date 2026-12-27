@@ -1,33 +1,13 @@
-import { sameBaseline } from "../receiptLayout";
-import type { PaymentVeto } from "../payment";
+import type { DocumentFacts } from "./document";
 import type {
   FieldReview,
   OcrLine,
   OrderEvidence,
   OrderScreenshotParseResult,
 } from "../orderScreenshotTypes";
-import { priceParts } from "../priceLayout";
-import { comparableAmounts, orderCurrency } from "../screenshotPrice";
-import { toFen } from "../shareText";
+import { comparableAmounts } from "../screenshotPrice";
 import { fromHundredths } from "../../domain/currency";
 
-import {
-  actual,
-  original,
-  benefit,
-  shipping,
-  refund,
-  net,
-  due,
-  current,
-  offer,
-  total,
-  completed,
-  documentUnit,
-  perUnit,
-  monetaryRows,
-  keyPattern,
-} from "./fields";
 export function sources(rows: OcrLine[]) {
   return [...new Set(rows.map((r) => r.box))].map(
     ({ x, y, width, height }) => ({
@@ -38,91 +18,76 @@ export function sources(rows: OcrLine[]) {
     }),
   );
 }
-function observations(rows: OcrLine[], blocked: ReadonlySet<OcrLine>) {
-  return monetaryRows(rows, (row) => !blocked.has(row)).flatMap(
-    ({ text, sources }) => {
-      const key = text.match(keyPattern)?.[0];
-      const parts = priceParts(text.slice(key?.length ?? 0));
-      const cents = toFen(parts.digits);
-      if (cents === undefined) return [];
-      return [
-        {
-          key: key ?? "",
-          cents,
-          unit: orderCurrency(parts),
-          markers: parts.markers,
-          sources,
-        },
-      ];
-    },
-  );
-}
-
 export function annotate(
   result: OrderScreenshotParseResult,
-  rows: OcrLine[],
-  blocked: ReadonlySet<OcrLine>,
-  veto?: PaymentVeto,
+  document: DocumentFacts,
 ) {
   const reviews: FieldReview[] = [];
-  const visible = rows.filter((r) => !blocked.has(r));
-  const obs = observations(rows, blocked);
-  // Only a labelled document unit may disambiguate an otherwise unqualified
-  // price. Do not import a unit from discounts, another item or a channel.
-  const unit = documentUnit(rows, blocked);
-  const read = (role: RegExp) => {
-    const fields = obs.filter((o) => role.test(o.key) && !net.test(o.key));
+  const {
+    visible,
+    observations: obs,
+    rejected: veto,
+    limits: installments,
+  } = document;
+  type Entry = (typeof obs)[number];
+  function read(...roles: Entry["role"][]) {
+    const fields = obs.filter((o) => roles.includes(o.role));
     if (fields.length === 1) return fields[0];
-  };
-  const charge = read(actual),
-    requested = read(due);
+    if (!fields.length || !comparableAmounts(...fields)) return;
+    if (!["benefit", "shipping", "refund"].includes(roles[0])) {
+      return fields.every((o) => o.cents === fields[0].cents)
+        ? fields[0]
+        : undefined;
+    }
+    const summary = fields.find((o) => /合计|累计/.test(o.key));
+    if (summary) return summary;
+    return {
+      ...fields[0],
+      cents: fields.reduce((n, o) => n + o.cents, 0),
+      markers: fields.flatMap((o) => o.markers),
+      sources: fields.flatMap((o) => o.sources),
+    };
+  }
+  const debit = obs.find((o) => o.rank && o.signed);
+  const charge =
+      read("actual", "basket") ??
+      read("nominal") ??
+      debit ??
+      (document.settled ? read("total", "success") : undefined),
+    requested = read("due");
   const paid = result.purchasePriceCents ?? result.orderTotalCents;
   const selected = obs.filter((o) => o.cents === paid);
   const target = veto
-    ? (charge ?? requested)
-    : (selected.find(
-        (o) => actual.test(o.key) || current.test(o.key) || offer.test(o.key),
-      ) ?? (selected.length === 1 ? selected[0] : undefined));
-  if (target && !result.priceCurrency) {
-    if (veto) result.priceCurrency = target.unit;
-    if (unit && !target.unit)
-      result.priceCurrency = orderCurrency({
-        digits: "1",
-        markerOnly: false,
-        markers: [...target.markers, unit],
-      });
-  }
+    ? (charge ?? requested ?? read("total"))
+    : selected.filter((o) => o.rank).sort((a, b) => b.rank - a.rank)[0];
+  if (veto && !result.priceCurrency) result.priceCurrency = target?.unit;
   const prices = selected.flatMap((o) => o.sources);
-  const installments = visible.filter((r) => perUnit(r.text));
-  const definiteCurrent = selected.some(
-    (o) =>
-      current.test(o.key) &&
-      o.sources.every(
-        (r) => !installments.some((s) => s === r || sameBaseline(s, r)),
-      ),
-  );
   const states = veto?.sources ?? [];
   const paymentStatus = veto
     ? veto.code
-    : paid != null &&
-        visible.some((r) => actual.test(r.text) || completed.test(r.text))
+    : paid != null && (document.settled || document.charge || !!result.itemKind)
       ? "paid"
       : "unknown";
   const evidence: OrderEvidence = {
     paymentStatus,
     sourceBoxes: sources([...obs.flatMap((o) => o.sources), ...states]),
   };
-  const gross = read(original),
-    saving = read(benefit),
-    fee = read(shipping),
-    returned = read(refund);
+  const gross = read("original"),
+    saving = read("benefit"),
+    fee = read("shipping"),
+    returned = read("refund");
   if (gross) evidence.originalCents = gross.cents;
   if (fee) evidence.shippingCents = fee.cents;
   if (saving) evidence.discountCents = saving.cents;
   if (requested) evidence.dueCents = requested.cents;
+  const total = read("total", "basket");
+  if (total) evidence.orderTotalCents = total.cents;
+  if (returned) evidence.refundCents = returned.cents;
+  const explicitNet = read("net");
+  if (explicitNet && (!charge || !returned))
+    evidence.netCents = explicitNet.cents;
+  if (veto && charge) evidence.originalPaidCents = charge.cents;
   if (veto && veto.code !== "unpaid") {
-    if (returned) evidence.refundCents = returned.cents;
-    if (charge) evidence.originalPaidCents = charge.cents;
     if (
       returned &&
       charge &&
@@ -130,7 +95,7 @@ export function annotate(
       comparableAmounts(returned, charge)
     ) {
       const difference = charge.cents - returned.cents;
-      const reported = obs.filter((o) => net.test(o.key));
+      const reported = obs.filter((o) => o.role === "net");
       if (
         reported.every(
           (o) =>
@@ -166,7 +131,7 @@ export function annotate(
         : "有退款记录，请核对实际支出",
       states,
     );
-  } else if (!charge && !definiteCurrent && installments.length) {
+  } else if (!charge && installments.length) {
     reject(
       "ambiguous_unit",
       "分期、按期或起售金额，请核对单件价格",

@@ -20,6 +20,7 @@ export interface FieldReview {
   sourceBoxes: NormalizedBox[];
 }
 export interface OrderEvidence {
+  orderTotalCents?: number;
   originalCents?: number;
   discountCents?: number;
   shippingCents?: number;

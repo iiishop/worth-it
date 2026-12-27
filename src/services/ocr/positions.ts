@@ -22,7 +22,7 @@ const grammar: [Role, RegExp][] = [
   ["name", /^(?:证券|股票|基金|标的)?(?:名称|简称|名字|name)/i],
   [
     "other",
-    /^(?:可用|可卖|冻结|可取)(?:数量|股数|份额)?|^(?:累计|持仓|当日|今日|浮动)?(?:盈亏|收益)(?:率|额)?|^总成本/,
+    /^(?:可用|可卖|冻结|可取)(?:数量|股数|份额)?|^(?:累计|持仓|当日|今日|浮动)?(?:涨跌幅?|占比|操作|盈亏|收益)(?:率|额)?|^总成本/,
   ],
   [
     "shares",
@@ -45,9 +45,25 @@ function measure(text: string) {
 // transposed grid. A line with multiple measures belongs to the card reader.
 export function cardProperties(body: string[], symbol: string) {
   const values = new Map<Role, string>([["symbol", symbol]]);
-  for (const line of body.map((t) => t.trim()).filter(Boolean)) {
+  for (let i = 0; i < body.length; i++) {
+    const line = body[i].trim();
+    if (!line) continue;
+    const cells = line.split("\t");
+    const heads = cells.map((c) => measure(c));
+    if (cells.length > 1 && heads.every((h, j) => h?.text === cells[j])) {
+      const row = body[i + 1]?.split("\t");
+      if (row?.length !== cells.length) return;
+      for (const [j, h] of heads.entries()) {
+        if (h.role === "other") continue;
+        if (values.has(h.role)) return;
+        values.set(h.role, row[j]);
+      }
+      i++;
+      continue;
+    }
     const key = measure(line);
-    if (!key || key.role === "other" || values.has(key.role)) return;
+    if (key?.role === "other") continue;
+    if (!key || values.has(key.role)) return;
     const value = line
       .slice(key.text.length)
       .replace(/^[:\s]*/, "")
@@ -217,23 +233,80 @@ function mapCells(cols: Column[], cells: OcrLine[]) {
       return;
     values.forEach((v, i) => map.set(cols[i].role, v.text));
   } else {
-    const occupied = new Set<Column>();
+    const fragments = new Map<Column, string[]>();
     for (const { text, box } of values) {
       const col = nearest(cols, box);
       if (!col || col.role === "other") continue;
-      if (occupied.has(col)) {
-        // A split issuer name may occupy several boxes in one column.
-        // Ambiguous measures invalidate that cell only.
-        const prior = map.get(col.role);
-        if (col.role === "name" && prior) map.set(col.role, prior + " " + text);
-        else map.delete(col.role);
+      const words = fragments.get(col) ?? [];
+      words.push(text);
+      fragments.set(col, words);
+    }
+    for (const [col, words] of fragments) {
+      // Several boxes can spell a single measure. A second numeric
+      // fragment is ambiguous and must not be concatenated into a value.
+      if (col.role !== "name" && words.filter((t) => /\d/.test(t)).length > 1)
         continue;
-      }
-      occupied.add(col);
-      map.set(col.role, text);
+      map.set(col.role, words.join(" "));
     }
   }
   return map;
+}
+// Each parent owns the interval between the neighbouring column
+// midpoints. Children replace their parent, leaving independent identity
+// columns and unknown leaf intervals in place. A stacked header instead
+// has one data level per header band, with repeated horizontal centres.
+function headerTree(rows: Band[], start: number, stop: (row: Band) => boolean) {
+  let leaves = columns(rows[start].cells, 0, true);
+  let end = start + 1;
+  while (end < rows.length) {
+    const row = rows[end];
+    if (
+      row.excluded ||
+      stop(row) ||
+      !columns(row.cells, 0).length ||
+      /\d/.test(row.line)
+    )
+      break;
+    const children = columns(row.cells, 0, true);
+    const centre = (c: Column) => c.x + c.width / 2;
+    const branches = leaves.map((c) => ({
+      parent: c,
+      children: [] as Column[],
+    }));
+    for (const child of children) {
+      const x = centre(child);
+      let i = 0;
+      while (
+        i + 1 < leaves.length &&
+        x > (centre(leaves[i]) + centre(leaves[i + 1])) / 2
+      )
+        i++;
+      branches[i].children.push(child);
+    }
+    const merged = branches.flatMap((b) =>
+      b.children.length ? b.children : [b.parent],
+    );
+    const stacked = [
+      ...leaves,
+      ...children.map((c) => ({ ...c, level: c.level + 1 })),
+    ];
+    const aligned = branches.every((b) => b.children.length <= 1);
+    if (
+      aligned &&
+      valid(stacked) &&
+      (leaves.length === children.length ||
+        !valid(merged) ||
+        rows[end + 1]?.cells.length < merged.length)
+    ) {
+      leaves = stacked;
+      end++;
+      break;
+    }
+    if (valid(merged) || !valid(leaves)) leaves = merged;
+    else break;
+    end++;
+  }
+  return { cols: leaves, end };
 }
 export interface RecordCells {
   values: Map<Role, string>;
@@ -249,7 +322,7 @@ export function readGrid(
   const raw = columns(first.cells, 0);
   if (!raw.length) return;
   const records: RecordCells[] = [];
-  let end = start;
+
   // Vertical labels, one instrument per value column. Never bridge a
   // section heading, masked label or gap in a transposed table.
   const vertical: Column[] = [];
@@ -304,16 +377,14 @@ export function readGrid(
           : [];
         // Fall back to ordinal ownership only for equal-length rows
         // where the original character boxes are unavailable.
-        const cell = positioned
-          ? aligned.length === 1
-            ? aligned[0]
-            : undefined
+        const fragments = positioned
+          ? aligned
           : band.length === symbols.length
-            ? band[j]
-            : undefined;
-        if (cell) {
-          cells.push(cell);
-          values.set(vertical[i].role, cell.text);
+            ? [band[j]]
+            : [];
+        if (fragments.length) {
+          cells.push(...fragments);
+          values.set(vertical[i].role, fragments.map((c) => c.text).join(" "));
         }
       }
       if (cells.some((c) => isPrivateOrderText(c.text))) continue;
@@ -325,42 +396,9 @@ export function readGrid(
     }
     return { records, end: start + matrix.length };
   }
-  let cols = columns(first.cells, 0, true);
-  end++;
-  const second = rows[end];
-  if (second && !stop(second)) {
-    const children = columns(second.cells, 0);
-    // In a grouped header, more specific leaf labels replace a parent
-    // spanning their x interval. In a stacked header, each level owns a
-    // separate data baseline. Distinguish them by the next body row.
-    if (children.length) {
-      const leaves = [
-        ...cols.filter(
-          (c) =>
-            !children.some(
-              (d) =>
-                Math.abs(c.x - d.x) < Math.min(c.width, d.width) / 2 ||
-                (d.x > c.x && d.x + d.width <= c.x + c.width),
-            ),
-        ),
-        ...children,
-      ].sort((a, b) => a.x - b.x);
-      const body = rows[end + 1]?.cells ?? [];
-      const stacked = [...cols, ...children.map((c) => ({ ...c, level: 1 }))];
-      if (
-        valid(leaves) &&
-        (!valid(stacked) ||
-          (body.length >= leaves.length &&
-            leaves.length > Math.max(cols.length, children.length)))
-      ) {
-        cols = leaves;
-        end++;
-      } else if (valid(stacked)) {
-        cols = stacked;
-        end++;
-      }
-    }
-  }
+  const header = headerTree(rows, start, stop);
+  const { cols } = header;
+  let end = header.end;
   if (!valid(cols)) return;
   const levels = Math.max(...cols.map((c) => c.level)) + 1;
   const fund = cols.some((c) => c.text.includes("基金"));
@@ -387,9 +425,35 @@ export function readGrid(
       }
       for (const [k, v] of mapped) values.set(k, v);
     }
-    if (values.has("symbol"))
-      records.push({ values, fund, cells: bands.flatMap((r) => r.cells) });
+    const cells = bands.flatMap((r) => r.cells);
     end += levels;
+    if (!values.has("symbol")) continue;
+    const next = rows[end];
+    if (
+      levels === 1 &&
+      values.has("name") &&
+      next &&
+      !stop(next) &&
+      !next.excluded &&
+      next.cells.length &&
+      next.cells.every(
+        (c) =>
+          nearest(cols, c.box)?.role === "name" &&
+          !isPrivateOrderText(c.text) &&
+          /\p{L}/u.test(c.text) &&
+          !measure(c.text),
+      ) &&
+      next.cells[0].box.y - cells[0].box.y <=
+        3 * Math.max(next.height, bands[0].height)
+    ) {
+      values.set(
+        "name",
+        [values.get("name"), ...next.cells.map((c) => c.text)].join(" "),
+      );
+      cells.push(...next.cells);
+      end++;
+    }
+    records.push({ values, fund, cells });
   }
   return { records, end };
 }

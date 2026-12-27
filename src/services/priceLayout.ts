@@ -20,8 +20,17 @@ export const amount =
   /(?:(?:[a-z]{2}\p{Sc}|[a-z]{3}|\p{Sc})\s*(\d[\d,.]*)|(\d[\d,.]*)\s*(?:[a-z]{3}\b|[日美港欧]?元|円|英镑|人民币|港币))/iu;
 const token =
   /\([^()\d]+\)|(?:HK|US)\$|(?:CN|JP)¥|美金|[a-z]{3}(?:\/[a-z]{3})*|[\p{Script=Han}]{1,4}[元圆币镑]|円|元|\p{Sc}|\d[\d,.]*/giu;
+// Parenthetical descriptions are not currency tokens. Unknown currency
+// annotations still invalidate attribution instead of being discarded.
+export function withoutNotes(value: string) {
+  return value
+    .normalize("NFKC")
+    .replace(/\(([^()]+?)计价\)/g, "($1)")
+    .replace(/\((?:[^()]*含|共|其中|免运费)[^()]*\)/g, "")
+    .replace(/免运费/g, "");
+}
 export function priceParts(value: string) {
-  const text = value.normalize("NFKC").replace(/^[:\s]*[-−]?/, "");
+  const text = withoutNotes(value).replace(/^[:\s]*[-−]?/, "");
   const markers: string[] = [];
   let digits: string | undefined;
   let end = 0;
