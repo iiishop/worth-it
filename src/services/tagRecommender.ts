@@ -2,6 +2,8 @@ import {
   accessoryPrefix,
   imageTags,
   matchTags,
+  paymentTaxonomy,
+  type PaymentTag,
   relatedTags,
   type BuiltInTag,
 } from "../domain/tagTaxonomy";
@@ -232,4 +234,28 @@ export function recommendTags(
     confidence: item.score >= highConfidenceScore ? "high" : "medium",
     autoSelectRecommended: i < 2 && item.score >= highConfidenceScore,
   }));
+}
+
+// Payment has a distinct context from a product paid for via a wallet.
+// Preserve conflicts across fields instead of choosing the first hit.
+export function recommendPaymentTags(
+  input: Pick<TagInput, "name" | "storeName">,
+): PaymentTag[] {
+  const { product, store, excluded } = evidence(input);
+  const values = [product, store];
+  const roots = new Set<BuiltInTag>();
+  for (const value of values) {
+    for (const root of matchTags(value, excluded)) {
+      roots.add(root);
+      for (const parent of relatedTags[root] ?? [])
+        if (!excluded.has(parent)) roots.add(parent);
+    }
+  }
+  return (Object.keys(paymentTaxonomy) as PaymentTag[]).filter((tag) => {
+    const { roots: source, aliases } = paymentTaxonomy[tag];
+    return (
+      source.some((root) => roots.has(root)) ||
+      values.some((value) => aliases.test(value))
+    );
+  });
 }

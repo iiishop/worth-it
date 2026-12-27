@@ -249,6 +249,31 @@ export const tagTaxonomy = {
 
 export type BuiltInTag = keyof typeof tagTaxonomy;
 
+// Service aliases are opt-in. They must never generate product roots,
+// accessory exclusions or learned associations for merchandise.
+export const paymentTaxonomy = {
+  交通: {
+    roots: ["通勤"],
+    aliases:
+      /交通|公交|地铁|出行|打车|出租车|公共汽车|轨道交通|\b(?:bus|metro|subway|taxi|transit)\b/,
+  },
+  商超: {
+    roots: ["日用囤货"],
+    aliases:
+      /商超|日用|便利|超市|百货|商场|\b(?:supermarket|groceries|convenience store)\b/,
+  },
+  餐饮: {
+    roots: ["速食"],
+    aliases:
+      /餐饮|食堂|饭堂|餐厅|饭馆|面馆|快餐|小吃|\b(?:restaurant|canteen|diner)\b/,
+  },
+  咖啡: {
+    roots: ["咖啡"],
+    aliases: /拿铁|美式|卡布奇诺|\bcappuccino\b/,
+  },
+} satisfies Record<string, { roots: BuiltInTag[]; aliases: RegExp }>;
+export type PaymentTag = keyof typeof paymentTaxonomy;
+
 // Most entries consist entirely of literal aliases plus a bounded English
 // term. Avoid compiling hundreds of regexes on the first recommendation.
 // A negative lookahead or optional plural suffix need not occur in the

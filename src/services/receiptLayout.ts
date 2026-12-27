@@ -1,0 +1,205 @@
+import type { OcrLine } from "./orderScreenshotTypes";
+
+export function sameBaseline(a: OcrLine, b: OcrLine) {
+  const l = a.box,
+    r = b.box;
+  const overlap = Math.min(l.y + l.height, r.y + r.height) - Math.max(l.y, r.y);
+  return overlap > 0 && overlap >= 0.4 * Math.min(l.height, r.height);
+}
+
+// Keep original lines for mask identity. Compare with a fixed baseline so
+// that a tall fragment cannot bridge two rows of the value column.
+export function baselines(lines: OcrLine[]) {
+  const groups: OcrLine[][] = [];
+  for (const line of [...lines].sort(
+    (a, b) => a.box.y - b.box.y || a.box.x - b.box.x,
+  )) {
+    const group = groups.at(-1);
+    if (group && sameBaseline(group[0], line)) group.push(line);
+    else groups.push([line]);
+  }
+  return groups.map((group) => group.sort((a, b) => a.box.x - b.box.x));
+}
+
+export interface Field {
+  key: string;
+  value: string;
+  zone: "hero" | "detail" | "footer";
+  masked: boolean;
+  sources: OcrLine[];
+  guidance: boolean;
+}
+
+// OCR boundaries can fall inside a field or between two fields. Use
+// the same segmentation for spaces inside a box and for neighbouring boxes.
+// Each fragment retains its original mask, including after a split.
+interface Grammar {
+  head: RegExp;
+  startsField: (text: string) => boolean;
+  action: (text: string) => boolean;
+  ownsValue: (key: string, value: string) => boolean;
+}
+function label(text: string, head: RegExp) {
+  return (text.match(head) ?? text.match(/^[^:\d]{1,16}:/))?.[0];
+}
+// Compare horizontal whitespace to local type size. Only siblings on a
+// single baseline may form a title, never cells in another column or row.
+function neighbours(left: OcrLine, right: OcrLine) {
+  const gap = right.box.x - left.box.x - left.box.width;
+  return gap <= Math.min(left.box.height, right.box.height);
+}
+
+// A footer can contain multiple controls and real settlement fields.
+// Only compact a continuous title, preserving the other cells for KV parsing.
+function* segments(row: OcrLine[], grammar: Grammar, footerRow: boolean) {
+  let start = 0;
+  if (footerRow) {
+    for (let i = 0; i < row.length;) {
+      const first = i++;
+      while (
+        i < row.length &&
+        neighbours(row[i - 1], row[i]) &&
+        !label(row[i].text, grammar.head)
+      )
+        i++;
+      const cells = row.slice(first, i);
+      const text = cells
+        .map((c) => c.text)
+        .join("")
+        .replace(/\s/g, "");
+      if (label(text, grammar.head) || !grammar.action(text)) continue;
+      if (start < first) yield* splitFields(row.slice(start, first), grammar);
+      yield { cells, text };
+      start = i;
+    }
+  }
+  if (start < row.length) yield* splitFields(row.slice(start), grammar);
+}
+
+function* splitFields(row: OcrLine[], grammar: Grammar) {
+  let cells: OcrLine[] = [];
+  let text = "";
+  for (const cell of row) {
+    for (const token of cell.text.split(/\s+/)) {
+      if (text) {
+        const pending = label(text, grammar.head);
+        const open = pending === text;
+        const value = open && grammar.ownsValue(text, token);
+        const last = cells[cells.length - 1];
+        const title =
+          !pending &&
+          last !== cell &&
+          neighbours(last, cell) &&
+          grammar.action(token);
+        if (
+          !value &&
+          !title &&
+          (grammar.action(token) ||
+            grammar.action(text) ||
+            (!open &&
+              (grammar.startsField(token) ||
+                label(token, grammar.head) ||
+                (pending && !neighbours(last, cell)))))
+        ) {
+          yield { cells, text };
+          cells = [];
+          text = "";
+        }
+      }
+      if (cells.at(-1) !== cell) cells.push(cell);
+      else text += " ";
+      text += token;
+    }
+  }
+  yield { cells, text };
+}
+
+// Text-only rows have zero height and preserve adjacency by input order.
+// A section gap ends an empty label's claim on the following baseline.
+export function follows(field: Field, next: Field) {
+  const a = field.sources[field.sources.length - 1].box;
+  const b = next.sources[0].box;
+  const height = Math.max(a.height, b.height);
+  return height === 0 || b.y - a.y - a.height <= 2 * height;
+}
+
+// A key may bind a distant value. Once bound, continuation belongs to
+// the value column, using the most recent source (also for inline KVs).
+export function continuesValue(field: Field, next: Field) {
+  const a = field.sources[field.sources.length - 1];
+  const b = next.sources[0];
+  return follows(field, next) && neighbours(a, b) && neighbours(b, a);
+}
+
+export function bindValue(
+  field: Field,
+  value: string,
+  sources: OcrLine[],
+  masked: boolean,
+) {
+  field.value += value;
+  field.sources.push(...sources);
+  field.masked ||= masked;
+}
+
+export function receiptLayout(
+  rows: OcrLine[],
+  blocked: ReadonlySet<OcrLine>,
+  grammar: Grammar,
+) {
+  const fields: Field[] = [];
+  let column: OcrLine | undefined;
+  let previous: OcrLine | undefined;
+  let detail = false;
+  for (const baseline of baselines(rows)) {
+    const top = baseline[0].box;
+    const footerRow =
+      top.height > 0 &&
+      top.y > 0.78 &&
+      (fields.at(-1)?.zone === "footer" ||
+        (!!previous &&
+          top.y - previous.box.y - previous.box.height > 2 * top.height));
+    for (const { cells, text } of segments(baseline, grammar, footerRow)) {
+      const [left, right] = cells;
+      const masked = cells.some((line) => blocked.has(line));
+      const last = fields.at(-1);
+      const match = label(text, grammar.head);
+      const title = !match && grammar.action(text);
+      const pair =
+        right && !title && right.box.x >= left.box.x + left.box.width - 0.02;
+      const gap = previous
+        ? left.box.y - previous.box.y - previous.box.height
+        : 0;
+      previous = left;
+      const footer = !match && !pair && footerRow;
+      if (
+        last &&
+        !footer &&
+        !match &&
+        !right &&
+        column &&
+        !/\d$/.test(last.value) &&
+        gap < 1.25 * left.box.height &&
+        Math.abs(left.box.x - column.box.x) < 0.055 &&
+        !grammar.startsField(text)
+      ) {
+        bindValue(last, text, cells, masked);
+        continue;
+      }
+      column = pair ? right : undefined;
+      const key = (match ?? (pair ? left.text : "")).replace(/[:\s]+$/, "");
+      const value = text.slice(key.length).replace(/^[:\s]+/, "");
+      if (key && (value || !/成功$/.test(key))) detail = true;
+      fields.push({
+        key,
+        value,
+        zone: footer ? "footer" : detail ? "detail" : "hero",
+        masked,
+        sources: cells,
+        guidance:
+          title && (footer || (right !== undefined && neighbours(left, right))),
+      });
+    }
+  }
+  return fields;
+}
