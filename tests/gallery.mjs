@@ -18,6 +18,24 @@ async function seed() {
       const r = indexedDB.open("WorthIt");
       r.onsuccess = () => resolve(r.result);
     });
+    // A decoded landscape cover and missing covers share the same slot.
+    const canvas = document.createElement("canvas");
+    canvas.width = 400;
+    canvas.height = 240;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#233258";
+    ctx.fillRect(0, 0, 400, 240);
+    ctx.strokeStyle = "#bed4ff";
+    ctx.lineWidth = 14;
+    ctx.beginPath();
+    ctx.arc(200, 123, 78, Math.PI, 2 * Math.PI);
+    ctx.stroke();
+    ctx.fillStyle = "#99b5ff";
+    for (const x of [113, 247]) {
+      ctx.beginPath();
+      ctx.roundRect(x, 114, 40, 80, 16);
+      ctx.fill();
+    }
     const tx = db.transaction("items", "readwrite");
     for (const [i, name] of [
       "极简相机",
@@ -53,6 +71,7 @@ async function seed() {
         updatedAt: 1,
         ...(i === 1
           ? {
+              imageDataUrl: canvas.toDataURL(),
               currentPrice: 116000,
               tags: ["一", "二", "三", "四", "五"],
               note: "备注示例",
@@ -197,6 +216,10 @@ try {
         };
         const box = await measure();
         console.log(width, theme, scale, JSON.stringify(box));
+        await card
+          .nth(1)
+          .locator("img")
+          .evaluate((img) => img.decode());
         await shot("home");
         assert.equal(box.cols, scale === 200 ? 1 : 2);
         assert.deepEqual(box.heights, Array(6).fill(scale === 200 ? 162 : 190));
@@ -237,6 +260,7 @@ try {
         assert.equal(await page.locator(".detail .tagPanel small").count(), 5);
         await tap("返回");
         await tap("统计");
+        await page.evaluate(() => scrollTo(0, 0));
         await shot("stats");
         await tap("统计筛选");
         await tap("送女朋友");

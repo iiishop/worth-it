@@ -11,6 +11,7 @@ try {
     [390, 844, "debit"],
     [412, 915, "debit"],
     [360, 780, "uncategorized"],
+    [320, 480, "detached"],
     [320, 480, "payment"],
     [360, 780, "manual-refund", ["当前状态 支付成功（已退款）"]],
     [390, 844, "refund", ["当前状态 已退至原支付方式"]],
@@ -149,7 +150,8 @@ try {
           }
           if (method === "recognizeText")
             return new Promise((resolve) =>
-              window.jobs.push((photo, quantity = 1, rows) =>
+              // One blank line between related rows. A three-line gap denotes a separate section.
+              window.jobs.push((photo, quantity = 1, rows, pitch = 0.12) =>
                 resolve({
                   imageWidth: 480,
                   imageHeight: 800,
@@ -170,7 +172,7 @@ try {
                         text,
                         box: {
                           x: 0.35,
-                          y: 0.1 + i * 0.12,
+                          y: 0.1 + i * pitch,
                           width: 0.45,
                           height: 0.03,
                         },
@@ -359,15 +361,20 @@ try {
         await page.waitForFunction((n) => window.jobs.length === n + 1, index);
         await page.evaluate(
           ({ index, status }) =>
-            window.jobs[index](false, 1, [
-              "支付宝",
-              "账单详情",
-              ...status,
-              "实付 ¥18.50",
-              "商户全称",
-              "示例咖啡店",
-              "付款时间 2026-02-03 09:05",
-            ]),
+            window.jobs[index](
+              false,
+              1,
+              [
+                "支付宝",
+                "账单详情",
+                ...status,
+                "实付 ¥18.50",
+                "商户全称",
+                "示例咖啡店",
+                "付款时间 2026-02-03 09:05",
+              ],
+              0.06,
+            ),
           { index, status },
         );
         await page
@@ -423,32 +430,35 @@ try {
       await page.close();
       continue;
     }
-    if (swap === "payment" || swap === "takeout") {
+    if (swap === "payment" || swap === "takeout" || swap === "detached") {
       if (width === 320)
         await page.addStyleTag({ content: "html{font-size:200%!important}" });
       await page.waitForFunction(() => window.jobs?.length === 1);
-      const coffee = swap === "payment";
+      const coffee = swap !== "takeout";
       await page.evaluate(
-        (rows) => window.jobs[0](false, 1, rows),
-        coffee
-          ? [
-              "微信支付",
-              "账单详情",
-              "当前状态 支付成功",
-              "-18.50",
-              "商户全称",
-              "示例咖啡店",
-              "付款时间：2026年2月3日 09:05:30",
-            ]
-          : [
-              "美团外卖",
-              "店铺：示例餐厅",
-              "招牌牛肉面 ×1",
-              "优惠 ¥5",
-              "实付 ¥22.50",
-              "下单时间",
-              "2026-02-03 12:15",
-            ],
+        ({ rows, pitch }) => window.jobs[0](false, 1, rows, pitch),
+        {
+          pitch: swap === "detached" ? 0.12 : 0.06,
+          rows: coffee
+            ? [
+                "微信支付",
+                "账单详情",
+                "当前状态 支付成功",
+                "-18.50",
+                "商户全称",
+                "示例咖啡店",
+                "付款时间：2026年2月3日 09:05:30",
+              ]
+            : [
+                "美团外卖",
+                "店铺：示例餐厅",
+                "招牌牛肉面 ×1",
+                "优惠 ¥5",
+                "实付 ¥22.50",
+                "下单时间",
+                "2026-02-03 12:15",
+              ],
+        },
       );
       await field("time").waitFor();
       assert.equal(
@@ -459,6 +469,19 @@ try {
         await field("time").inputValue(),
         coffee ? "09:05" : "12:15",
       );
+      if (swap === "detached") {
+        assert.equal(await field("name").inputValue(), "");
+        assert.equal(
+          await page
+            .locator('[aria-label="场景"] [aria-pressed=true]')
+            .innerText(),
+          "其他",
+        );
+        assert.deepEqual(errors, []);
+        console.log("Detached text does not supply merchant or scene");
+        await page.close();
+        continue;
+      }
       assert.equal(
         await page
           .getByRole("button", {
