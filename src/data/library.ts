@@ -33,11 +33,12 @@ import {
 import type { CachedYear } from "../services/cnHolidaySync";
 import {
   engineSchema,
+  changeRenewal,
   type Posting,
   type RecurringChargeRecord,
   type PayRun,
 } from "../domain/recurring";
-import { scanDue, type Lookup } from "./posting";
+import { scanDue, trialDue, type Lookup } from "./posting";
 import { shanghaiDate } from "../domain/civil";
 import Dexie, { type Table } from "dexie";
 import { z } from "zod";
@@ -201,7 +202,20 @@ const backup = z
   }, "重复记录、分类或归属引用无效或内置记录已改变");
 
 function parseBackup(json: string) {
-  return backup.parse(JSON.parse(json));
+  const data = backup.parse(JSON.parse(json));
+  if (data.version === 6) {
+    const { charges, payRuns, postings } = data.engine;
+    const { invalid } = trialDue(
+      shanghaiDate(Date.now()),
+      data.settings.baseCurrency,
+      data.fxCache,
+      charges,
+      payRuns,
+      new Set(postings.map((p) => p.periodKey)),
+    );
+    if (invalid.length) throw RangeError("备份自动记账金额超出范围");
+  }
+  return data;
 }
 
 type LocalInput<T> = T extends unknown
@@ -384,6 +398,19 @@ export class Library extends Dexie {
   }
   historyStats(input: Parameters<typeof historyStats>[1]) {
     return historyStats(this.tagAffinity, input);
+  }
+  async setChargeActive(
+    id: string,
+    active: boolean,
+    effective = shanghaiDate(Date.now()),
+  ) {
+    return this.transaction("rw", this.charges, async () => {
+      const rule = await this.charges.get(id);
+      if (!rule) throw Error("计划不存在");
+      const next = changeRenewal(rule, active, effective);
+      await this.charges.put(next);
+      return next;
+    });
   }
   async initialize(lookup?: Lookup) {
     await this.transaction("rw", this.categories, this.settings, async () => {

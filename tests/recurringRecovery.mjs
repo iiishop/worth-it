@@ -15,13 +15,11 @@ export async function recurringRecovery(browser, url) {
   const button = (name) =>
     page.getByRole("button", { name, exact: true }).last();
   const load = async (snapshot) =>
-    page
-      .locator(".preferences input[type=file]")
-      .setInputFiles({
-        name: "same.json",
-        mimeType: "application/json",
-        buffer: Buffer.from(JSON.stringify(snapshot)),
-      });
+    page.locator(".preferences input[type=file]").setInputFiles({
+      name: "same.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(snapshot)),
+    });
   const restore = async (snapshot) => {
     await load(snapshot);
     await button("确认替换本机数据").click();
@@ -72,6 +70,15 @@ export async function recurringRecovery(browser, url) {
       rateToBase: "7",
     },
   ];
+  await load({
+    ...backup,
+    engine: {
+      ...backup.engine,
+      charges: [{ ...rule, amountMinor: 2_000_000_000_000_000 }],
+    },
+  });
+  await page.getByText("无法恢复，本机数据未更改 · 重选文件").waitFor();
+  assert.equal(await button("确认替换本机数据").count(), 0);
   await restore(backup);
   const amount = await cost();
   const days = new Date(
@@ -89,6 +96,11 @@ export async function recurringRecovery(browser, url) {
       req.onerror = () => reject(req.error);
     });
     const tx = db.transaction("charges", "readwrite");
+    tx.objectStore("charges").add({
+      ...rule,
+      id: "overflow",
+      amountMinor: 2_000_000_000_000_000,
+    });
     tx.objectStore("charges").add({
       ...rule,
       id: "old",

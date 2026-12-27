@@ -86,6 +86,15 @@ export function convert(
     scale(currency),
   );
 }
+// Scope recovery to numeric validation. Never catch lookup or storage errors.
+export function tryConvert(amount: number, lock: Locked) {
+  try {
+    return convert(amount, lock);
+  } catch (error) {
+    if (error instanceof z.ZodError) return undefined;
+    throw error;
+  }
+}
 export function purchase(row: Locked & { purchasePrice: number }) {
   return convert(row.purchasePrice, row);
 }

@@ -6,7 +6,7 @@ import {
   flowAmount,
   type CashFlowRecord,
 } from "../domain/cashflow";
-import { convert, type Currency } from "../domain/currency";
+import { tryConvert, type Currency, type FxRecord } from "../domain/currency";
 import {
   chargeSchema,
   currentDue,
@@ -15,6 +15,7 @@ import {
   dailyLivingCost,
   periodKey,
   paySchema,
+  type PayRun,
   postingSchema,
   share,
   type Quote,
@@ -40,155 +41,187 @@ function tables(db: Library) {
     db.categories,
   ];
 }
+// Preview, replacement and live posting all evaluate the same immutable
+// snapshot. Only scanDue owns a database transaction or performs writes.
+export function trialDue(
+  today: string,
+  baseCurrency: Currency,
+  rates: FxRecord[],
+  charges: RecurringChargeRecord[],
+  payRuns: PayRun[],
+  seen: Set<string>,
+  lookup?: Lookup,
+) {
+  function lock(
+    currency: Currency,
+    minor: number,
+    date: string,
+  ): Quote | undefined {
+    if (currency === baseCurrency)
+      return {
+        baseCurrency,
+        fxRateToBase: "1",
+        source: "同币",
+        date,
+        manual: false,
+      };
+    const supplied = lookup?.(currency, minor, date, baseCurrency);
+    if (
+      supplied &&
+      supplied.baseCurrency === baseCurrency &&
+      supplied.date <= date
+    )
+      return supplied;
+    const cached = rates.find(
+      (r) =>
+        r.currency === currency &&
+        r.baseCurrency === baseCurrency &&
+        r.date <= date,
+    );
+    if (cached)
+      return {
+        baseCurrency,
+        fxRateToBase: cached.rateToBase,
+        source: "ECB",
+        date: cached.date,
+        manual: false,
+      };
+  }
+
+  const rows: Posting[] = [],
+    flows: CashFlowRecord[] = [],
+    pending: string[] = [],
+    invalid: string[] = [];
+  let missingToday = false;
+  for (const r of charges) {
+    // Older versions could persist impossible dates. Leave the rule intact
+    // for repair and keep the rest of the library available.
+    if (!chargeSchema.safeParse(r).success) {
+      invalid.push(r.id);
+      missingToday = true;
+      continue;
+    }
+    for (const p of periods(r, today)) {
+      const key = periodKey("charge", r.id, p.date);
+      if (seen.has(key)) continue;
+      const fx = p.skipped
+        ? undefined
+        : lock(r.currency, p.amountMinor, p.date);
+      const converted = fx
+        ? tryConvert(p.amountMinor, { currency: r.currency, ...fx })
+        : undefined;
+      if (fx && converted === undefined) {
+        invalid.push(key);
+        if (today < p.end) missingToday = true;
+        continue;
+      }
+      if (!p.skipped && (!r.autoPost || !fx)) {
+        pending.push(key);
+        if (today < p.end) missingToday = true;
+        continue;
+      }
+      const amount = converted === undefined ? 0 : share(converted, r.shareBps);
+      rows.push(
+        postingSchema.parse({
+          ...p,
+          sourceId: r.id,
+          periodKey: key,
+          kind: "charge",
+          currency: r.currency,
+          fx,
+          shareBps: r.shareBps,
+          amount,
+        }),
+      );
+      if (fx)
+        flows.push(
+          cashFlowSchema.parse({
+            id: "auto:" + key,
+            periodKey: key,
+            direction: "living",
+            category: "recurring",
+            date: p.date,
+            ownerId: r.ownerId,
+            tags: r.tags ?? [],
+            note: r.name + " · 自动记录，未核销",
+            amountCents: p.amountMinor,
+            shareBps: r.shareBps,
+            currency: r.currency,
+            baseCurrency,
+            fxRateToBase: fx.fxRateToBase,
+          }),
+        );
+    }
+  }
+  for (const raw of payRuns) {
+    const run = paySchema.parse(raw);
+    if (!run.confirmed || run.date > today) continue;
+    for (const kind of ["salary", "fund"] as const) {
+      const key = periodKey(kind, run.id),
+        amount = kind === "fund" ? run.fund : run.net;
+      if (!amount || seen.has(key)) continue;
+      if (kind === "salary") {
+        const fx = lock("CNY", amount, run.date);
+        if (!fx) {
+          pending.push(key);
+          continue;
+        }
+        if (tryConvert(amount, { currency: "CNY", ...fx }) === undefined) {
+          invalid.push(key);
+          continue;
+        }
+        flows.push(
+          cashFlowSchema.parse({
+            id: "auto:" + key,
+            periodKey: key,
+            direction: "income",
+            category: "salary",
+            date: run.date,
+            ownerId: "self",
+            tags: [],
+            amountCents: amount,
+            currency: "CNY",
+            baseCurrency,
+            fxRateToBase: fx.fxRateToBase,
+          }),
+        );
+      }
+      rows.push({
+        kind,
+        periodKey: key,
+        amount,
+        sourceId: run.id,
+        date: run.date,
+      });
+    }
+  }
+  return { rows, flows, pending, invalid, missingToday };
+}
 export function scanDue(db: Library, today: string, lookup?: Lookup) {
   day.parse(today);
   return db.transaction("rw", tables(db), async () => {
     const { baseCurrency } = await db.preferences();
     const rates = await db.fxCache.toArray();
-    function lock(
-      currency: Currency,
-      minor: number,
-      date: string,
-    ): Quote | undefined {
-      if (currency === baseCurrency)
-        return {
-          baseCurrency,
-          fxRateToBase: "1",
-          source: "同币",
-          date,
-          manual: false,
-        };
-      const supplied = lookup?.(currency, minor, date, baseCurrency);
-      if (
-        supplied &&
-        supplied.baseCurrency === baseCurrency &&
-        supplied.date <= date
-      )
-        return supplied;
-      const cached = rates.find(
-        (r) =>
-          r.currency === currency &&
-          r.baseCurrency === baseCurrency &&
-          r.date <= date,
-      );
-      if (cached)
-        return {
-          baseCurrency,
-          fxRateToBase: cached.rateToBase,
-          source: "ECB",
-          date: cached.date,
-          manual: false,
-        };
-    }
-    const seen = new Set(await db.postings.toCollection().primaryKeys());
-    const rows: Posting[] = [],
-      flows: CashFlowRecord[] = [],
-      pending: string[] = [],
-      invalid: string[] = [];
-    let missingToday = false;
-    for (const r of await db.charges.toArray()) {
-      // Older versions could persist impossible dates. Leave the rule intact
-      // for repair and keep the rest of the library available.
-      if (!chargeSchema.safeParse(r).success) {
-        invalid.push(r.id);
-        missingToday = true;
-        continue;
-      }
+    const charges = await db.charges.toArray();
+    for (const r of charges) {
       if (
         !(await db.owners.get(r.ownerId)) ||
         (r.categoryId && !(await db.categories.get(r.categoryId)))
       )
         throw Error("扣费计划归属或分类不存在");
-      for (const p of periods(r, today)) {
-        const key = periodKey("charge", r.id, p.date);
-        if (seen.has(key)) continue;
-        const fx = p.skipped
-          ? undefined
-          : lock(r.currency, p.amountMinor, p.date);
-        if (!p.skipped && (!r.autoPost || !fx)) {
-          pending.push(key);
-          if (today < p.end) missingToday = true;
-          continue;
-        }
-        const amount = fx
-          ? share(
-              convert(p.amountMinor, { currency: r.currency, ...fx }),
-              r.shareBps,
-            )
-          : 0;
-        rows.push(
-          postingSchema.parse({
-            ...p,
-            sourceId: r.id,
-            periodKey: key,
-            kind: "charge",
-            currency: r.currency,
-            fx,
-            shareBps: r.shareBps,
-            amount,
-          }),
-        );
-        if (fx)
-          flows.push(
-            cashFlowSchema.parse({
-              id: "auto:" + key,
-              periodKey: key,
-              direction: "living",
-              category: "recurring",
-              date: p.date,
-              ownerId: r.ownerId,
-              tags: r.tags ?? [],
-              note: r.name + " · 自动记录，未核销",
-              amountCents: p.amountMinor,
-              shareBps: r.shareBps,
-              currency: r.currency,
-              baseCurrency,
-              fxRateToBase: fx.fxRateToBase,
-            }),
-          );
-      }
     }
-    for (const raw of await db.payRuns.toArray()) {
-      const run = paySchema.parse(raw);
-      if (!run.confirmed || run.date > today) continue;
-      for (const kind of ["salary", "fund"] as const) {
-        const key = periodKey(kind, run.id),
-          amount = kind === "fund" ? run.fund : run.net;
-        if (!amount || seen.has(key)) continue;
-        if (kind === "salary") {
-          const fx = lock("CNY", amount, run.date);
-          if (!fx) {
-            pending.push(key);
-            continue;
-          }
-          flows.push(
-            cashFlowSchema.parse({
-              id: "auto:" + key,
-              periodKey: key,
-              direction: "income",
-              category: "salary",
-              date: run.date,
-              ownerId: "self",
-              tags: [],
-              amountCents: amount,
-              currency: "CNY",
-              baseCurrency,
-              fxRateToBase: fx.fxRateToBase,
-            }),
-          );
-        }
-        rows.push({
-          kind,
-          periodKey: key,
-          amount,
-          sourceId: run.id,
-          date: run.date,
-        });
-      }
-    }
+    const { rows, flows, ...report } = trialDue(
+      today,
+      baseCurrency,
+      rates,
+      charges,
+      await db.payRuns.toArray(),
+      new Set(await db.postings.toCollection().primaryKeys()),
+      lookup,
+    );
     await db.cashFlows.bulkAdd(flows);
     await db.postings.bulkAdd(rows);
-    return { added: rows.length, pending, invalid, missingToday };
+    return { added: rows.length, ...report };
   });
 }
 

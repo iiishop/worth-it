@@ -22,6 +22,10 @@ const chargeFields = z
     step: z.int().positive().optional(),
     autoPost: z.boolean(),
     active: z.boolean(),
+    // Nominal dates in [from,until) do not renew. An open interval is last.
+    pauses: z
+      .array(z.strictObject({ from: day, until: day.optional() }))
+      .optional(),
     skip: z.array(day),
     remindDays: z.int().min(1).max(3).optional(),
     prices: z
@@ -35,15 +39,64 @@ const chargeFields = z
       (!r.prices ||
         r.prices.every((p, i, a) => p.from > (i ? a[i - 1].from : r.firstDue))),
   );
-export type RecurringChargeRecord = z.infer<typeof chargeFields>;
-export const chargeSchema = chargeFields.refine((rule) => {
-  // The range is half-open. The first service end must be a valid ISO day too.
-  try {
-    return dueDate(rule, 1) > rule.firstDue;
-  } catch {
-    return false;
+function validPauses(rule: z.infer<typeof chargeFields>) {
+  const history = rule.pauses;
+  if (!history?.length) return true;
+  let last: string | undefined = "";
+  for (const pause of history) {
+    if (
+      last === undefined ||
+      pause.from < last ||
+      (pause.until !== undefined && pause.until <= pause.from)
+    )
+      return false;
+    last = pause.until;
   }
-}, "下一期日期超出可记录范围");
+  return (last !== undefined) === rule.active;
+}
+export type RecurringChargeRecord = z.infer<typeof chargeFields>;
+export const chargeSchema = chargeFields
+  .refine(validPauses, "停用区间无效")
+  .refine((rule) => {
+    // The range is half-open. The first service end must be a valid ISO day too.
+    try {
+      return dueDate(rule, 1) > rule.firstDue;
+    } catch {
+      return false;
+    }
+  }, "下一期日期超出可记录范围");
+export function changeRenewal(
+  rule: RecurringChargeRecord,
+  active: boolean,
+  effective: string,
+) {
+  day.parse(effective);
+  const pauses = [...(rule.pauses ?? [])];
+  const last = pauses.at(-1);
+  if (last && effective < (last.until ?? last.from))
+    throw RangeError("停续日期早于上次变更");
+  if (active === rule.active) return rule;
+  if (!active) pauses.push({ from: effective });
+  else if (last) {
+    if (last.from === effective) pauses.pop();
+    else pauses[pauses.length - 1] = { ...last, until: effective };
+  }
+  return chargeSchema.parse({ ...rule, active, pauses });
+}
+
+// Without a historical effective date, only the observed day and future
+// renewals are known to be disabled. Never cancel earlier unsettled periods.
+function renewalState(rule: RecurringChargeRecord, date: string, asOf: string) {
+  if (rule.skip.includes(date)) return "skipped";
+  if (!rule.pauses?.length && !rule.active)
+    return date >= asOf ? "skipped" : "held";
+  // The interval itself persists a pause. A skip receipt would survive a same-day resume.
+  return rule.pauses?.some(
+    (p) => date >= p.from && (!p.until || date < p.until),
+  )
+    ? "held"
+    : "due";
+}
 export const paySchema = z.strictObject({
   id,
   date: day,
@@ -83,7 +136,7 @@ export function dueDate(rule: RecurringChargeRecord, index: number) {
 }
 // Look up one service period in constant time for the live dashboard.
 export function currentDue(rule: RecurringChargeRecord, today: string) {
-  if (!rule.active || today < rule.firstDue) return;
+  if (today < rule.firstDue) return;
   const { days, months } = interval(rule);
   const month = (d: string) =>
     Number(d.slice(0, 4)) * 12 + Number(d.slice(5, 7));
@@ -96,15 +149,18 @@ export function currentDue(rule: RecurringChargeRecord, today: string) {
   const date = candidate > today ? dueDate(rule, index - 1) : candidate;
   if (
     (rule.endInclusive && date > rule.endInclusive) ||
-    rule.skip.includes(date)
+    renewalState(rule, date, today) !== "due"
   )
     return;
   return date;
 }
-export function* periods(input: RecurringChargeRecord, through: string) {
+export function* periods(
+  input: RecurringChargeRecord,
+  through: string,
+  asOf = through,
+) {
   const rule = chargeSchema.parse(input);
 
-  const skip = new Set(rule.skip);
   let date = rule.firstDue;
   for (
     let i = 1;
@@ -115,14 +171,16 @@ export function* periods(input: RecurringChargeRecord, through: string) {
     const amountMinor =
       rule.prices?.filter((p) => p.from <= date).at(-1)?.amountMinor ??
       rule.amountMinor;
-    yield { date, end, skipped: !rule.active || skip.has(date), amountMinor };
+    const state = renewalState(rule, date, asOf);
+    if (state !== "held")
+      yield { date, end, skipped: state === "skipped", amountMinor };
     date = end;
   }
 }
 export function reminders(rules: RecurringChargeRecord[], today: string) {
   return rules
     .flatMap((r) =>
-      Array.from(periods(r, plusDays(today, r.remindDays ?? 3)))
+      Array.from(periods(r, plusDays(today, r.remindDays ?? 3), today))
         .filter((p) => p.date > today && !p.skipped)
         .map((p) => ({ ...p, id: r.id, name: r.name })),
     )
