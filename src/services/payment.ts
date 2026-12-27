@@ -286,7 +286,14 @@ function settledAmount(
     }
     const parts = priceParts(raw);
     const cents = toFen(parts.digits);
-    if (cents !== undefined || (label && (parts.markerOnly || parts.digits)))
+    // A visible amount field establishes its tier before OCR resolves the value.
+    // A bare success heading, however, is not an amount field.
+    if (
+      label?.[1] ||
+      label?.[2] ||
+      cents !== undefined ||
+      (label && (parts.markerOnly || parts.digits))
+    )
       target.push({ cents: cents ?? null, parts });
   }
 
