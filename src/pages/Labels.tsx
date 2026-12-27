@@ -62,17 +62,8 @@ export function OwnerChoice({
     />
   );
 }
-export function Labels({
-  item,
-  today,
-  detail = false,
-}: {
-  item: ItemRecord;
-  today: string;
-  detail?: boolean;
-}) {
+export function Labels({ item }: { item: ItemRecord }) {
   const owner = useContext(Display).owners.find((o) => o.id === item.ownerId);
-  const v = computeItemValuation(item, today);
   return (
     <>
       {item.isReceivedGift && (
@@ -81,41 +72,42 @@ export function Labels({
           {item.giftFrom ? item.giftFrom + "送的" : "收到的礼物"}
         </small>
       )}
-      {owner && (detail || owner.id !== "self") && (
+      {owner && (
         <small className="owner">
           <Owner row={owner} />
         </small>
       )}
-      {v && detail && (
-        <small className="value">
-          {v.retentionRate === null
-            ? "保值 — · 差额 "
-            : v.priceDeltaCents > 0
-              ? "买值了 · 省 "
-              : v.priceDeltaCents === 0
-                ? "持平 "
-                : "折旧 "}
-          <Money value={Math.abs(v.priceDeltaCents)} />{" "}
-          {v.retentionRate !== null &&
-            " · 保值 " + Number(v.retentionRate.toFixed(1)) + "%"}
-          {detail && item.status === "active" && (
-            <span className="depreciation">
-              估算折旧 <Money value={v.depreciationCostCents} />
-            </span>
-          )}
-        </small>
-      )}
-      {!detail && !!item.tags.length && (
-        <span className="tagLine">
-          {item.tags.slice(0, detail ? undefined : 2).map((t) => (
-            <small key={t}>#{t}</small>
-          ))}
-          {!detail && item.tags.length > 2 && (
-            <small>+{item.tags.length - 2}</small>
-          )}
-        </span>
-      )}
     </>
+  );
+}
+export function Valuation({
+  item,
+  today,
+}: {
+  item: ItemRecord;
+  today: string;
+}) {
+  const v = computeItemValuation(item, today);
+  return (
+    v && (
+      <small className="value">
+        {v.retentionRate === null
+          ? "保值 — · 差额 "
+          : v.priceDeltaCents > 0
+            ? "买值了 · 省 "
+            : v.priceDeltaCents === 0
+              ? "持平 "
+              : "折旧 "}
+        <Money value={Math.abs(v.priceDeltaCents)} />{" "}
+        {v.retentionRate !== null &&
+          " · 保值 " + Number(v.retentionRate.toFixed(1)) + "%"}
+        {item.status === "active" && (
+          <span className="depreciation">
+            估算折旧 <Money value={v.depreciationCostCents} />
+          </span>
+        )}
+      </small>
+    )
   );
 }
 export function useRecommendations(d: Draft) {

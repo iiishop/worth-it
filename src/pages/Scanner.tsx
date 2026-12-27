@@ -44,7 +44,7 @@ export function Scanner({
   cover,
 }: {
   cover: React.ReactNode;
-  linkEntry: React.ReactNode;
+  linkEntry: null | ((close: () => void) => React.ReactNode);
   d: Draft;
   set: Dispatch<SetStateAction<Draft>>;
   inbox: Inbox;
@@ -174,7 +174,7 @@ export function Scanner({
         mode === "photo"
           ? parseOrderScreenshot({ ...raw, lines: [] })
           : original;
-      const currency = d.base?.currency ?? d.baseCurrency;
+      const currency = d.currency;
       const price = screenshotPrice(result, currency);
       if (mode === "order" && original.recognitionMode === "product_photo") {
         result.recognitionMode = "order_screenshot";
@@ -268,7 +268,11 @@ export function Scanner({
     }
   }
   useLayoutEffect(() => {
-    cancelRef.current = cancelScan;
+    cancelRef.current = () => {
+      cancelScan();
+      stage(undefined);
+      tell("");
+    };
     if (inbox.initial) {
       void start(inbox.initial.dataUrl);
       inbox.release();
@@ -372,16 +376,18 @@ export function Scanner({
           }}
         >
           <ScanLine size={20} />
-          订单截图 / 拍物识图
+          导入链接或图片
         </button>
-        {linkEntry}
+
         <small>
           {native
             ? "纯本地离线识别，截图不离开手机"
             : "离线识图仅限 Android · 网页可选封面并手填"}
         </small>
         {choose && (
-          <Actions title="选择识图方式" close={() => pick(false)}>
+          <Actions title="导入链接或图片" close={() => pick(false)}>
+            {linkEntry?.(() => pick(false))}
+            <h2>订单截图 / 拍物识图</h2>
             {native ? (
               <div className="stack">
                 <label className="upload">

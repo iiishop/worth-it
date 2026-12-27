@@ -1,3 +1,4 @@
+import { chineseDate } from "../components/Parts";
 import { useContext, useState, useRef, useEffect } from "react";
 import { motion } from "motion/react";
 import {
@@ -138,13 +139,20 @@ export function Cycle({
   const summary = (
     <>
       <div className="batchTitle">
-        {open && <Cover category={item.categoryId} image={item.imageDataUrl} />}
+        {open && (
+          <Cover
+            anchor="photo"
+            category={item.categoryId}
+            image={item.imageDataUrl}
+          />
+        )}
         <div>
-          {open && <b>{item.name}</b>}
+          {open && <b data-anchor="title">{item.name}</b>}
           <small>
             {owner} · {item.quantity || "一批"}
           </small>
           <motion.strong
+            data-anchor={c.days ? "metric" : undefined}
             key={String(done)}
             style={{ display: "block" }}
             initial={
@@ -174,11 +182,11 @@ export function Cycle({
         )}
       </div>
       <small className="between">
-        {item.purchaseDate}{" "}
+        {chineseDate(item.purchaseDate)}{" "}
         <span>
           {average ? "通常 " + Number(average.toFixed(1)) + " 天" : ""}
         </span>
-        {item.status === "finished" ? item.finishedDate : "今天"}
+        {item.status === "finished" ? chineseDate(item.finishedDate) : "今天"}
       </small>
     </>
   );
@@ -187,6 +195,8 @@ export function Cycle({
       {open ? (
         <button
           data-item-id={item.id}
+          data-anchor="surface"
+          data-source="batches"
           className="batchMain"
           onClick={() => open(item.id)}
         >
@@ -344,11 +354,11 @@ export function JournalDetail({
         <Money currency={item.currency} value={item.purchasePrice} />
       </div>
       <p>
-        {item.purchaseDate}{" "}
+        {chineseDate(item.purchaseDate)}{" "}
         {item.itemKind === "instant" && (item.occurredTime ?? "时间未记")}
       </p>
       {item.storeName && <p>{item.storeName}</p>}
-      <Labels item={item} today={today} detail />
+      <Labels item={item} />
       {item.itemKind === "consumable" && (
         <Cycle {...{ item, today, action, items, busy }} />
       )}

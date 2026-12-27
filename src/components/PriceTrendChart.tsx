@@ -8,7 +8,7 @@ import { localDay } from "../domain/cost";
 import { summarizePriceTrend, type PricePoint } from "../domain/priceHistory";
 import { pulse } from "../services/haptics";
 import { useQuiet } from "../theme/motion";
-import { Display } from "./Parts";
+import { Display, chineseDate } from "./Parts";
 import "./priceTrend.css";
 
 const labels = {
@@ -48,7 +48,7 @@ export function PriceTrendChart({
   const current = history[index];
   const delta = current.priceCents - purchasePriceCents;
   const description = [
-    localDay(new Date(current.recordedAt)),
+    chineseDate(localDay(new Date(current.recordedAt))),
     labels[current.source],
     money(current.priceCents),
     delta === 0

@@ -142,7 +142,9 @@ try {
       await field("current").fill("199");
       await click("保存");
       await page.locator(".card .gift").waitFor();
-      await click("切换昼夜");
+      await click("设置");
+      await click("浅色");
+      await click("物品");
       await click("账本");
       await shot("light-timeline");
       await click("极速记一笔");

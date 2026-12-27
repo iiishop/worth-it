@@ -12,7 +12,7 @@ import {
 } from "../domain/cost";
 import { pulse } from "../services/haptics";
 import { useQuiet, controlSpring } from "../theme/motion";
-import { OwnerChoice } from "./Labels";
+import { ranges, type Range } from "./StatsFilter";
 import type { Snapshot } from "./Home";
 import { type Kind, kinds } from "./Quick";
 import type { ItemRecord } from "../domain/model";
@@ -21,7 +21,6 @@ const sections = [
   ["consumable", "消耗品", Milk, 4],
   ["instant", "餐饮与日常", Utensils, 3],
 ] as const;
-type Range = "month" | "year" | "30d" | "all";
 const day = 86400000;
 function periods(start: string, end: string, monthly: boolean) {
   const result: string[] = [];
@@ -44,19 +43,19 @@ export function Living({
   data,
   today,
   owner,
-  selectOwner,
+  range,
+  tag,
   open,
 }: {
   active: boolean;
   data: Snapshot;
   today: string;
   owner: string;
-  selectOwner: (v: string) => void;
+  range: Range;
+  tag: string;
   open: (id: string, source: string) => void;
 }) {
-  const [range, setRange] = useState<Range>("month"),
-    [tag, setTag] = useState(""),
-    [part, expand] = useState(""),
+  const [part, expand] = useState(""),
     [monthly, group] = useState(false),
     [period, pick] = useState(""),
     [category, filter] = useState("");
@@ -68,7 +67,8 @@ export function Living({
   useLayoutEffect(() => {
     pick("");
     filter("");
-  }, [owner]);
+  }, [owner, tag, range]);
+  useLayoutEffect(() => group(range === "year" || range === "all"), [range]);
   if (!active) return null;
   const rows = data.items.filter(
     (i) =>
@@ -151,47 +151,52 @@ export function Living({
   }
   return (
     <div className="stack living">
-      <OwnerChoice
-        all
-        value={owner}
-        select={(v) => {
-          reset();
-          selectOwner(v);
-        }}
-      />
-      <Choice
-        label="总账范围"
-        options={[
-          ["month", "本月"],
-          ["30d", "近 30 天"],
-          ["year", "本年"],
-          ["all", "全部"],
-        ]}
-        value={range}
-        select={(v) => {
-          setRange(v as Range);
-          group(v === "all" || v === "year");
-          reset();
-        }}
-      />
-      {(tag || rows.some((r) => r.tags.length > 0)) && (
-        <Choice
-          label="总账标签"
-          value={tag}
-          select={(v) => {
-            reset();
-            setTag(v);
-          }}
-          options={[
-            ["", "全部标签"],
-            ...Array.from(
-              new Set(rows.flatMap((i) => i.tags)),
-              (t): [string, string] => [t, "#" + t],
+      <small className="scopeLine">
+        {data.owners.find((o) => o.id === owner)?.name ?? "全部归属"} ·{" "}
+        {ranges[range]}
+        {tag && " · #" + tag}
+      </small>
+      <div className="totals">
+        <div>
+          <small>总支出</small>
+          <Money value={spending.totalCents} />
+        </div>
+      </div>
+      <section className="stack ledgerCategories">
+        {" "}
+        <h2>支出分类</h2>
+        {[...spending.categories]
+          .sort((a, b) => b.amount - a.amount)
+          .map((c) => (
+            <button
+              className="line"
+              style={{ backgroundSize: c.basisPoints / 100 + "% 5px" }}
+              key={c.categoryId}
+              aria-pressed={category === c.categoryId}
+              onClick={() => {
+                pulse();
+                pick("");
+                filter(category === c.categoryId ? "" : c.categoryId);
+              }}
+            >
+              {category === c.categoryId && <Check size={18} />}
+              <span>
+                {data.categories.find((r) => r.id === c.categoryId)?.name} ·{" "}
+                {c.basisPoints / 100}%
+              </span>
+              <Money value={c.amount} />
+            </button>
+          ))}
+        {category &&
+          visible.map((i) =>
+            row(
+              i,
+              i.purchaseDate,
+              <Money currency={i.currency} value={i.purchasePrice} />,
             ),
-          ]}
-        />
-      )}
-      <section className="paper sunrise">
+          )}
+      </section>
+      <section className="sunrise">
         <h2>每日开机成本</h2>
         <div className="display">
           <Money value={daily.totalDailyLivingCents} daily />
@@ -382,26 +387,6 @@ export function Living({
             )}
           </div>
         )}
-        <h2>支出分类</h2>
-        {spending.categories.map((c) => (
-          <button
-            className="line"
-            key={c.categoryId}
-            aria-pressed={category === c.categoryId}
-            onClick={() => {
-              pulse();
-              pick("");
-              filter(category === c.categoryId ? "" : c.categoryId);
-            }}
-          >
-            {category === c.categoryId && <Check size={18} />}
-            <span>
-              {data.categories.find((r) => r.id === c.categoryId)?.name} ·{" "}
-              {c.basisPoints / 100}%
-            </span>
-            <Money value={c.amount} />
-          </button>
-        ))}
       </section>
     </div>
   );

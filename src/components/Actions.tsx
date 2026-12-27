@@ -5,10 +5,12 @@ import { pulse } from "../services/haptics";
 
 export function Actions({
   title,
+  dismissLabel = "完成",
   close,
   children,
 }: {
   title: string;
+  dismissLabel?: string;
   close: () => void;
   children: ReactNode;
 }) {
@@ -35,7 +37,7 @@ export function Actions({
               close();
             }}
           >
-            完成
+            {dismissLabel}
           </button>
         </header>
         {children}

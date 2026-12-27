@@ -1,3 +1,4 @@
+import { resale } from "./resale.mjs";
 import { chromium } from "playwright";
 import { preview } from "vite";
 import { readFile } from "node:fs/promises";
@@ -5,6 +6,84 @@ import assert from "node:assert/strict";
 const s = await preview({ preview: { host: "127.0.0.1", port: 0 } }),
   b = await chromium.launch();
 try {
+  await resale(b, s.resolvedUrls.local[0]);
+  // Currency belongs to the draft, including when an earlier lookup finishes late.
+  const fx = await b.newPage({
+    viewport: { width: 320, height: 680 },
+    reducedMotion: "reduce",
+  });
+  fx.setDefaultTimeout(5000);
+  const tap = (name) =>
+    fx.getByRole("button", { name, exact: true }).last().click();
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  await fx.route("https://api.frankfurter.dev/**", async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const code = params.get("base");
+    if (code === "EUR") return route.abort();
+    if (code === "USD") await gate;
+    await route.fulfill({
+      contentType: "text/csv",
+      body:
+        "date,base,quote,rate\n" +
+        params.get("date") +
+        "," +
+        code +
+        ",CNY," +
+        (code === "USD" ? "7" : "0.05"),
+    });
+  });
+  await fx.goto(s.resolvedUrls.local[0]);
+  await fx.evaluate(() => (document.documentElement.style.fontSize = "200%"));
+  await tap("记一物");
+  const unit = fx.getByRole("combobox", { name: "实付币种" });
+  const price = fx.locator("input[name=paid]");
+  await unit.selectOption("EUR");
+  await fx.getByText(/离线估算/).waitFor();
+  const sent = fx.waitForRequest("**/rates.csv?base=USD*");
+  await unit.selectOption("USD");
+  await sent;
+  assert.ok(
+    await fx.getByRole("button", { name: "保存", exact: true }).isDisabled(),
+  );
+  await unit.selectOption("JPY");
+  await fx.getByText(/1 JPY = 0.05 CNY/).waitFor();
+  const finished = fx.waitForResponse("**/rates.csv?base=USD*");
+  release();
+  await finished;
+  await price.fill("123456789.12");
+  await fx.locator("input[name=name]").fill("外币样本");
+  await tap("保存");
+  await fx.getByText(/非负整数日元/).waitFor();
+  await price.fill("2000");
+  await tap("关闭");
+  await fx.locator(".editorHeader").waitFor({ state: "detached" });
+  await tap("继续填写");
+  assert.equal(await unit.inputValue(), "JPY");
+  await fx.getByText(/1 JPY = 0.05 CNY/).waitFor();
+  await fx.waitForTimeout(200);
+  if (process.env.SCREENSHOTS)
+    await fx.screenshot({ path: process.env.SCREENSHOTS + "/fx-320.png" });
+  await tap("保存");
+  await fx.locator(".editorHeader").waitFor({ state: "detached" });
+  await fx.reload();
+  assert.equal(await fx.locator(".cardMetric").textContent(), "¥100.00/天");
+  await fx.locator(".card").click();
+  assert.deepEqual(
+    await fx.locator(".costFacts .money .sr-only").allTextContents(),
+    ["JPY 2000", "¥100.00"],
+  );
+  await fx.getByText(/购入锁定 · 1 JPY = 0.05 CNY/).waitFor();
+  await tap("编辑");
+  assert.equal(await price.inputValue(), "2000");
+  await fx
+    .locator(".amountInput")
+    .getByText(/1 JPY = 0.05 CNY/)
+    .waitFor();
+  await fx.close();
+  console.log(
+    "late USD, JPY validation, draft, reload and locked purchase passed",
+  );
   for (const [base, currency] of [
     ["USD", "USD"],
     ["JPY", "JPY"],
@@ -172,13 +251,11 @@ try {
     },
     { ...usd, id: "batch", name: "合成消耗", itemKind: "consumable" },
   ];
-  await page
-    .locator(".preferences input[type=file]")
-    .setInputFiles({
-      name: "mixed.json",
-      mimeType: "application/json",
-      buffer: Buffer.from(JSON.stringify(backup)),
-    });
+  await page.locator(".preferences input[type=file]").setInputFiles({
+    name: "mixed.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(backup)),
+  });
   await press("确认替换本机数据");
   await page.locator(".sheet").waitFor({ state: "detached" });
   await page.reload();
@@ -193,6 +270,13 @@ try {
   ]);
   await press("统计");
   await press("总账视角");
+  const categories = page.locator(".ledgerCategories");
+  await categories.getByRole("button", { pressed: false }).first().click();
+  assert.deepEqual(
+    (await amounts(".ledgerCategories")).sort(),
+    ["JPY 620", "JPY 20", "USD 2.00", "USD 2.00"].sort(),
+  );
+  await categories.getByRole("button", { pressed: true }).click();
   await press("消耗品");
   assert.deepEqual(await amounts(".sunrise .display"), ["JPY 310"]);
   assert.deepEqual(await amounts(".sunrise .line"), ["JPY 150", "JPY 150"]);

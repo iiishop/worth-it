@@ -171,20 +171,23 @@ export async function insights(browser, url, width = 390, height = 844) {
   await click("统计");
   const total = () => find(".kpi .sr-only").first().textContent();
   assert.equal(await total(), "$1,500.00");
-  await find(".donut circle")
-    .first()
-    .evaluate((el) =>
-      el.dispatchEvent(new MouseEvent("click", { bubbles: true })),
-    );
+  await find(".shareRow").first().click();
   await page.getByText("60%", { exact: true }).first().waitFor();
-  await capture("ring");
+  await capture("category");
+  await click("统计筛选");
   await click("全部含已出退役");
+  await click("应用");
   assert.equal(await total(), "$2,100.00");
-  assert.equal(await find(".donut .sr-only").textContent(), "$1,500.00");
+  assert.equal(
+    await find(".shareRow[aria-pressed=true] .sr-only").textContent(),
+    "$1,500.00",
+  );
   await click("在物品库查看");
   assert.equal(await find(".card:visible").count(), 2);
   await click("返回统计");
+  await click("统计筛选");
   await click("全部时间");
+  await click("应用");
   await click(year + " 年");
   await click("2 月");
   await page.getByText("本月没有购入记录").waitFor();
