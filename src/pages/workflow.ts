@@ -5,7 +5,15 @@ import type { Library } from "../data/library";
 import { initializePrice, priceFields } from "../services/priceTracker";
 import { historyForItem } from "../domain/priceHistory";
 import { day, isDurable, sameItem, type ItemRecord } from "../domain/model";
-import { convert, formatCurrency, type Currency } from "../domain/currency";
+import {
+  convert,
+  decimal,
+  resaleLock,
+  validLock,
+  formatCurrency,
+  type Currency,
+  type Locked,
+} from "../domain/currency";
 import {
   extractShare,
   type LinkResult,
@@ -89,6 +97,7 @@ export function startDraft(
     note: base?.note ?? "",
     status: base?.status ?? "active",
     end: (base && endDate(base)) || today,
+    refundRate: "",
     refund: amount(
       base?.status === "sold" ? base.resalePrice : undefined,
       base?.status === "sold" ? (base.resaleCurrency ?? currency) : currency,
@@ -250,6 +259,27 @@ export function changesSource(d: Draft) {
   return d.url !== d.source.url && (!d.url || !!publicUrl(d.url));
 }
 
+// A v5 row without a resale amount cannot retain its independent FX rate.
+export function needsRefundRate(d: Draft) {
+  return (
+    d.status === "sold" &&
+    !d.unknown &&
+    d.base?.status === "sold" &&
+    !resaleLock(d.base)
+  );
+}
+
+// The v5 resale field is numeric. Don't silently round a manually entered rate.
+function parseRefundRate(text: string) {
+  const input = text.trim();
+  if (!decimal.safeParse(input).success) return;
+  const rate = Number(input);
+  const normalized = input.includes(".")
+    ? input.replace(/0+$/, "").replace(/\.$/, "")
+    : input;
+  return String(rate) === normalized ? rate : undefined;
+}
+
 export function validate(draft: Draft, today: string) {
   const durable = draft.kind === "durable",
     instant = draft.kind === "instant";
@@ -288,6 +318,11 @@ export function validate(draft: Draft, today: string) {
   const rate =
     d.base?.fxRateToBase ?? (currency === d.baseCurrency ? "1" : d.quote?.rate);
   if (!rate) errors.currency = "请等待汇率更新";
+  const saleRate = needsRefundRate(d)
+    ? parseRefundRate(d.refundRate)
+    : d.base?.status === "sold"
+      ? d.base.resaleFxRateToBase
+      : undefined;
   const item: ItemRecord = {
     currency,
     fxRateToBase: rate ?? "1",
@@ -330,10 +365,7 @@ export function validate(draft: Draft, today: string) {
           resalePrice: d.unknown ? undefined : refund,
           resaleCurrency:
             d.base?.status === "sold" ? d.base.resaleCurrency : undefined,
-          resaleFxRateToBase:
-            !d.unknown && d.base?.status === "sold"
-              ? d.base.resaleFxRateToBase
-              : undefined,
+          resaleFxRateToBase: d.unknown ? undefined : saleRate,
         }
       : d.status === "retired"
         ? { status: "retired", retiredDate: d.end }
@@ -341,24 +373,26 @@ export function validate(draft: Draft, today: string) {
           ? { status: "finished", finishedDate: d.end }
           : { status: "active" }),
   };
-  if (rate && currency !== item.baseCurrency) {
-    for (const [field, value] of [
-      ["paid", price],
-      ["current", current],
-      [
-        "refund",
-        d.status === "sold" && !d.unknown && resaleCurrency === currency
-          ? refund
-          : undefined,
-      ],
-    ] as const) {
-      if (value === undefined) continue;
-      try {
-        convert(value, item);
-      } catch {
-        errors[field] = "折算金额超出范围";
-      }
+  function checkConversion(
+    field: string,
+    value: number | undefined,
+    lock: Locked,
+  ) {
+    if (value === undefined) return;
+    try {
+      convert(value, lock);
+    } catch {
+      errors[field] = "折算金额超出范围";
     }
+  }
+  if (rate && currency !== item.baseCurrency) {
+    checkConversion("paid", price, item);
+    checkConversion("current", current, item);
+  }
+  if (item.status === "sold" && !d.unknown) {
+    const lock = resaleLock(item);
+    if (!lock || !validLock(lock)) errors.refundRate = "请填写有效的售出汇率";
+    else checkConversion("refund", item.resalePrice, lock);
   }
   if (isDurable(item) && !errors.date && !errors.current && !errors.paid) {
     const base = d.base;
@@ -407,7 +441,8 @@ export function validate(draft: Draft, today: string) {
       !errors.paid &&
       !errors.date &&
       !errors.end &&
-      !errors.refund,
+      !errors.refund &&
+      !errors.refundRate,
   };
 }
 

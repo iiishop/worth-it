@@ -45,6 +45,7 @@ import {
   previewShare,
   changesSource,
   needsSourceChoice,
+  needsRefundRate,
   edit,
   recognize,
   statuses,
@@ -87,6 +88,19 @@ export function Settlement({ d, change, today, errors }: Fields) {
                 onChange={(e) => change({ refund: e.target.value })}
               />
               <em>{errors.refund}</em>
+            </label>
+          )}
+          {needsRefundRate(d) && (
+            <label>
+              售出汇率 · 1 {currency} 折合多少 {d.baseCurrency}
+              <input
+                name="refundRate"
+                inputMode="decimal"
+                value={d.refundRate}
+                placeholder="填售出日汇率"
+                onChange={(e) => change({ refundRate: e.target.value })}
+              />
+              <em>{errors.refundRate}</em>
             </label>
           )}
           <label className="row">

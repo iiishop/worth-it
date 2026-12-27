@@ -1,3 +1,4 @@
+import { resale } from "./resale.mjs";
 import { chromium } from "playwright";
 import { preview } from "vite";
 import { readFile } from "node:fs/promises";
@@ -5,6 +6,7 @@ import assert from "node:assert/strict";
 const s = await preview({ preview: { host: "127.0.0.1", port: 0 } }),
   b = await chromium.launch();
 try {
+  await resale(b, s.resolvedUrls.local[0]);
   // Currency belongs to the draft, including when an earlier lookup finishes late.
   const fx = await b.newPage({
     viewport: { width: 320, height: 680 },
