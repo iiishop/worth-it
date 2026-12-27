@@ -1,0 +1,58 @@
+html:has(.detail[data-detail-id]) {
+  overflow: hidden;
+}
+.flightSurface {
+  position: absolute;
+  inset: 0;
+  background: var(--canvas);
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.flightSurface::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--ui-pane);
+  border-radius: inherit;
+  opacity: var(--card-tint, 0);
+}
+[data-flight-source] {
+  visibility: hidden;
+}
+.detail[data-flight] {
+  background: transparent;
+  overflow: hidden;
+}
+.detail[data-flight] [data-flight-target] {
+  transform-origin: 0 0;
+  transform: var(--flight-transform) !important;
+}
+.detail[data-flight] h1[data-flight-target] > span,
+.detail[data-flight] [data-anchor="metric"][data-flight-target] {
+  opacity: var(--flight-alpha, 1) !important;
+}
+.detail[data-flight] > .cover[data-flight-target] {
+  border-radius: var(--flight-radius) !important;
+}
+[data-flight-target] > :is(img, svg) {
+  scale: var(--flight-media);
+}
+.detail[data-flight]
+  :has([data-flight-target])
+  > :not([data-flight-target], :has([data-flight-target])),
+.detail[data-flight]
+  > :not(header, [data-flight-target], :has([data-flight-target])) {
+  opacity: var(--extras) !important;
+  translate: 0 calc((1 - var(--extras)) * 8px);
+}
+.detail[data-flight][data-detail-id] > header {
+  opacity: var(--header) !important;
+  translate: 0 calc((1 - var(--header)) * 8px);
+}
+/* The metric has its own viewport path, independent of the moving stack. */
+.detail[data-flight] > .stack {
+  transform: translateY(var(--flight-clearance, 0px));
+}
+.detail[data-flight] > .stack [data-flight-target] {
+  translate: 0 calc(-1 * var(--flight-clearance, 0px));
+}
