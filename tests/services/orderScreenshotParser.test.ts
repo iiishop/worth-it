@@ -176,7 +176,7 @@ it("never invents missing data", () => {
     ),
   ).toMatchObject({
     name: null,
-    channel: "京东",
+    channel: "京东超市",
     purchasePriceCents: null,
     purchaseDate: null,
     thumbnailCropBox: null,
@@ -430,7 +430,7 @@ it("keeps a verified heading and item regardless of the top margin", () => {
   const read = () =>
     parseOrderScreenshot({ imageWidth: 1000, imageHeight: 1700, lines });
   expect(read()).toMatchObject({
-    channel: "京东",
+    channel: "京东自营",
     name: "合成蓝牙耳机",
     thumbnailCropBox: { x: 0.0255, y: 0.22 },
   });

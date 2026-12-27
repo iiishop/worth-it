@@ -107,7 +107,8 @@ it("keeps an ambiguous delivery block out of all output fields", () => {
     skuSpec: null,
     modelHints: [],
     thumbnailCropBox: null,
-    storeName: "京东自营",
+    // A bare heading before a private block has no item or explicit seller label.
+    storeName: null,
     purchasePriceCents: 8800,
   });
   expect(JSON.stringify(result)).not.toMatch(/幻星|酒店|云朵|A123|未知文字/);

@@ -1,7 +1,7 @@
 import { separateReceipts, reconcileColumn } from "./ocr/settlements";
-import { assemblePrices, priceParts } from "./priceLayout";
+import { amount, priceParts } from "./priceLayout";
 import { isCurrencyMarker, orderCurrency } from "./screenshotPrice";
-import { baselines } from "./receiptLayout";
+import { baselines, linked, sameBaseline } from "./receiptLayout";
 import { recommendTags } from "./tagRecommender";
 import type { BuiltInTag } from "../domain/tagTaxonomy";
 import { parsePayment } from "./payment";
@@ -32,7 +32,27 @@ import type {
   OrderCategoryId,
 } from "./orderScreenshotTypes";
 
-import { annotate, original, benefit, shipping } from "./ocr/evidence";
+import { annotate } from "./ocr/evidence";
+import {
+  original,
+  benefit,
+  shipping,
+  actual,
+  current,
+  offer,
+  total,
+  due,
+  nonTransaction,
+  merchantLabel as store,
+  productLabel,
+  declaration,
+  bareDeclaration,
+  documentUnit,
+  obligation,
+  monetaryRows,
+  completed,
+  prominentQuote,
+} from "./ocr/fields";
 // Project canonical tags onto the smaller set of built-in category IDs.
 // All spelling, alias, accessory and negation rules belong to recommendTags.
 const categoryTags: [OrderCategoryId, BuiltInTag[]][] = [
@@ -95,14 +115,15 @@ export function categoryForName(name: string) {
 }
 const feed =
   /^(?:.*推荐|猜你喜欢|(?:相关|关联|相似)商品|.*特卖|清仓.*折起|来\p{L}+圈)$/u;
-const store = /^(?:店铺|商家|卖家)[:\s]|(?:店|自营|超市|自(?:…|\.{2,}))$/;
 const date = /((?:19|20)\d{2})[-./年](\d{1,2})[-./月](\d{1,2})日?/;
-const paid = /实付(?:款|金额)?|成交价|到手价?|现价|当前价|售价|合计|总计|应付/;
+const paid = new RegExp(
+  [actual, current, offer, total, due].map((r) => r.source).join("|"),
+  "u",
+);
 const discount = new RegExp(
   [original, benefit, shipping, /挂牌|退款/].map((r) => r.source).join("|"),
   "u",
 );
-const amount = /(?:¥\s*(\d[\d,.]*)|(\d[\d,.]*)\s*元)/;
 const controls =
   /商品(?:详情|信息)|单价|^数量|感谢使用|订单|配送|发货|预售|时间|支付|付款|收货|交易|物流|售后|评价|包邮|复制|小票|成功|^详情$|状态|待付|未付|取消|关闭|币种|货币单位|拼单|渠道|平台|帮助|指南|说明/i;
 const skuPrefix =
@@ -134,14 +155,6 @@ const objects: [RegExp, string, OrderCategoryId][] = [
 // A single OCR row can contain several competing amounts. Keep the
 // label with its own value, including when its value wraps to the next row.
 const wrappedLabel = new RegExp("^(" + paid.source + ")[:\\s()]*$");
-const priceBoundary = new RegExp(
-  "(?=" + paid.source + "|" + discount.source + ")",
-  "u",
-);
-function priceFields(text: string) {
-  return text.replace(/免运费/g, "").split(priceBoundary);
-}
-
 function facts(lines: OcrLine[], channel: string | null, rows: OcrLine[]) {
   const dates = [
     "付款时间",
@@ -157,6 +170,7 @@ function facts(lines: OcrLine[], channel: string | null, rows: OcrLine[]) {
   const payments: Payment[] = [];
   let selected: ReturnType<typeof priceParts> | undefined;
   let unresolvedRank = 0;
+  let unbound: OcrLine | undefined;
   let priceRank = 0,
     dateRank = 0;
   let purchaseDate: string | null = null,
@@ -191,34 +205,34 @@ function facts(lines: OcrLine[], channel: string | null, rows: OcrLine[]) {
   // Keep rejected lines as opaque barriers. Geometry and identity survive
   // filtering without making private text available to price extraction.
   const allowed = new Set(lines);
-  const cells = rows.flatMap((row) =>
-    (allowed.has(row) && !date.test(row.text)
-      ? priceFields(row.text)
-      : [""]
-    ).map((text) => ({ text: text.trim(), sources: [row] })),
-  );
-  const role = new RegExp(
-    "^(?:" + paid.source + "|" + discount.source + ")",
-    "u",
-  );
-  for (const { text: field, sources } of assemblePrices(cells, role)) {
+  const cells = monetaryRows(rows, (r) => allowed.has(r) && !date.test(r.text));
+  const principal = prominentQuote(lines, cells);
+  for (const cell of cells) {
+    const { text: field, sources } = cell;
     if (discount.test(field)) continue;
     const key = field.match(paid)?.[0];
     const value = key ? field.slice(key.length) : field;
     const rank = !key
-      ? 1
-      : /合计|总计|应付/.test(key)
+      ? cell === principal
         ? 2
-        : /到手/.test(key)
+        : 1
+      : total.test(key) || due.test(key)
+        ? 2
+        : offer.test(key)
           ? 3
-          : 4;
+          : current.test(key)
+            ? 4
+            : 5;
     // An interrupted label cannot certify a detached fallback amount.
     // Keep the raw observation for review without assigning a currency.
-    if (key && !/\d/.test(value))
+    if (key && !completed.test(field) && !/\d/.test(value)) {
       unresolvedRank = Math.max(unresolvedRank, rank);
+      unbound = sources[0];
+    }
+    if (!key && unbound && sameBaseline(unbound, sources[0])) continue;
     const m = value.match(amount);
     const parts = priceParts(value);
-    const raw = m?.[1] ?? m?.[2] ?? parts.digits;
+    const raw = parts.digits ?? m?.[1] ?? m?.[2];
     const cents = toFen(raw);
     if (
       key &&
@@ -241,9 +255,9 @@ function facts(lines: OcrLine[], channel: string | null, rows: OcrLine[]) {
       box: sources.find((l) => /\d/.test(l.text))!.box,
       rank,
       multiple:
-        (field
-          .replace(/[-−]\s*¥[\d.,]+/g, "")
-          .match(/¥\s*[\d,.]+\s*元?|[\d,.]+\s*元/g)?.length ?? 0) > 1,
+        [...field.matchAll(new RegExp(amount.source, "giu"))].filter(
+          (m) => !/[-−]\s*$/.test(field.slice(0, m.index)),
+        ).length > 1,
     });
     if (rank > priceRank) {
       purchasePriceCents = cents;
@@ -319,13 +333,14 @@ function itemSupport(text: string) {
   );
 }
 
-const merchantHeading = /(?:自营|超市|旗舰店|专卖店)$/;
 const letters = /\p{L}{2}/u;
 function titleText(text: string) {
   return (
     letters.test(text) &&
     !controls.test(text) &&
     !store.test(text) &&
+    !declaration.test(text) &&
+    !obligation.test(text) &&
     !paid.test(text) &&
     !discount.test(text) &&
     !date.test(text) &&
@@ -354,7 +369,13 @@ function confirmedCards(
       next = rows[i + 1];
     if (!next) continue;
     const support = !blocked.has(next) && itemSupport(next.text);
-    const heading = !blocked.has(before) && merchantHeading.test(before.text);
+    const heading =
+      !blocked.has(before) &&
+      (store.test(before.text) ||
+        (titleText(before.text) &&
+          support &&
+          !orderMarker(before.text) &&
+          !anchors.has(before)));
     const open =
       blocked.has(before) &&
       /^(?:收货|收件|联系|联络|自提|寄件|配送|地址|姓名|电话)(?:人|点|信息|地址|方式|号码)?[:]?$/.test(
@@ -375,7 +396,20 @@ function confirmedCards(
     )
       continue;
     if (!support && !/^订单(?:编)?号/.test(next.text)) continue;
-    if (heading) confirmed.add(before);
+    // A free-standing line next to an identity block may be a person's
+    // name. Require a labelled business, specification or independently
+    // delimited item before accepting a heading from that region.
+    if (
+      heading &&
+      (store.test(before.text) ||
+        (!productLabel.test(title.text) &&
+          !/^(?:收货|收件|联系|地址)/.test(protectedBy.text) &&
+          !identityKey(protectedBy.text) &&
+          (skuPrefix.test(next.text) ||
+            /^(?:颜色|规格)/.test(next.text) ||
+            /[0-9a-z]/i.test(title.text))))
+    )
+      confirmed.add(before);
     confirmed.add(title);
     if (support) confirmed.add(next);
   }
@@ -407,7 +441,7 @@ function pageRows(input: OcrResult) {
     if (
       identityKey(row.text) &&
       content[i + 1] &&
-      !merchantHeading.test(content[i + 1].text) &&
+      !store.test(content[i + 1].text) &&
       !orderMarker(content[i + 1].text) &&
       !timeLabel.test(content[i + 1].text) &&
       !/[×xX*]\s*\d/.test(content[i + 1].text)
@@ -475,10 +509,9 @@ function orderLines({ rows, blocked, cards }: ReturnType<typeof pageRows>) {
       continue;
     }
     if (!restricted || cards.has(line)) {
-      const source =
-        text.match(
-          /^(?:(?:购买)?(?:渠道|平台)[:\s]+|感谢使用)([\p{L}\d]+)$/u,
-        )?.[1] ?? text.match(/^([\p{L}]+)(?:自营|超市)$/u)?.[1];
+      const source = text.match(
+        /^(?:(?:购买)?(?:渠道|平台)[:\s]+|感谢使用)([\p{L}\d]+)$/u,
+      )?.[1];
       if (source) channel ??= source;
       if (text) lines.push(line);
       factLines.push(line);
@@ -550,6 +583,26 @@ export function parseOrderScreenshot(
 function parseSingle(input: OcrResult): OrderScreenshotParseResult {
   const page = pageRows(input);
   const { rows, mask, blocked } = page;
+  if (nonTransaction(rows))
+    return {
+      nonTransaction: true,
+      recognitionMode: "order_screenshot",
+      reviewReason: null,
+      imageLabels: [],
+      name: null,
+      titleTruncated: false,
+      purchasePriceCents: null,
+      purchaseDate: null,
+      channel: null,
+      storeName: null,
+      suggestedCategoryId: null,
+      skuSpec: null,
+      thumbnailCropBox: null,
+      confidence: 0,
+      warnings: ["partial"],
+      sourceEngine: "ocr",
+      modelHints: [],
+    };
   reconcileColumn(rows, mask);
   const { result: payment, rejected } = parsePayment(rows, mask);
   if (payment) return annotate(payment, rows, mask, rejected);
@@ -562,9 +615,22 @@ function parseSingle(input: OcrResult): OrderScreenshotParseResult {
     priceCurrency,
     payments,
   } = facts(factLines, channel, rows);
-  const merchantIndex = lines.findIndex(({ text }) => store.test(text));
-  const merchant = lines[merchantIndex];
-  const totalIndex = lines.findIndex((r) => paid.test(r.text));
+  const merchantKey = lines.find((r) => store.test(r.text));
+  const value = merchantKey && lines[lines.indexOf(merchantKey) + 1];
+  const detached =
+    merchantKey &&
+    !merchantKey.text.replace(store, "") &&
+    value &&
+    rows[rows.indexOf(merchantKey) + 1] === value &&
+    linked(merchantKey, value) &&
+    !orderMarker(value.text) &&
+    !productLabel.test(value.text);
+  const merchant = detached ? value : merchantKey;
+  const merchantIndex = merchant ? lines.indexOf(merchant) : -1;
+  const totalIndex = lines.findIndex(
+    (r) =>
+      paid.test(r.text) && !completed.test(r.text) && !obligation.test(r.text),
+  );
   const candidates = lines.filter(
     ({ text }, i) =>
       text !== channel &&
@@ -575,9 +641,34 @@ function parseSingle(input: OcrResult): OrderScreenshotParseResult {
         lines.slice(2).some((r) => titleText(r.text))
       ) &&
       (totalIndex < 0 || i < totalIndex) &&
-      i > merchantIndex &&
-      titleText(text),
+      (i > merchantIndex || productLabel.test(text)) &&
+      titleText(text) &&
+      !/^(?:商品|物品|产品)(?:名称|标题|名)?:?$/.test(text) &&
+      !bareDeclaration(lines[i - 1]?.text ?? ""),
   );
+  const first = candidates[0],
+    second = candidates[1];
+  // A separate heading above a supported item block. Two item slots or
+  // two adjacent fragments of the same labelled name are never a header.
+  const headingRow =
+    !merchant &&
+    first &&
+    second &&
+    !page.anchors.has(first) &&
+    !productLabel.test(first.text) &&
+    !skuPrefix.test(second.text) &&
+    lines
+      .slice(lines.indexOf(first) + 1, lines.indexOf(second))
+      .every((r) => r.box.x < second.box.x && !orderMarker(r.text)) &&
+    (page.anchors.has(second) ||
+      page.cards.has(first) ||
+      lines
+        .slice(0, lines.indexOf(first))
+        .some((r) => /订单详情|订单信息|发货|配送/.test(r.text))) &&
+    second.box.y > first.box.y &&
+    !/(?:色(?:\s|$)|^规格)/.test(second.text)
+      ? candidates.shift()
+      : undefined;
   const title =
     candidates.find((row) => page.anchors.has(row)) ??
     candidates.find((r) =>
@@ -728,9 +819,10 @@ function parseSingle(input: OcrResult): OrderScreenshotParseResult {
       channel,
       storeName: photo
         ? null
-        : (merchant?.text.replace(/^(?:店铺|商家|卖家)[:\s]+/, "") ??
-          headingName ??
-          null),
+        : merchant?.text.replace(store, "") ||
+          headingRow?.text ||
+          headingName ||
+          null,
       skuSpec,
       suggestedCategoryId,
       thumbnailCropBox,
@@ -756,6 +848,7 @@ function parseSingle(input: OcrResult): OrderScreenshotParseResult {
       lines,
       result.orderTotalCents,
       result.priceCurrency,
+      documentUnit(rows, blocked),
     );
   return result;
 }

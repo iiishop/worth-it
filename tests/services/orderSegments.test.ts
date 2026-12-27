@@ -34,7 +34,7 @@ it("订单标识首段同行", () =>
       order("淘宝", "合成相机", "订单号: TEST", "SYNTHETIC", "实付款 ¥88"),
     ),
   ).not.toContain("SYNTHETIC"));
-it("收货块后恢复渠道", () =>
+it("收货块后不从商户名称推断渠道", () =>
   expect(
     order(
       "收货信息",
@@ -44,7 +44,7 @@ it("收货块后恢复渠道", () =>
       "合成相机",
       "实付款 ¥88",
     ).channel,
-  ).toBe("京东"));
+  ).toBeNull());
 it("收货块后恢复截断商品", () =>
   expect(
     order(
@@ -67,11 +67,11 @@ it("换行实付", () =>
     order("淘宝", "合成相机", "合计 ¥100 实付款", "¥88 支付优惠 -¥12")
       .purchasePriceCents,
   ).toBe(8800));
-it("收货段与明确边界", () =>
+it("商品信息不提供渠道证据", () =>
   expect(
     order("收货信息", "幻星乙", "商品信息", "京东自营", "合成相机", "实付 ¥88")
       .channel,
-  ).toBe("京东"));
+  ).toBeNull());
 for (const marker of ["收货信息", "联系方式", "联 系 方 式"]) {
   it(`keeps contact fragments off the product card after ${marker}`, () => {
     const r = order(
@@ -128,7 +128,7 @@ it("recovers the merchant and a numbered product after a destination", () => {
     "实付 ¥88",
   );
   expect(r).toMatchObject({
-    channel: "京东",
+    channel: null,
     name: "合成 1号耳机",
     purchasePriceCents: 8800,
   });
@@ -214,7 +214,7 @@ it("stops a wrapped ID at an explicit card even with a Latin title", () => {
   expect(
     order("物流单号: SYN", "ABC / 123", "京东自营", "Alpha Pro", "实付款 ¥88"),
   ).toMatchObject({
-    channel: "京东",
+    channel: null,
     storeName: "京东自营",
     name: "Alpha Pro",
   });

@@ -13,7 +13,7 @@ export function screenContent({ text }: OcrLine) {
 }
 export const counter = /^[xX×*]\s*\d+$/;
 export const unitAmount =
-  /^(?:[A-Z]{3}|(?:US|HK)?\p{Sc})\s*\d|^\d[\d.,]*\s*(?:元|[A-Z]{3})$/iu;
+  /^(?:[A-Z]{3}|(?:[A-Z]{2})?\p{Sc})\s*\d|^\d[\d.,]*\s*(?:元|[A-Z]{3})$/iu;
 
 // Find the nearest non-overlapping title left of each price on the
 // same baseline. A separate count column also supports wrapped titles.
@@ -52,6 +52,7 @@ export function productCandidates(
   rows: OcrLine[],
   total: number | undefined,
   currency: OrderCandidate["priceCurrency"],
+  declared?: OrderCandidate["priceCurrency"],
 ) {
   const list: OrderCandidate[] = [];
   for (const [i, title] of titles.entries()) {
@@ -69,7 +70,10 @@ export function productCandidates(
     if (!name || isPrivateOrderText(name)) continue;
     const parts = priceParts(price?.text.replace(/^单价[:\s]*/, "") ?? "");
     const value = toFen(parts.digits);
-    const priceCurrency = orderCurrency(parts);
+    const priceCurrency =
+      orderCurrency(parts) ??
+      (declared &&
+        orderCurrency({ ...parts, markers: [...parts.markers, declared] }));
     const sourceBoxes = sources([
       title,
       ...(price ? [price] : []),

@@ -1,4 +1,4 @@
-import { sameBaseline, continuesValue } from "./receiptLayout";
+import { linked } from "./receiptLayout";
 import type { OcrLine } from "./orderScreenshotTypes";
 
 // A cell may span several boxes (receiptLayout) or be one of several
@@ -9,22 +9,19 @@ function adjacent(left: PriceCell, right: PriceCell) {
   const a = left.sources.at(-1)!,
     b = right.sources[0];
   if (a === b || (!a.box.height && !b.box.height)) return true;
-  const h = Math.max(a.box.height, b.box.height);
-  if (sameBaseline(a, b)) return true;
-  if (continuesValue(left, right)) return true;
-  // A sparse share sheet may space aligned rows up to four line heights apart.
-  return (
-    Math.abs(b.box.x - a.box.x) < h &&
-    b.box.y - a.box.y <= 4 * h + Number.EPSILON
-  );
+  return linked(a, b);
 }
 
 // The layout accepts unsupported annotations too. A foreign amount still
 // owns its business role even if it cannot populate the target currency.
+// Loose extraction is only used for locating price spans in mixed text.
+// Currency assignment always requires the complete value to parse.
+export const amount =
+  /(?:(?:[a-z]{2}\p{Sc}|[a-z]{3}|\p{Sc})\s*(\d[\d,.]*)|(\d[\d,.]*)\s*(?:[a-z]{3}\b|[日美港欧]?元|円|英镑|人民币|港币))/iu;
 const token =
-  /\([^()\d]+\)|(?:HK|US)\$|美金|[a-z]{3}(?:\/[a-z]{3})*|[\p{Script=Han}]{1,4}[元圆币镑]|円|元|\p{Sc}|\d[\d,.]*/giu;
+  /\([^()\d]+\)|(?:HK|US)\$|(?:CN|JP)¥|美金|[a-z]{3}(?:\/[a-z]{3})*|[\p{Script=Han}]{1,4}[元圆币镑]|円|元|\p{Sc}|\d[\d,.]*/giu;
 export function priceParts(value: string) {
-  const text = value.replace(/^[:\s]*[-−]?/, "");
+  const text = value.normalize("NFKC").replace(/^[:\s]*[-−]?/, "");
   const markers: string[] = [];
   let digits: string | undefined;
   let end = 0;

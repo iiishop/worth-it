@@ -244,3 +244,15 @@ export function receiptLayout(
   }
   return fields;
 }
+
+// Call only for consecutive cells. A sibling on the same baseline can
+// occupy the far edge of the page. Vertical continuation must overlap.
+export function linked(a: OcrLine, b: OcrLine) {
+  return (
+    sameBaseline(a, b) ||
+    continuesValue({ sources: [a] }, { sources: [b] }) ||
+    (Math.abs(a.box.x - b.box.x) < Math.max(a.box.height, b.box.height) &&
+      b.box.y - a.box.y <=
+        4 * Math.max(a.box.height, b.box.height) + Number.EPSILON)
+  );
+}

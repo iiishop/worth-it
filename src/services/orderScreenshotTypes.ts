@@ -7,6 +7,7 @@ export interface FieldReview {
     | "purchaseDate"
     | "discountCents";
   code:
+    | "ambiguous_unit"
     | "ambiguous_currency"
     | "conflict"
     | "unpaid"
@@ -22,6 +23,9 @@ export interface OrderEvidence {
   originalCents?: number;
   discountCents?: number;
   shippingCents?: number;
+  originalPaidCents?: number;
+  dueCents?: number;
+  netCents?: number;
   refundCents?: number;
   paidCents?: number;
   paymentStatus: "paid" | "unknown" | "unpaid" | "refunded" | "partial_refund";
@@ -67,6 +71,7 @@ export type OrderCategoryId =
   "digital" | "clothes" | "home" | "peripheral" | "daily" | "hobby" | "other";
 
 export interface OrderScreenshotParseResult {
+  nonTransaction?: boolean;
   itemKind?: "instant";
   occurredTime?: string;
   quickPreset?: import("../domain/model").QuickPreset;

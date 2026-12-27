@@ -1,3 +1,4 @@
+import { sameBaseline } from "../receiptLayout";
 import type { PaymentVeto } from "../payment";
 import type {
   FieldReview,
@@ -5,28 +6,28 @@ import type {
   OrderEvidence,
   OrderScreenshotParseResult,
 } from "../orderScreenshotTypes";
-import { assemblePrices, priceParts } from "../priceLayout";
-import { orderCurrency } from "../screenshotPrice";
+import { priceParts } from "../priceLayout";
+import { comparableAmounts, orderCurrency } from "../screenshotPrice";
 import { toFen } from "../shareText";
 import { fromHundredths } from "../../domain/currency";
 
-export const original = /(?:商品|订单|餐品)(?:总价|金[额額])|原价|小计/;
-export const benefit =
-  /(?:支付|商家|平台)?优惠(?:金额)?|共减|已减|(?:\p{Script=Han}+)?抵扣|折扣|立减|减免/u;
-export const shipping = /(?:配送|运输|运|快递|邮)费/;
-const refund = /(?:部分|全额|实际|累计|已)?退款(?:金额)?|已退(?:还|回)?/;
-const actual =
-  /(?:实际(?:支付|付款)|实付)(?:款|金额)?|(?:支付|付款|消费)金额|成交价/;
-const keys = [original, benefit, shipping, refund, actual];
-const keyPattern = new RegExp(
-  "^(?:" + keys.map((k) => k.source).join("|") + ")",
-  "u",
-);
-const boundary = new RegExp(
-  "(?<![\\p{L}])(?=" + keys.map((k) => k.source).join("|") + ")",
-  "u",
-);
-
+import {
+  actual,
+  original,
+  benefit,
+  shipping,
+  refund,
+  net,
+  due,
+  current,
+  offer,
+  total,
+  completed,
+  documentUnit,
+  perUnit,
+  monetaryRows,
+  keyPattern,
+} from "./fields";
 export function sources(rows: OcrLine[]) {
   return [...new Set(rows.map((r) => r.box))].map(
     ({ x, y, width, height }) => ({
@@ -38,27 +39,23 @@ export function sources(rows: OcrLine[]) {
   );
 }
 function observations(rows: OcrLine[], blocked: ReadonlySet<OcrLine>) {
-  const cells = rows.flatMap((row) =>
-    (blocked.has(row) ? [""] : row.text.split(boundary)).map((text) => ({
-      text: text.trim(),
-      sources: [row],
-    })),
+  return monetaryRows(rows, (row) => !blocked.has(row)).flatMap(
+    ({ text, sources }) => {
+      const key = text.match(keyPattern)?.[0];
+      const parts = priceParts(text.slice(key?.length ?? 0));
+      const cents = toFen(parts.digits);
+      if (cents === undefined) return [];
+      return [
+        {
+          key: key ?? "",
+          cents,
+          unit: orderCurrency(parts),
+          markers: parts.markers,
+          sources,
+        },
+      ];
+    },
   );
-  return assemblePrices(cells, keyPattern).flatMap(({ text, sources }) => {
-    const key = text.match(keyPattern)?.[0];
-    const parts = priceParts(text.slice(key?.length ?? 0));
-    const cents = toFen(parts.digits);
-    if (cents === undefined) return [];
-    return [
-      {
-        key: key ?? "",
-        cents,
-        unit: orderCurrency(parts),
-        markers: parts.markers,
-        sources,
-      },
-    ];
-  });
 }
 
 export function annotate(
@@ -72,55 +69,48 @@ export function annotate(
   const obs = observations(rows, blocked);
   // Only a labelled document unit may disambiguate an otherwise unqualified
   // price. Do not import a unit from discounts, another item or a channel.
-  const units = new Set(
-    visible.flatMap((row) => {
-      const m =
-        /^(?:结算|交易|支付|付款)?(?:币种|货币单位)[:\s]+([^\s]+)$/.exec(
-          row.text,
-        );
-      if (!m) return [];
-      const unit = orderCurrency(priceParts(m[1] + " 1"));
-      return unit ? [unit] : [];
-    }),
-  );
-  if (!result.priceCurrency && units.size === 1) {
-    const selected = obs.filter((o) => actual.test(o.key));
-    const unit = [...units][0];
-    if (
-      selected.length === 1 &&
-      !selected[0].unit &&
-      selected[0].cents === result.purchasePriceCents
-    ) {
-      const markers = selected[0].markers;
-      if (
-        orderCurrency({
-          digits: "1",
-          markers: [...markers, unit],
-          markerOnly: false,
-        })
-      )
-        result.priceCurrency = unit;
-    }
-  }
+  const unit = documentUnit(rows, blocked);
+  const read = (role: RegExp) => {
+    const fields = obs.filter((o) => role.test(o.key) && !net.test(o.key));
+    if (fields.length === 1) return fields[0];
+  };
+  const charge = read(actual),
+    requested = read(due);
   const paid = result.purchasePriceCents ?? result.orderTotalCents;
   const selected = obs.filter((o) => o.cents === paid);
+  const target = veto
+    ? (charge ?? requested)
+    : (selected.find(
+        (o) => actual.test(o.key) || current.test(o.key) || offer.test(o.key),
+      ) ?? (selected.length === 1 ? selected[0] : undefined));
+  if (target && !result.priceCurrency) {
+    if (veto) result.priceCurrency = target.unit;
+    if (unit && !target.unit)
+      result.priceCurrency = orderCurrency({
+        digits: "1",
+        markerOnly: false,
+        markers: [...target.markers, unit],
+      });
+  }
   const prices = selected.flatMap((o) => o.sources);
+  const installments = visible.filter((r) => perUnit(r.text));
+  const definiteCurrent = selected.some(
+    (o) =>
+      current.test(o.key) &&
+      o.sources.every(
+        (r) => !installments.some((s) => s === r || sameBaseline(s, r)),
+      ),
+  );
   const states = veto?.sources ?? [];
   const paymentStatus = veto
     ? veto.code
     : paid != null &&
-        visible.some(
-          (r) => actual.test(r.text) || /(?:支付|付款|交易)成功/.test(r.text),
-        )
+        visible.some((r) => actual.test(r.text) || completed.test(r.text))
       ? "paid"
       : "unknown";
   const evidence: OrderEvidence = {
     paymentStatus,
     sourceBoxes: sources([...obs.flatMap((o) => o.sources), ...states]),
-  };
-  const read = (role: RegExp) => {
-    const fields = obs.filter((o) => role.test(o.key));
-    if (fields.length === 1) return fields[0];
   };
   const gross = read(original),
     saving = read(benefit),
@@ -129,7 +119,28 @@ export function annotate(
   if (gross) evidence.originalCents = gross.cents;
   if (fee) evidence.shippingCents = fee.cents;
   if (saving) evidence.discountCents = saving.cents;
-  if (returned && veto) evidence.refundCents = returned.cents;
+  if (requested) evidence.dueCents = requested.cents;
+  if (veto && veto.code !== "unpaid") {
+    if (returned) evidence.refundCents = returned.cents;
+    if (charge) evidence.originalPaidCents = charge.cents;
+    if (
+      returned &&
+      charge &&
+      returned.cents <= charge.cents &&
+      comparableAmounts(returned, charge)
+    ) {
+      const difference = charge.cents - returned.cents;
+      const reported = obs.filter((o) => net.test(o.key));
+      if (
+        reported.every(
+          (o) =>
+            o.cents === difference && comparableAmounts(o, returned, charge),
+        )
+      )
+        evidence.netCents = difference;
+      if (difference > 0) evidence.paymentStatus = "partial_refund";
+    }
+  }
   if (paymentStatus === "paid") evidence.paidCents = paid;
   function reject(code: FieldReview["code"], reason: string, lines: OcrLine[]) {
     reviews.push({
@@ -147,11 +158,19 @@ export function annotate(
   }
   if (veto) {
     reject(
-      veto.code,
+      evidence.paymentStatus === "partial_refund"
+        ? "partial_refund"
+        : veto.code,
       paymentStatus === "unpaid"
         ? "付款尚未确认"
         : "有退款记录，请核对实际支出",
       states,
+    );
+  } else if (!charge && !definiteCurrent && installments.length) {
+    reject(
+      "ambiguous_unit",
+      "分期、按期或起售金额，请核对单件价格",
+      installments,
     );
   } else if (result.reviewReason) {
     const multi = result.reviewReason !== "payment";
@@ -165,12 +184,15 @@ export function annotate(
   // Compare only a complete equation in one unit. Missing or conflicting
   // currency annotations on other roles never establish the selected unit.
   if (gross && paid != null && (saving || fee) && !veto) {
-    const units = new Set(
-      [gross.unit, fee?.unit, saving?.unit, result.priceCurrency].filter(
-        Boolean,
-      ),
-    );
-    if (units.size <= 1) {
+    if (
+      comparableAmounts(
+        gross,
+        fee,
+        saving,
+        target,
+        result.priceCurrency ? { markers: [result.priceCurrency] } : undefined,
+      )
+    ) {
       evidence.arithmeticVerified =
         gross.cents + (fee?.cents ?? 0) - (saving?.cents ?? 0) === paid;
       if (!evidence.arithmeticVerified) {
@@ -193,6 +215,7 @@ export function annotate(
   }
   if (
     paid != null &&
+    !reviews.some((r) => r.code === "ambiguous_unit") &&
     !veto &&
     (!result.priceCurrency ||
       fromHundredths(paid, result.priceCurrency) === undefined)

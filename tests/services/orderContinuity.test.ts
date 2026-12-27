@@ -27,7 +27,7 @@ for (const rows of [[], ["收货地址", "虚构市测试路"]]) {
     expect(
       order(...rows, "京东自营", "CUKTEC…", "数量 ×1，套装", "实付款 ¥88"),
     ).toMatchObject({
-      channel: "京东",
+      channel: rows.length ? null : "京东自营",
       name: "CUKTEC…",
       titleTruncated: true,
       purchasePriceCents: 8800,
@@ -37,7 +37,7 @@ for (const rows of [[], ["收货地址", "虚构市测试路"]]) {
     expect(
       order(...rows, "京东自营", "合成手机", "颜色:蓝色", "实付款 ¥88"),
     ).toMatchObject({
-      channel: "京东",
+      channel: rows.length ? null : "京东自营",
       name: "合成手机",
       purchasePriceCents: 8800,
     }),
@@ -89,7 +89,7 @@ for (const title of [
       "实付款 ¥88",
     );
     expect(r).toMatchObject({
-      channel: "京东",
+      channel: null,
       name: title,
       skuSpec: "蓝色",
       purchasePriceCents: 8800,

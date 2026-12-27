@@ -1,3 +1,5 @@
+import { amount } from "./priceLayout";
+import { baselines } from "./receiptLayout";
 import type { OcrLine } from "./orderScreenshotTypes";
 
 export type Payment = { box: OcrLine["box"]; rank: number; multiple: boolean };
@@ -15,6 +17,7 @@ function neighbours(a: OcrLine, b: OcrLine) {
   );
 }
 
+const endingPrice = new RegExp(amount.source + "$", "iu");
 const numeral = "[0-9零一二三四五六七八九十百千两]+";
 const total = new RegExp(
   "(?:共计?|合计|总计|^)(" + numeral + ")(?:件|笔订单)(?!套|装)",
@@ -40,7 +43,7 @@ function counts(text: string) {
   for (const match of text.matchAll(count)) {
     const before = text.slice(0, match.index).trimEnd();
     const explicit = match[1].startsWith("数量");
-    const unitPrice = /(?:¥\s*[\d,.]+|[\d,.]+元)$/.test(before);
+    const unitPrice = endingPrice.test(before);
     if (
       explicit ||
       !before ||
@@ -94,18 +97,7 @@ const prefix = /(?:共计?|合计|总计|数量:?|[×xX*])$/;
 const digits = new RegExp("^" + numeral + "(?:件|笔订单)?$");
 
 export function readingOrder(lines: OcrLine[]) {
-  const rows: OcrLine[][] = [];
-  for (const line of lines) {
-    const last = rows.at(-1);
-    if (
-      last &&
-      Math.abs(last[0].box.y - line.box.y) <
-        Math.min(last[0].box.height, line.box.height) * 0.6
-    )
-      last.push(line);
-    else rows.push([line]);
-  }
-  return rows.flatMap((row) => row.sort((a, b) => a.box.x - b.box.x));
+  return baselines(lines).flat();
 }
 function purchaseRows(boxes: OcrLine[]) {
   const result: OcrLine[] = [];
@@ -213,11 +205,6 @@ export function reviewOrder(
   // monetary value. Conflicting final amounts require review.
   const best = payments.reduce((rank, p) => Math.max(rank, p.rank), 0);
   const winners = payments.filter((p) => p.rank === best);
-  if (
-    winners.length > 1 ||
-    winners[0]?.multiple ||
-    payments.filter((p) => p.rank >= 4).length > 1
-  )
-    return "payment";
+  if (winners.length > 1 || winners[0]?.multiple) return "payment";
   return null;
 }

@@ -1,3 +1,11 @@
+import {
+  obligation,
+  due,
+  completed,
+  actual,
+  monetaryRows,
+  keyPattern,
+} from "./ocr/fields";
 import { assemblePrices, priceParts } from "./priceLayout";
 import { orderCurrency } from "./screenshotPrice";
 import {
@@ -20,7 +28,7 @@ import { toFen } from "./shareText";
 const delivery = /外卖|餐饮|配送费|餐盒费|^(?:主菜|菜品)/;
 const methodName = /^(?:\p{L}+支付|支付\p{L}+|\p{L}+钱包)$/u;
 const receiptHeader =
-  /^(?:账单详情|(?:支付|付款)凭证|支付成功|付款成功|交易详情)/;
+  /^(?:账单详情|(?:支付|付款)凭证|支付成功|付款成功|交易(?:成功|完成|详情))/;
 const orderHeader =
   /^(?:订单详情|订单信息|商品详情|商品信息|下单时间|拼单时间)/;
 const paymentMethod = /^(?:支付|付款)方式[:\s]*/;
@@ -38,15 +46,17 @@ function receiptPage(texts: string[], rejected: boolean) {
     ?.replace(paymentMethod, "");
   const first = fields[0] ?? "";
   const takeout =
-    fields.some((t) => delivery.test(t)) ||
-    (fields.some((t) => merchant.test(t)) &&
-      fields.some((t) => quantity.test(t)));
+    (!fields.some((t) => /^(?:订单|商品)(?:详情|信息)/.test(t)) ||
+      fields.some((t) => /外卖|餐饮|菜品|餐盒/.test(t))) &&
+    (fields.some((t) => delivery.test(t)) ||
+      (fields.some((t) => merchant.test(t)) &&
+        fields.some((t) => quantity.test(t))));
   const header = fields.findIndex(
     (t) => receiptHeader.test(t) || orderHeader.test(t),
   );
   const bill = fields.some(
     (t) =>
-      /^(?:(?:当前|交易|支付|付款)状态|商户全称|商户名称|收款|(?:支付|付款|消费)金额)/.test(
+      /^(?:(?:当前|交易|支付|付款)状态|商户全称|商户名称|收款|(?:支付|付款|消费|交易)金额)/.test(
         t,
       ) || debit.test(t),
   );
@@ -98,7 +108,7 @@ function receiptPage(texts: string[], rejected: boolean) {
 // total. Read masked rows here only for a veto, never for output values.
 const status = /^(?:当前|交易|支付|付款|订单|结算)?(?:状态|结果)/;
 const refund =
-  /^(?:商户|商家)?(?:(?:实际|累计|部分|全额|正在|已完成)?(?:退款|退回|退还)(?:金额|去向|状态|结果|成功|完成|中|至|到|已|申请|[:¥\d]|$)|已退)/;
+  /^(?:商户|商家)?(?:(?:实际|累计|部分|全额|正在|已完成)?(?:退款|退回|退还)(?:金额|去向|状态|结果|成功|完成|中|至|到|已|申请|[:\p{Sc}\d]|$)|已退)/u;
 const unsettled =
   /处理中|(?:支付|付款|交易|结算)中|失败|关闭|取消|撤销|超时|未成功|未完成|未结算|未支付|未付款|不成功|(?:等待|待)(?:支付|付款|结算)/;
 const stateContext =
@@ -112,8 +122,8 @@ const help = new RegExp(
 );
 const refundEvent =
   /已(?:申请|部分|全额)?退|退款(?:申请)?(?:成功|处理中|中|完成|已)/;
-const quantity = /(?<![×xX*])[×xX*]\s*\d+(?:$|\s|¥)/;
-const unit = /\s*(?:[×xX*]\s*\d+|¥\s*[\d.]+).*$/;
+const quantity = /(?<![×xX*])[×xX*]\s*\d+(?:$|\s|\p{Sc})/u;
+const unit = /\s*(?:[×xX*]\s*\d+|\p{Sc}\s*[\d.]+).*$/u;
 function compact(text: string) {
   return text.replace(/[\s\p{Cf}]/gu, "");
 }
@@ -126,7 +136,7 @@ function confirmed(text: string) {
   return (
     (stateContext.test(text) && unsettled.test(text)) ||
     refundEvent.test(text) ||
-    (refundSlot.test(text) && /[¥\d]/.test(text))
+    (refundSlot.test(text) && /[\p{Sc}\d]/u.test(text))
   );
 }
 
@@ -220,7 +230,7 @@ function vetoed(fields: Field[]): PaymentVeto | undefined {
         evidence.test(run.replace(request, "")))
     )
       return true;
-    if (confirmed(text)) return true;
+    if (confirmed(text) || obligation.test(text)) return true;
     if (help.test(text)) return false;
     if (evidence.test(text)) return true;
     if (/^(?:退款|原路退回)$/.test(text)) {
@@ -267,14 +277,14 @@ function vetoed(fields: Field[]): PaymentVeto | undefined {
 // Each label is consumed once, including its immediately adjacent value.
 // The first capture identifies the final tier; the second is nominal.
 const totalLabel =
-  /^(?:((?:订单)?(?:实付|实际(?:支付|付款))(?:款|金额)?)|((?:支付|付款|消费)?金额)|(?:支付|付款)成功)[:\s]*/;
+  /^(?:((?:订单)?(?:实付|已付款?|已支付|实际(?:支付|付款|扣款))(?:款|金额)?)|((?:支付|付款|消费|交易)?金额)|(?:支付|付款)成功)[:\s]*/;
 const debit =
-  /^[-−]\s*(?:[A-Z]{3}|(?:HK|US)?\p{Sc})?\s*[\d,.]+\s*(?:元|[A-Z]{3})?$/iu;
+  /^[-−]\s*(?:[A-Z]{3}|(?:[A-Z]{2})?\p{Sc})?\s*[\d,.]+\s*(?:元|[A-Z]{3})?$/iu;
 const excluded =
   /优惠|折扣|原价|减免|立减|运费|余额|配送费|订单金额|商品金额|小计/;
 // A detail can have trailing annotations. A count like "(2项)" alone
 // does not close the field and its amount may still wrap onto the next row.
-const inlineDetailAmount = /¥\s*[-−]?\s*\d|\d\.\d|\d\s*(?:元|$)/;
+const inlineDetailAmount = /\p{Sc}\s*[-−]?\s*\d|\d\.\d|\d\s*(?:元|$)/u;
 function settledAmount(clean: string[], fields: Field[], takeout: boolean) {
   const cells = assemblePrices(
     clean.map((text, i) => ({ text, sources: fields[i].sources })),
@@ -327,6 +337,7 @@ function settledAmount(clean: string[], fields: Field[], takeout: boolean) {
       continue;
     }
     const parts = priceParts(raw);
+    if (!raw && completed.test(text)) continue;
     const cents = toFen(parts.digits);
     // A visible amount field establishes its tier before OCR resolves the value.
     // A bare success heading, however, is not an amount field.
@@ -358,7 +369,8 @@ function settledAmount(clean: string[], fields: Field[], takeout: boolean) {
 function safeLabel(text: string) {
   return (
     !isPrivateOrderText(text) &&
-    /^[\p{L}·() ]{2,48}$/u.test(text) &&
+    /^(?=.*\p{L})[\p{L}\d&·() .'-]{1,48}$/u.test(text) &&
+    !/\d{6}/.test(text) &&
     !/单号|编号|订单|支付|付款|配送|骑手|备注|收款人|收款方|转账|用户|详情|成功|状态|优惠|时间|金额|复制|联系|取餐|账号|客户|顾客|买家|商户|门牌/.test(
       text,
     )
@@ -433,7 +445,30 @@ export function parsePayment(
       fields.splice(i + 1, 1);
     }
   }
-  const rejected = vetoed(fields);
+  const requestField = fields.find(
+    (f) => !f.masked && due.test(f.key + f.value),
+  );
+  const completedPayment = fields.some(
+    (f) => !f.masked && completed.test(compact(f.key + f.value)),
+  );
+  // A stale or damaged label is not positive evidence of settlement.
+  // Resolve a payable amount only after a terminal state or an observed
+  // paid value. Status and refund vetoes apply equally to both readers.
+  const hasPaidValue = monetaryRows(rows, (r) => !blocked.has(r)).some(
+    ({ text }) => {
+      const key = text.match(keyPattern)?.[0];
+      return (
+        key &&
+        actual.test(key) &&
+        toFen(priceParts(text.slice(key.length)).digits) !== undefined
+      );
+    },
+  );
+  const rejected: PaymentVeto | undefined =
+    vetoed(fields) ??
+    (requestField && !completedPayment && !hasPaidValue
+      ? { code: "unpaid", sources: requestField.sources }
+      : undefined);
   const blockedLabels = new Set(rejected?.sources);
   const clean = fields.map((f) =>
     f.masked || f.zone === "footer" ? "" : [f.key, f.value].join(" ").trim(),
@@ -441,8 +476,11 @@ export function parsePayment(
   const page = receiptPage(clean, !!rejected);
   if (!page) return { rejected };
   const { channel, takeout } = page;
-  const selected = rejected ? null : settledAmount(clean, fields, takeout);
-  const purchasePriceCents = selected?.cents ?? null;
+  const receipt = clean.some((t) => receiptHeader.test(t));
+  const businessContext =
+    takeout || receipt || hasPaidValue || completedPayment;
+  const selected = settledAmount(clean, fields, takeout);
+  const purchasePriceCents = rejected ? null : (selected?.cents ?? null);
   const priceCurrency = selected?.currency;
   let storeName: string | null = null,
     name: string | null = null,
@@ -461,7 +499,10 @@ export function parsePayment(
         ? 3
         : 2;
     if (timestamp.test(text) && rank > timeRank) {
-      const value = fields[index].value;
+      const value = fields[index].value.replace(
+        /(\d{4}[-./年]\d\d?[-./月]\d\d)(?=\d\d:\d\d)/,
+        "$1 ",
+      );
       const match = value.match(
         /^((?:19|20)\d\d)[年./-](\d\d?)[月./-](\d\d?)日?(?!\d)/,
       );
@@ -486,7 +527,7 @@ export function parsePayment(
     if (fields[index].sources.some((line) => blockedLabels.has(line))) continue;
     const explicit = merchant.test(key) && contentSlot(fields[index]);
     const item = (dish.test(key) ? value : text).replace(unit, "").trim();
-    const counted = unit.test(text) || /^[×xX*¥]\s*\d/.test(next);
+    const counted = unit.test(text) || /^[×xX*\p{Sc}]\s*\d/u.test(next);
     if (
       takeout &&
       !name &&
@@ -515,9 +556,12 @@ export function parsePayment(
           !refund.test(text) &&
           !help.test(text))) &&
       safeLabel(candidate) &&
-      (candidate.length >= 4 ||
-        /[a-z]/i.test(candidate) ||
-        (explicit && /^收款(?:商户|商家|单位)/.test(key)))
+      (explicit
+        ? selected?.cents != null ||
+          !!rejected ||
+          /^收款/.test(key) ||
+          !fields.some((f) => f.masked)
+        : businessContext)
     )
       storeName = candidate;
   }
