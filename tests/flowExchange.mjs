@@ -6,6 +6,62 @@ import { preview } from "vite";
 const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const browser = await chromium.launch();
 const directions = ["living", "income", "non_living_outflow"];
+const maskedPrompt =
+  "导出脱敏备份？将排除薪资、奖金、相关流水和净资产快照，恢复后余额可能变化。取消可选择完整备份。";
+const fullPrompt =
+  "确认导出完整明文备份？文件包含薪资和财务数据，请妥善保管。";
+
+async function exportJson(page, mode = "plain") {
+  const prompts = {
+    plain: [],
+    cancel: [maskedPrompt, fullPrompt],
+    masked: [maskedPrompt],
+    full: [maskedPrompt, fullPrompt],
+  }[mode];
+  const seen = [];
+  let unexpected = false;
+  const onDialog = (dialog) => {
+    const expected = prompts[seen.length];
+    seen.push([dialog.type(), dialog.message()]);
+    if (dialog.type() !== "confirm" || dialog.message() !== expected)
+      unexpected = true;
+    if (unexpected) return dialog.dismiss();
+    return mode === "masked" || (mode === "full" && expected === fullPrompt)
+      ? dialog.accept()
+      : dialog.dismiss();
+  };
+  const downloads = [];
+  const onDownload = (file) => downloads.push(file);
+  const button = page.getByRole("button", { name: "导出 JSON", exact: true });
+  page.on("dialog", onDialog);
+  page.on("download", onDownload);
+  try {
+    if (mode === "cancel") {
+      await button.click();
+      await page.getByText("已取消保存", { exact: true }).waitFor();
+      assert.equal(downloads.length, 0);
+      return;
+    }
+    const [file] = await Promise.all([
+      page.waitForEvent("download"),
+      button.click(),
+    ]);
+    const data = JSON.parse(await readFile(await file.path(), "utf8"));
+    assert.equal(downloads.length, 1);
+    assert.equal(data.engine.redacted, mode === "masked");
+    assert.equal(data.engine.containsSalary, mode === "full");
+    return data;
+  } finally {
+    page.off("dialog", onDialog);
+    page.off("download", onDownload);
+    assert.deepEqual(
+      seen,
+      prompts.map((message) => ["confirm", message]),
+      `Unexpected backup dialog sequence (${mode})`,
+    );
+  }
+}
+
 async function roundTrip(quick, target) {
   const page = await browser.newPage({
     viewport: { width: 360, height: 780 },
@@ -103,10 +159,14 @@ async function roundTrip(quick, target) {
         "¥90.00",
       );
     await click("设置");
-    const download = page.waitForEvent("download");
-    await click("导出 JSON");
-    const { items, cashFlows } = JSON.parse(
-      await readFile(await (await download).path(), "utf8"),
+    if (target === 1) {
+      await exportJson(page, "cancel");
+      const masked = await exportJson(page, "masked");
+      assert.deepEqual([masked.items.length, masked.cashFlows.length], [0, 0]);
+    }
+    const { items, cashFlows } = await exportJson(
+      page,
+      target === 1 ? "full" : "plain",
     );
     assert.deepEqual(
       [items.length, cashFlows.length],
@@ -157,11 +217,7 @@ async function staleFlow() {
     await settings.getByRole("button", { name: "主币种 USD" }).waitFor();
     await click(draft, "记入账");
     await draft.getByText(/记录已改变/).waitFor();
-    const download = settings.waitForEvent("download");
-    await click(settings, "导出 JSON");
-    const data = JSON.parse(
-      await readFile(await (await download).path(), "utf8"),
-    );
+    const data = await exportJson(settings);
     assert.equal(data.settings.baseCurrency, "USD");
     assert.equal(data.items.length + data.cashFlows.length, 0);
     console.log("stale income refused after cross-window base switch");
