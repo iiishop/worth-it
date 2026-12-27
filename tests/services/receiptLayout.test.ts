@@ -1,0 +1,309 @@
+import { it, expect } from "vitest";
+import { parseOrderScreenshot } from "../../src/services/orderScreenshotParser";
+function line(
+  text: string,
+  x: number,
+  y: number,
+  width = 0.18,
+  height = 0.026,
+) {
+  return { text, box: { x, y, width, height } };
+}
+function scan(...lines: ReturnType<typeof line>[]) {
+  return parseOrderScreenshot({ lines, imageWidth: 1080, imageHeight: 1850 });
+}
+// Synthetic bills transcribed by hand. Approximate normalized geometry,
+// independent of native image decoding and recognition.
+function bill(b: boolean) {
+  return [
+    line("支付成功", 0.41, 0.065),
+    line(b ? "春日咖啡店" : "青菜面馆", 0.11, 0.21, 0.25),
+    line(b ? "订单金额" : "商品金额", 0.11, 0.28),
+    line(b ? "¥36.00" : "¥28.00", 0.76, 0.277),
+    line(b ? "红包抵扣" : "商家优惠", 0.11, 0.34),
+    line(b ? "-¥8.00" : "-¥5.00", 0.77, 0.338),
+    line(b ? "实付" : "实付金额", 0.11, 0.4),
+    line(b ? "¥28.00" : "¥23.00", 0.76, 0.397),
+    line("付款时间", 0.11, 0.49),
+    line("2026-12-27 12:05", 0.32, 0.49, 0.4),
+  ];
+}
+it("replays identical A rows around B", () => {
+  const a = bill(false),
+    first = scan(...a),
+    second = scan(...bill(true)),
+    last = scan(...a);
+  expect(last).toEqual(first);
+  expect(first).toMatchObject({
+    name: "青菜面馆",
+    quickPreset: "lunch",
+    purchasePriceCents: 2300,
+  });
+  expect(second).toMatchObject({
+    name: "春日咖啡店",
+    quickPreset: "coffee",
+    purchasePriceCents: 2800,
+  });
+});
+it.each(["雾棱采样匣", "Sólrún Æther", "Жарптица"])(
+  "anchors %s without using a category",
+  (title) => {
+    expect(
+      scan(
+        line("京东", 0.06, 0.08),
+        line("收货地址", 0.05, 0.13),
+        line("虚构市测试路", 0.1, 0.17),
+        line("探寻星环", 0.31, 0.22),
+        line(title, 0.31, 0.3, 0.32),
+        line("¥42", 0.76, 0.297),
+        line("×1", 0.8, 0.34),
+        line("唤醒星砂", 0.61, 0.375),
+        line("实付 ¥42", 0.65, 0.48),
+        line("投递回声", 0.3, 0.92),
+      ),
+    ).toMatchObject({ name: title, skuSpec: null, purchasePriceCents: 4200 });
+  },
+);
+it("keeps unfamiliar names in their columns across wrapped values", () => {
+  expect(
+    scan(
+      ...[
+        line("美团外卖", 0.1, 0.08),
+        line("商户名称", 0.06, 0.18),
+        line("退款星", 0.51, 0.17),
+        line("雾窟", 0.51, 0.205),
+        line("退货退款星砂", 0.06, 0.29, 0.32),
+        line("×1", 0.62, 0.283),
+        line("实付", 0.06, 0.44),
+        line("¥27", 0.73, 0.43),
+        line("退款须知", 0.5, 0.9),
+      ].reverse(),
+    ),
+  ).toMatchObject({
+    name: "退货退款星砂",
+    storeName: "退款星雾窟",
+    purchasePriceCents: 2700,
+  });
+});
+it("keeps a masked wrapped veto adjacent to help", () => {
+  const result = scan(
+    line("微信支付", 0.1, 0.08),
+    line("商户名称", 0.08, 0.15),
+    line("退货琉光", 0.5, 0.15),
+    line("实付", 0.08, 0.22),
+    line("¥52", 0.6, 0.22),
+    line("交易状态", 0.08, 0.32),
+    line("交易成功", 0.55, 0.31),
+    line("部分", 0.55, 0.35),
+    line("退款 银行卡尾号1234", 0.55, 0.39),
+    line("申请退款", 0.54, 0.425),
+  );
+  expect(result).toMatchObject({
+    storeName: "退货琉光",
+    purchasePriceCents: null,
+    reviewReason: "payment",
+  });
+  expect(JSON.stringify(result)).not.toContain("1234");
+});
+
+it("does not promote unknown actions below a total or in the footer", () => {
+  expect(
+    scan(
+      line("京东", 0.05, 0.08),
+      line("实付 ¥42", 0.64, 0.39),
+      line("飞向云端", 0.31, 0.46),
+      line("唤醒晨星", 0.3, 0.92),
+    ),
+  ).toMatchObject({ name: null, purchasePriceCents: 4200 });
+});
+it("keeps the transaction separate from the footer", () => {
+  expect(
+    scan(
+      ...bill(false),
+      line("退款金额说明", 0.2, 0.88),
+      line("申请退款", 0.2, 0.92),
+    ),
+  ).toMatchObject({ purchasePriceCents: 2300 });
+});
+it("isolates item text even when it contains a state phrase", () => {
+  expect(
+    scan(
+      line("美团外卖", 0.06, 0.08),
+      line("商户名称：退款星轨", 0.06, 0.14),
+      line("已退款星云", 0.06, 0.24),
+      line("×1", 0.8, 0.24),
+      line("实付 ¥36", 0.06, 0.45),
+    ),
+  ).toMatchObject({ name: "已退款星云", purchasePriceCents: 3600 });
+});
+it("does not let a masked row turn a failed wallet into a merchandise card", () => {
+  expect(
+    scan(
+      line("微信支付", 0.05, 0.08),
+      line("银行卡尾号 4321", 0.05, 0.12),
+      line("当前状态 已退款", 0.05, 0.17),
+      line("商户名称 退货星环", 0.05, 0.24),
+      line("实付 ¥66", 0.05, 0.4),
+    ),
+  ).toMatchObject({
+    reviewReason: "payment",
+    purchasePriceCents: null,
+    storeName: "退货星环",
+  });
+});
+it("supports text without usable coordinates", () => {
+  const result = scan(
+    ...[
+      "支付宝",
+      "商户名称：星辉工坊",
+      "交易状态：已部分退款",
+      "实付：¥9",
+      "付款时间：2026-01-01",
+    ].map((text) => line(text, 0, 0, 0, 0)),
+  );
+  expect(result).toMatchObject({
+    storeName: "星辉工坊",
+    purchasePriceCents: null,
+    reviewReason: "payment",
+    purchaseDate: "2026-01-01",
+  });
+});
+it("does not swallow a real refund next to an action in the right column", () => {
+  expect(
+    scan(
+      ...bill(true),
+      line("退款金额", 0.11, 0.72),
+      line("¥5", 0.76, 0.72),
+      line("退款说明", 0.76, 0.76),
+    ),
+  ).toMatchObject({ purchasePriceCents: null, reviewReason: "payment" });
+});
+it("does not promote an unknown payment method to a channel", () => {
+  expect(
+    scan(
+      line("账单详情", 0.1, 0.12),
+      line("支付方式：星际积分", 0.1, 0.32),
+      line("实付 ¥9", 0.1, 0.43),
+    ),
+  ).toMatchObject({ channel: null, purchasePriceCents: 900 });
+});
+it.each(["退款去向：银行卡 ****1234", "实际退款 ¥2", "交易状态：已部分退款"])(
+  "keeps masked or monetary evidence %s around the total",
+  (fact) => {
+    for (const values of [
+      [fact, "实付 ¥36"],
+      ["实付 ¥36", fact],
+    ]) {
+      const r = scan(
+        ...["账单详情", "商户名称：云际退货塔", ...values, "退款金额说明"].map(
+          (text, i) => line(text, 0.08, 0.14 + i * 0.09),
+        ),
+      );
+      expect(r).toMatchObject({
+        storeName: "云际退货塔",
+        purchasePriceCents: null,
+        reviewReason: "payment",
+      });
+      expect(JSON.stringify(r)).not.toContain("1234");
+    }
+  },
+);
+it("keeps a cropped rejection with a private reference out of product inference", () => {
+  const result = scan(
+    line("银行卡尾号 4321", 0.05, 0.08),
+    line("商户名称 退货星环", 0.05, 0.17),
+    line("实付 ¥66", 0.05, 0.25),
+    line("当前状态 已退款", 0.05, 0.4),
+  );
+  expect(result).toMatchObject({
+    reviewReason: "payment",
+    purchasePriceCents: null,
+    storeName: "退货星环",
+  });
+});
+it("uses canonical tag aliases and negative context", () => {
+  expect(
+    scan(
+      line("京东", 0.1, 0.08),
+      line("Æther wireless keyboard", 0.31, 0.24),
+      line("实付 ¥36", 0.1, 0.45),
+    ).suggestedCategoryId,
+  ).toBe("peripheral");
+  expect(
+    scan(
+      line("京东", 0.1, 0.08),
+      line("星海 不含充电器", 0.31, 0.24),
+      line("实付 ¥36", 0.1, 0.45),
+    ).suggestedCategoryId,
+  ).toBe("other");
+});
+it("keeps the final debit independent of an unfinished detail", () => {
+  expect(
+    scan(
+      line("支付宝", 0.1, 0.1),
+      line("-¥16", 0.4, 0.22),
+      line("优惠", 0.1, 0.42),
+    ),
+  ).toMatchObject({ purchasePriceCents: 1600 });
+});
+it("keeps a takeout item with its own price and count inside a rejected bill", () => {
+  expect(
+    scan(
+      line("美团外卖", 0.08, 0.09),
+      line("店铺：水星工坊", 0.08, 0.17),
+      line("星云琥珀", 0.3, 0.25),
+      line("¥25", 0.75, 0.25),
+      line("×1", 0.76, 0.29),
+      line("实付 ¥25", 0.12, 0.5),
+      line("退款金额 ¥5", 0.1, 0.55),
+    ),
+  ).toMatchObject({
+    itemKind: "instant",
+    name: "星云琥珀",
+    reviewReason: "payment",
+    purchasePriceCents: null,
+  });
+});
+it("does not expose masked continuations through a joined merchant value", () => {
+  const r = scan(
+    line("支付宝", 0.08, 0.09),
+    line("商户名称", 0.08, 0.24),
+    line("月球工坊", 0.45, 0.24),
+    line("尾号 1234", 0.45, 0.28),
+    line("实付 ¥9", 0.1, 0.45),
+  );
+  expect(r).toMatchObject({
+    name: null,
+    storeName: null,
+    purchasePriceCents: 900,
+  });
+});
+it.each(["支付失败", "待付款", "交易已关闭", "未结算"])(
+  "does not consume %s as the value of a missing dish",
+  (status) => {
+    const r = scan(
+      ...["饿了么", "菜品", status, "实付 ¥25"].map((text, i) =>
+        line(text, 0.1, 0.08 + i * 0.06),
+      ),
+    );
+    expect(r).toMatchObject({
+      name: null,
+      reviewReason: "payment",
+      purchasePriceCents: null,
+    });
+  },
+);
+it("does not treat a spaced address label as a closed field", () => {
+  expect(
+    scan(
+      line("收 货 地 址", 0.1, 0.1),
+      line("云间驿站", 0.31, 0.2),
+      line("实付 ¥9", 0.1, 0.35),
+    ),
+  ).toMatchObject({ name: null, thumbnailCropBox: null });
+});
+it("does not treat an aligned amount in a footer as a debit", () => {
+  expect(scan(...bill(true), line("-¥3", 0.74, 0.9))).toMatchObject({
+    purchasePriceCents: 2800,
+  });
+});

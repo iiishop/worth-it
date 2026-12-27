@@ -1,3 +1,6 @@
+import { sameBaseline } from "./receiptLayout";
+import { recommendTags } from "./tagRecommender";
+import type { BuiltInTag } from "../domain/tagTaxonomy";
 import { parsePayment } from "./payment";
 import {
   orderMarker,
@@ -18,21 +21,70 @@ import type {
 
 const channels: [string, RegExp][] = [
   ["闲鱼", /闲鱼|卖家昵称|成交价/],
-  ["拼多多", /拼多多|多多支付|拼单时间|来拼小圈|再次拼单/],
+  ["拼多多", /拼多多|多多支付|拼单时间|来拼小圈/],
   ["京东", /京东|秒送|\bJD\b/i],
   ["天猫", /天猫/],
   ["淘宝", /淘宝/],
 ];
-const categories: [OrderCategoryId, RegExp][] = [
-  ["peripheral", /键盘|鼠标|显示器|手柄|扩展坞|鼠垫/],
-  ["clothes", /短袖|衣|裤|鞋|袜|裙|外套|T恤|夹克|旅行箱|背包|帆布包|手提包/],
-  ["home", /床|桌|椅|灯|沙发|家居|收纳|加湿器|枕/],
-  ["daily", /洗面|洗发|护肤|面霜|口红|面膜|美妆|洁面|牙刷|纸巾/],
-  ["hobby", /手办|模型|盲盒|玩具|积木|潮玩|收藏|乐高/],
-  ["digital", /手机|电脑|平板|相机|耳机|充电|快充|电源|CUKTEC|iPhone/i],
+// Project canonical tags onto the smaller set of built-in category IDs.
+// All spelling, alias, accessory and negation rules belong to recommendTags.
+const categoryTags: [OrderCategoryId, BuiltInTag[]][] = [
+  [
+    "peripheral",
+    ["键盘", "桌面好物", "鼠标", "鼠标垫", "显示器", "手柄", "扩展坞"],
+  ],
+  [
+    "clothes",
+    [
+      "穿搭",
+      "短袖",
+      "卫衣",
+      "裤装",
+      "半身裙",
+      "袜子",
+      "鞋履",
+      "包袋",
+      "行李箱",
+    ],
+  ],
+  [
+    "home",
+    [
+      "家具",
+      "灯具",
+      "桌子",
+      "椅子",
+      "床品",
+      "沙发",
+      "收纳",
+      "小家电",
+      "加湿器",
+      "枕头",
+    ],
+  ],
+  ["daily", ["美妆", "护肤", "个护", "洗发", "洁面", "牙刷", "日用囤货"]],
+  ["hobby", ["手办盲盒", "模型", "玩具", "积木", "收藏"]],
+  [
+    "digital",
+    [
+      "数码",
+      "数码配件",
+      "手机",
+      "电脑",
+      "笔记本",
+      "平板",
+      "耳机",
+      "摄影",
+      "存储",
+      "路由器",
+    ],
+  ],
 ];
 export function categoryForName(name: string) {
-  return categories.find(([, re]) => re.test(name))?.[0];
+  const tags = new Set(recommendTags({ name }).map((t) => t.tag));
+  return categoryTags.find(([, roots]) =>
+    roots.some((tag) => tags.has(tag)),
+  )?.[0];
 }
 const feed = /来拼小圈|品牌特卖|清仓.*折起|猜你喜欢|为你推荐/;
 const store = /店铺|旗舰店|专卖店|自营|京东自|超市|店$/;
@@ -42,7 +94,7 @@ const discount =
   /(?:支付)?优惠|共减|原价|已减|挂牌|退款|立减|运费|商品总价|折扣|减免/;
 const amount = /(?:¥\s*(\d[\d,.]*)|(\d[\d,.]*)\s*元)/;
 const controls =
-  /商品信息|感谢使用|订单|配送|发货|预售|时间|支付|付款|收货|交易|物流|放入我的潮玩柜|再次拼单|联系客服|联系卖家|更多|售后|评价|包邮|复制|小票|成功|^详情$|^(京东|秒送|淘宝|天猫|拼多多|闲鱼|JD)$/i;
+  /商品信息|感谢使用|订单|配送|发货|预售|时间|支付|付款|收货|交易|物流|售后|评价|包邮|复制|小票|成功|^详情$|^(京东|秒送|淘宝|天猫|拼多多|闲鱼|JD)$/i;
 const skuPrefix =
   /^(?:数量\s*)?[×xX*]\s*\d+[,，\s]*|^(?:规格|颜色分类|已选|型号)[:\s]*/;
 const trimEnd = /[\s∨>›»]+$/;
@@ -207,64 +259,63 @@ function itemSupport(text: string) {
   );
 }
 
-// A category match is deliberately weaker than evidence for a product.
-// In a protected section require a concrete product head noun, not a
-// category anywhere in a longer phrase. Never infer a brand from it.
-const itemName =
-  /(?:相机|耳机|键盘|鼠标|显示器|平板电脑|充电宝|旅行箱|背包|手提包|帆布包|短袖|外套|运动鞋|折叠椅|台灯|手办|盲盒|洗面奶)$/;
 const merchantHeading = /^(京东自营|京东超市)$|(?:官方旗舰店|官方专卖店)$/;
 const platformLabel = /^(闲鱼|京东|淘宝|天猫|拼多多)$/;
+const letters = /\p{L}{2}/u;
 
-// With a trusted merchant, explicit variant and a priced order, the
-// structure identifies the title slot independently of the category.
-function hasCardDetails(
-  title: string,
-  spec: string,
-  total: OcrLine | undefined,
+// In a protected section admit only the card's own rows. A bare field
+// heading still owns its following value, even immediately above a total.
+function confirmedCards(
+  rows: OcrLine[],
   blocked: Set<OcrLine>,
+  anchors: Set<OcrLine>,
 ) {
-  return (
-    !!total &&
-    !blocked.has(total) &&
-    /^(?:规格|颜色|颜色分类|型号|已选|尺码|容量)[:\s]+\S|^(?:数量\s*)?[×xX*]\s*\d+/.test(
-      spec,
-    ) &&
-    paid.test(total.text) &&
-    /\d/.test(total.text) &&
-    !controls.test(title) &&
-    !store.test(title) &&
-    !paid.test(title) &&
-    !skuPrefix.test(title) &&
-    !channels.some(([, re]) => re.test(title)) &&
-    /[\p{Script=Han}a-z]{2}/iu.test(title)
-  );
-}
-
-function confirmedCards(rows: OcrLine[], blocked: Set<OcrLine>) {
-  const confirmed = new Set<OcrLine>();
+  const confirmed = new Set(anchors);
+  let protectedBy: OcrLine | undefined;
   for (const [i, title] of rows.entries()) {
-    if (blocked.has(title)) continue;
-    const before = rows[i - 1];
-    const next = rows[i + 1];
-    const support = next && !blocked.has(next) && itemSupport(next.text);
+    if (blocked.has(title)) {
+      protectedBy = title;
+      continue;
+    }
     if (
-      before &&
-      !blocked.has(before) &&
-      merchantHeading.test(before.text) &&
-      support &&
-      (itemName.test(title.text) ||
-        /^[a-z0-9][a-z0-9 ….-]*$/i.test(title.text) ||
-        hasCardDetails(title.text, next.text, rows[i + 2], blocked))
-    ) {
-      confirmed.add(before);
-      confirmed.add(title);
-    } else if (
-      itemName.test(title.text) &&
-      !channels.some(([, pattern]) => pattern.test(title.text)) &&
-      (support || /^订单(?:编)?号/.test(next?.text ?? ""))
-    ) {
-      confirmed.add(title);
-    } else continue;
+      !protectedBy ||
+      /[×*]\s*\d/.test(title.text) ||
+      !letters.test(title.text) ||
+      controls.test(title.text) ||
+      store.test(title.text) ||
+      paid.test(title.text) ||
+      discount.test(title.text) ||
+      skuPrefix.test(title.text) ||
+      channels.some(([, re]) => re.test(title.text))
+    )
+      continue;
+    const before = rows[i - 1],
+      next = rows[i + 1];
+    if (!next) continue;
+    const support = !blocked.has(next) && itemSupport(next.text);
+    const heading = !blocked.has(before) && merchantHeading.test(before.text);
+    const open =
+      blocked.has(before) &&
+      /^(?:收货|收件|联系|联络|自提|寄件|配送|地址|姓名|电话)(?:人|点|信息|地址|方式|号码)?[:]?$/.test(
+        before.text.replace(/\s/g, ""),
+      );
+    const reference =
+      /单号|编号|订单号|交易号/.test(protectedBy.text) &&
+      !(protectedBy.text.endsWith("号") && /^[a-z0-9-]+$/i.test(before.text));
+    if (!heading && /[A-Za-z]\d+/.test(before.text) && !blocked.has(before))
+      continue;
+    if (
+      !heading &&
+      (open ||
+        reference ||
+        (!blocked.has(before) &&
+          platformFact(before.text) &&
+          !/^订单(?:编)?号/.test(next.text)))
+    )
+      continue;
+    if (!support && !/^订单(?:编)?号/.test(next.text)) continue;
+    if (heading) confirmed.add(before);
+    confirmed.add(title);
     if (support) confirmed.add(next);
   }
   return confirmed;
@@ -272,7 +323,10 @@ function confirmedCards(rows: OcrLine[], blocked: Set<OcrLine>) {
 
 // These markers may supply a fact but cannot authorize adjacent text.
 const markers: [string, RegExp][] = [
-  ["拼多多", /^(?:多多支付|再次拼单|来拼小圈|拼单时间(?:[:\s\d./年月日-]*))$/],
+  [
+    "拼多多",
+    /^(?:多多支付|\p{L}+拼单|来拼小圈|拼单时间(?:[:\s\d./年月日-]*))$/u,
+  ],
   ["闲鱼", /^(?:感谢使用闲鱼|卖家昵称|成交价)/],
   ["京东", /^(?:秒送|JD)$/i],
 ];
@@ -295,7 +349,7 @@ function merchandise(rows: OcrLine[], mask: Set<OcrLine>, input: OcrResult) {
     if (
       x < 0.25 ||
       x > 0.48 ||
-      !/[\p{Script=Han}a-z]{2}/iu.test(title.text) ||
+      !letters.test(title.text) ||
       controls.test(title.text) ||
       discount.test(title.text) ||
       paid.test(title.text) ||
@@ -309,8 +363,7 @@ function merchandise(rows: OcrLine[], mask: Set<OcrLine>, input: OcrResult) {
       ({ box, text }) =>
         box.x >= 0.65 &&
         /^¥\s*\d/.test(text) &&
-        box.y < y + height &&
-        box.y + box.height > y,
+        sameBaseline(title, { box, text }),
     );
     if (
       !price ||
@@ -355,7 +408,18 @@ function merchandise(rows: OcrLine[], mask: Set<OcrLine>, input: OcrResult) {
 
 function pageRows(input: OcrResult) {
   const ordered = readingOrder(
-    input.lines
+    (input.lines.every((r) => !r.box?.height)
+      ? input.lines.map(({ text }, i) => ({
+          text,
+          box: {
+            x: 0,
+            y: 0.06 + (0.88 * i) / input.lines.length,
+            width: 0,
+            height: 0,
+          },
+        }))
+      : input.lines
+    )
       .filter((row) => screenContent(row) || /^\[企\].*集市/.test(row.text))
       .map(({ text, box }) => ({
         text: text
@@ -376,7 +440,7 @@ function pageRows(input: OcrResult) {
   const { anchors, poster, marketTitle } = merchandise(content, mask, input);
   const rows = content.filter((r) => !poster.has(r));
   const blocked = new Set(mask);
-  const cards = confirmedCards(rows, blocked);
+  const cards = confirmedCards(rows, blocked, anchors);
   if (marketTitle) cards.add(marketTitle);
   const slot = productSlot(rows, blocked);
   slot?.parts.forEach((row) => cards.add(row));
@@ -466,10 +530,10 @@ export function parseOrderScreenshot(
   input: OcrResult,
 ): OrderScreenshotParseResult {
   const page = pageRows(input);
-  const { rows, mask, blocked, slot, cards } = page;
-  // A validated product card owns its page. For all other pages, decide
-  // before orderLines infers a marketplace from a store or transaction ID.
-  if (!cards.size) {
+  const { rows, mask, blocked, slot } = page;
+  // A verified marketplace slot can contain a wallet link. A price and
+  // count alone also occur on takeout receipts, so keep their status veto.
+  if (!slot) {
     const payment = parsePayment(rows, mask, platformFact);
     if (payment) return payment;
   }
@@ -483,7 +547,10 @@ export function parseOrderScreenshot(
   } = facts(factLines, channel);
   const merchantIndex = lines.findIndex(({ text }) => store.test(text));
   const merchant = lines[merchantIndex];
-  const candidates = lines.filter(({ text }, i) => {
+  const totalIndex = lines.findIndex((r) => paid.test(r.text));
+  const candidates = lines.filter(({ text, box }, i) => {
+    if (platformFact(text)) return false;
+    if (box.y > 0.85 || (totalIndex >= 0 && i > totalIndex)) return false;
     if (i <= merchantIndex) return false;
     return (
       !controls.test(text) &&
@@ -491,11 +558,14 @@ export function parseOrderScreenshot(
       !paid.test(text) &&
       !date.test(text) &&
       !skuPrefix.test(text) &&
-      /[\p{Script=Han}a-z]{2}/iu.test(text)
+      letters.test(text)
     );
   });
   const title =
-    slot?.title ?? candidates.find((row) => row.box.x >= 0.22) ?? candidates[0];
+    slot?.title ??
+    candidates.find((row) => page.anchors.has(row)) ??
+    candidates.find((row) => row.box.x >= 0.22) ??
+    candidates[0];
   const reviewReason = reviewOrder(rows, mask, candidates, payments);
   const purchasePriceCents = reviewReason ? null : price;
   const photo =
@@ -518,7 +588,10 @@ export function parseOrderScreenshot(
     channel !== "闲鱼" &&
     next &&
     next.box.y - title.box.y < 0.09 &&
-    (skuPrefix.test(next.text) || candidates.includes(next))
+    (skuPrefix.test(next.text) ||
+      (candidates.includes(next) &&
+        Math.abs(next.box.x - title.box.x) < 0.06 &&
+        /[\d\s]|色|码/.test(next.text)))
       ? next.text
           .replace(skuPrefix, "")
           .replace(/[【】\][\s]+$/g, "")
@@ -543,6 +616,8 @@ export function parseOrderScreenshot(
   const thumbnailCropBox = reviewReason ? null : cue;
   const actual = payments.filter((p) => p.rank >= 4);
   const modelHints: string[] = [];
+  const specification =
+    /^(?:\d{1,5}(?:W(?:快充)?|mAh|GB|TB|Hz|英寸)|[A-Z]{1,6}[- ]?\d{1,4}(?:Pro|Max|Plus)?)$/i;
   if (titleTruncated && thumbnailCropBox) {
     const { x, y, width, height } = thumbnailCropBox;
     for (const { box, text } of lines) {
@@ -551,14 +626,26 @@ export function parseOrderScreenshot(
         box.x + box.width <= x + width &&
         box.y >= y &&
         box.y + box.height <= y + height &&
-        /^(?:\d{1,5}(?:W(?:快充)?|mAh|GB|TB|Hz|英寸)|[A-Z]{1,6}[- ]?\d{1,4}(?:Pro|Max|Plus)?)$/i.test(
-          text,
-        )
+        specification.test(text)
       )
         modelHints.push(text);
     }
   }
-  const matched = categoryForName([name, skuSpec, ...modelHints].join(" "));
+  // A truncated title may have a specification printed above its baseline
+  // in the thumbnail. Use it only for classification on an unmasked card.
+  const caption =
+    titleTruncated && thumbnailCropBox && !mask.size
+      ? lines.find(
+          (row) =>
+            row.box.x < title.box.x &&
+            row.box.y < title.box.y &&
+            title.box.y - row.box.y < 0.06 &&
+            specification.test(row.text),
+        )?.text
+      : undefined;
+  const matched = categoryForName(
+    [name, skuSpec, ...modelHints, caption].join(" "),
+  );
   const suggestedCategoryId = matched ?? visual?.[2] ?? (name ? "other" : null);
   const warnings: string[] = [];
   if (!name || purchasePriceCents === null || !purchaseDate || !channel)
