@@ -742,3 +742,92 @@ it("restores v4 atomically, rebuilding both affinity tables and one local resale
     count: 1,
   });
 });
+
+it("invalidates quotes, previous close and receipts when a position is corrected mid-request", async () => {
+  await db.saveHolding(fund);
+  const first = await manualClose(db, "f", date, "4", "3");
+  const changed = {
+    ...first,
+    symbol: "000001",
+    updatedAt: first.updatedAt + 1,
+  };
+  const slow = await refreshClose(db, "f", {
+    now,
+    force: true,
+    fetch: async () => {
+      await db.saveHolding(changed);
+      const cleared = await db.holdings.get("f");
+      for (const field of [
+        "latestClose",
+        "latestCloseDate",
+        "latestCloseCents",
+        "previousClose",
+        "previousCloseCents",
+        "checkedThrough",
+      ])
+        expect(Reflect.get(cleared!, field)).toBeUndefined();
+      const newer = await refreshClose(db, "f", {
+        now,
+        fetch: async () => ({ ...quote, symbol: changed.symbol, close: "8" }),
+      });
+      expect(newer.holding?.latestClose).toBe("8");
+      return quote;
+    },
+  });
+  expect(slow.status).toBe("partial");
+  expect(await db.holdings.get("f")).toMatchObject({
+    symbol: changed.symbol,
+    latestClose: "8",
+  });
+  await expect(db.saveHolding(first)).rejects.toThrow();
+});
+it.each([{ currency: "USD" as const }, { market: "CN_A" as const }])(
+  "invalidates cached prices on identity change %o",
+  async (patch) => {
+    await db.saveHolding(fund);
+    const first = await manualClose(db, "f", date, "4", "3");
+    await db.saveHolding({
+      ...first,
+      ...patch,
+      updatedAt: first.updatedAt + 1,
+    });
+    expect((await db.holdings.get("f"))?.latestClose).toBeUndefined();
+  },
+);
+it("infers manual previous closes only across consecutive sessions", async () => {
+  await db.saveHolding({
+    ...fund,
+    market: "CN_A",
+    symbol: "600519",
+    shares: "10",
+  });
+  await manualClose(db, "f", "2026-12-21", "100");
+  expect(
+    holdingValue(await manualClose(db, "f", date, "120"))?.changeCents,
+  ).toBeNull();
+  expect(
+    holdingValue(await manualClose(db, "f", "2026-12-28", "121"))?.changeCents,
+  ).toBe(1000);
+  expect(
+    holdingValue(await manualClose(db, "f", "2026-12-28", "122"))?.changeCents,
+  ).toBe(2000);
+  expect(
+    holdingValue(await manualClose(db, "f", "2026-12-31", "123", "125"))
+      ?.changeCents,
+  ).toBe(-2000);
+  expect(
+    holdingValue(await manualClose(db, "f", "2027-01-04", "124"))?.changeCents,
+  ).toBe(1000);
+});
+it("does not use an older provider bar as the previous session", async () => {
+  await db.saveHolding(fund);
+  const result = await refreshClose(db, "f", {
+    now,
+    fetch: async () => ({
+      ...quote,
+      previousTradeDate: "2026-12-21",
+      previousClose: "1",
+    }),
+  });
+  expect(holdingValue(result.holding!)?.changeCents).toBeNull();
+});

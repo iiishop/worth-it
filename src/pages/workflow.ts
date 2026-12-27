@@ -4,7 +4,11 @@ import type { Library } from "../data/library";
 import { initializePrice, priceFields } from "../services/priceTracker";
 import { historyForItem } from "../domain/priceHistory";
 import { day, isDurable, sameItem, type ItemRecord } from "../domain/model";
-import { formatMoney } from "../domain/cost";
+import {
+  formatCurrency,
+  fromHundredths,
+  type Currency,
+} from "../domain/currency";
 import {
   extractShare,
   type LinkResult,
@@ -27,15 +31,19 @@ export function endDate(item: ItemRecord) {
         ? item.finishedDate
         : item.retiredDate;
 }
-const amount = (n?: number) => (n === undefined ? "" : formatMoney(n));
+const amount = (n?: number, currency: Currency = "CNY") =>
+  n === undefined ? "" : formatCurrency(n, currency);
 export function startDraft(
   today: string,
   base?: ItemRecord,
   category = "other",
   initialKind: ItemRecord["itemKind"] = "durable",
+  baseCurrency: ItemRecord["baseCurrency"] = base?.baseCurrency ?? "CNY",
 ) {
+  const currency = base?.currency ?? baseCurrency;
   return {
     base,
+    baseCurrency,
     initialKind,
     kind: base?.itemKind ?? initialKind,
     gift: base?.isReceivedGift ?? false,
@@ -64,9 +72,9 @@ export function startDraft(
     name: base?.name ?? "",
     category: base?.categoryId ?? category,
     channel: base?.channel ?? "其他",
-    paid: amount(base?.purchasePrice),
+    paid: amount(base?.purchasePrice, currency),
     date: base?.purchaseDate ?? today,
-    current: amount(base?.currentPrice),
+    current: amount(base?.currentPrice, currency),
     stamp: base?.currentPriceUpdatedAt,
     url: base?.sourceUrl ?? "",
     // The input can be incomplete. Only this source owns the current metadata.
@@ -82,7 +90,10 @@ export function startDraft(
     note: base?.note ?? "",
     status: base?.status ?? "active",
     end: (base && endDate(base)) || today,
-    refund: amount(base?.status === "sold" ? base.resalePrice : undefined),
+    refund: amount(
+      base?.status === "sold" ? base.resalePrice : undefined,
+      base?.status === "sold" ? (base.resaleCurrency ?? currency) : currency,
+    ),
     unknown: base?.status === "sold" && base.resalePrice === undefined,
     manual: new Set<string>(),
     share: "",
@@ -225,9 +236,12 @@ export function validate(draft: Draft, today: string) {
       : draft;
   const errors: Record<string, string> = {};
   const moneyError = "请填写非负金额，最多两位小数且不超出范围";
-  const price = durable && d.gift ? 0 : toFen(d.paid),
-    current = durable ? toFen(d.current) : undefined,
-    refund = toFen(d.refund);
+  const currency = d.base?.currency ?? d.baseCurrency;
+  const resaleCurrency =
+    d.base?.status === "sold" ? (d.base.resaleCurrency ?? currency) : currency;
+  const price = durable && d.gift ? 0 : fromHundredths(toFen(d.paid), currency),
+    current = durable ? fromHundredths(toFen(d.current), currency) : undefined,
+    refund = fromHundredths(toFen(d.refund), resaleCurrency);
   if (instant && d.time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(d.time))
     errors.time = "请填写有效时间";
   if (instant && d.date > today) errors.date = "不能晚于今天";
@@ -246,9 +260,9 @@ export function validate(draft: Draft, today: string) {
     errors.url = "请填写有效的公开商品链接";
   const now = Math.max(Date.now(), (d.base?.updatedAt ?? 0) + 1);
   const item: ItemRecord = {
-    currency: d.base?.currency ?? "CNY",
+    currency,
     fxRateToBase: d.base?.fxRateToBase ?? "1",
-    baseCurrency: d.base?.baseCurrency ?? "CNY",
+    baseCurrency: d.base?.baseCurrency ?? d.baseCurrency,
     itemKind: d.kind,
     isReceivedGift: durable && d.gift,
     giftFrom: durable && d.gift ? d.from.trim() || undefined : undefined,
@@ -354,7 +368,11 @@ export function commit(
   return db.transaction("rw", db.itemWriteTables, async () => {
     const id = (before ?? after)!.id;
     const stored = await db.items.get(id);
-    if (!sameItem(stored, before)) throw new Conflict();
+    if (
+      !sameItem(stored, before) ||
+      (after && after.baseCurrency !== (await db.preferences()).baseCurrency)
+    )
+      throw new Conflict();
     if (after) await db.saveItem(after);
     else await db.removeItem(id);
   });

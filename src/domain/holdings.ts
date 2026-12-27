@@ -43,6 +43,25 @@ export const holdingSchema = z
           : marketAmount(h.previousClose, "1", "1", h.currency)),
   );
 export type HoldingRecord = z.infer<typeof holdingSchema>;
+export function quoteKey(id: string) {
+  return "eod:" + id;
+}
+export function sameInstrument(a: HoldingRecord, b: HoldingRecord) {
+  return (
+    a.market === b.market && a.symbol === b.symbol && a.currency === b.currency
+  );
+}
+export function withoutQuote({
+  latestClose,
+  latestCloseDate,
+  latestCloseCents,
+  previousClose,
+  previousCloseCents,
+  checkedThrough,
+  ...position
+}: HoldingRecord) {
+  return position;
+}
 export const snapshotSchema = z
   .strictObject({
     date: day,

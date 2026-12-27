@@ -223,3 +223,28 @@ it("uses the fund header even when the ticker also exists in Shenzhen", () => {
     },
   ]);
 });
+it("keeps wrapped private values out until a new instrument or table starts", () => {
+  expect(
+    parse("资金账号", "600123 持仓 20", "证券代码 600519", "持仓 10"),
+  ).toEqual([{ market: "CN_A", symbol: "600519", shares: "10" }]);
+  expect(
+    parse(
+      "姓名：",
+      "ABC 持仓 3",
+      "00700 成本价 2",
+      "美股 AAPL 持仓 1",
+      "资金 账 号：",
+      "600123 持有 5",
+      "基金代码 基金名称 持有份额",
+      "000001 合成 2",
+    ),
+  ).toEqual([
+    { market: "US", symbol: "AAPL", shares: "1" },
+    { market: "CN_FUND", symbol: "000001", name: "合成", shares: "2" },
+  ]);
+});
+it("does not treat a standalone code label as a security field inside a private section", () => {
+  expect(parse("客户", "代码 600123 持仓 2", "股票代码 000001 持仓 3")).toEqual(
+    [{ market: "CN_A", symbol: "000001", shares: "3" }],
+  );
+});

@@ -1,3 +1,4 @@
+import { fromHundredths, type Currency } from "../domain/currency";
 import { useContext, useEffect, useRef, useState } from "react";
 import { Delete, Plus } from "lucide-react";
 import { Choice, Money, Display } from "../components/Parts";
@@ -124,18 +125,21 @@ export function Add({
   );
 }
 
-export function calculate(expression: string) {
+export function calculate(expression: string, currency: Currency = "CNY") {
   if (!expression || /[.+-]$/.test(expression)) return;
   let total = 0;
   for (const term of expression.split(/(?=[+-])/)) {
-    const cents = toFen(term.replace(/^[+-]/, ""));
+    const cents = fromHundredths(toFen(term.replace(/^[+-]/, "")), currency);
     if (cents === undefined) return;
     total += term.startsWith("-") ? -cents : cents;
     if (!Number.isSafeInteger(total)) return;
   }
   return total;
 }
-export function quickDraft(items: ItemRecord[]) {
+export function quickDraft(
+  items: ItemRecord[],
+  baseCurrency: Currency = "CNY",
+) {
   const counts = new Map<QuickPreset, number>();
   for (const i of items)
     if (i.itemKind === "instant" && i.quickPreset)
@@ -145,6 +149,7 @@ export function quickDraft(items: ItemRecord[]) {
   );
   return {
     order,
+    baseCurrency,
     id: crypto.randomUUID(),
     date: localDay(new Date()),
     scene: undefined as QuickPreset | undefined,
@@ -155,7 +160,6 @@ export function quickDraft(items: ItemRecord[]) {
 }
 export type QuickDraft = ReturnType<typeof quickDraft>;
 export function Quick({
-  baseCurrency,
   initial,
   today,
   busy,
@@ -165,7 +169,6 @@ export function Quick({
   waiting,
 }: {
   initial: QuickDraft;
-  baseCurrency: ItemRecord["baseCurrency"];
   today: string;
   busy: boolean;
   error: string;
@@ -182,7 +185,8 @@ export function Quick({
     erased = useRef(false);
 
   const note = useRef<HTMLInputElement>(null);
-  const amount = calculate(d.expression);
+  const { baseCurrency } = d;
+  const amount = calculate(d.expression, baseCurrency);
   const old = d.date !== today && confirmed !== today;
   const problem = old
     ? "请选择入账日期"
@@ -330,7 +334,13 @@ export function Quick({
           <button aria-label="清空金额" onClick={() => key("清空")}>
             {d.expression || "输入金额"}
           </button>
-          <Money value={amount} />
+          <Money
+            value={
+              amount !== undefined && baseCurrency === "JPY"
+                ? amount * 100
+                : amount
+            }
+          />
         </div>
         <div className="quickOwner">
           <OwnerChoice

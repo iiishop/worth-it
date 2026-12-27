@@ -1,5 +1,10 @@
 import type { Library } from "../data/library";
-import { holdingSchema, type HoldingRecord } from "../domain/holdings";
+import {
+  quoteKey,
+  sameInstrument,
+  holdingSchema,
+  type HoldingRecord,
+} from "../domain/holdings";
 import { marketAmount } from "../domain/currency";
 import { fetchEodQuote, type EodRequest } from "./eodProvider";
 type Market = EodRequest["market"];
@@ -58,7 +63,12 @@ export function lastClose(market: Market, now: Date) {
         : early.includes(today)
           ? 1300
           : 1600;
-  let t = Date.parse(today) - (Number(hour + minute) < close ? 86400000 : 0);
+  return sessionOnOrBefore(
+    venue,
+    Date.parse(today) - (Number(hour + minute) < close ? 86400000 : 0),
+  );
+}
+function sessionOnOrBefore(venue: Market, t: number) {
   for (; ; t -= 86400000) {
     const d = new Date(t),
       date = d.toISOString().slice(0, 10);
@@ -69,6 +79,21 @@ export function lastClose(market: Market, now: Date) {
     )
       return date;
   }
+}
+function adjacentClose(
+  market: Market,
+  date: string,
+  previousDate?: string,
+  price?: string,
+) {
+  if (!previousDate) return;
+  const venue = market === "CN_FUND" ? "CN_A" : market;
+  const t = Date.parse(date);
+  if (
+    sessionOnOrBefore(venue, t) === date &&
+    sessionOnOrBefore(venue, t - 86400000) === previousDate
+  )
+    return price;
 }
 function priced(
   h: HoldingRecord,
@@ -104,19 +129,21 @@ export function manualClose(
       date,
       close,
       previous ??
-        (date === h.latestCloseDate ? h.previousClose : h.latestClose),
+        (date === h.latestCloseDate
+          ? h.previousClose
+          : adjacentClose(h.market, date, h.latestCloseDate, h.latestClose)),
     );
     await db.holdings.put(row);
     return row;
   });
 }
 type Options = { now?: Date; force?: boolean; fetch?: typeof fetchEodQuote };
-async function refresh(
+export async function refreshClose(
   db: Library,
   id: string,
-  { now = new Date(), force, fetch = fetchEodQuote }: Options,
+  { now = new Date(), force, fetch = fetchEodQuote }: Options = {},
 ) {
-  const key = "eod:" + id,
+  const key = quoteKey(id),
     token = crypto.randomUUID();
   const request = await db.transaction(
     "rw",
@@ -160,9 +187,7 @@ async function refresh(
     if (
       !current ||
       current.updatedAt !== h.updatedAt ||
-      current.market !== market ||
-      current.symbol !== symbol ||
-      current.currency !== h.currency ||
+      !sameInstrument(current, h) ||
       current.latestCloseDate !== h.latestCloseDate ||
       current.latestClose !== h.latestClose
     )
@@ -189,7 +214,12 @@ async function refresh(
         current,
         result.tradeDate,
         result.close,
-        result.previousClose,
+        adjacentClose(
+          market,
+          result.tradeDate,
+          result.previousTradeDate,
+          result.previousClose,
+        ),
       );
     } catch {
       return partial("invalid_response");
@@ -200,16 +230,4 @@ async function refresh(
       ? ({ status: "ok", holding: row } as const)
       : ({ status: "partial", reason: "pending", holding: row } as const);
   });
-}
-const pending = new WeakMap<Library, Map<string, ReturnType<typeof refresh>>>();
-export function refreshClose(db: Library, id: string, options: Options = {}) {
-  const jobs = pending.get(db) ?? new Map<string, ReturnType<typeof refresh>>();
-  pending.set(db, jobs);
-  const old = jobs.get(id);
-  if (old && !options.force) return old;
-  const job = refresh(db, id, options).finally(() => {
-    if (jobs.get(id) === job) jobs.delete(id);
-  });
-  jobs.set(id, job);
-  return job;
 }

@@ -5,6 +5,7 @@ import { item } from "./item";
 import {
   adoptSource,
   startDraft,
+  validate,
   edit,
   recognize,
   commit,
@@ -53,7 +54,6 @@ it("restores the complete deleted snapshot after reopen and rejects stale writes
   await db.delete();
 });
 
-import { validate } from "../src/pages/workflow";
 import { cost } from "../src/domain/cost";
 it("keeps the paid amount independent, freezes a sale and removes settlement fields when reactivated", () => {
   const today = "2026-01-10";
@@ -206,5 +206,78 @@ it("replaces auto fields when editing an unlinked item and preserves deliberate 
     current: "",
     image: "",
     stamp: undefined,
+  });
+});
+it("pins new drafts to the opening base and rejects them if a restore changes the base", async () => {
+  const db = new Library(crypto.randomUUID());
+  const today = "2026-12-25";
+  try {
+    await db.initialize();
+    const backup = JSON.parse(await db.exportBackup());
+    backup.settings.baseCurrency = "USD";
+    await db.importBackup(JSON.stringify(backup));
+    const draft = startDraft(
+      today,
+      undefined,
+      "other",
+      "durable",
+      (await db.preferences()).baseCurrency,
+    );
+    const row = validate(
+      { ...draft, name: "合成样本", paid: "20" },
+      today,
+    ).item;
+    expect(row).toMatchObject({
+      currency: "USD",
+      baseCurrency: "USD",
+      fxRateToBase: "1",
+      purchasePrice: 2000,
+    });
+    await commit(db, undefined, row);
+    const locked = { ...row, currency: "EUR" as const, fxRateToBase: "1.05" };
+    expect(validate(startDraft(today, locked), today).item).toMatchObject({
+      currency: "EUR",
+      fxRateToBase: "1.05",
+      baseCurrency: "USD",
+    });
+    backup.settings.baseCurrency = "CNY";
+    await db.importBackup(JSON.stringify(backup));
+    await expect(commit(db, undefined, row)).rejects.toThrow();
+    expect(await db.items.count()).toBe(0);
+  } finally {
+    await db.delete();
+  }
+});
+it("reads whole yen on a restored JPY base and preserves separate resale units", () => {
+  const today = "2026-12-25";
+  const draft = startDraft(today, undefined, "other", "durable", "JPY");
+  const fresh = validate(
+    { ...draft, name: "合成", paid: "20", current: "19" },
+    today,
+  );
+  expect(fresh.item).toMatchObject({
+    currency: "JPY",
+    purchasePrice: 20,
+    currentPrice: 19,
+  });
+  expect(
+    validate({ ...draft, name: "合成", paid: "20.50" }, today).errors.paid,
+  ).toBeTruthy();
+  const row = {
+    ...item,
+    currency: "JPY" as const,
+    purchasePrice: 10000,
+    fxRateToBase: "0.048",
+    status: "sold" as const,
+    resaleCurrency: "CNY" as const,
+    resalePrice: 32050,
+    soldDate: today,
+  };
+  const edited = startDraft(today, row);
+  expect(edited).toMatchObject({ paid: "10000", refund: "320.50" });
+  expect(validate(edited, today).item).toMatchObject({
+    purchasePrice: 10000,
+    resalePrice: 32050,
+    fxRateToBase: "0.048",
   });
 });

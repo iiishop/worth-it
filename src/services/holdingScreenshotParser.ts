@@ -93,18 +93,23 @@ export function parseHoldingScreenshot({
   const result: HoldingCandidate[] = [];
   let current: HoldingCandidate | undefined;
   let headers: string[] | undefined;
+  let privateSection = false;
   for (const line of lines) {
     const text = line.text
       .normalize("NFKC")
       .replace(/\p{Cf}/gu, "")
       .trim();
     if (personal.test(text.replace(/\s/g, ""))) {
+      // An unfilled private label owns subsequent ambiguous rows. Only an
+      // explicit instrument or column header can start a new section.
+      privateSection = privateSection || !/[0-9]{5,}/.test(text);
       current = undefined;
       headers = undefined;
       continue;
     }
     const cells = text.split(/\s+/);
     if (/^(证券|股票|基金)代码$/.test(cells[0]) && cells[1]?.endsWith("名称")) {
+      privateSection = false;
       headers = cells;
       current = undefined;
       continue;
@@ -123,6 +128,10 @@ export function parseHoldingScreenshot({
       continue;
     }
     const match = text.match(code);
+    if (privateSection) {
+      if (!match?.[1] && (!match?.[2] || match[2] === "代码")) continue;
+      privateSection = false;
+    }
     if (!match && /^(?:(?:证券|股票|基金)?代码|A股|港股|美股)/.test(text))
       current = undefined;
     if (match) {

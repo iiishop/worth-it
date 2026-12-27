@@ -161,7 +161,9 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     [savedQuick, remember] = useState<QuickDraft>();
   function startQuick() {
     report("");
-    remember(savedQuick ?? quickDraft(data!.items));
+    remember(
+      savedQuick ?? quickDraft(data!.items, data!.settings.baseCurrency),
+    );
     showQuick(true);
     pulse("Medium");
   }
@@ -347,7 +349,13 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     newSession((n) => n + 1);
     show(
       drafts.current.get(key) ??
-        startDraft(today, base, filter.category || "other", kind),
+        startDraft(
+          today,
+          base,
+          filter.category || "other",
+          kind,
+          data!.settings.baseCurrency,
+        ),
     );
     report("");
     pulse("Medium");
@@ -897,7 +905,6 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
             <Quick
               key={savedQuick.id}
               initial={savedQuick}
-              baseCurrency={data.settings.baseCurrency}
               today={today}
               busy={busy}
               error={error}

@@ -8,6 +8,9 @@ import {
 import {
   snapshot,
   holdingSchema,
+  quoteKey,
+  sameInstrument,
+  withoutQuote,
   snapshotSchema,
   type HoldingRecord,
   type NetWorthSnapshotRecord,
@@ -384,16 +387,23 @@ export class Library extends Dexie {
   }
   saveHolding(value: HoldingRecord) {
     const row = holdingSchema.parse(value);
-    return this.transaction("rw", this.holdings, async () => {
-      const old = await this.holdings.get(row.id);
-      if (
-        old &&
-        (row.updatedAt <= old.updatedAt ||
-          (old.latestCloseDate ?? "") > (row.latestCloseDate ?? ""))
-      )
-        throw Error("持仓已更新");
-      await this.holdings.put(row);
-    });
+    return this.transaction(
+      "rw",
+      this.holdings,
+      this.marketChecks,
+      async () => {
+        const old = await this.holdings.get(row.id);
+        if (old && row.updatedAt <= old.updatedAt) throw Error("持仓已更新");
+        if (old && !sameInstrument(old, row)) {
+          await this.marketChecks.delete(quoteKey(row.id));
+          await this.holdings.put(withoutQuote(row));
+          return;
+        }
+        if ((old?.latestCloseDate ?? "") > (row.latestCloseDate ?? ""))
+          throw Error("持仓已更新");
+        await this.holdings.put(row);
+      },
+    );
   }
   captureNetWorth(date: string) {
     return this.transaction(
