@@ -205,9 +205,11 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     }
     tick();
     document.addEventListener("visibilitychange", tick);
+    window.addEventListener("focus", tick);
     return () => {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", tick);
+      window.removeEventListener("focus", tick);
     };
   }, []);
   const privacy = usePrivacyState(stored?.profile);
@@ -293,7 +295,14 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     let active = true;
     function reconcile() {
       if (!active || document.hidden) return;
-      void scanDue(library, shanghaiDate(Date.now()))
+      // The new Shanghai day owns its scan. A retiring visibility listener
+      // must not consume the only report before its replacement subscribes.
+      const current = shanghaiDate(Date.now());
+      if (current !== dayShanghai) {
+        setShanghai(current);
+        return;
+      }
+      void scanDue(library, current)
         .then(({ chargeKeys }) => {
           if (active) posted(chargeKeys);
         })

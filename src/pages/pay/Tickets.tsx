@@ -1,5 +1,11 @@
-import { useState, useContext, useRef, type ReactNode } from "react";
-import { motion } from "motion/react";
+import {
+  useLayoutEffect,
+  useState,
+  useContext,
+  useRef,
+  type ReactNode,
+} from "react";
+
 import {
   Ticket,
   ArrowLeft,
@@ -11,7 +17,7 @@ import {
 import { Layer } from "../../components/Layer";
 import { Money } from "../../components/Parts";
 import { pulse } from "../../services/haptics";
-import { cardExpandSpring, fade, useQuiet } from "../../theme/motion";
+
 import { changeRenewal } from "../../domain/recurring";
 import { daysBetween, plusDays } from "../../domain/civil";
 import { library } from "../../data/library";
@@ -23,6 +29,7 @@ import {
   plans,
   quote,
   writePlan,
+  saveWithHistory,
   recordOne,
   Changed,
   type Rule,
@@ -53,7 +60,7 @@ export function Tickets({
   const [error, report] = useState("");
   const [busy, working] = useState(false);
   const lock = useRef(false);
-  const quiet = useQuiet();
+
   const rows = plans(data, today);
   const current = rows.find((row) => row.rule.id === id) ?? rows[0];
   const others = rows.filter((row) => row !== current);
@@ -64,11 +71,43 @@ export function Tickets({
   const setRate = (value: string) => setManual({ scope, value });
   const converted = r && p && quote(data, r, p, rate);
   const top = useRef<HTMLDivElement>(null);
+  // Keep the focused action inside the remaining scrollport when a receipt arrives.
+  useLayoutEffect(() => {
+    const wall = top.current!;
+    function reveal() {
+      const target = document.activeElement;
+      if (
+        target instanceof HTMLElement &&
+        wall.contains(target) &&
+        target.matches(":focus-visible") &&
+        !target.closest("header")
+      ) {
+        const rect = target.getBoundingClientRect(),
+          bounds = wall.getBoundingClientRect();
+        const start = Math.max(
+          bounds.top,
+          wall.querySelector("header")!.getBoundingClientRect().bottom,
+        );
+        if (rect.top < start || rect.bottom > bounds.bottom)
+          wall.scrollTop +=
+            rect.top -
+            start -
+            Math.max(0, (bounds.bottom - start - rect.height) / 2);
+      }
+    }
+    const observer = new ResizeObserver(reveal);
+    observer.observe(wall);
+    wall.addEventListener("focusin", reveal);
+    return () => {
+      observer.disconnect();
+      wall.removeEventListener("focusin", reveal);
+    };
+  }, []);
   function select(next: string) {
     pick(next);
     setRate("");
     report("");
-    top.current?.closest(".detail")?.scrollTo(0, 0);
+    top.current?.scrollTo(0, 0);
   }
   async function run(task: () => Promise<void>, undo = false) {
     if (lock.current) return;
@@ -119,10 +158,8 @@ export function Tickets({
             ? "今天待核"
             : delta + " 天后";
     return (
-      <motion.button
+      <button
         className="ticketHead"
-        layout={quiet ? false : "position"}
-        transition={cardExpandSpring}
         disabled={busy}
         onClick={() => {
           if (front) add("", rule);
@@ -139,7 +176,7 @@ export function Tickets({
         </span>
         <b>{label}</b>
         <ChevronRight size={17} />
-      </motion.button>
+      </button>
     );
   }
   function back() {
@@ -204,12 +241,7 @@ export function Tickets({
                       )}
                     {header(row, front)}
                     {front && (
-                      <motion.div
-                        key={r.id}
-                        initial={quiet ? false : { opacity: 0, y: 12 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={quiet ? fade : cardExpandSpring}
-                      >
+                      <div>
                         <div className="contract">
                           <Money
                             value={p?.amountMinor ?? r.amountMinor}
@@ -355,12 +387,45 @@ export function Tickets({
                           </div>
                           <small>只影响记物，不会取消商家续费。</small>
                         </div>
-                      </motion.div>
+                      </div>
                     )}
                   </article>
                 );
               })}
               {error && <em role="alert">{error}</em>}
+              {r.skip.length > 0 && (
+                <section className="ticketHistory">
+                  <h3>已跳过的期次</h3>
+                  {r.skip.map((date) => {
+                    const restore = async () => {
+                      await writePlan(
+                        { ...r, skip: r.skip.filter((d) => d !== date) },
+                        r,
+                        today,
+                        date,
+                      );
+                    };
+                    return (
+                      <button
+                        key={date}
+                        className="soft"
+                        disabled={busy}
+                        onClick={() =>
+                          date <= today && r.autoPost
+                            ? confirmAction(
+                                "确认恢复",
+                                date + " 已到期，恢复后将按计划自动记账。",
+                                restore,
+                              )
+                            : run(restore, true)
+                        }
+                      >
+                        恢复 {date}
+                      </button>
+                    );
+                  })}
+                </section>
+              )}
               {history.length > 0 && (
                 <section className="ticketHistory">
                   <h3>{r.name} · 历史期次</h3>
@@ -409,11 +474,17 @@ export function Tickets({
             </>
           )}
         </div>
+        {!editor && !confirm && islands && (
+          <div className="chargeDock">{islands}</div>
+        )}
       </Layer>
       {editor && (
         <PlanForm
           {...editor}
-          history={editor.initial ? history : []}
+          history={
+            rows.find((row) => row.rule.id === editor.initial?.id)?.history ??
+            []
+          }
           data={data}
           today={today}
           busy={busy}
@@ -422,9 +493,24 @@ export function Tickets({
             edit(undefined);
             report("");
           }}
-          save={(rule) =>
+          save={(rule, priceFrom) =>
             run(async () => {
-              await writePlan(rule, editor.initial, today);
+              if (!editor.initial && rule.firstDue < today)
+                posted(
+                  await saveWithHistory(
+                    rule,
+                    today,
+                    data.settings.baseCurrency,
+                  ),
+                );
+              else
+                await writePlan(
+                  rule,
+                  editor.initial,
+                  today,
+                  undefined,
+                  priceFrom,
+                );
               edit(undefined);
               select(rule.id);
             })
@@ -459,7 +545,6 @@ export function Tickets({
           </div>
         </Layer>
       )}
-      {!editor && !confirm && <div className="chargeDock">{islands}</div>}
     </>
   );
 }

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import { Layer } from "../../components/Layer";
 import { Money } from "../../components/Parts";
@@ -6,7 +6,17 @@ import { chargeSchema, dueDate } from "../../domain/recurring";
 import { currencies, formatCurrency } from "../../domain/currency";
 import { normalizeTags } from "../../domain/model";
 import { parseAmount } from "../../services/shareText";
-import { nextPeriod, quote, type Rule, type Charge } from "./tickets";
+import { nominalIndex } from "../../domain/chargeDates";
+import { plusDays } from "../../domain/civil";
+import {
+  nextPeriod,
+  quote,
+  backfillRule,
+  priceDates,
+  reprice,
+  type Rule,
+  type Charge,
+} from "./tickets";
 import type { Snapshot } from "../Home";
 import { EyeButton } from "./Privacy";
 const units = {
@@ -34,7 +44,7 @@ export function PlanForm({
   initial?: Rule;
   history: Charge[];
   seed: string;
-  save: (r: Rule) => void;
+  save: (r: Rule, from?: string) => void;
   close: () => void;
   busy: boolean;
   error: string;
@@ -44,9 +54,10 @@ export function PlanForm({
   const [currency, setCurrency] = useState(
     initial?.currency ?? data.settings.baseCurrency,
   );
-  const [value, amount] = useState(
-    initial ? formatCurrency(initial.amountMinor, currency) : "",
-  );
+  const [draftPrice, amount] = useState<string>();
+
+  const [picked, pick] = useState<string[]>([]);
+  const [page, showPage] = useState(0);
   const [percent, setPercent] = useState(
     String((initial?.shareBps ?? 10000) / 100),
   );
@@ -73,6 +84,23 @@ export function PlanForm({
       else close();
     }
   }
+  const datesForPrice = useMemo(
+    () => (initial ? priceDates(initial, history, today) : []),
+    [initial, history, today],
+  );
+  const [from, setEffective] = useState(
+    () => datesForPrice.find((d) => d >= today) ?? datesForPrice[0] ?? "",
+  );
+  const originalPrice =
+    initial?.prices?.filter((p) => p.from <= from).at(-1)?.amountMinor ??
+    initial?.amountMinor;
+  const value =
+    draftPrice ??
+    (originalPrice !== undefined
+      ? formatCurrency(originalPrice, currency)
+      : "");
+  const minor = parseAmount(value, currency);
+  const changed = !!initial && !!minor && minor !== originalPrice;
   const result = chargeSchema.safeParse({
     ...initial,
     id,
@@ -81,7 +109,7 @@ export function PlanForm({
     ownerId: owner,
     categoryId: category || undefined,
     tags: normalizeTags(tags.split(/\s+/)),
-    amountMinor: parseAmount(value, currency),
+    amountMinor: initial?.amountMinor ?? minor,
     firstDue: first,
     endInclusive: end || undefined,
     unit: unit === "double" ? "month" : unit,
@@ -91,14 +119,38 @@ export function PlanForm({
     shareBps: parseAmount(percent, "CNY"),
     active: initial?.active ?? true,
     skip: initial?.skip ?? [],
-    pauses: initial
-      ? initial.pauses
-      : first && first < today
-        ? [{ from: first, until: today }]
-        : undefined,
     remindDays: remind || undefined,
   });
-  const rule = result.data;
+  let rule = result.data;
+  let past = 0;
+  const staleHistory = picked.some((d) => d >= today);
+  if (rule && !initial && first < today) {
+    const through = end && end < today ? end : plusDays(today, -1);
+    past = (nominalIndex(rule, through) ?? -1) + 1;
+    rule = backfillRule(rule, today, staleHistory ? [] : picked);
+  }
+  const index =
+    rule && from && from.length === 10 ? nominalIndex(rule, from) : undefined;
+  const validFrom =
+    !!rule &&
+    !!from &&
+    index !== undefined &&
+    dueDate(rule, index) === from &&
+    (!end || from <= end) &&
+    !history.some((h) => h.date === from) &&
+    !rule.skip.includes(from) &&
+    !rule.pauses?.some((p) => p.from <= from && (!p.until || from < p.until));
+  if (changed && rule && validFrom) rule = reprice(rule, from, minor!);
+  const start = Math.max(0, past - 12 * (page + 1));
+  const pastDates = rule
+    ? Array.from({ length: Math.max(0, past - 12 * page - start) }, (_, i) =>
+        dueDate(rule!, start + i),
+      ).reverse()
+    : [];
+  function resetHistory() {
+    pick([]);
+    showPage(0);
+  }
   const next = rule && nextPeriod(rule, today, history);
   const converted = rule && next && quote(data, rule, next);
   const dates: string[] = [];
@@ -112,21 +164,25 @@ export function PlanForm({
     } catch {
       dates.length = 0;
     }
-  const invalid = !name.trim()
-    ? "请填写名称"
-    : !parseAmount(value, currency)
-      ? "请填写正金额，日元只记整数"
-      : !first
-        ? "请选择首扣日"
-        : end && end < first
-          ? "结束日不能早于首扣日"
-          : (parseAmount(percent, "CNY") ?? Infinity) > 10000
-            ? "承担比例须为 0 至 100"
-            : !rule || !dates.length
-              ? "请检查周期与日期范围"
-              : !initial && !next
-                ? "没有可记录的期次，请调整日期"
-                : "";
+  const invalid = staleHistory
+    ? "日期已变，请重新选择首扣日"
+    : !name.trim()
+      ? "请填写名称"
+      : changed && !validFrom
+        ? "请选择未结的名义扣费日"
+        : !minor
+          ? "请填写正金额，日元只记整数"
+          : !first
+            ? "请选择首扣日"
+            : end && end < first
+              ? "结束日不能早于首扣日"
+              : (parseAmount(percent, "CNY") ?? Infinity) > 10000
+                ? "承担比例须为 0 至 100"
+                : !rule || !dates.length
+                  ? "请检查周期与日期范围"
+                  : !initial && !next
+                    ? "没有可记录的期次，请调整日期"
+                    : "";
   return (
     <Layer label="编辑扣费计划" detail slide blocked={busy} close={back}>
       <form
@@ -135,7 +191,7 @@ export function PlanForm({
         onSubmit={(e) => {
           e.preventDefault();
           validate(true);
-          if (rule && !invalid) save(rule);
+          if (rule && !invalid) save(rule, changed ? from : undefined);
         }}
       >
         <header>
@@ -159,7 +215,7 @@ export function PlanForm({
             <input
               inputMode="decimal"
               placeholder="0.00"
-              disabled={!!initial?.prices?.length}
+              disabled={!!initial && !datesForPrice.length}
               value={value}
               onChange={(e) => amount(e.target.value)}
             />
@@ -177,12 +233,51 @@ export function PlanForm({
             </select>
           </label>
         </div>
+        {initial && datesForPrice.length > 0 && (
+          <>
+            <label>
+              改价生效期
+              <select
+                aria-label="改价生效期"
+                value={datesForPrice.includes(from) ? from : "custom"}
+                onChange={(e) =>
+                  setEffective(
+                    e.target.value === "custom" ? "" : e.target.value,
+                  )
+                }
+              >
+                {datesForPrice.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+                <option value="custom">其他扣费日</option>
+              </select>
+            </label>
+            {!datesForPrice.includes(from) && (
+              <label>
+                指定扣费日
+                <input
+                  type="date"
+                  value={from}
+                  onChange={(e) => setEffective(e.target.value)}
+                />
+              </label>
+            )}
+            <small>
+              新价格从所选期起替代后续价格，之前的待核金额与已入账锁汇不变。
+            </small>
+          </>
+        )}
         <label>
           周期
           <select
             disabled={!!initial}
             value={unit}
-            onChange={(e) => cycle(e.target.value as keyof typeof units)}
+            onChange={(e) => (
+              resetHistory(),
+              cycle(e.target.value as keyof typeof units)
+            )}
           >
             {Object.entries(units).map(([v, label]) => (
               <option key={v} value={v}>
@@ -198,7 +293,7 @@ export function PlanForm({
               disabled={!!initial}
               inputMode="numeric"
               value={days}
-              onChange={(e) => setDays(e.target.value)}
+              onChange={(e) => (resetHistory(), setDays(e.target.value))}
             />
           </label>
         )}
@@ -208,7 +303,7 @@ export function PlanForm({
             disabled={!!initial}
             type="date"
             value={first}
-            onChange={(e) => date(e.target.value)}
+            onChange={(e) => (resetHistory(), date(e.target.value))}
           />
         </label>
         <label>
@@ -216,7 +311,7 @@ export function PlanForm({
           <input
             type="date"
             value={end}
-            onChange={(e) => until(e.target.value)}
+            onChange={(e) => (resetHistory(), until(e.target.value))}
           />
         </label>
         {dates.length > 0 && (
@@ -224,8 +319,51 @@ export function PlanForm({
             {dates.join(" → ")}
             <br />
             短月取月末。
-            {!initial && first < today ? "今天以前的期次不补记。" : ""}
           </small>
+        )}
+        {past > 0 && (
+          <fieldset>
+            <legend>
+              历史未记 {past} 期 · 已选 {picked.length} 期
+            </legend>
+            <small>
+              默认不补记。保存时仅补记勾选的历史期次，缺汇率的留待确认。
+            </small>
+            {pastDates.map((d) => (
+              <label key={d} className="payLine">
+                补记 {d}
+                <input
+                  type="checkbox"
+                  checked={picked.includes(d)}
+                  onChange={(e) =>
+                    pick(
+                      e.target.checked
+                        ? [...picked, d]
+                        : picked.filter((v) => v !== d),
+                    )
+                  }
+                />
+              </label>
+            ))}
+            {start > 0 && (
+              <button
+                type="button"
+                className="soft"
+                onClick={() => showPage(page + 1)}
+              >
+                更早
+              </button>
+            )}
+            {page > 0 && (
+              <button
+                type="button"
+                className="soft"
+                onClick={() => showPage(page - 1)}
+              >
+                更近
+              </button>
+            )}
+          </fieldset>
         )}
         <label>
           本人承担（%）
@@ -306,10 +444,14 @@ export function PlanForm({
             </>
           )}
           <small>
+            {changed && validFrom && (
+              <>
+                从 {from} 起每期 <Money currency={currency} value={minor} />。
+                <br />
+              </>
+            )}
             仅记录，不会向商家付款。
-            {initial
-              ? "更改适用于所有未结期，含逾期待核。已入账金额不变。"
-              : ""}
+            {initial ? "分摊和自动记账设置适用于所有未结期。" : ""}
           </small>
         </section>
         {((submitted && invalid) || error) && (

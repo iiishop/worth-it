@@ -7,6 +7,9 @@ import { automaticId } from "../src/domain/settlement";
 import { periodKey } from "../src/domain/recurring";
 import {
   nextPeriod,
+  backfillRule,
+  saveWithHistory,
+  reprice,
   writePlan,
   Changed,
   recordOne,
@@ -61,4 +64,61 @@ it("restores a skipped pending date and rejects a competing edit", async () => {
   await writePlan(plan, skip, today, today);
   expect(await library.postings.count()).toBe(0);
   expect(nextPeriod(plan, today, [])?.date).toBe(today);
+});
+
+it("replaces prices only from the chosen date and preserves booked FX", async () => {
+  await library.initialize();
+  const schedule = {
+    ...plan,
+    firstDue: "2024-01-31",
+    prices: [{ from: "2024-02-29", amountMinor: 3000 }],
+  };
+  await writePlan(schedule, undefined, today);
+  const key = await recordOne(
+    schedule,
+    nextPeriod(schedule, today, [])!,
+    today,
+    "CNY",
+    "7.20",
+  );
+  const receipt = await library.postings.get(key);
+  const updated = reprice(schedule, "2024-03-31", 6000);
+  await writePlan(updated, schedule, today, undefined, "2024-03-31");
+  expect((await library.charges.get(plan.id))?.prices).toEqual([
+    ...schedule.prices,
+    { from: "2024-03-31", amountMinor: 6000 },
+  ]);
+  expect(await library.postings.get(key)).toEqual(receipt);
+  await expect(
+    writePlan(
+      reprice(updated, schedule.firstDue, 9000),
+      updated,
+      today,
+      undefined,
+      schedule.firstDue,
+    ),
+  ).rejects.toBeInstanceOf(Changed);
+});
+it("posts just selected past dates, keeping monthly anchors and subsequent scans idempotent", async () => {
+  await library.initialize();
+  const base = {
+    ...plan,
+    firstDue: "2024-01-31",
+    currency: "CNY" as const,
+    autoPost: true,
+  };
+  const selected = ["2024-02-29", "2024-04-30"];
+  const rule = backfillRule(base, today, selected);
+  expect(await saveWithHistory(rule, today, "CNY")).toEqual(
+    selected.map((d) => periodKey("charge", plan.id, d)),
+  );
+  expect((await library.postings.toArray()).map((r) => r.date)).toEqual(
+    selected,
+  );
+  await scanDue(library, today);
+  expect(
+    (await library.postings.toArray())
+      .filter((p) => p.date < today)
+      .map((r) => r.date),
+  ).toEqual(selected);
 });

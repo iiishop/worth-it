@@ -1,7 +1,7 @@
-import { ChargeLink, TodayLink } from "./pay/Today";
+import { Finance, ChargeLink, TodayLink } from "./pay/Today";
 import { withFixedCosts } from "../data/posting";
 import { purchase } from "../domain/currency";
-import { useState, useLayoutEffect, useRef } from "react";
+import { useContext, useState, useLayoutEffect, useRef } from "react";
 import { motion } from "motion/react";
 import { Headphones, Milk, Utensils, ChevronRight, Check } from "lucide-react";
 import { Choice, Money } from "../components/Parts";
@@ -43,7 +43,7 @@ function periods(start: string, end: string, monthly: boolean) {
 export function Living({
   active,
   data,
-  today,
+  today: deviceDay,
   owner,
   range,
   tag,
@@ -57,6 +57,7 @@ export function Living({
   tag: string;
   open: (id: string, source: string) => void;
 }) {
+  const today = useContext(Finance)?.today ?? deviceDay;
   const [part, expand] = useState(""),
     [monthly, group] = useState(false),
     [period, pick] = useState(""),

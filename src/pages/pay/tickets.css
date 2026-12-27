@@ -269,3 +269,57 @@
 .tear > small {
   line-height: 1.65;
 }
+.layer .detail:has(> .chargeWall) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: var(--bottom);
+}
+.detail > .chargeWall {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin-block: 0;
+  padding-bottom: 24px;
+}
+.detail > .chargeDock .receipts.islands {
+  position: relative;
+  inset: auto;
+  padding: 10px 0 18px;
+}
+.chargeDock .islands .island button {
+  min-height: 48px;
+  min-width: 48px;
+}
+.chargeWall header .soft {
+  white-space: nowrap;
+}
+@container (max-width: 21rem) {
+  .chargeForm .amountPair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .chargeWall header .soft {
+    grid-column: 1/-1;
+    width: 100%;
+  }
+  .payPage.chargeWall header {
+    position: static;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chargeTicket {
+    animation: ticketEnter 220ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  @keyframes ticketEnter {
+    from {
+      transform: translateY(6px);
+      opacity: 0.8;
+    }
+    to {
+      transform: none;
+      opacity: 1;
+    }
+  }
+}

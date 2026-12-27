@@ -10,7 +10,7 @@ import {
   type Posting,
 } from "../../domain/recurring";
 import { nominalIndex } from "../../domain/chargeDates";
-import { daysBetween, shanghaiDate } from "../../domain/civil";
+import { daysBetween, plusDays, shanghaiDate } from "../../domain/civil";
 import { tryConvert, decimal } from "../../domain/currency";
 import { pairLedger } from "../../domain/settlement";
 import type { Snapshot } from "../Home";
@@ -89,6 +89,7 @@ export function writePlan(
   previous: Rule | undefined,
   today: string,
   skipDate?: string,
+  priceFrom?: string,
 ) {
   return library.transaction(
     "rw",
@@ -98,6 +99,11 @@ export function writePlan(
       if (
         !(await library.owners.get(rule.ownerId)) ||
         (rule.categoryId && !(await library.categories.get(rule.categoryId)))
+      )
+        throw new Changed();
+      if (
+        priceFrom &&
+        (await library.postings.get(periodKey("charge", rule.id, priceFrom)))
       )
         throw new Changed();
       if (skipDate) {
@@ -168,6 +174,84 @@ export function recordOne(
       await library.postings.add(row);
       await library.cashFlows.add({ ...flow, note: rule.name + " · 本期确认" });
       return key;
+    },
+  );
+}
+
+// Historical dates are opt-in. Compact the unselected ranges into the
+// engine's half-open pauses without changing the original monthly anchor.
+export function backfillRule(rule: Rule, today: string, chosen: string[]) {
+  const pauses: NonNullable<Rule["pauses"]> = [];
+  let from = rule.firstDue;
+  for (const date of [...chosen].sort()) {
+    if (date < from || date >= today) throw new Changed();
+    if (from < date) pauses.push({ from, until: date });
+    from = plusDays(date, 1);
+  }
+  if (from < today) pauses.push({ from, until: today });
+  return { ...rule, pauses };
+}
+
+export function priceDates(rule: Rule, history: Charge[], today: string) {
+  const settled = new Set(history.map((h) => h.date));
+  const dates: string[] = [];
+  try {
+    const last = dueDate(
+      rule,
+      (nominalIndex(rule, today) ?? 0) + 12 + rule.skip.length,
+    );
+    for (const p of periods(rule, last, today)) {
+      if (!p.skipped && !settled.has(p.date)) dates.push(p.date);
+    }
+  } catch {
+    /* the last service period must end on a representable day */
+  }
+  return dates;
+}
+export function reprice(rule: Rule, from: string, amountMinor: number): Rule {
+  const prices = rule.prices?.filter((p) => p.from < from) ?? [];
+  if (from === rule.firstDue) return { ...rule, amountMinor, prices };
+  return { ...rule, prices: [...prices, { from, amountMinor }] };
+}
+
+export function saveWithHistory(
+  rule: Rule,
+  today: string,
+  base: Rule["currency"],
+) {
+  return library.transaction(
+    "rw",
+    [
+      library.charges,
+      library.categories,
+      library.owners,
+      library.postings,
+      library.cashFlows,
+      library.fxCache,
+      library.settings,
+    ],
+    async () => {
+      await writePlan(rule, undefined, today);
+      if ((await library.preferences()).baseCurrency !== base)
+        throw new Changed();
+      const ledger = pairLedger(
+        await library.postings.toArray(),
+        await library.cashFlows.toArray(),
+        await library.charges.toArray(),
+      );
+      const { rows, flows } = trialDue(
+        plusDays(today, -1),
+        base,
+        await library.fxCache.toArray(),
+        [{ ...rule, autoPost: true }],
+        [],
+        ledger,
+      );
+      await library.postings.bulkAdd(rows);
+      await library.cashFlows.bulkAdd(
+        flows.map((f) => ({ ...f, note: rule.name + " · 历史补记" })),
+      );
+      return flows.map((f) => f.periodKey!);
     },
   );
 }
