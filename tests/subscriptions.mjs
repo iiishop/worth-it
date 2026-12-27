@@ -1,3 +1,4 @@
+import { checkCash } from "./checkCash.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { preview } from "vite";
@@ -177,6 +178,15 @@ try {
     await tap("账本");
     await page.getByText(/冲正 · 云存储/).waitFor();
     assert.equal(await page.locator(".islands").count(), 0);
+    await tap("统计");
+    await tap("总账视角");
+    const living = page.locator(".living");
+    await checkCash(page, "¥72.00");
+    await tap("2026-04-10");
+    await living.getByText(/冲正 · 云存储/).waitFor();
+    await tap("2026-04-08");
+    await living.getByText(/影音/).first().waitFor();
+    assert.match(await living.locator(".sunrise").innerText(), /53\.07/);
     assert.deepEqual(errors, []);
     await page.close();
     console.log(width, "subscriptions passed");

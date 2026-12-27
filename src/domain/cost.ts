@@ -202,7 +202,10 @@ export function summary(
 }
 
 type Filter = { ownerId?: string; tag?: string };
-function selected(items: readonly ItemRecord[], filter: Filter) {
+function selected<T extends Pick<ItemRecord, "id" | "tags" | "ownerId">>(
+  items: readonly T[],
+  filter: Filter,
+) {
   const seen = new Set<string>();
   return items.filter((row) => {
     if (
@@ -251,6 +254,10 @@ export function spendingSummary(
   items: readonly ItemRecord[],
   today: string,
   filter: Filter & { range?: "month" | "30d" | "year" | "all" } = {},
+  payments: readonly (Pick<
+    ItemRecord,
+    "id" | "tags" | "ownerId" | "categoryId"
+  > & { date: string; amount: number })[] = [],
 ) {
   const end = ordinal(today);
   const start =
@@ -265,15 +272,23 @@ export function spendingSummary(
     months = new Map<string, number>(),
     days = new Map<string, number>();
   let totalCents = 0;
-  for (const item of selected(items, filter)) {
-    const date = ordinal(item.purchaseDate);
-    if (item.isReceivedGift || date < start || date > end) continue;
-    const price = purchase(item);
-    totalCents = add(totalCents, price);
-    accumulate(categories, item.categoryId, price);
-    accumulate(months, item.purchaseDate.slice(0, 7), price);
-    accumulate(days, item.purchaseDate, price);
+  function within(date: string) {
+    const n = ordinal(date);
+    return n >= start && n <= end;
   }
+  function include(date: string, categoryId: string, amount: number) {
+    totalCents = add(totalCents, amount);
+    accumulate(categories, categoryId, amount);
+    accumulate(months, date.slice(0, 7), amount);
+    accumulate(days, date, amount);
+  }
+  for (const item of selected(items, filter)) {
+    if (!item.isReceivedGift && within(item.purchaseDate))
+      include(item.purchaseDate, item.categoryId, purchase(item));
+  }
+  for (const payment of selected(payments, filter))
+    if (within(payment.date))
+      include(payment.date, payment.categoryId, payment.amount);
   return {
     totalCents,
     categories: shares(categories, totalCents),

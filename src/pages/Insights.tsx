@@ -35,6 +35,7 @@ type Props = AssetProps & {
   selectOwner: (id: string) => void;
   data: Snapshot;
   today: string;
+  openFlow: (id: string) => void;
   open: (id: string) => void;
   show: (s: Slice) => void;
   add: () => void;
@@ -106,6 +107,7 @@ export function Insights({
   layer,
   today,
   open,
+  openFlow,
   show,
   add,
 }: Props) {
@@ -303,7 +305,10 @@ export function Insights({
           items={
             view === "goods"
               ? data.items
-              : raw.items.filter((i) => !i.isReceivedGift)
+              : [
+                  ...raw.items.filter((i) => !i.isReceivedGift),
+                  ...raw.flows.filter((f) => f.direction === "living"),
+                ]
           }
           close={() => filter(false)}
           apply={(f) => {
@@ -344,6 +349,7 @@ export function Insights({
       )}
       <div hidden={view !== "all"}>
         <Living
+          openFlow={openFlow}
           active={view === "all"}
           data={raw}
           today={today}

@@ -1,3 +1,4 @@
+import { checkCash } from "./checkCash.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { preview } from "vite";
@@ -177,6 +178,50 @@ async function visual(width, height) {
   await button("跳过 2026-05-08").waitFor();
   await page.close();
 }
+async function settlement() {
+  const { page, tap, field } = await start(390, 844);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await tap("记房租");
+  await field("原币金额").fill("600");
+  await field("本人承担（%）").fill("50");
+  await field("标签").fill("合租");
+  await field("首扣日").fill("2026-04-08");
+  await field("到期自动记账").check();
+  await tap("保存计划");
+  await page.getByText("撤销入账", { exact: true }).waitFor();
+  await page.reload();
+  await reveal(page);
+  await tap("账本");
+  await tap("极速记一笔");
+  await tap("午餐");
+  await tap("1");
+  await tap("8");
+  await tap("记一笔");
+  await page.locator(".entry").filter({ hasText: "午餐" }).waitFor();
+  await tap("统计");
+  await tap("总账视角");
+  await checkCash(page, "¥318.00");
+  const living = page.locator(".living");
+  await living.getByRole("button", { name: /周期扣费 · 94.34%/ }).click();
+  await checkCash(page, "¥318.00", "¥300.00");
+  await living.getByText(/房租/).first().click();
+  await page.getByText(/已锁定 · 1 CNY/).waitFor();
+  await tap("完成");
+  await tap("2026-04-08");
+  assert.equal(await living.getByText(/房租/).count(), 2);
+  assert.equal(await living.getByText("午餐").count(), 0);
+  await tap("清除分类筛选");
+  await tap("统计筛选");
+  await tap("#合租");
+  await tap("应用");
+  await checkCash(page, "¥300.00");
+  await tap("统计筛选");
+  await tap("送女朋友");
+  await tap("应用");
+  await checkCash(page, "¥0.00");
+  await page.close();
+  console.log("mixed cash, category, date, tag and owner passed");
+}
 async function periods() {
   const { page, tap, field, button } = await start(390, 844);
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -216,6 +261,19 @@ async function periods() {
   await tap("总账视角");
   const summary = page.locator(".sunrise");
   await summary.getByText(/2026-04-01 — 2026-04-08/).waitFor();
+  await checkCash(page, "¥300.00");
+  await tap("统计筛选");
+  await tap("本年");
+  await tap("应用");
+  await checkCash(page, "¥600.00");
+  await tap("2026-02");
+  await page
+    .locator(".living")
+    .getByText(/2026-02-08 · 本人实付/)
+    .waitFor();
+  await tap("统计筛选");
+  await tap("本月");
+  await tap("应用");
   await page.clock.setFixedTime(new Date("2026-04-30T16:01:00Z"));
   await background(page);
   await reveal(page);
@@ -229,6 +287,7 @@ async function periods() {
     .getByText(/20\.00/)
     .first()
     .waitFor();
+  await checkCash(page, "¥310.00");
   await page.getByRole("button", { name: /用今天的成本算回本/ }).click();
   await page
     .locator(".earnings-result")
@@ -241,7 +300,10 @@ async function periods() {
   );
 }
 try {
-  if (!process.env.WIDTH) await periods();
+  if (!process.env.WIDTH) {
+    await settlement();
+    await periods();
+  }
   for (const [w, h] of [
     [320, 480],
     [360, 780],

@@ -1047,6 +1047,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                 <section hidden={tab !== "统计"}>
                   {visited && (
                     <Insights
+                      openFlow={openFlow}
                       active={tab === "统计"}
                       assets={assets}
                       layer={setAssetLayer}
