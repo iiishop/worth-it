@@ -325,7 +325,9 @@ export function Money({
   value,
   currency: original,
   daily = false,
+  iso = false,
 }: {
+  iso?: boolean;
   value?: number;
   currency?: Currency;
   daily?: boolean;
@@ -335,7 +337,7 @@ export function Money({
   if (value === undefined) return <>—</>;
   const text =
     (value < 0 ? "−" : "") +
-    currencyPrefix(currency, currencySymbol) +
+    (iso ? currency + " " : currencyPrefix(currency, currencySymbol)) +
     formatCurrency(Math.abs(value), currency).replace(
       /\B(?=(\d{3})+(?:\.|$))/g,
       ",",

@@ -1229,7 +1229,7 @@ main .feedback:not(:empty) {
   max-width: 540px;
   margin: auto;
   box-shadow: var(--shadow-float);
-  pointer-events: none;
+  pointer-events: auto;
   z-index: 3;
 }
 /* Keep projected source geometry out of the document scroll extent. */

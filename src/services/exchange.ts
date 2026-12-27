@@ -1,7 +1,6 @@
 import type { Library } from "../data/library";
 import { sale, cashFlowSchema } from "../domain/cashflow";
 import {
-  formatCurrency,
   convert,
   decimal,
   resaleLock,
@@ -67,7 +66,7 @@ export async function planBase(
   // one lookup window. Remaining pairs still prefer cache over the seed.
   const deadline = Date.now() + 8000;
   const lanes = Array.from({ length: 4 }, () => Promise.resolve());
-  let example = "";
+  let example: { currency: Currency; amount: number }[] = [];
   async function project(
     currency: Currency,
     rate: string,
@@ -101,20 +100,19 @@ export async function planBase(
       baseCurrency: target,
       fxRateToBase: next,
     });
-    if (!example)
-      example =
-        display(amount, currency) +
-        " · " +
-        display(
-          convert(amount, {
+    if (!example.length)
+      example = [
+        { amount, currency },
+        {
+          amount: convert(amount, {
             currency,
             baseCurrency: before.base,
             fxRateToBase: rate,
           }),
-          before.base,
-        ) +
-        " → " +
-        display(value, target);
+          currency: before.base,
+        },
+        { amount: value, currency: target },
+      ];
     return { priorRates, baseCurrency: target, fxRateToBase: next };
   }
   const items = await Promise.all(
@@ -200,8 +198,4 @@ export async function planBase(
         );
       }),
   };
-}
-
-function display(amount: number, c: Currency) {
-  return c + " " + formatCurrency(amount, c);
 }

@@ -1,3 +1,4 @@
+import { AnimatePresence } from "motion/react";
 import {
   useEffect,
   useState,
@@ -66,17 +67,20 @@ export function Unit({
   label,
   select,
   full = false,
+  trigger,
 }: {
   currency: Currency;
   label: string;
   select: (c: Currency) => void;
   full?: boolean;
+  trigger?: React.Ref<HTMLButtonElement>;
 }) {
   const [open, set] = useState(false);
   return (
     <>
       <button
         type="button"
+        ref={trigger}
         className={full ? "between fxBase" : "fxChip"}
         aria-label={label + " " + currency}
         aria-haspopup="dialog"
@@ -110,7 +114,10 @@ export function Unit({
             >
               <b>{c}</b>
               {names[c]}
-              {currency === c && <Check size={18} />}
+              <Check
+                size={18}
+                style={{ visibility: currency === c ? "visible" : "hidden" }}
+              />
             </button>
           ))}
         </Sheet>
@@ -179,6 +186,7 @@ export function Rate({
   locked?: string;
 }) {
   const [value, set] = useState<string>();
+  const trigger = useRef<HTMLButtonElement>(null);
   const current = manual ?? locked ?? reference?.rate;
   const estimate = converted(amount, currency, base, current);
   const after = converted(amount, currency, base, value);
@@ -193,6 +201,7 @@ export function Rate({
     <>
       <button
         type="button"
+        ref={trigger}
         className="fxLine"
         aria-label={sale ? "微调回血汇率" : "微调汇率"}
         onClick={() => {
@@ -215,49 +224,53 @@ export function Rate({
           {(!locked || manual) && " · 保存时锁定"}
         </small>
       </button>
-      {value !== undefined && (
-        <Sheet label="本笔汇率" close={() => set(undefined)}>
-          <label>
-            1 {currency} 等于多少 {base}
-            <input
-              inputMode="decimal"
-              value={value}
-              onChange={(e) => set(e.target.value)}
-            />
-          </label>
-          <small>
-            {reference?.source ?? (locked ? "已锁定" : "正在查询")} ·{" "}
-            {reference?.rate ?? locked}
-          </small>
-          <div className="between">
-            当前折算
-            <Money currency={base} value={estimate} />
-          </div>
-          <div className="between">
-            修改后
-            <Money currency={base} value={valid ? after : undefined} />
-          </div>
-          {!valid && <em>请输入有效正数，检查金额范围与汇率精度</em>}
-          <button
-            className="soft"
-            disabled={!reference?.rate && !locked}
-            onClick={() => set(reference?.rate ?? locked)}
-          >
-            恢复参考
-          </button>
-          <button
-            className="primary"
-            disabled={!valid}
-            onClick={() => {
-              pulse();
-              apply(value);
-              set(undefined);
-            }}
-          >
-            应用本笔
-          </button>
-        </Sheet>
-      )}
+      <AnimatePresence
+        onExitComplete={() => trigger.current?.focus({ preventScroll: true })}
+      >
+        {value !== undefined && (
+          <Sheet label="本笔汇率" close={() => set(undefined)}>
+            <label>
+              1 {currency} 等于多少 {base}
+              <input
+                inputMode="decimal"
+                value={value}
+                onChange={(e) => set(e.target.value)}
+              />
+            </label>
+            <small>
+              {reference?.source ?? (locked ? "已锁定" : "正在查询")} ·{" "}
+              {reference?.rate ?? locked}
+            </small>
+            <div className="between">
+              当前折算
+              <Money currency={base} value={estimate} />
+            </div>
+            <div className="between">
+              修改后
+              <Money currency={base} value={valid ? after : undefined} />
+            </div>
+            {!valid && <em>请输入有效正数，检查金额范围与汇率精度</em>}
+            <button
+              className="soft"
+              disabled={!reference?.rate && !locked}
+              onClick={() => set(reference?.rate ?? locked)}
+            >
+              恢复参考
+            </button>
+            <button
+              className="primary"
+              disabled={!valid}
+              onClick={() => {
+                pulse();
+                apply(value);
+                set(undefined);
+              }}
+            >
+              应用本笔
+            </button>
+          </Sheet>
+        )}
+      </AnimatePresence>
     </>
   );
 }

@@ -1,3 +1,6 @@
+import { AnimatePresence, motion } from "motion/react";
+import { Money } from "../components/Parts";
+import { toastSpring, useQuiet } from "../theme/motion";
 import { useRef, useState, useEffect } from "react";
 import { RefreshCw } from "lucide-react";
 import { Sheet, Unit } from "../components/Exchange";
@@ -18,6 +21,22 @@ export function ExchangeSettings({
   drafts: number;
   tell: (message: string) => void;
 }) {
+  const quiet = useQuiet();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [notice, show] = useState<{ message: string; partial: boolean }>();
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(
+      () => show(undefined),
+      notice.partial ? 6000 : 3000,
+    );
+    return () => clearTimeout(timer);
+  }, [notice]);
+  function sources() {
+    show(undefined);
+    open(true);
+    pulse();
+  }
   const [target, choose] = useState<Currency>();
   const [plan, ready] = useState<Awaited<ReturnType<typeof planBase>>>();
   const [error, fail] = useState("");
@@ -48,6 +67,7 @@ export function ExchangeSettings({
   }
   async function preview(c: Currency) {
     if (busy) return;
+    show(undefined);
     choose(c);
     if (drafts) {
       fail("请先保存或放弃草稿，再切换主币种");
@@ -80,6 +100,7 @@ export function ExchangeSettings({
   }
   async function refresh() {
     if (busy) return;
+    show(undefined);
     set("refresh");
     pulse();
     tell("");
@@ -95,19 +116,27 @@ export function ExchangeSettings({
     ).length;
     set(undefined);
     pulse(ok === others.length ? "Success" : "Warning");
-    tell(
-      ok === others.length
-        ? "汇率已更新 · 已记金额不变"
-        : ok
-          ? ok + " 项已更新，" + (others.length - ok) + " 项沿用旧值 · 查看汇率"
-          : "暂时无法更新 · 沿用缓存或内置参考",
-    );
+    show({
+      partial: ok > 0 && ok < others.length,
+      message:
+        ok === others.length
+          ? "汇率已更新 · 已记金额不变"
+          : ok
+            ? ok + " 项已更新，" + (others.length - ok) + " 项沿用旧值"
+            : "暂时无法更新 · 沿用缓存或内置参考",
+    });
   }
   return (
     <section className="paper stack fxPanel">
       <h2>币种与汇率</h2>
       <div inert={!!busy}>
-        <Unit full label="主币种" currency={base} select={preview} />
+        <Unit
+          trigger={trigger}
+          full
+          label="主币种"
+          currency={base}
+          select={preview}
+        />
       </div>
       <div className="between">
         <small>{latest ? "汇率更新于 " + latest : "暂无缓存 · 内置参考"}</small>
@@ -116,55 +145,89 @@ export function ExchangeSettings({
           {busy === "refresh" ? "正在更新" : "刷新汇率"}
         </button>
       </div>
-      <button className="between" onClick={() => open(true)}>
+      {notice && (
+        <motion.div
+          className="fxNotice"
+          data-partial={notice.partial}
+          role="status"
+          initial={quiet ? false : { y: 16, opacity: 0 }}
+          animate={{ y: 0, opacity: 1 }}
+          transition={toastSpring}
+        >
+          <span>{notice.message}</span>
+          {notice.partial && <button onClick={sources}>查看汇率</button>}
+        </motion.div>
+      )}
+      <button className="between fxSources" onClick={sources}>
         查看汇率 <small>Frankfurter / ECB ›</small>
       </button>
-      {details && (
-        <Sheet label="汇率来源" close={() => open(false)}>
-          {others.map((c) => {
-            const row = rows.find((r) => r.currency === c);
-            return (
-              <div key={c}>
-                <b>
-                  1 {c} = {row?.rateToBase ?? fallback(c, base)} {base}
-                </b>
-                <br />
+      <AnimatePresence>
+        {details && (
+          <Sheet label="汇率来源" close={() => open(false)}>
+            {others.map((c) => {
+              const row = rows.find((r) => r.currency === c);
+              return (
+                <div key={c}>
+                  <b>
+                    1 {c} = {row?.rateToBase ?? fallback(c, base)} {base}
+                  </b>
+                  <br />
+                  <small>
+                    {row
+                      ? "ECB " + row.date + " · 缓存 " + row.checkedOn
+                      : "内置参考"}
+                  </small>
+                </div>
+              );
+            })}
+          </Sheet>
+        )}
+      </AnimatePresence>
+      <AnimatePresence
+        onExitComplete={() => trigger.current?.focus({ preventScroll: true })}
+      >
+        {target && (
+          <Sheet label={"切换主币种 · " + target} close={cancel}>
+            <p>
+              新记录默认使用 {target}
+              。历史金额按原币换算，保留原锁值。旧快照仍按原单位显示。
+            </p>
+            {error ? (
+              <em>{error}</em>
+            ) : plan ? (
+              <>
+                {plan.example.length ? (
+                  <div className="fxExample">
+                    {plan.example.map(({ currency, amount }, i) => (
+                      <div key={i}>
+                        <small>{["原币", "当前", "切换后"][i]}</small>
+                        <Money currency={currency} value={amount} iso />
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <b>
+                    {base} → {target}
+                  </b>
+                )}
+                {plan.sources.map(([source, n]) => (
+                  <small key={source}>
+                    {source} · {n} 笔
+                  </small>
+                ))}
                 <small>
-                  {row
-                    ? "ECB " + row.date + " · 缓存 " + row.checkedOn
-                    : "内置参考"}
+                  确认后固定本次换算依据，刷新汇率不会改变已记金额。
                 </small>
-              </div>
-            );
-          })}
-        </Sheet>
-      )}
-      {target && (
-        <Sheet label={"切换主币种 · " + target} close={cancel}>
-          <p>
-            新记录默认使用 {target}
-            。历史金额按原币换算，保留原锁值。旧快照仍按原单位显示。
-          </p>
-          {error ? (
-            <em>{error}</em>
-          ) : plan ? (
-            <>
-              <b>{plan.example || base + " → " + target}</b>
-              {plan.sources.map(([source, n]) => (
-                <small key={source}>
-                  {source} · {n} 笔
-                </small>
-              ))}
-              <small>确认后固定本次换算依据，刷新汇率不会改变已记金额。</small>
-              <button className="primary" disabled={!!busy} onClick={apply}>
-                {busy ? "正在应用" : "应用主币种"}
-              </button>
-            </>
-          ) : (
-            <p>正在核对历史汇率…</p>
-          )}
-        </Sheet>
-      )}
+                <button className="primary" disabled={!!busy} onClick={apply}>
+                  {busy ? "正在应用" : "应用主币种"}
+                </button>
+              </>
+            ) : (
+              <p>正在核对历史汇率…</p>
+            )}
+          </Sheet>
+        )}
+      </AnimatePresence>
     </section>
   );
 }
