@@ -3,10 +3,15 @@ package top.deardeer.worthit;
 import android.content.res.Configuration;
 import android.graphics.drawable.ColorDrawable;
 import com.getcapacitor.BridgeActivity;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class MainActivity extends BridgeActivity {
+    private static final AtomicBoolean firstLaunch = new AtomicBoolean(true);
+
     @Override
     protected void onCreate(android.os.Bundle state) {
+        // BridgeActivity creates the WebView in super.onCreate. Never repair a live database.
+        if (firstLaunch.compareAndSet(true, false)) IndexedDbWalRepair.repairBeforeWebView(this);
         registerPlugin(WindowTheme.class);
         registerPlugin(BackupFile.class);
         registerPlugin(AppUpdaterPlugin.class);
@@ -19,6 +24,18 @@ public class MainActivity extends BridgeActivity {
         getWindow().setBackgroundDrawable(backdrop);
         appearance(getPreferences(0).getString("appearance", "dark"));
         if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false);
+    }
+
+    @Override
+    public void onPause() {
+        super.onPause();
+        IndexedDbWalRepair.syncLogsAsync(this);
+    }
+
+    @Override
+    public void onStop() {
+        super.onStop();
+        IndexedDbWalRepair.syncLogsAsync(this);
     }
 
     // Replacing the DecorView background resets Capacitor's system bar padding.
