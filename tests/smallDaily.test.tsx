@@ -1,3 +1,4 @@
+import { Journal } from "../src/pages/Journal";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { Display, ItemDaily } from "../src/components/Parts";
@@ -25,7 +26,12 @@ it.each([
   );
   const html = renderToStaticMarkup(
     <Display.Provider
-      value={{ currencySymbol: "€", categories: [], owners: [] }}
+      value={{
+        baseCurrency: "CNY",
+        currencySymbol: "€",
+        categories: [],
+        owners: [],
+      }}
     >
       <ItemDaily {...c} />
     </Display.Provider>,
@@ -39,3 +45,45 @@ it("uses one yen as the minimum display unit for yen daily costs", () => {
     ),
   ).toContain("&lt; JPY 1");
 });
+
+it.each([
+  ["CNY", "¥20.00", "¥0.00"],
+  ["JPY", "JPY 20", "JPY 0"],
+  ["USD", "USD 20.00", "USD 0.00"],
+  ["GBP", "GBP 20.00", "GBP 0.00"],
+  ["EUR", "EUR 20.00", "EUR 0.00"],
+  ["HKD", "HKD 20.00", "HKD 0.00"],
+] as const)(
+  "renders empty and populated %s ledgers in the configured unit",
+  (baseCurrency, amount, zero) => {
+    const today = "2024-03-01";
+    const entry = {
+      ...item,
+      itemKind: "instant" as const,
+      currency: baseCurrency,
+      baseCurrency,
+      purchaseDate: today,
+      purchasePrice: baseCurrency === "JPY" ? 20 : 2000,
+    };
+    function amounts(items: (typeof entry)[]) {
+      const html = renderToStaticMarkup(
+        <Display.Provider
+          value={{
+            baseCurrency,
+            currencySymbol: "¥",
+            categories: [],
+            owners: [],
+          }}
+        >
+          <Journal items={items} today={today} open={() => {}} />
+        </Display.Provider>,
+      );
+      return Array.from(
+        html.matchAll(/<span class="sr-only">([^<]+)<\/span>/g),
+        (m) => m[1],
+      );
+    }
+    expect(amounts([])).toEqual([zero, zero]);
+    expect(amounts([entry])).toEqual([amount, amount, amount]);
+  },
+);

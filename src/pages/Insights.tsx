@@ -1,3 +1,4 @@
+import { purchase } from "../domain/currency";
 import { Living } from "./Living";
 import { isDurable } from "../domain/model";
 import { useId } from "react";
@@ -129,7 +130,7 @@ function Rows({
             ? 1 - n * 0.2
             : mode === "days"
               ? c.days / cost(items[0], today).days
-              : i.purchasePrice / (items[0].purchasePrice || 1);
+              : purchase(i) / (purchase(items[0]) || 1);
         return (
           <button key={i.id} className="rankRow" onClick={() => open(i.id)}>
             {rank && <small>{n + 1}</small>}
@@ -142,7 +143,7 @@ function Rows({
                 ) : mode === "daily" ? (
                   <ItemDaily {...c} />
                 ) : (
-                  <Money value={i.purchasePrice} />
+                  <Money currency={i.currency} value={i.purchasePrice} />
                 )}
               </span>
               {rank ? <Bar ratio={ratio} /> : <small>{i.purchaseDate}</small>}

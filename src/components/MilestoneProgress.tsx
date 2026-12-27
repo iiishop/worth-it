@@ -1,3 +1,9 @@
+import {
+  convert,
+  currencyPrefix,
+  formatCurrency,
+  type Currency,
+} from "../domain/currency";
 import { formatMoney } from "../domain/cost";
 import { milestone } from "../domain/milestone";
 import type { ItemRecord } from "../domain/model";
@@ -7,18 +13,25 @@ export function MilestoneProgress({
   item,
   today,
   currencySymbol,
-  fractionDigits = 2,
+  baseCurrency = item.baseCurrency,
+  fractionDigits = baseCurrency === "JPY" ? 0 : 2,
 }: {
   item: ItemRecord;
   today: string;
   currencySymbol: string;
+  baseCurrency?: Currency;
   fractionDigits?: 0 | 2;
 }) {
-  const result = milestone(item, today, fractionDigits);
+  // The milestone compares a base-currency net with the quote directly.
+  const priced =
+    item.status === "active" && item.currentPrice !== undefined
+      ? { ...item, currentPrice: convert(item.currentPrice, item) }
+      : item;
+  const result = milestone(priced, today, fractionDigits);
   if (!result) return null;
   const money = (n: number) =>
     (n < 0 ? "−" : "") +
-    currencySymbol +
+    currencyPrefix(baseCurrency, currencySymbol) +
     (fractionDigits ? formatMoney(Math.abs(n)) : String(Math.abs(n)));
   const perDay = (n: number) => money(n) + "/天";
   const days = BigInt(result.days);
@@ -33,6 +46,10 @@ export function MilestoneProgress({
     return value === null ? "" : "已达成 " + perDay(value);
   }
   if (result.kind === "sold") {
+    const currency =
+      "resaleCurrency" in item
+        ? (item.resaleCurrency ?? item.currency)
+        : item.currency;
     const resale = result.resalePrice;
     return (
       <div className="milestone">
@@ -41,7 +58,10 @@ export function MilestoneProgress({
         ) : (
           <>
             <strong>
-              回血 {money(resale)} · 定格 {daily(result.net)}
+              回血{" "}
+              {currencyPrefix(currency, currencySymbol) +
+                formatCurrency(resale, currency)}{" "}
+              · 定格 {daily(result.net)}
             </strong>
             <span>
               {result.net < 0

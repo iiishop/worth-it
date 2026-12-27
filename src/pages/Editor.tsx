@@ -909,7 +909,7 @@ export function Editor({
                       {computed?.days === 0 ? (
                         "待生效 · 0 天"
                       ) : computed ? (
-                        <ItemDaily currency={item.baseCurrency} {...computed} />
+                        <ItemDaily {...computed} />
                       ) : (
                         <>—</>
                       )}

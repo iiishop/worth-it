@@ -1,3 +1,4 @@
+import { purchase } from "../domain/currency";
 import { useState, useLayoutEffect, useRef } from "react";
 import { motion } from "motion/react";
 import { Headphones, Milk, Utensils, ChevronRight, Check } from "lucide-react";
@@ -122,7 +123,7 @@ export function Living({
   function row(
     i: ItemRecord,
     caption: string,
-    value: number,
+    amount: React.ReactNode,
     contribution?: number,
   ) {
     return (
@@ -135,7 +136,7 @@ export function Living({
           <b>{i.name}</b>
           <small>{caption}</small>
         </span>
-        <Money value={value} />
+        {amount}
         {contribution !== undefined && (
           <span className="contribution">
             本期折算 <Money daily value={contribution} />
@@ -268,7 +269,10 @@ export function Living({
                             row(
                               i,
                               i.occurredTime ?? "时间未记",
-                              i.purchasePrice,
+                              <Money
+                                currency={i.currency}
+                                value={i.purchasePrice}
+                              />,
                             ),
                           )}
                         </div>
@@ -289,14 +293,11 @@ export function Living({
                               overlap +
                               " 天") +
                           " · 单品日均",
-                        cost(i, today).daily,
+                        <Money value={cost(i, today).daily} />,
                         k === "consumable"
                           ? roundedDaily(
                               new Map([
-                                [
-                                  days,
-                                  BigInt(i.purchasePrice) * BigInt(overlap),
-                                ],
+                                [days, BigInt(purchase(i)) * BigInt(overlap)],
                               ]),
                               daily.effectiveDays,
                             )
@@ -372,7 +373,11 @@ export function Living({
               selected
                 .filter((i) => i.itemKind === k)
                 .map((i) =>
-                  row(i, kinds[k] + " · " + i.purchaseDate, i.purchasePrice),
+                  row(
+                    i,
+                    kinds[k] + " · " + i.purchaseDate,
+                    <Money currency={i.currency} value={i.purchasePrice} />,
+                  ),
                 ),
             )}
           </div>

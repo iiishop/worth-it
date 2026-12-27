@@ -26,7 +26,6 @@ import { historyForItem } from "../domain/priceHistory";
 import { isDurable } from "../domain/model";
 import { PriceTrendChart } from "../components/PriceTrendChart";
 import { MilestoneProgress } from "../components/MilestoneProgress";
-import { Display } from "../components/Parts";
 import { compress } from "../services/photo";
 import { recognizeText } from "../services/nativeScreenshot";
 import { parseOrderScreenshot } from "../services/orderScreenshotParser";
@@ -37,6 +36,7 @@ import {
   Badge,
   Cover,
   Mark,
+  Display,
   Money,
   ItemDaily,
   Original,
@@ -72,9 +72,9 @@ function Comparison({ item, today }: { item: ItemRecord; today: string }) {
   const c = cost(item, today);
   return (
     <div>
-      <Money currency={item.baseCurrency} value={c.net} />
+      <Money value={c.net} />
       <p>{c.days} 天</p>
-      <ItemDaily currency={item.baseCurrency} {...c} />
+      <ItemDaily {...c} />
     </div>
   );
 }
@@ -137,7 +137,7 @@ export function Detail({
       if (candidate) report("现价已更新");
     }
   }
-  const { currencySymbol } = useContext(Display);
+  const { currencySymbol, baseCurrency } = useContext(Display);
   const screenshot = useRef<HTMLInputElement>(null);
   const [touched, touch] = useState(false);
   const [more, menu] = useState(false),
@@ -384,14 +384,13 @@ export function Detail({
             <div className="dailyPair">
               <div className="display">
                 <small>全额摊销日均 · 陪伴 {c.days} 天</small>
-                <ItemDaily currency={item.baseCurrency} {...c} />
+                <ItemDaily {...c} />
                 {!c.days && <small>待生效</small>}
               </div>
               {value.status === "active" && (
                 <div>
                   <small>{candidate ? "采用后 · " : ""}估算折旧日均</small>
                   <Money
-                    currency={item.baseCurrency}
                     daily
                     value={
                       estimated == null
@@ -410,6 +409,7 @@ export function Detail({
             item={value}
             today={today}
             currencySymbol={currencySymbol}
+            baseCurrency={baseCurrency}
           />
           <div className="tiles" data-edit={!!quick}>
             <div className="valuePanel" ref={compare}>
@@ -585,7 +585,7 @@ export function Detail({
               </dd>
               <dt>净成本</dt>
               <dd>
-                <Money currency={item.baseCurrency} value={c.net} />
+                <Money value={c.net} />
               </dd>
             </dl>
           </div>
