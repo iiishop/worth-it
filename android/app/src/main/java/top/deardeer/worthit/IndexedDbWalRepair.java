@@ -8,6 +8,8 @@ import java.io.File;
 import java.io.FileDescriptor;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.io.RandomAccessFile;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
@@ -24,8 +26,10 @@ final class IndexedDbWalRepair {
 
     private IndexedDbWalRepair() {}
 
-    static void repairBeforeWebView(Context context) {
-        visit(context.getDataDir(), IndexedDbWalRepair::syncDirectory);
+    static final String TEMP = "worthit-wal-repair.tmp";
+
+    static boolean repairBeforeWebView(Context context) {
+        return visit(context.getDataDir(), new Disk());
     }
 
     static void syncLogsAsync(Context context) {
@@ -33,74 +37,137 @@ final class IndexedDbWalRepair {
         WRITER.execute(() -> visit(data, null));
     }
 
-    interface DirectorySync {
-        void sync(File directory) throws IOException;
+    static class Disk {
+        void write(FileOutputStream out, byte[] bytes, int count) throws IOException {
+            out.write(bytes, 0, count);
+        }
+
+        void flush(FileOutputStream out) throws IOException {
+            out.getChannel().force(true);
+        }
+
+        void replace(File temp, File log) throws IOException {
+            try {
+                Os.rename(temp.getPath(), log.getPath());
+            } catch (ErrnoException e) {
+                throw new IOException(e);
+            }
+        }
+
+        void sync(File db) throws IOException {
+            syncDirectory(db);
+        }
     }
 
-    // A missing directory sync callback selects read-only flushing, never repair.
-    static void visit(File data, DirectorySync repair) {
+    // Never load the app into a WebView which could silently discard unreachable writes.
+    static boolean visit(File data, Disk repair) {
         try {
             File profile = new File(data.getCanonicalFile(), "app_webview/Default");
             scan(new File(profile, "IndexedDB"), repair);
             File storage = new File(profile, "WebStorage");
-            if (!local(storage)) return;
-            File[] buckets = storage.listFiles();
-            if (buckets != null) {
-                for (File bucket : buckets) scan(new File(bucket, "IndexedDB"), repair);
+            if (local(storage)) {
+                for (File bucket : children(storage)) scan(new File(bucket, "IndexedDB"), repair);
             }
-        } catch (IOException | SecurityException ignored) {
-            // A storage error must not prevent launch or expose private paths in logs.
+            return true;
+        } catch (IOException | OverlappingFileLockException | SecurityException ignored) {
+            return false;
         }
+    }
+
+    private static File[] children(File dir) throws IOException {
+        File[] files = dir.listFiles();
+        if (files == null) throw new IOException();
+        return files;
     }
 
     private static boolean local(File path) throws IOException {
         return path.exists() && path.equals(path.getCanonicalFile());
     }
 
-    private static void scan(File root, DirectorySync repair) throws IOException {
+    private static boolean regular(File file) throws IOException {
+        return local(file) && file.isFile();
+    }
+
+    private static void scan(File root, Disk repair) throws IOException {
         if (!local(root)) return;
-        File[] databases = root.listFiles((dir, name) -> name.endsWith(".indexeddb.leveldb"));
-        if (databases == null) return;
-        for (File db : databases) {
-            try {
-                if (!local(db) || !db.isDirectory()) continue;
-                if (repair == null) {
-                    logs(db, null);
-                    continue;
+        for (File db : children(root)) {
+            if (!db.getName().equals("https_localhost_0.indexeddb.leveldb") ||
+                !local(db) || !db.isDirectory()) continue;
+            if (repair == null) {
+                for (File log : children(db)) {
+                    if (!isLog(log)) continue;
+                    try (FileInputStream in = new FileInputStream(log)) {
+                        in.getFD().sync();
+                    } catch (IOException ignored) {
+                        // A live log can rotate.
+                    }
                 }
-                File lock = new File(db, "LOCK");
-                if (!local(lock) || !lock.isFile()) continue;
-                try (RandomAccessFile file = new RandomAccessFile(lock, "rw");
-                     FileLock held = file.getChannel().tryLock()) {
-                    if (held != null) logs(db, repair);
+                continue;
+            }
+            File lock = new File(db, "LOCK");
+            if (!regular(lock)) {
+                for (File log : children(db)) if (isLog(log)) throw new IOException();
+                continue;
+            }
+            try (RandomAccessFile file = new RandomAccessFile(lock, "rw");
+                 FileLock held = file.getChannel().tryLock()) {
+                if (held == null) throw new IOException();
+                File temp = new File(db, TEMP);
+                if (temp.exists() && (!regular(temp) || !temp.delete())) throw new IOException();
+                for (File log : children(db)) {
+                    if (!isLog(log)) continue;
+                    verifyManifest(db);
+                    repairLog(log, temp, repair);
                 }
-            } catch (IOException | OverlappingFileLockException | SecurityException ignored) {
-                // Skip unavailable databases independently.
             }
         }
     }
 
-    private static void logs(File db, DirectorySync repair) {
-        File[] logs = db.listFiles((dir, name) -> name.matches("[0-9]+\\.log"));
-        if (logs == null) return;
-        for (File log : logs) {
+    private static boolean isLog(File file) throws IOException {
+        return file.getName().matches("[0-9]+[.]log") && regular(file);
+    }
+
+    private static void verifyManifest(File db) throws IOException {
+        File current = new File(db, "CURRENT");
+        if (!regular(current) || current.length() > 64) throw new IOException();
+        try (RandomAccessFile in = new RandomAccessFile(current, "r")) {
+            byte[] bytes = new byte[(int) in.length()];
+            in.readFully(bytes);
+            String name = new String(bytes, StandardCharsets.US_ASCII);
+            if (!name.matches("MANIFEST-[0-9]+\n") ||
+                !regular(new File(db, name.trim()))) throw new IOException();
+        }
+    }
+
+    private static void repairLog(File log, File temp, Disk disk) throws IOException {
+        try (RandomAccessFile in = new RandomAccessFile(log, "r")) {
+            long size = in.length();
+            long end = validLength(in, size);
+            if (end == size) return;
+            if (end == 0) throw new IOException();
+            byte[] bytes = new byte[BLOCK];
+            in.seek(end);
+            for (int n; (n = in.read(bytes)) != -1;) {
+                for (int i = 0; i < n; i++) if (bytes[i] != 0) throw new IOException();
+            }
+            if (!temp.createNewFile()) throw new IOException();
             try {
-                if (!local(log) || !log.isFile()) continue;
-                if (repair == null) {
-                    try (FileInputStream in = new FileInputStream(log)) {
-                        in.getFD().sync();
+                in.seek(0);
+                try (FileOutputStream out = new FileOutputStream(temp)) {
+                    for (long left = end; left > 0;) {
+                        int count = (int) Math.min(left, BLOCK);
+                        in.readFully(bytes, 0, count);
+                        disk.write(out, bytes, count);
+                        left -= count;
                     }
-                } else {
-                    try (RandomAccessFile file = new RandomAccessFile(log, "rw")) {
-                        long size = file.length();
-                        long end = validLength(file, size);
-                        if (end == size || file.length() != size) continue;
-                        file.getChannel().truncate(end).force(true);
-                        repair.sync(db);
-                    }
+                    if (out.getChannel().size() != end) throw new IOException();
+                    disk.flush(out);
                 }
-            } catch (IOException | SecurityException ignored) {
-                // A failed read is not evidence of corruption. Live logs can also rotate.
+                if (log.length() != size) throw new IOException();
+                disk.replace(temp, log);
+                disk.sync(log.getParentFile());
+            } finally {
+                if (temp.exists() && !temp.delete()) throw new IOException();
             }
         }
     }
@@ -121,7 +188,7 @@ final class IndexedDbWalRepair {
     // Track logical records, not just physical fragments. Never retain a partial batch.
     private static long validLength(RandomAccessFile file, long size) throws IOException {
         byte[] block = new byte[BLOCK];
-        long complete = 0;
+        long complete = 0, payload = 0;
         boolean fragmented = false;
         for (long base = 0; base < size; base += BLOCK) {
             int limit = (int) Math.min(BLOCK, size - base);
@@ -141,8 +208,14 @@ final class IndexedDbWalRepair {
                     return complete;
                 int end = pos + HEADER + length;
                 if (end > limit || maskedCrc(block, pos + 6, end) != stored) return complete;
+                payload += length;
+                if ((type == FIRST || type == MIDDLE) && end != BLOCK) return complete;
                 fragmented = type == FIRST || type == MIDDLE;
-                if (!fragmented) complete = base + end;
+                if (!fragmented) {
+                    if (payload < 12) return complete;
+                    complete = base + end;
+                    payload = 0;
+                }
                 pos = end;
             }
         }
