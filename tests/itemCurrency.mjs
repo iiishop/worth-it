@@ -74,7 +74,7 @@ try {
   assert.equal(await fx.locator(".cardMetric").textContent(), "¥100.00/天");
   assert.equal(
     await fx.locator(".cardExchange").innerText(),
-    "JPY 2000 ≈ ¥100.00",
+    "JPY 2,000 ≈ ¥100.00",
   );
   await fx.locator(".card").click();
   assert.deepEqual(
@@ -270,9 +270,14 @@ try {
   await press("账本");
   await page.locator(".journal .entry").first().waitFor();
   assert.deepEqual(await amounts(".journal"), [
+    "−JPY 620",
+    "JPY 0",
+    "JPY 620",
+    "−JPY 20",
     "JPY 20",
-    "JPY 320",
-    "JPY 20",
+    "−JPY 600",
+    "JPY 300",
+    "USD 2.00",
     "JPY 300",
     "USD 2.00",
   ]);

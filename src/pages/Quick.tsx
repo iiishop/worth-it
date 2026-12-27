@@ -1,5 +1,13 @@
 import { Rate, Unit, useQuote } from "../components/Exchange";
 import { converted } from "./workflow";
+import { FlowChoice } from "./FlowChoice";
+import {
+  actionLabel,
+  defaultSelection,
+  makeFlow,
+  flowNames,
+} from "./flowDraft";
+import type { CashFlowRecord } from "../domain/cashflow";
 import { type Currency } from "../domain/currency";
 import {
   useContext,
@@ -180,6 +188,7 @@ export function quickDraft(
   );
   return {
     order,
+    selection: defaultSelection,
     baseCurrency,
     currency: baseCurrency,
     manualRate: undefined as string | undefined,
@@ -198,6 +207,7 @@ export function Quick({
   busy,
   error,
   close,
+  saveFlow,
   save,
   waiting,
 }: {
@@ -207,6 +217,7 @@ export function Quick({
   error: string;
   waiting: boolean;
   close: (d?: QuickDraft) => void;
+  saveFlow: (row: CashFlowRecord, rect: DOMRect) => void;
   save: (row: ItemRecord, rect: DOMRect) => void;
 }) {
   const [d, set] = useState(initial),
@@ -219,6 +230,9 @@ export function Quick({
 
   const note = useRef<HTMLInputElement>(null);
   const { baseCurrency } = d;
+  const { direction } = d.selection;
+  const living = direction === "living";
+  const label = actionLabel(d.selection);
   const { currency } = d;
   const amount = calculate(d.expression, currency);
   const reference = useQuote(currency, baseCurrency, d.date);
@@ -237,11 +251,13 @@ export function Quick({
           ? "合计不能为负数"
           : converted(amount, currency, baseCurrency, rate) === undefined
             ? "请检查汇率与折算金额"
-            : !d.scene
-              ? "请选择场景"
-              : !owners.some((o) => o.id === d.ownerId)
-                ? "请重新选择归属"
-                : "";
+            : !living && amount === 0
+              ? "金额必须大于零"
+              : living && !d.scene
+                ? "请选择场景"
+                : !owners.some((o) => o.id === d.ownerId)
+                  ? "请重新选择归属"
+                  : "";
   function key(k: string) {
     if (busy || (k === "." && currency === "JPY")) return;
     pulse("Light", "key" + k);
@@ -304,7 +320,8 @@ export function Quick({
       return;
     }
     close(
-      d.currency !== baseCurrency ||
+      !living ||
+        d.currency !== baseCurrency ||
         d.expression ||
         d.scene ||
         d.note ||
@@ -314,13 +331,21 @@ export function Quick({
     );
   }
   function submit(rect: DOMRect) {
-    if (problem || !d.scene || busy || localDay(new Date()) !== today) return;
+    if (
+      problem ||
+      busy ||
+      amount === undefined ||
+      !rate ||
+      localDay(new Date()) !== today
+    )
+      return;
+    const lock = { currency, baseCurrency, fxRateToBase: rate };
+    if (!living) return saveFlow(makeFlow(d, amount, lock), rect);
+    if (!d.scene) return;
     const now = new Date();
     save(
       itemSchema.parse({
-        currency,
-        baseCurrency,
-        fxRateToBase: rate,
+        ...lock,
         id: d.id,
         itemKind: "instant",
         name: presets[d.scene],
@@ -376,11 +401,16 @@ export function Quick({
             <button onClick={() => set({ ...d, date: today })}>今天</button>
           </div>
         )}
-        <Scenes
-          value={d.scene}
-          select={(scene) => set({ ...d, scene })}
-          order={d.order}
-        />
+        <FlowChoice
+          value={d.selection}
+          select={(selection) => set({ ...d, selection })}
+        >
+          <Scenes
+            value={d.scene}
+            select={(scene) => set({ ...d, scene })}
+            order={d.order}
+          />
+        </FlowChoice>
         <div className="between fxReadout">
           <Unit
             currency={currency}
@@ -425,7 +455,10 @@ export function Quick({
             warn ||
             problem ||
             (currency === "JPY" ? "日元不使用小数 · " : "") +
-              "将记入账本 · " +
+              (direction === "living"
+                ? "将记入账本"
+                : flowNames[d.selection[direction]]) +
+              " · " +
               d.date}
         </small>
         {writing ? (
@@ -457,7 +490,7 @@ export function Quick({
             ].map((k) => (
               <button
                 key={k}
-                aria-label={k}
+                aria-label={k === "记一笔" ? label : k}
                 className={k === "记一笔" ? "primary" : "soft"}
                 disabled={
                   (k === "记一笔" && !!problem) ||
@@ -501,7 +534,35 @@ export function Quick({
                   else if (k !== "退格" || !erased.current || !e.detail) key(k);
                 }}
               >
-                {k === "退格" ? <Delete /> : k}
+                {k === "退格" ? (
+                  <Delete />
+                ) : k === "记一笔" ? (
+                  <>
+                    <small className="quickReview">
+                      {direction === "living"
+                        ? d.scene
+                          ? presets[d.scene]
+                          : "支出"
+                        : flowNames[d.selection[direction]]}{" "}
+                      {amount !== undefined && amount >= 0 && (
+                        <Money
+                          currency={currency}
+                          value={amount}
+                          sign={
+                            amount
+                              ? direction === "income"
+                                ? "+"
+                                : "−"
+                              : undefined
+                          }
+                        />
+                      )}
+                    </small>
+                    <span>{busy ? "保存中…" : label}</span>
+                  </>
+                ) : (
+                  k
+                )}
               </button>
             ))}
           </div>

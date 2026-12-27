@@ -1,16 +1,6 @@
 import { chineseDate } from "../components/Parts";
 import { useContext, useState, useRef, useEffect } from "react";
 import { motion } from "motion/react";
-import {
-  Coffee,
-  Utensils,
-  Bus,
-  ShoppingBag,
-  ReceiptText,
-  Sun,
-  Moon,
-  Cookie,
-} from "lucide-react";
 import { Actions } from "../components/Actions";
 import { Cover, Display, ItemDaily, Money } from "../components/Parts";
 import {
@@ -18,8 +8,6 @@ import {
   addDaily,
   roundedDaily,
   averageConsumptionDays,
-  instantLedger,
-  spendingSummary,
 } from "../domain/cost";
 import type { ItemRecord } from "../domain/model";
 import { pulse } from "../services/haptics";
@@ -39,72 +27,6 @@ type ListProps = {
   today: string;
   open: (id: string) => void;
 };
-const icons = {
-  coffee: Coffee,
-  lunch: Utensils,
-  transport: Bus,
-  daily: ShoppingBag,
-  other: ReceiptText,
-  breakfast: Sun,
-  dinner: Moon,
-  snack: Cookie,
-};
-export function Journal({ items, today, open }: ListProps) {
-  const { owners } = useContext(Display);
-  let groups, month;
-  try {
-    groups = instantLedger(items);
-    month = spendingSummary(items, today, { range: "month" }).totalCents;
-  } catch {
-    return <em>金额合计超出范围，请调整筛选</em>;
-  }
-  return (
-    <div className="journal">
-      <small>今日支出</small>
-      <div className="display">
-        <Money
-          value={groups.find((g) => g.date === today)?.subtotalCents ?? 0}
-        />
-      </div>
-      <small>
-        本月支出 <Money value={month} /> · 仅即时消费
-      </small>
-      {groups.map((g) => (
-        <section key={g.date}>
-          <div className="between">
-            <small>
-              {g.date === today ? "今天" : g.date} · {g.items.length} 笔
-            </small>
-            {g.date !== today && <Money value={g.subtotalCents} />}
-          </div>
-          {g.items.map((i) => {
-            const Icon = icons[i.quickPreset ?? "other"];
-            return (
-              <button
-                key={i.id}
-                data-item-id={i.id}
-                className="entry"
-                onClick={() => open(i.id)}
-              >
-                <span>
-                  <Icon size={17} />
-                </span>
-                <div>
-                  {i.name}
-                  <small>
-                    {i.occurredTime ?? "时间未记"} ·{" "}
-                    {owners.find((o) => o.id === i.ownerId)?.name}
-                  </small>
-                </div>
-                <Money currency={i.currency} value={i.purchasePrice} />
-              </button>
-            );
-          })}
-        </section>
-      ))}
-    </div>
-  );
-}
 export function Cycle({
   item,
   today,

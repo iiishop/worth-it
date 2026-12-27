@@ -1,0 +1,371 @@
+import { useContext, useState, useMemo } from "react";
+import { motion } from "motion/react";
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  ChevronDown,
+  TrendingDown,
+} from "lucide-react";
+import { controlSpring, useQuiet } from "../theme/motion";
+import { pulse } from "../services/haptics";
+import type { CashFlowRecord } from "../domain/cashflow";
+import { convert } from "../domain/currency";
+import type { ItemRecord } from "../domain/model";
+import { Actions } from "../components/Actions";
+import { Layer } from "../components/Layer";
+import { Money, Choice, Display } from "../components/Parts";
+import { flowNames, incomeTypes, expenses } from "./flowDraft";
+import { entryInfo, itemTypes, ledgerMonth } from "./ledgerModel";
+import type { Filter } from "./Grid";
+const allTypes = { ...itemTypes, ...flowNames };
+const types = {
+  living: itemTypes,
+  income: incomeTypes,
+  non_living_outflow: expenses,
+};
+const labels = {
+  living: "生活支出",
+  income: "入账",
+  non_living_outflow: "非消费",
+};
+function Net({ value }: { value: number }) {
+  return (
+    <span className={value < 0 ? "outgoing" : "incoming"}>
+      <Money value={value} sign={value > 0 ? "+" : undefined} />
+    </span>
+  );
+}
+export function FlowDetail({
+  row,
+  close,
+  open,
+}: {
+  row: CashFlowRecord;
+  close: () => void;
+  open: (id: string) => void;
+}) {
+  const { owners } = useContext(Display);
+  return (
+    <Layer label="流水详情" close={close}>
+      <div className="handle" />
+      <div className="actions stack">
+        <header>
+          <h2>{flowNames[row.category]}</h2>
+          <button onClick={close}>完成</button>
+        </header>
+        <small>
+          {row.date} · {owners.find((o) => o.id === row.ownerId)?.name} ·{" "}
+          {labels[row.direction]}
+        </small>
+        <div className="display flowDetailAmount">
+          <Net
+            value={
+              (row.direction === "income" ? 1 : -1) *
+              convert(row.amountCents, row)
+            }
+          />
+        </div>
+        <p>
+          原币 <Money value={row.amountCents} currency={row.currency} />
+        </p>
+        <small>
+          已锁定 · 1 {row.currency} = {row.fxRateToBase} {row.baseCurrency}
+        </small>
+        {!!row.tags.length && <p>{row.tags.map((t) => "#" + t).join(" ")}</p>}
+        {row.note && <p className="note">{row.note}</p>}
+        {row.linkedItemId && (
+          <button className="soft" onClick={() => open(row.linkedItemId!)}>
+            查看关联物品
+          </button>
+        )}
+      </div>
+    </Layer>
+  );
+}
+type Props = {
+  items: ItemRecord[];
+  flows: CashFlowRecord[];
+  today: string;
+  filter: Filter;
+  keyword: string;
+  open: (id: string) => void;
+  openFlow: (id: string) => void;
+  clear: (scope: boolean) => void;
+  clearScene: () => void;
+  quick?: () => void;
+};
+export function Ledger({
+  items,
+  flows,
+  today,
+  filter,
+  keyword,
+  open,
+  openFlow,
+  clear,
+  clearScene,
+  quick,
+}: Props) {
+  const { owners, baseCurrency } = useContext(Display),
+    quiet = useQuiet();
+  const current = today.slice(0, 7);
+  const [picked, pick] = useState(""),
+    [menu, show] = useState(""),
+    [direction, setDirection] = useState<keyof typeof types | "">(""),
+    [type, choose] = useState("");
+  const month = picked || current;
+  const months = useMemo(
+    () =>
+      [
+        ...new Set([
+          current,
+          ...items.map((i) => i.purchaseDate.slice(0, 7)),
+          ...flows.map((f) => f.date.slice(0, 7)),
+        ]),
+      ]
+        .filter((m) => m <= current)
+        .sort()
+        .reverse(),
+    [items, flows, current],
+  );
+  const model = useMemo(() => {
+    try {
+      return ledgerMonth(items, flows, month, today, filter);
+    } catch {
+      return null;
+    }
+  }, [items, flows, month, today, filter.owner, filter.tag]);
+  function select(v: string) {
+    setDirection(v as typeof direction);
+    choose("");
+    clearScene();
+    show("");
+  }
+  function panel(v: string) {
+    pulse();
+    show(v);
+  }
+  function reset() {
+    setDirection("");
+    choose("");
+    clear(!active);
+    pulse();
+  }
+  const active = direction || type || keyword || filter.scene;
+  const available = direction ? types[direction] : allTypes;
+  const total = model?.total;
+  const detail = model?.days.find((d) => d.date === menu)?.total ?? total;
+  const days = model?.days
+    .map((g) => ({
+      ...g,
+      rows: g.rows.filter((row) => {
+        const info = entryInfo(row);
+        return (
+          (!filter.scene ||
+            ("itemKind" in row &&
+              row.itemKind === "instant" &&
+              (row.quickPreset ?? "other") === filter.scene)) &&
+          (!direction || info.direction === direction) &&
+          (!type || info.type === type) &&
+          [
+            info.title,
+            row.note,
+            ...row.tags,
+            "channel" in row ? row.channel : labels[row.direction],
+          ]
+            .join(" ")
+            .toLowerCase()
+            .includes(keyword.trim().toLowerCase())
+        );
+      }),
+    }))
+    .filter((g) => g.rows.length);
+  return (
+    <div className="journal">
+      <div className="paper flowSummary">
+        <div className="between">
+          <button aria-label="选择月份" onClick={() => panel("月份")}>
+            {picked ? month : "本月"} <ChevronDown size={16} />
+          </button>
+          <small>
+            {month} · {baseCurrency}
+          </small>
+        </div>
+        {total ? (
+          <>
+            <div className="flowTotals" aria-live="polite">
+              <button className="balance" onClick={() => panel("净结余")}>
+                <small>净结余</small>
+                <Net value={total.netCents} />
+              </button>
+              <div>
+                <small>总入账</small>
+                <Money value={total.incomeCents} />
+              </div>
+              <div>
+                <small>生活支出</small>
+                <Money value={total.livingCents} />
+              </div>
+            </div>
+            {total.nonLivingCents > 0 && (
+              <button
+                className="outgoing deduction"
+                onClick={() => {
+                  select("non_living_outflow");
+                  pulse();
+                }}
+              >
+                另扣非消费出账 <Money value={total.nonLivingCents} />{" "}
+                <ArrowUpRight size={16} />
+              </button>
+            )}
+          </>
+        ) : (
+          <em>金额合计超出范围，请调整筛选</em>
+        )}
+        <small>
+          入账和非消费出账只影响结余，不计入好物日均或每日开机成本。
+        </small>
+      </div>
+      <div className="between wrap">
+        <small>仅筛明细</small>
+        <button onClick={() => panel("类型")}>
+          {type ? allTypes[type as keyof typeof allTypes] : "全部类型"}
+          <ChevronDown size={16} />
+        </button>
+        {active && <button onClick={reset}>清除筛选</button>}
+      </div>
+      <Choice
+        label="流水方向"
+        style="strip modes flowFilter"
+        options={[
+          ["", "全部"],
+          ["living", "支出"],
+          ["income", "入账"],
+          ["non_living_outflow", "非消费"],
+        ]}
+        value={direction}
+        select={select}
+      />
+      {days?.map((g) => (
+        <section key={g.date}>
+          <button className="between dayTotal" onClick={() => panel(g.date)}>
+            <small>
+              {g.date === today ? "今天" : g.date} · 周
+              {"日一二三四五六"[new Date(g.date + "T12:00").getDay()]}
+            </small>
+            <small>
+              当日结余 <Net value={g.total.netCents} />
+            </small>
+          </button>
+          {g.rows.map((row) => {
+            const flow = "direction" in row;
+            const info = entryInfo(row);
+            const income = info.direction === "income";
+            const Icon = income
+              ? ArrowDownLeft
+              : flow
+                ? TrendingDown
+                : ArrowUpRight;
+            return (
+              <motion.button
+                layout={quiet ? false : "position"}
+                transition={controlSpring}
+                key={(flow ? "flow" : "item") + row.id}
+                data-item-id={flow ? undefined : row.id}
+                className={
+                  "entry " + (income ? "incoming" : flow ? "outgoing" : "")
+                }
+                onClick={() => (flow ? openFlow(row.id) : open(row.id))}
+              >
+                <span>
+                  <Icon size={18} />
+                </span>
+                <div>
+                  {info.title}
+                  <small>
+                    {owners.find((o) => o.id === row.ownerId)?.name} ·{" "}
+                    {flow ? labels[row.direction] : itemTypes[row.itemKind]}
+                    {!flow && row.occurredTime ? " · " + row.occurredTime : ""}
+                    {flow && row.linkedItemId ? " · 已关联" : ""}
+                    {row.tags.length ? " · " + row.tags.length + " 标签" : ""}
+                  </small>
+                </div>
+                <div className="entryAmount">
+                  <Money
+                    value={info.base}
+                    sign={info.base ? (income ? "+" : "−") : undefined}
+                  />
+                  {row.currency !== baseCurrency && (
+                    <small>
+                      <Money value={info.original} currency={row.currency} />
+                    </small>
+                  )}
+                </div>
+              </motion.button>
+            );
+          })}
+        </section>
+      ))}
+      {days && !days.length && (
+        <div className="empty">
+          {active ? (
+            "没有匹配的流水"
+          ) : filter.owner || filter.tag ? (
+            <button onClick={reset}>暂无流水 · 清除筛选</button>
+          ) : (
+            <button onClick={quick}>
+              {picked ? month : "本月"}还没记账 · 记一笔
+            </button>
+          )}
+        </div>
+      )}
+      {menu && (
+        <Actions title={menu} close={() => show("")}>
+          {menu === "月份" ? (
+            <Choice
+              style="chips"
+              label="账本月份"
+              value={month}
+              options={months.map((m) => [m, m])}
+              select={(m) => {
+                pick(m === current ? "" : m);
+                show("");
+              }}
+            />
+          ) : menu === "类型" ? (
+            <Choice
+              style="chips"
+              label="明细类型"
+              value={type}
+              options={[["", "全部类型"], ...Object.entries(available)]}
+              select={(v) => {
+                choose(v);
+                clearScene();
+                show("");
+              }}
+            />
+          ) : (
+            detail && (
+              <>
+                <p>净结余 = 入账 − 生活支出 − 非消费出账</p>
+                <div className="between">
+                  入账 <Money value={detail.incomeCents} />
+                </div>
+                <div className="between">
+                  生活支出 <Money value={detail.livingCents} />
+                </div>
+                <div className="between">
+                  非消费出账 <Money value={detail.nonLivingCents} />
+                </div>
+                <div className="between">
+                  净结余 <Net value={detail.netCents} />
+                </div>
+              </>
+            )
+          )}
+        </Actions>
+      )}
+    </div>
+  );
+}

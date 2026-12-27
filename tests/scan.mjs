@@ -307,6 +307,8 @@ try {
       await page.locator(".sheet").waitFor({ state: "detached" });
       await page.reload();
       await click("账本");
+      await click("选择月份");
+      await click("2026-02");
       const entry = page.locator(".entry");
       await entry.first().waitFor();
       assert.equal(await entry.count(), 1);
@@ -348,6 +350,8 @@ try {
       await click("记一笔");
       await page.locator(".sheet").waitFor({ state: "detached" });
       await click("账本");
+      await click("选择月份");
+      await click("2026-02");
       assert.match(await page.locator(".entry").innerText(), /25\.00/);
       assert.deepEqual(errors, []);
       console.log("unknown channel and missing name passed");
@@ -423,6 +427,8 @@ try {
       await page.locator(".sheet").waitFor({ state: "detached" });
       await page.reload();
       await click("账本");
+      await click("选择月份");
+      await click("2026-02");
       const entries = page.locator(".entry");
       await entries.first().waitFor();
       assert.equal(await entries.count(), 1);
@@ -512,6 +518,8 @@ try {
       await click("记一笔");
       await page.locator(".sheet").waitFor({ state: "detached" });
       await click("账本");
+      await click("选择月份");
+      await click("2026-02");
       await page.locator(".entry").click();
       await page
         .locator(".detail")

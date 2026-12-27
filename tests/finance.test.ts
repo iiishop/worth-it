@@ -74,6 +74,20 @@ it("materializes exactly one sale, including retry, correction and undo", async 
     { linkedItemId: item.id, amountCents: 50 },
   ]);
   await db.saveItem({ ...sold, resalePrice: 33 });
+  await db.saveItem({ ...sold, resalePrice: 33 });
+  expect(
+    cashFlowSummary(
+      await db.items.toArray(),
+      await db.cashFlows.toArray(),
+      date,
+      date,
+    ),
+  ).toEqual({
+    incomeCents: 248,
+    livingCents: 758,
+    nonLivingCents: 0,
+    netCents: -510,
+  });
   expect(await db.cashFlows.toArray()).toMatchObject([{ amountCents: 33 }]);
   await db.saveItem(usd);
   expect(await db.cashFlows.count()).toBe(0);

@@ -1,7 +1,7 @@
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { motion, useInView } from "motion/react";
 import { Actions } from "../components/Actions";
-import { Cover, Display, Original } from "../components/Parts";
+import { Cover, Display, Original, groupedAmount } from "../components/Parts";
 import { cost } from "../domain/cost";
 import { purchase, currencyPrefix, formatCurrency } from "../domain/currency";
 import type { ItemRecord } from "../domain/model";
@@ -195,10 +195,10 @@ function Card({
   const exchange =
     item.currency !== baseCurrency
       ? currencyPrefix(item.currency, currencySymbol) +
-        formatCurrency(item.purchasePrice, item.currency) +
+        groupedAmount(item.purchasePrice, item.currency) +
         " ≈ " +
         prefix +
-        formatCurrency(purchase(item), baseCurrency)
+        groupedAmount(purchase(item), baseCurrency)
       : undefined;
   const metric = !days
     ? "待生效"
