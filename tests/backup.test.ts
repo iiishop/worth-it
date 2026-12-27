@@ -83,3 +83,36 @@ test("requires explicit consent before exporting unmasked pay and cancels withou
   expect(await prepareBackup(db, ask(false, true))).toContain("confidential");
   await db.delete();
 });
+
+test("v6 preview counts plans and cash flows even without inventory", async () => {
+  const db = new Library("preview-plans");
+  await db.initialize();
+  const { scanDue } = await import("../src/data/posting");
+  const plan = {
+    id: "rent",
+    name: "房租",
+    firstDue: "2026-01-01",
+    unit: "month" as const,
+    amountMinor: 2000,
+    currency: "CNY" as const,
+    shareBps: 10000,
+    ownerId: "self",
+    autoPost: true,
+    active: true,
+    skip: [],
+  };
+  await db.charges.bulkAdd([
+    plan,
+    { ...plan, id: "member", name: "会员", autoPost: false },
+  ]);
+  await scanDue(db, "2026-03-02");
+  const preview = describeFile("plans.json", await db.exportBackup());
+  expect(preview).toMatchObject({
+    itemCount: 0,
+    chargeCount: 2,
+    cashFlowCount: 3,
+    holdingCount: 0,
+  });
+  expect(preview.kinds).toContain("周期计划 2 · 流水 3");
+  await db.delete();
+});

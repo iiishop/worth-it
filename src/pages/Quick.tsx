@@ -220,8 +220,8 @@ export function Quick({
   error: string;
   waiting: boolean;
   close: (d?: QuickDraft) => void;
-  saveFlow: (row: CashFlowRecord, rect: DOMRect) => void;
-  save: (row: ItemRecord, rect: DOMRect) => void;
+  saveFlow: (row: CashFlowRecord, rect: DOMRect) => Promise<boolean>;
+  save: (row: ItemRecord, rect: DOMRect) => Promise<boolean>;
 }) {
   const [d, set] = useState(initial),
     [warn, report] = useState(""),
@@ -338,8 +338,16 @@ export function Quick({
         : undefined,
     );
   }
-  function submit(rect: DOMRect) {
-    if (problem || busy || amount === undefined || !rate) return;
+  const submitting = useRef(false);
+  async function submit(rect: DOMRect) {
+    if (
+      submitting.current ||
+      paused ||
+      problem ||
+      amount === undefined ||
+      !rate
+    )
+      return;
     const now = Date.now();
     const current = shanghaiDate(now);
     if (current !== today) {
@@ -347,32 +355,40 @@ export function Quick({
       return;
     }
     const lock = { currency, baseCurrency, fxRateToBase: rate };
-    if (!living) return saveFlow(makeFlow(d, amount, lock), rect);
-    if (!d.scene) return;
-    save(
-      itemSchema.parse({
-        ...lock,
-        id: d.id,
-        itemKind: "instant",
-        name: presets[d.scene],
-        quickPreset: d.scene,
-        ownerId: d.ownerId,
-        purchaseDate: d.date,
-        occurredTime: shanghaiTime(now),
-        purchasePrice: amount,
-        channel: "其他",
-        categoryId:
-          d.scene === "daily" && categories.some((c) => c.id === "daily")
-            ? "daily"
-            : "other",
-        note: d.note || undefined,
-        status: "active",
-        tags: [],
-        createdAt: now,
-        updatedAt: now,
-      }),
-      rect,
-    );
+    if (living && !d.scene) return;
+    submitting.current = true;
+    let saved = false;
+    try {
+      saved = !living
+        ? await saveFlow(makeFlow(d, amount, lock), rect)
+        : await save(
+            itemSchema.parse({
+              ...lock,
+              id: d.id,
+              itemKind: "instant",
+              name: presets[d.scene!],
+              quickPreset: d.scene,
+              ownerId: d.ownerId,
+              purchaseDate: d.date,
+              occurredTime: shanghaiTime(now),
+              purchasePrice: amount,
+              channel: "其他",
+              categoryId:
+                d.scene === "daily" && categories.some((c) => c.id === "daily")
+                  ? "daily"
+                  : "other",
+              note: d.note || undefined,
+              status: "active",
+              tags: [],
+              createdAt: now,
+              updatedAt: now,
+            }),
+            rect,
+          );
+    } finally {
+      // A successful sheet may still receive input during its exit.
+      if (!saved) submitting.current = false;
+    }
   }
   return (
     <Layer label="极速记一笔" close={back} blocked={busy}>

@@ -166,7 +166,13 @@ async function check(zone, stamp, date, time, width, price, light) {
   await reveal(page);
   await tap("继续记一笔");
   await tap("记到 " + date);
-  await tap("记一笔");
+  const submit = page.getByRole("button", { name: "记一笔", exact: true });
+  const box = await submit.boundingBox();
+  await submit.click();
+  await page.locator(".saveGuard").waitFor();
+  await page.waitForTimeout(350);
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  assert(await page.locator(".journal").isVisible());
   await page
     .getByText(/已记午餐/)
     .first()
@@ -183,6 +189,10 @@ async function check(zone, stamp, date, time, width, price, light) {
     .filter({ hasText: "午餐" })
     .nth(1)
     .waitFor();
+  assert.equal(
+    await page.locator(".journal .entry").filter({ hasText: "午餐" }).count(),
+    2,
+  );
   await page.close();
   console.log(
     zone,

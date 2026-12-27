@@ -44,6 +44,7 @@ public class MainActivity extends BridgeActivity {
         getWindow().setBackgroundDrawable(backdrop);
         if (bridge == null) return;
         shield = new View(this);
+        shield.setElevation(1000f);
         shield.setClickable(true);
         shield.setVisibility(View.GONE);
         addContentView(shield, new ViewGroup.LayoutParams(
@@ -52,21 +53,43 @@ public class MainActivity extends BridgeActivity {
         if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false);
     }
 
+    private final TaskPrivacy privacy = new TaskPrivacy(android.os.Build.VERSION.SDK_INT >= 29);
     private long captureGeneration;
+    private TaskCurtain curtain;
+
+    private void releaseCurtain() {
+        if (curtain != null) {
+            curtain.release();
+            curtain = null;
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        releaseCurtain();
+        super.onDestroy();
+    }
+
+    private boolean canChangeCapture() {
+        return privacy.canChangeCapture() && !isDestroyed() && shield != null
+            && shield.getVisibility() == View.GONE;
+    }
 
     boolean protectCapture() {
-        if (!resumed || !hasWindowFocus() || shield == null || shield.isShown()) return false;
+        if (!canChangeCapture()) return false;
         captureGeneration++;
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        if (android.os.Build.VERSION.SDK_INT >= 33 && curtain == null)
+            curtain = TaskCurtain.prepare(getWindow().getDecorView(), backdrop.getColor());
         return true;
     }
 
     void masked() {
-        if (bridge == null || isDestroyed()) return;
+        if (bridge == null || !canChangeCapture()) return;
         bridge.getWebView().postVisualStateCallback(++captureGeneration,
             new WebView.VisualStateCallback() {
                 @Override public void onComplete(long id) {
-                    if (id == captureGeneration && !isDestroyed())
+                    if (id == captureGeneration && canChangeCapture())
                         getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
                 }
             });
@@ -75,22 +98,25 @@ public class MainActivity extends BridgeActivity {
     // Recents can display the live surface without pausing the WebView.
     // Keep it rendering behind an opaque layer until a redacted frame is ready.
     private View shield;
-    private long transition;
-    private boolean resumed;
     private static final String LOCK =
         "!window.dispatchEvent(new Event('worthit:shield',{cancelable:true}))";
 
     private void cover() {
         if (shield == null) return;
-        transition++;
+        if (curtain != null) curtain.show(getWindow().getDecorView());
+        privacy.cover();
+        captureGeneration++;
         shield.setVisibility(View.VISIBLE);
+        shield.bringToFront();
+        shield.invalidate();
+        getWindow().getDecorView().invalidate();
         WebView web = bridge.getWebView();
         web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         web.evaluateJavascript(LOCK, null);
     }
 
     private boolean returning(long id) {
-        return resumed && hasWindowFocus() && transition == id && !isDestroyed()
+        return privacy.returning(id) && !isDestroyed()
             && shield != null && shield.getVisibility() == View.VISIBLE;
     }
 
@@ -107,12 +133,38 @@ public class MainActivity extends BridgeActivity {
             web.postVisualStateCallback(id, new WebView.VisualStateCallback() {
                 @Override public void onComplete(long requestId) {
                     if (!returning(requestId)) return;
-                    web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
-                    shield.setVisibility(View.GONE);
-                    masked();
+                    if (curtain != null) {
+                        // Keep both covers until the redacted frame is submitted.
+                        web.getViewTreeObserver().registerFrameCommitCallback(
+                            () -> finishReturn(requestId, web));
+                        web.invalidate();
+                    } else finishReturn(requestId, web);
                 }
             });
         });
+    }
+
+    private void finishReturn(long requestId, WebView web) {
+        if (!returning(requestId) || !privacy.finish(requestId)) return;
+        releaseCurtain();
+        web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        shield.setVisibility(View.GONE);
+        masked();
+    }
+
+    // Live Recents takes top-resumed ownership before focus changes. In-app
+    // dialogs take window focus only and must keep the underlying form alive.
+    @Override
+    @android.annotation.TargetApi(29)
+    public void onTopResumedActivityChanged(boolean isTopResumed) {
+        super.onTopResumedActivityChanged(isTopResumed);
+        privacy.top(isTopResumed);
+        if (!isTopResumed) {
+            cover();
+        } else if (bridge != null) {
+            appearance(mode);
+            revealMaskedFrame(privacy.transition());
+        }
     }
 
     @Override
@@ -124,13 +176,13 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
-        resumed = true;
-        revealMaskedFrame(transition);
+        privacy.resume();
+        revealMaskedFrame(privacy.transition());
     }
 
     @Override
     public void onPause() {
-        resumed = false;
+        privacy.pause();
         cover();
         super.onPause();
         IndexedDbWalRepair.syncLogsAsync(this);
@@ -168,11 +220,11 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onWindowFocusChanged(boolean focused) {
-        if (!focused) cover();
+        privacy.focus(focused);
         super.onWindowFocusChanged(focused);
         if (focused && bridge != null) {
             appearance(mode);
-            revealMaskedFrame(transition);
+            revealMaskedFrame(privacy.transition());
         }
     }
 

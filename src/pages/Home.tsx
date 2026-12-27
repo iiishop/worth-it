@@ -616,7 +616,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     return !!current && JSON.stringify(current) === JSON.stringify(expected);
   }
   function saveFlow(row: CashFlowRecord, rect: DOMRect) {
-    void transact(
+    return transact(
       () =>
         library.transaction(
           "rw",
@@ -659,7 +659,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     );
   }
   function saveQuick(row: ItemRecord, rect: DOMRect) {
-    void transact(
+    return transact(
       () => commit(library, undefined, row),
       () => {
         protect(rect);

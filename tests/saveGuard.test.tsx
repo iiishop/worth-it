@@ -1,0 +1,117 @@
+// @vitest-environment jsdom
+import { it, expect, vi, afterEach } from "vitest";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { SaveGuard } from "../src/components/SaveGuard";
+import { Quick, quickDraft } from "../src/pages/Quick";
+import { Display } from "../src/components/Parts";
+
+vi.mock("../src/components/Layer", () => ({
+  Layer: ({ children }: { children: React.ReactNode }) => children,
+  useBack: () => {},
+}));
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+it("consumes a second gesture beyond the sheet exit and through release", () => {
+  vi.useFakeTimers();
+  const clear = vi.fn(),
+    leak = vi.fn();
+  const node = document.createElement("div");
+  const root = createRoot(node);
+  flushSync(() =>
+    root.render(
+      <div
+        onPointerDown={leak}
+        onPointerUp={leak}
+        onTouchStart={leak}
+        onClick={leak}
+      >
+        <SaveGuard clear={clear} rect={new DOMRect(100, 420, 100, 50)} />
+      </div>,
+    ),
+  );
+  const guard = node.querySelector<HTMLElement>(".saveGuard")!;
+  guard.setPointerCapture = vi.fn();
+  vi.advanceTimersByTime(449);
+  expect(clear).not.toHaveBeenCalled();
+  for (const type of ["pointerdown", "touchstart", "pointerup", "click"]) {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    guard.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    if (type === "pointerdown") vi.advanceTimersByTime(200);
+  }
+  expect(leak).not.toHaveBeenCalled();
+  vi.runAllTimers();
+  expect(clear).toHaveBeenCalledOnce();
+  root.unmount();
+});
+
+it("locks quick submit before busy renders, releasing only on failure", async () => {
+  for (const name of ["ResizeObserver", "IntersectionObserver"])
+    vi.stubGlobal(
+      name,
+      class {
+        observe() {}
+        disconnect() {}
+        unobserve() {}
+      },
+    );
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  const node = document.createElement("div");
+  const root = createRoot(node);
+  const draft = {
+    ...quickDraft([]),
+    scene: "lunch" as const,
+    expression: "18",
+  };
+  const save = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+  flushSync(() =>
+    root.render(
+      <Display.Provider
+        value={{
+          baseCurrency: "CNY",
+          currencySymbol: "¥",
+          owners: [
+            {
+              id: "self",
+              name: "我的",
+              isBuiltIn: true,
+              icon: "user",
+              colorToken: "blue",
+              order: 0,
+            },
+          ],
+          categories: [],
+        }}
+      >
+        <Quick
+          initial={draft}
+          today={draft.date}
+          refreshDay={vi.fn()}
+          busy={false}
+          error=""
+          waiting={false}
+          close={vi.fn()}
+          saveFlow={vi.fn()}
+          save={save}
+        />
+      </Display.Provider>,
+    ),
+  );
+  const button =
+    node.querySelector<HTMLButtonElement>('[aria-label="记一笔"]')!;
+  button.click();
+  button.click();
+  expect(save).toHaveBeenCalledTimes(1);
+  await Promise.resolve();
+  button.click();
+  await Promise.resolve();
+  button.click();
+  expect(save).toHaveBeenCalledTimes(2);
+  root.unmount();
+});
