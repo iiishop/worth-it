@@ -993,3 +993,43 @@ it("blocks refresh while disabled and ignores an in-flight reply after disabling
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(await db.holdings.get("f")).toEqual(fund);
 });
+
+it("counts each living flow once in the same spending breakdown as items", () => {
+  const rent = {
+    id: item.id,
+    ownerId: "self",
+    tags: ["合租"],
+    date,
+    categoryId: "rent",
+    amount: 30000,
+  };
+  const meal = { ...item, purchaseDate: date, purchasePrice: 1800 };
+  const payments = [
+    rent,
+    rent,
+    { ...rent, id: "prior", date: "2026-11-25" },
+    { ...rent, id: "future", date: "2026-12-26" },
+  ];
+  expect(spendingSummary([meal], date, { range: "month" }, payments)).toEqual({
+    totalCents: 31800,
+    categories: [
+      { categoryId: "rent", amount: 30000, basisPoints: 9434 },
+      { categoryId: item.categoryId, amount: 1800, basisPoints: 566 },
+    ],
+    days: [{ date, amount: 31800 }],
+    months: [{ month: "2026-12", amount: 31800 }],
+  });
+  expect(
+    spendingSummary([meal], date, { range: "30d", tag: "合租" }, payments)
+      .totalCents,
+  ).toBe(30000);
+  expect(
+    spendingSummary([meal], date, { ownerId: "partner" }, payments).totalCents,
+  ).toBe(0);
+  expect(
+    spendingSummary([meal], date, { range: "month" }, [
+      ...payments,
+      { ...rent, id: "reversal", amount: -30000 },
+    ]),
+  ).toMatchObject({ totalCents: 1800, days: [{ date, amount: 1800 }] });
+});

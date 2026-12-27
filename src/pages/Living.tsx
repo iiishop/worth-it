@@ -1,6 +1,8 @@
+import { Finance, ChargeLink, TodayLink } from "./pay/Today";
 import { withFixedCosts } from "../data/posting";
+import { flowAmount } from "../domain/cashflow";
 import { purchase } from "../domain/currency";
-import { useState, useLayoutEffect, useRef } from "react";
+import { useContext, useState, useLayoutEffect, useRef } from "react";
 import { motion } from "motion/react";
 import { Headphones, Milk, Utensils, ChevronRight, Check } from "lucide-react";
 import { Choice, Money } from "../components/Parts";
@@ -42,11 +44,12 @@ function periods(start: string, end: string, monthly: boolean) {
 export function Living({
   active,
   data,
-  today,
+  today: deviceDay,
   owner,
   range,
   tag,
   open,
+  openFlow,
 }: {
   active: boolean;
   data: Snapshot;
@@ -54,8 +57,10 @@ export function Living({
   owner: string;
   range: Range;
   tag: string;
+  openFlow: (id: string) => void;
   open: (id: string, source: string) => void;
 }) {
+  const today = useContext(Finance)?.today ?? deviceDay;
   const [part, expand] = useState(""),
     [monthly, group] = useState(false),
     [period, pick] = useState(""),
@@ -78,6 +83,17 @@ export function Living({
       i.purchaseDate <= today,
   );
   const items = rows.filter((i) => !tag || i.tags.includes(tag));
+  const flows = data.flows.filter(
+    (f) =>
+      f.direction === "living" &&
+      f.date <= today &&
+      (!owner || f.ownerId === owner) &&
+      (!tag || f.tags.includes(tag)),
+  );
+  // Imported item category IDs are user data, so reserve a distinct key.
+  let fixedId = "recurring";
+  while (data.categories.some((c) => c.id === fixedId)) fixedId += "-";
+  const categories = [...data.categories, { id: fixedId, name: "周期扣费" }];
   const start =
     range === "month"
       ? today.slice(0, 7) + "-01"
@@ -87,19 +103,12 @@ export function Living({
           ? new Date(Date.parse(today) - 29 * day).toISOString().slice(0, 10)
           : items.reduce(
               (v, i) => (v < i.purchaseDate ? v : i.purchaseDate),
-              today,
+              flows.reduce((v, f) => (v < f.date ? v : f.date), today),
             );
   const days = (Date.parse(today) - Date.parse(start)) / day + 1;
   let daily, spending, trend, total;
-  const currentCategory = data.categories.find(
-    (c) =>
-      c.id === category &&
-      items.some((i) => i.categoryId === category && i.purchaseDate >= start),
-  );
-  if (category && !currentCategory) {
-    filter("");
-    pick("");
-  }
+  const payments = flows.filter((f) => f.date >= start);
+  const visiblePayments = !category || category === fixedId ? payments : [];
   const visible = items.filter(
     (i) => i.purchaseDate >= start && (!category || i.categoryId === category),
   );
@@ -114,12 +123,42 @@ export function Living({
       tag,
       data.charges,
     );
-    spending = spendingSummary(items, today, { range });
-    trend = spendingSummary(visible, today);
+    const paid = payments.map((f) => ({
+      ...f,
+      categoryId: fixedId,
+      amount: flowAmount(f),
+    }));
+    spending = spendingSummary(items, today, { range }, paid);
+    trend = !category
+      ? spending
+      : spendingSummary(visible, today, {}, category === fixedId ? paid : []);
     if (!Number.isSafeInteger(daily.totalDailyLivingCents)) throw Error();
   } catch {
     return <em>合计超出范围，请调整筛选</em>;
   }
+  const currentCategory = categories.find(
+    (c) =>
+      c.id === category &&
+      spending.categories.some((g) => g.categoryId === category),
+  );
+  if (category && !currentCategory) {
+    filter("");
+    pick("");
+  }
+  function paymentRow(f: (typeof payments)[number]) {
+    return (
+      <button className="line" key={f.id} onClick={() => openFlow(f.id)}>
+        <span>
+          <b>{f.note ?? "周期扣费"}</b>
+          <small>{f.date} · 本人实付</small>
+        </span>
+        <Money value={flowAmount(f)} />
+      </button>
+    );
+  }
+  const fixed = total === null ? null : total - daily.totalDailyLivingCents;
+  const pct = (n: number) =>
+    total ? Math.round((10000 * n) / total) / 100 : 0;
   const values = monthly
     ? new Map(trend.months.map((m) => [m.month, m.amount]))
     : new Map(trend.days.map((d) => [d.date, d.amount]));
@@ -191,12 +230,13 @@ export function Living({
             >
               {category === c.categoryId && <Check size={18} />}
               <span>
-                {data.categories.find((r) => r.id === c.categoryId)?.name} ·{" "}
+                {categories.find((r) => r.id === c.categoryId)?.name} ·{" "}
                 {c.basisPoints / 100}%
               </span>
               <Money value={c.amount} />
             </button>
           ))}
+        {category && visiblePayments.map(paymentRow)}
         {category &&
           visible.map((i) =>
             row(
@@ -221,24 +261,24 @@ export function Living({
                 daily.effectiveDays +
                 " 天"
               : total
-                ? "周期扣费按服务天数分摊"
+                ? null
                 : "暂无记录"}
         </small>
-        {total !== null && total !== daily.totalDailyLivingCents && (
+        {fixed !== null && fixed > 0 && (
           <small>
-            含周期扣费{" "}
-            <Money value={total - daily.totalDailyLivingCents} daily /> ·
-            下方为物品与日常占比
+            固定扣费 <Money value={fixed} daily />
+            ，按服务天数分摊
           </small>
         )}
         <div className="livingBar">
           {sections.map(
             ([k, name, , n]) =>
-              daily.basisPoints[k] > 0 && (
+              total !== null &&
+              daily[`${k}DailyCents`] > 0 && (
                 <button
                   key={k}
                   aria-label={name + "占比"}
-                  style={{ width: daily.basisPoints[k] / 100 + "%" }}
+                  style={{ width: pct(daily[`${k}DailyCents`]) + "%" }}
                   onClick={() => toggle(k)}
                 >
                   <motion.i
@@ -251,8 +291,13 @@ export function Living({
                 </button>
               ),
           )}
+          {fixed !== null && fixed > 0 && (
+            <span
+              style={{ width: pct(fixed) + "%", background: "var(--plot-6)" }}
+            />
+          )}
         </div>
-        {!daily.totalDailyLivingCents && <small>暂无可计算的占比</small>}
+        {!total && <small>暂无可计算的占比</small>}
         {sections.map(([k, name, Icon, n]) => {
           const entries = daily.contributions.filter(
             (c) => c.row.itemKind === k,
@@ -268,7 +313,7 @@ export function Living({
                 <Icon size={19} color={"var(--plot-" + n + ")"} />
                 <span>
                   {name}
-                  <small>{daily.basisPoints[k] / 100}%</small>
+                  <small>{pct(daily[`${k}DailyCents`])}%</small>
                 </span>
                 <Money value={daily[`${k}DailyCents`]} />
                 {part === k ? <Check size={16} /> : <ChevronRight size={16} />}
@@ -338,6 +383,22 @@ export function Living({
             </div>
           );
         })}
+        {data.charges.length > 0 && (
+          <>
+            <div className="payLine">
+              固定扣费 · 今天{" "}
+              {fixed === null ? (
+                "待核"
+              ) : (
+                <>
+                  {pct(fixed)}% <Money value={fixed} daily />
+                </>
+              )}
+            </div>
+            <ChargeLink />
+          </>
+        )}
+        <TodayLink stats />
       </section>
       <section className="stack">
         <div className="between">
@@ -397,6 +458,9 @@ export function Living({
             <b>
               {period} · <Money value={values.get(period) ?? 0} />
             </b>
+            {visiblePayments
+              .filter((f) => f.date.startsWith(period))
+              .map(paymentRow)}
             {sections.map(([k]) =>
               selected
                 .filter((i) => i.itemKind === k)

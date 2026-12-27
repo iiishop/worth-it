@@ -56,7 +56,7 @@ export function Layer({
   close: () => void;
   detail?: boolean;
   slide?: boolean;
-  restoreFocus?: boolean;
+  restoreFocus?: boolean | (() => HTMLElement | null);
   itemId?: string;
   source?: string;
   onEntered?: () => void;
@@ -92,7 +92,11 @@ export function Layer({
     if (!present || paused) return;
     const target = document.activeElement as HTMLElement | null;
     panel.current?.focus({ preventScroll: true });
-    if (restoreFocus) return () => requestAnimationFrameFocus(target);
+    if (restoreFocus)
+      return () =>
+        requestAnimationFrameFocus(
+          typeof restoreFocus === "function" ? restoreFocus() : target,
+        );
   }, [present, restoreFocus]);
   useLayoutEffect(() => {
     if (quiet) y.jump(0);
@@ -219,7 +223,7 @@ export function Layer({
           if (e.key !== "Tab") return;
           const nodes = Array.from(
             e.currentTarget.querySelectorAll<HTMLElement>(
-              "button:not(:disabled),a,input,textarea,select",
+              "button:not(:disabled),a,input,textarea,select,[tabindex='0']:not(:disabled)",
             ),
           ).filter(
             (el) => !el.closest("[inert]") && el.getClientRects().length,

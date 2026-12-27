@@ -18,6 +18,7 @@ export type Receipt = {
   key: number;
   message: string;
   investment?: boolean;
+  charge?: { key: string; restore: () => Promise<void>; skip?: boolean };
   draftKey?: string;
   flow?: CashFlowRecord;
   removed?: ItemRecord;
@@ -42,12 +43,13 @@ type Clock = {
   pending: boolean;
   seen?: boolean;
 };
+const undoDuration = 8500;
 const clocks = new WeakMap<Receipt, Clock>();
 function clockFor(r: Receipt) {
   let clock = clocks.get(r);
   if (!clock) {
     clock = {
-      left: r.removed || r.change || r.flow ? 8500 : 2400,
+      left: r.removed || r.change || r.flow || r.charge ? undoDuration : 2400,
       compact: false,
       failed: false,
       pending: false,
@@ -322,7 +324,7 @@ function Notice({
   index,
   running,
 }: Props & { r: Receipt; expanded: boolean; index: number; running: boolean }) {
-  const reversible = r.removed ?? r.change?.after ?? r.flow;
+  const reversible = r.removed ?? r.change?.after ?? r.flow ?? r.charge;
   const canView = r.view && !!queue[0].flow === !!r.flow;
   const clock = clockFor(r);
   const quiet = useQuiet();
@@ -332,7 +334,7 @@ function Notice({
     collapse(clock.compact);
   }, [clock, expanded]);
   const [failed, fail] = useState(clock.failed);
-  const [seconds, tick] = useState(Math.ceil(clock.left / 1000));
+  const [left, tick] = useState(clock.left);
   const [visible, see] = useState(false);
   const receipt = useRef<HTMLDivElement>(null);
   const text = useRef<HTMLSpanElement>(null);
@@ -351,7 +353,6 @@ function Notice({
   const x = useMotionValue(0),
     y = useMotionValue(0),
     opacity = useMotionValue(1);
-  const progress = useMotionValue(clock.left / 8500);
   const closing = useRef(false);
   const drag = useRef<{
     id: number;
@@ -381,26 +382,26 @@ function Notice({
   useLayoutEffect(() => {
     if (!running || !visible || failed || clock.pending || closing.current)
       return;
-    const start = performance.now();
-    const remaining = () =>
-      Math.max(0, clock.left - (performance.now() - start));
-    tick(Math.ceil(clock.left / 1000));
-    progress.jump(clock.left / 8500);
-    if (reversible && !quiet)
-      animate(progress, 0, { duration: clock.left / 1000, ease: "linear" });
-    const interval = reversible
-      ? setInterval(() => tick(Math.ceil(remaining() / 1000)), 250)
-      : undefined;
-    const timer = setTimeout(() => {
+    const deadline = performance.now() + clock.left;
+    const remaining = () => Math.max(0, deadline - performance.now());
+    let timer: ReturnType<typeof setTimeout>;
+    function update(ms: number) {
+      if (reversible) tick(ms);
+      if (ms > 0) {
+        // Wake only when the displayed second changes. Recompute from the
+        // deadline so a delayed callback skips missed ticks without drifting.
+        const delay = reversible ? ms % 1000 || 1000 : ms;
+        timer = setTimeout(() => update(remaining()), Math.ceil(delay));
+        return;
+      }
       closing.current = true;
       void animate(opacity, 0, { duration: quiet ? 0.08 : 0.15 }).then(() =>
         remove(r),
       );
-    }, clock.left);
+    }
+    update(clock.left);
     return () => {
       clearTimeout(timer);
-      clearInterval(interval);
-      progress.stop();
       clock.left = remaining();
     };
   }, [
@@ -411,7 +412,6 @@ function Notice({
     clock,
     reversible,
     quiet,
-    progress,
     opacity,
     remove,
     r,
@@ -425,11 +425,22 @@ function Notice({
   }
   async function restore() {
     const item = r.removed ?? r.change?.after;
-    if (paused || clock.pending || closing.current || (!r.flow && !item))
+    if (
+      paused ||
+      clock.pending ||
+      closing.current ||
+      (!r.flow && !item && !r.charge)
+    )
       return;
     clock.pending = true;
     animate(opacity, 0.55, fade);
     try {
+      if (r.charge) {
+        await r.charge.restore();
+        pulse();
+        remove(r);
+        return;
+      }
       if (await (item ? undo(item, r.change) : undoFlow(r.flow!))) {
         remove(r);
         return;
@@ -493,7 +504,7 @@ function Notice({
       >
         {reversible && !quiet && (
           <i aria-hidden className="islandTrack">
-            <motion.i style={{ scaleX: progress }} />
+            <i style={{ transform: "scaleX(" + left / undoDuration + ")" }} />
           </i>
         )}
         {!compact && (
@@ -580,7 +591,9 @@ function Notice({
         {compact && expanded && (
           <span className="noticeText grow">{r.message}</span>
         )}
-        {reversible && !failed && <small aria-hidden>{seconds} 秒</small>}
+        {reversible && !failed && (
+          <small aria-hidden>{Math.ceil(left / 1000)} 秒</small>
+        )}
         {reversible && (
           <button
             className="reverse"

@@ -17,7 +17,13 @@
 > 一副 ¥320 的耳机，陪你走过 400 天，最后卖了 ¥120。<br>
 > **这 400 天的音乐，每天花了 ¥0.50。**
 
-## v1.3.0 · 今天的净资产是怎么算的？
+## v1.4.0 · 今天几点能赚回一天的开销？
+
+打开右上角眼睛，在「物品 → 账本」设置工资，再点「今日回本」。填税后到手，或按税前工资、五险一金与累计预扣试算，查看全年实发曲线。按上海日期与排班估算已赚金额，休息时停表。退到后台自动遮住金额。试算结果仅供参考。
+
+「设置 → 周期扣费」可单独记房租、会员。比如月租 ¥3,000，自己承担一半，覆盖 30 天，每天计入 ¥50。外币按当期汇率折算，缺价先核对。自动记账默认关闭，开启后在打开应用、回前台或跨日时检查到期计划。跳过一期会同时跳过记账与分摊，撤销已记流水只冲正现金，已付服务仍计入日摊。应用不会向商家扣款或取消续费。
+
+## 今天的净资产是怎么算的？
 
 在「统计 → 净资产」查看全部记录。累计现金结余加上在役好物参考现价和持仓收盘市值，得到当日估算。缺价或缺汇率时会标明未计入项，缺成本时不推算盈亏。持仓不会自动扣减现金，也不会补入未记录的余额和负债。
 
@@ -50,7 +56,7 @@
 | 日常记录 | 看懂投入 | 留在自己手里 |
 | --- | --- | --- |
 | **贴链接** · 从淘宝、京东、拼多多等分享文案取线索，公开页面可用时补充标题、封面和参考价。遇到登录或验证即停，实付由你确认。 | **日均成本** · 按本地日历计天，最少一天。未来购买暂不计入。全库日均先按精确分数相加，再统一四舍五入到分。单品正日均不足一分显示「&lt; ¥0.01」。 | **离线物品库** · 无需账号。可自定义分类与配色，删除分类时物品迁往「其他」。 |
-| **KitesMotion + Haptics** · 卡片原位展开、滚轮数字、弹簧分段和可关闭的 Android 触觉反馈，支持减弱动效。 | **回血与趋势** · 购入减回血得到净成本。环图和趋势按购入额统计，按年、月追溯，比较最值与最贵 Top 5。 | **本地备份** · 导出 v5 JSON，兼读 v1–v4。替换前核对日期、数量和偏好。货币符号只改变显示。 |
+| **KitesMotion + Haptics** · 卡片原位展开、滚轮数字、弹簧分段和可关闭的 Android 触觉反馈，支持减弱动效。 | **回血与趋势** · 购入减回血得到净成本。环图和趋势按购入额统计，按年、月追溯，比较最值与最贵 Top 5。 | **本地备份** · 导出 v6 JSON，兼读 v1–v5。替换前核对日期、数量和偏好。货币符号只改变显示。 |
 
 ### 安装与备份
 
@@ -97,7 +103,13 @@ cd android
 
 **What did a year of daily use really cost?** WorthIt is a local-first Android inventory built with React, TypeScript, Motion and Capacitor. Track purchases, subtract resale proceeds, and compare daily costs. The library total sums exact daily fractions before rounding once. Tap a spending category or a month to see the actual items behind it.
 
-### New in v1.3.0
+### New in v1.4.0
+
+Reveal amounts with the eye button. In the ledger, enter take-home pay or estimate monthly net pay from gross salary, contributions and cumulative withholding. Today’s break-even view follows your shifts in Shanghai time and compares estimated earnings with daily costs. Amounts are hidden again when the app goes into the background.
+
+Add rent or subscriptions in Settings. Split a bill, preview service dates and check currency conversions. Automatic posting is opt-in and runs locally at launch, resume and day changes. Skip a renewal to omit its cost or reverse a cash entry while retaining paid coverage. These actions never charge a payment method or cancel a contract.
+
+### Net worth
 
 Statistics → Net worth combines recorded cash flow, active items with a reference price and holdings at their latest close. Missing prices and rates are flagged. Holdings do not create ledger entries. Income and non-living outflows affect the balance separately from spending. Purchases and resales can use different currencies with locked rates from Frankfurter / ECB or manual input.
 
@@ -109,7 +121,7 @@ Enter positions manually or review Android’s offline screenshot suggestions be
 
 Keep durable assets, consumable batches and daily expenses separate. Received gifts cost you zero and can still carry a market estimate. Check price history and daily milestones in item details. Finish a batch to freeze its cost, then record a repeat purchase with a fresh start date.
 
-The ledger combines active durable costs, overlapping batch costs and everyday spending per observed day. Select a segment to inspect its sources. Daily and monthly bars show actual outflows. Export v5 backups and restore v1–v5.
+The ledger combines active durable costs, overlapping batch costs and everyday spending per observed day. Select a segment to inspect its sources. Daily and monthly bars show actual outflows. Export v6 backups and restore v1–v6. A redacted export omits salary data, related flows and net worth snapshots. Keep full plain-text backups private.
 
 ### Local recognition and themes
 

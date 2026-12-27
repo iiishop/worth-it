@@ -176,6 +176,7 @@ export const postingSchema = z
       shareBps: money.max(10000),
       fx: quote.optional(),
       refund: money.optional(),
+      reversed: z.literal(true).optional(),
     }),
   ])
   .refine((p) =>
@@ -184,7 +185,7 @@ export const postingSchema = z
         p.end > p.date &&
         (p.refund ?? 0) <= p.amount &&
         (p.skipped
-          ? p.amount === 0
+          ? !p.reversed && p.amount === 0
           : !!p.fx &&
             p.fx.date <= p.date &&
             p.amount ===

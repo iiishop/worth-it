@@ -47,7 +47,7 @@
   vertical-align: 2px;
 }
 .earnings[data-working="false"] .earnings-dot {
-  animation: earnings-rest 3s ease-in-out infinite alternate;
+  opacity: 0.65;
 }
 .earnings-main {
   font-size: clamp(2rem, 12cqi, 3rem);
@@ -311,11 +311,6 @@
   color: var(--on-brand);
   padding-inline: 20px;
   margin-top: 18px;
-}
-@keyframes earnings-rest {
-  to {
-    opacity: 0.45;
-  }
 }
 @keyframes earnings-sweep {
   from {
