@@ -244,6 +244,16 @@ export function scanDue(db: Library, today: string, lookup?: Lookup) {
 
 // Undo cash only. Keep the paid service interval and its original lock.
 export function reverseCharge(db: Library, key: string) {
+  return correctCharge(db, key);
+}
+
+type ChargeReceipt = Extract<Posting, { kind: "charge" }>;
+
+export function cancelChargeShare(db: Library, expected: ChargeReceipt) {
+  return correctCharge(db, expected.periodKey, expected);
+}
+
+function correctCharge(db: Library, key: string, cancel?: ChargeReceipt) {
   return db.transaction(
     "rw",
     [db.charges, db.postings, db.cashFlows],
@@ -268,6 +278,21 @@ export function reverseCharge(db: Library, key: string) {
       const original = paired.get(key);
       if (!original || conflicts.has(key))
         throw Error("扣费与流水不一致，请先核对");
+      if (cancel) {
+        if (!receipt.reversed) throw Error("请先撤销入账");
+        if (receipt.refund === receipt.amount) return false;
+        if (
+          JSON.stringify(postingSchema.parse(cancel)) !==
+          JSON.stringify(postingSchema.parse(receipt))
+        )
+          throw Error("期次已变化，请重新核对");
+        // v6 offsets service cost in the original locked share's units.
+        // The existing reversal already offsets cash. Keep both rows and the period key.
+        await db.postings.put(
+          postingSchema.parse({ ...receipt, refund: receipt.amount }),
+        );
+        return true;
+      }
       if (receipt.reversed) return false;
       await db.cashFlows.add(
         cashFlowSchema.parse({

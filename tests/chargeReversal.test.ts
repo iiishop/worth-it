@@ -2,7 +2,12 @@ import { planBase } from "../src/services/exchange";
 import "fake-indexeddb/auto";
 import { expect, it } from "vitest";
 import { Library } from "../src/data/library";
-import { reverseCharge, scanDue, openingCost } from "../src/data/posting";
+import {
+  cancelChargeShare,
+  reverseCharge,
+  scanDue,
+  openingCost,
+} from "../src/data/posting";
 import { periodKey } from "../src/domain/recurring";
 import { cashFlowSummary } from "../src/domain/cashflow";
 
@@ -134,5 +139,78 @@ it("keeps both sides paired after switching base and restoring a redacted backup
     cashFlowSummary([], await db.cashFlows.toArray(), first, first).livingCents,
   ).toBe(0);
   expect(await openingCost(db, first)).toBe(35);
+  await db.delete();
+});
+
+it("cancels only the unpaid period after reversal across windows, reload and v6 restore", async () => {
+  const db = await setup("unpaid");
+  const peer = new Library(db.name);
+  await scanDue(db, second, fx);
+  const current = key(second);
+  const original = await db.postings.get(current);
+  if (original?.kind !== "charge") throw Error();
+  await expect(cancelChargeShare(db, original)).rejects.toThrow();
+  await reverseCharge(db, current);
+  const receipt = await db.postings.get(current);
+  if (receipt?.kind !== "charge") throw Error();
+  await expect(cancelChargeShare(db, original)).rejects.toThrow();
+  const flows = await db.cashFlows.toArray();
+  const prior = await db.postings.get(key(first));
+  const results = await Promise.all(
+    [db, peer].map((d) => cancelChargeShare(d, receipt)),
+  );
+  expect(results.sort()).toEqual([false, true]);
+  expect(await db.postings.get(key(first))).toEqual(prior);
+  expect(await openingCost(db, second)).toBe(0);
+  const backup = await db.exportBackup();
+  peer.close();
+  db.close();
+  const cold = new Library(db.name);
+  expect((await cold.initializeWithReport(fx)).chargeKeys).toEqual([]);
+  expect(await openingCost(cold, "2024-03-01")).toBe(0);
+  await cold.importBackup(backup);
+  expect(await openingCost(cold, "2024-03-01")).toBe(0);
+  expect(await cold.cashFlows.toArray()).toEqual(flows);
+  expect(await reverseCharge(cold, current)).toBe(false);
+  await cold.cashFlows.delete(
+    flows.find((f) => "reversalOf" in f && f.reversalOf === current)!.id,
+  );
+  await expect(cancelChargeShare(cold, receipt)).rejects.toThrow();
+  await cold.delete();
+});
+
+it("removes the January 50% rent share without affecting membership or February", async () => {
+  const db = new Library("waiver");
+  await db.initialize();
+  const date = "2027-01-28",
+    tomorrow = "2027-01-29";
+  const rent = {
+    ...rule,
+    firstDue: date,
+    endInclusive: "2027-02-28",
+    skip: [],
+    currency: "CNY" as const,
+    amountMinor: 300000,
+  };
+  await db.charges.add(rent);
+  await scanDue(db, date);
+  await reverseCharge(db, key(date));
+  expect(await openingCost(db, tomorrow)).toBe(4839);
+  await db.charges.add({
+    ...rent,
+    id: "member",
+    name: "会员",
+    amountMinor: 6696,
+    shareBps: 10000,
+  });
+  await scanDue(db, tomorrow);
+  expect(await openingCost(db, tomorrow)).toBe(5055);
+  const receipt = await db.postings.get(key(date));
+  if (receipt?.kind !== "charge") throw Error();
+  await cancelChargeShare(db, receipt);
+  expect(await openingCost(db, tomorrow)).toBe(216);
+  expect((await scanDue(db, "2027-02-28")).chargeKeys.sort()).toEqual(
+    [periodKey("charge", "member", "2027-02-28"), key("2027-02-28")].sort(),
+  );
   await db.delete();
 });

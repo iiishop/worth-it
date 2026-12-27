@@ -21,7 +21,7 @@ import { pulse } from "../../services/haptics";
 import { changeRenewal } from "../../domain/recurring";
 import { daysBetween, plusDays } from "../../domain/civil";
 import { library } from "../../data/library";
-import { reverseCharge } from "../../data/posting";
+import { cancelChargeShare, reverseCharge } from "../../data/posting";
 import { Finance } from "./Today";
 import { EyeButton } from "./Privacy";
 import { PlanForm } from "./PlanForm";
@@ -430,7 +430,7 @@ export function Tickets({
                 <section className="ticketHistory">
                   <h3>{r.name} · 历史期次</h3>
                   <small>
-                    撤销记账会冲正现金流水，已付服务仍按原期限分摊。
+                    撤销入账只冲正现金，已付服务仍按原期限分摊。未付或免租时，撤销后可取消本期分摊。
                   </small>
                   {history.map((h) => (
                     <div key={h.periodKey} className="payLine">
@@ -440,7 +440,9 @@ export function Tickets({
                           {h.skipped
                             ? "已跳过"
                             : h.reversed
-                              ? "已冲正 · 不再自动记"
+                              ? h.refund === h.amount
+                                ? "已冲正 · 已取消分摊"
+                                : "已冲正 · 保留分摊"
                               : "已记 · 未核销"}
                           {!h.skipped && (
                             <>
@@ -454,6 +456,26 @@ export function Tickets({
                           )}
                         </small>
                       </span>
+                      {h.reversed && h.refund !== h.amount && (
+                        <button
+                          className="soft"
+                          disabled={busy}
+                          onClick={() =>
+                            confirmAction(
+                              "确认取消分摊",
+                              r.name +
+                                " · " +
+                                h.date +
+                                " 本期未付？取消后整期成本归零，保留原流水和冲正记录，不再补记，不影响其他期次。此操作无法撤销。",
+                              async () => {
+                                await cancelChargeShare(library, h);
+                              },
+                            )
+                          }
+                        >
+                          取消本期分摊
+                        </button>
+                      )}
                       {!h.reversed && !h.skipped && (
                         <button
                           className="soft"

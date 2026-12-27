@@ -6,6 +6,8 @@ import { reveal, background } from "./reveal.mjs";
 const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const browser = await chromium.launch();
 try {
+  await unpaidRent(320, "撤销入账");
+  await unpaidRent(390, "撤销");
   for (const [width, height] of [
     [320, 480],
     [360, 780],
@@ -194,4 +196,80 @@ try {
 } finally {
   await browser.close();
   await server.close();
+}
+
+async function unpaidRent(width, undo) {
+  const context = await browser.newContext({
+    timezoneId: "Asia/Shanghai",
+    viewport: { width, height: width === 320 ? 480 : 844 },
+    reducedMotion: "reduce",
+  });
+  context.setDefaultTimeout(5000);
+  const tap = (page, name) =>
+    page.getByRole("button", { name, exact: true }).last().click();
+  async function start(day) {
+    const page = await context.newPage();
+    await page.clock.setFixedTime(new Date("2027-01-" + day + "T02:00:00Z"));
+    await page.goto(server.resolvedUrls.local[0]);
+    await reveal(page);
+    return page;
+  }
+  const page = await start(28);
+  const field = (name) => page.getByLabel(name, { exact: true });
+  await tap(page, "设置");
+  await page.locator(".payLink:visible").click();
+  await field("税后到手").fill("12000");
+  await tap(page, "保存工资方案");
+  await page.getByText("工资方案已保存").waitFor();
+  await tap(page, "返回");
+  await tap(page, "周期扣费");
+  await tap(page, "记房租");
+  await field("原币金额").fill("3000");
+  await field("本人承担（%）").fill("50");
+  await field("首扣日").fill("2027-01-28");
+  if (undo === "撤销") await field("到期自动记账").check();
+  await tap(page, "保存计划");
+  if (undo === "撤销入账") await tap(page, "记这一期");
+  await tap(page, undo);
+  const cancel = "取消本期分摊";
+  await page.getByText(/已冲正 · 保留分摊/).waitFor();
+  const peer = await start(28);
+  await tap(peer, "设置");
+  await tap(peer, "周期扣费");
+  await peer.getByText(/已冲正 · 保留分摊/).waitFor();
+  const shot = async (p, stage) => {
+    if (process.env.SCREENSHOTS) {
+      await p.waitForFunction(() =>
+        [...document.querySelectorAll(".detail,.layer")].every(
+          (el) => getComputedStyle(el).opacity === "1",
+        ),
+      );
+      await p.screenshot({
+        path: process.env.SCREENSHOTS + "/" + width + "-" + stage + ".png",
+      });
+    }
+  };
+  await page.getByRole("button", { name: cancel }).scrollIntoViewIfNeeded();
+  await shot(page, "paid");
+  await tap(page, cancel);
+  await shot(page, "confirm");
+  await tap(page, "取消");
+  await tap(page, cancel);
+  await tap(page, "确认取消分摊");
+  for (const p of [page, peer]) {
+    await p.getByText(/已冲正 · 已取消分摊/).waitFor();
+    assert.equal(await p.getByRole("button", { name: cancel }).count(), 0);
+    await p.getByRole("button", { name: "跳过 2027-02-28" }).waitFor();
+  }
+  await shot(page, "waived");
+  await page.close();
+  await peer.close();
+  const tomorrow = await start(29);
+  await tap(tomorrow, "账本");
+  await tomorrow.getByRole("button", { name: /今日回本/ }).click();
+  await tomorrow.locator(".earnings").getByText("今天无需回本").waitFor();
+  await tomorrow.locator(".earnings").scrollIntoViewIfNeeded();
+  await shot(tomorrow, "tomorrow");
+  await context.close();
+  console.log(width, undo, "unpaid period passed");
 }
