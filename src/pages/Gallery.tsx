@@ -213,6 +213,9 @@ function Card({
       data-lifted={actions}
       initial={quiet ? false : { opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
+      // Project item reordering only. A column change already places every
+      // card at its new width and must not interpolate from the old column.
+      layoutDependency={index}
       layout={!quiet && visible ? "position" : false}
       transition={{
         ...controlSpring,

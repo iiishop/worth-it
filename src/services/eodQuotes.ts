@@ -209,7 +209,7 @@ export async function refreshClose(
   if (request.status !== "fetch") return request;
   const { h, through } = request;
   const { market, symbol } = h;
-  const result = await fetch({ market, symbol, through });
+  const result = await fetch({ market, symbol, through }, signal);
   return db.transaction(
     "rw",
     db.holdings,

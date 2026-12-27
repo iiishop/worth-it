@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { library as db } from "../data/library";
 import { refreshClose } from "../services/eodQuotes";
 import type { NetWorthSnapshotRecord } from "../domain/holdings";
@@ -36,7 +36,7 @@ export function useInvestments(data: Snapshot | undefined, today: string) {
     rows: NetWorthSnapshotRecord[] | null;
   }>();
   const enabled = data?.settings.investmentsEnabled;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!enabled) return;
     let live = true;
     const controller = new AbortController();

@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { preview } from "vite";
+import { close, installMarketBridge } from "./marketBridge.mjs";
+const ago = (n) => {
+  const date = new Date();
+  date.setDate(date.getDate() - n);
+  return date.toLocaleDateString("sv-SE");
+};
 const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const browser = await chromium.launch();
 try {
@@ -53,117 +59,48 @@ try {
       }
     };
     try {
-      await page.clock.setFixedTime(new Date("2026-12-25T12:00Z"));
-      await page.addInitScript(() => {
-        window.androidBridge = {};
-        window.requests = 0;
-        window.Capacitor = {
-          PluginHeaders: [
-            "App",
-            "OrderScreenshot",
-            "Haptics",
-            "AppUpdater",
-            "CapacitorHttp",
-            "WindowTheme",
-          ].map((name) => ({
-            name,
-            methods: [
-              "addListener",
-              "removeListener",
-              "peekScreenshot",
-              "recognizeText",
-              "notification",
-              "impact",
-              "getInstalledVersion",
-              "get",
-              "apply",
-            ].map((name) => ({
-              name,
-              rtype: name === "addListener" ? "callback" : "promise",
-            })),
-          })),
-          nativeCallback() {
-            return "1";
-          },
-          async nativePromise(plugin, method, opts) {
-            if (method === "apply") return { light: opts.mode === "light" };
-            if (method === "getInstalledVersion")
-              return { versionName: "1.3.0", versionCode: 4 };
-            if (method === "recognizeText")
-              return {
-                lines: [
-                  "资金账号 12345678",
-                  "证券代码 证券名称 持仓数量 成本价",
-                  "600002 合成乙 20 5",
-                  "600003 合成丙 10 --",
-                ].map((text, i) => ({
-                  text,
-                  box: { x: 0, y: 40 * i, width: 300, height: 20 },
-                })),
-              };
-            if (method === "get" && opts.url.includes("gtimg.cn")) {
-              window.requests++;
-              const key = opts.url.split("param=")[1].split(",")[0];
-              const info = [];
-              info[2] = key.slice(2);
-              info[82] = "CNY";
-              return {
-                status: 200,
-                url: opts.url,
-                headers: {},
-                data: JSON.stringify({
-                  code: 0,
-                  data: {
-                    [key]: {
-                      qt: { [key]: info },
-                      day: [["2026-12-25", "", "11"]],
-                    },
-                  },
-                }),
-              };
-            }
-            return {};
-          },
-        };
-      });
+      await installMarketBridge(page);
       await page.goto(server.resolvedUrls.local[0]);
       await click("统计");
       await click("净资产视角");
       assert.equal(await button("统计筛选").count(), 0);
-      await page.evaluate(async () => {
-        const db = await new Promise((resolve) => {
-          const open = indexedDB.open("WorthIt");
-          open.onsuccess = () => resolve(open.result);
-        });
-        const tx = db.transaction("netWorthSnapshots", "readwrite");
-        for (const [day, n] of [
-          [17, 7200],
-          [18, 8100],
-          [20, 11600],
-          [21, 8700],
-          [22, 9500],
-          [23, 18000],
-          [24, 15700],
-        ]) {
-          tx.objectStore("netWorthSnapshots").put({
-            date: "2026-12-" + day,
-            baseCurrency: "CNY",
-            cashFlowNetCents: n,
-            durableMarketCents: 0,
-            holdingsMarketCents: 0,
-            totalNetWorthCents: n,
+      await page.evaluate(
+        async (dates) => {
+          const db = await new Promise((resolve) => {
+            const open = indexedDB.open("WorthIt");
+            open.onsuccess = () => resolve(open.result);
           });
-        }
-        await new Promise((resolve) => (tx.oncomplete = resolve));
-        db.close();
-      });
+          const tx = db.transaction("netWorthSnapshots", "readwrite");
+          for (const [day, n] of [
+            [17, 7200],
+            [18, 8100],
+            [20, 11600],
+            [21, 8700],
+            [22, 9500],
+            [23, 18000],
+            [24, 15700],
+          ]) {
+            tx.objectStore("netWorthSnapshots").put({
+              date: dates[25 - day],
+              baseCurrency: "CNY",
+              cashFlowNetCents: n,
+              durableMarketCents: 0,
+              holdingsMarketCents: 0,
+              totalNetWorthCents: n,
+            });
+          }
+          await new Promise((resolve) => (tx.oncomplete = resolve));
+          db.close();
+        },
+        Array.from({ length: 9 }, (_, i) => ago(i)),
+      );
       await click("手动添加");
       await field("代码", "600001");
       await field("名称", "合成甲");
       await field("份额", "10");
       await field("平均成本单价 · 每股 / 每份", "10");
       await field("收盘价 · 选填", "10");
-      await field("交易日", "2026-12-25");
+      await field("交易日", close);
       await button("保存持仓").evaluate((el) => {
         el.click();
         el.click();
@@ -172,7 +109,7 @@ try {
       await click("前一天");
       await page
         .locator(".assetReading")
-        .filter({ hasText: "2026-12-24" })
+        .filter({ hasText: ago(1) })
         .waitFor();
       await click("刷新收盘价");
       await button("确认用公开价").waitFor();
@@ -181,26 +118,24 @@ try {
       await amount("¥110.00");
       assert.match(
         await page.locator(".assetReading").innerText(),
-        /2026-12-24/,
+        new RegExp(ago(1)),
       );
       await click("回到最新");
       await page.locator(".position").click();
       await click("手动改收盘价");
       await field("收盘价", "12");
-      await field("交易日", "2026-12-25");
+      await field("交易日", close);
       await click("保存收盘价");
       await amount("¥120.00");
       await click("截图离线识别");
       const png = await page.evaluate(
         () => document.createElement("canvas").toDataURL().split(",")[1],
       );
-      await page
-        .locator(".fxBody input[type=file]")
-        .setInputFiles({
-          name: "synthetic.png",
-          mimeType: "image/png",
-          buffer: Buffer.from(png, "base64"),
-        });
+      await page.locator(".fxBody input[type=file]").setInputFiles({
+        name: "synthetic.png",
+        mimeType: "image/png",
+        buffer: Buffer.from(png, "base64"),
+      });
       await page.getByText(/核对 2/).waitFor();
       assert(!(await page.locator(".fxBody").innerText()).includes("12345678"));
       assert.equal(await page.evaluate(() => window.requests), 2);

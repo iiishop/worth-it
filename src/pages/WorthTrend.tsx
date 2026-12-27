@@ -36,6 +36,7 @@ export function WorthTrend({
 }) {
   const [span, range] = useState("30"),
     [date, select] = useState("");
+  const [switched, setSwitched] = useState(false);
   const quiet = useQuiet(),
     drag = useRef(false);
   const end = day(rows.at(-1)!);
@@ -82,6 +83,8 @@ export function WorthTrend({
           label="走势区间"
           value={span}
           select={(v) => {
+            if (v === span) return;
+            setSwitched(true);
             range(v);
             select("");
           }}
@@ -92,8 +95,9 @@ export function WorthTrend({
           ]}
         />
       </div>
-      <div className="assetReveal" key={span}>
+      <div className="assetReveal" data-switched={switched}>
         <svg
+          key={span}
           className="assetPlot"
           viewBox="0 0 300 144"
           preserveAspectRatio="none"
@@ -182,8 +186,8 @@ export function WorthTrend({
           </span>
         )}
       </div>
-      <div className="between">
-        <small>已记录 {points.length} 天</small>
+      <small className="assetDays">已记录 {points.length} 天</small>
+      <div className="assetNav">
         <button disabled={!i} aria-label="前一天" onClick={() => pick(i - 1)}>
           <ChevronLeft />
         </button>

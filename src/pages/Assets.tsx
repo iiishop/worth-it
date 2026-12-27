@@ -101,6 +101,8 @@ export function Assets({
       r.status === "active",
   );
   const noValues = !!now && unpriced(data, now, today);
+  // The provisional row is useful for today's missing counts only.
+  const history = noValues ? assets?.slice(0, -1) : assets;
   const fx = (h: Holding) =>
     data.cache.find(
       (r) =>
@@ -134,7 +136,8 @@ export function Assets({
     setBusy(true);
     const pending: Candidate[] = [],
       failed: string[] = [];
-    let changed = 0;
+    let changed = 0,
+      delayed = 0;
     for (const h of targets) {
       try {
         const result = await refreshClose(library, h.id, {
@@ -146,6 +149,14 @@ export function Assets({
           if (result.candidate) {
             if (result.holding?.latestClose !== result.candidate.latestClose)
               pending.push(result.candidate);
+          } else if (result.reason === "pending") {
+            // A delayed bar can have advanced the stored date even though
+            // the provider still owes us the latest trading session.
+            if (
+              (result.holding?.latestCloseDate ?? "") >
+              (h.latestCloseDate ?? "")
+            )
+              delayed++;
           } else failed.push(h.id);
         } else if (
           result.holding.latestCloseDate !== h.latestCloseDate ||
@@ -165,6 +176,7 @@ export function Assets({
     setBusy(false);
     const msg = [
       changed ? "已更新 " + changed + " 项收盘价" : "",
+      delayed ? "已更新 " + delayed + " 项至较新收盘价，最新交易日待公布" : "",
       failed.length ? failed.length + " 项未更新，保留原记录" : "",
       pending.length ? pending.length + " 项手动价待核对" : "",
     ]
@@ -309,7 +321,7 @@ export function Assets({
             ))
           : "暂无持仓";
       case "每日明细":
-        return assets
+        return history
           ?.slice()
           .reverse()
           .map((row) => <Breakdown row={row} key={row.date} />);
@@ -385,9 +397,15 @@ export function Assets({
           </button>
         ))}
       </section>
-      {assets?.length && !noValues ? (
+      {history?.length ? (
         <section className="paper worthChart">
-          <WorthTrend rows={assets} details={() => open("每日明细")} />
+          {noValues && (
+            <small>
+              最新快照日 ·{" "}
+              <time className="whitespace-nowrap">{history.at(-1)!.date}</time>
+            </small>
+          )}
+          <WorthTrend rows={history} details={() => open("每日明细")} />
         </section>
       ) : (
         <small>有每日记录后显示走势</small>

@@ -160,11 +160,25 @@
     }
   }
 }
+.assetDays {
+  display: block;
+  margin-top: 6px;
+  text-align: center;
+}
+.assetNav {
+  display: grid;
+  grid-template-columns: 48px 1fr 48px;
+  align-items: center;
+}
+.assetNav button {
+  padding-inline: 0;
+}
 .assetReveal:has(.assetBubble):after {
   display: none;
 }
 .assetReveal {
   position: relative;
+  container-type: inline-size;
   overflow: hidden;
 }
 .assetBubble {
@@ -179,7 +193,18 @@
   white-space: nowrap;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .assetReveal:after {
+  .assetReveal[data-switched="true"] .assetPlot {
+    animation: changeRange 0.16s ease-out;
+  }
+  @keyframes changeRange {
+    from {
+      opacity: 0.2;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  .assetReveal[data-switched="false"]:after {
     content: "";
     position: absolute;
     inset: 0;
@@ -191,5 +216,12 @@
     to {
       transform: translateX(101%);
     }
+  }
+}
+
+/* The reading below always includes the full date. */
+@container (max-width: 18rem) {
+  .assetBubble {
+    display: none;
   }
 }
