@@ -1,4 +1,12 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { motion, useIsPresent } from "motion/react";
+import { cardExpandSpring, useQuiet } from "../theme/motion";
 import { Delete, Plus } from "lucide-react";
 import { Choice, Money, Display } from "../components/Parts";
 import { Layer, useBack } from "../components/Layer";
@@ -63,7 +71,12 @@ export function Add({
     suppress.current = true;
     hold(false);
   }
-  useBack(cancel, holding);
+  const present = useIsPresent();
+  const quiet = useQuiet();
+  useLayoutEffect(() => {
+    if (!present) cancel();
+  }, [present]);
+  useBack(cancel, present && holding);
   useEffect(() => {
     window.addEventListener("blur", cancel);
     document.addEventListener("visibilitychange", cancel);
@@ -73,14 +86,30 @@ export function Add({
       document.removeEventListener("visibilitychange", cancel);
     };
   }, []);
+  // Collapse the gap and the 56px slot together, keeping the button round.
+  const hidden = { marginLeft: -56, opacity: 0, scale: quiet ? 1 : 0.9 };
   return (
-    <button
+    <motion.button
+      initial={quiet ? false : hidden}
+      hidden={quiet && !present}
+      animate={{ marginLeft: 14, opacity: 1, scale: 1 }}
+      exit={hidden}
+      transition={
+        quiet
+          ? { duration: 0 }
+          : {
+              ...cardExpandSpring,
+              opacity: { duration: present ? 0.2 : 0.14, ease: "easeOut" },
+            }
+      }
+      disabled={!present}
+      aria-hidden={!present}
       className="primary add"
       aria-label={label}
       data-holding={holding}
       onContextMenu={(e) => e.preventDefault()}
       onPointerDown={(e) => {
-        if (!e.isPrimary || e.button !== 0) return;
+        if (!present || !e.isPrimary || e.button !== 0) return;
         suppress.current = false;
         e.currentTarget.setPointerCapture(e.pointerId);
         hold(true);
@@ -120,7 +149,7 @@ export function Add({
       }}
     >
       <Plus size={28} />
-    </button>
+    </motion.button>
   );
 }
 

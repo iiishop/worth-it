@@ -1,3 +1,4 @@
+import { dock } from "./dock.mjs";
 import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
@@ -28,6 +29,7 @@ try {
     await page.goto(url);
     const add = button("记一物");
     await add.waitFor();
+    await dock(page);
     const shot = async (name) => {
       await page.waitForTimeout(320);
       const overflow = await page.evaluate(() =>
