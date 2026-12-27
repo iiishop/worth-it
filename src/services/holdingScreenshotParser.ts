@@ -142,27 +142,41 @@ function fill(
   if (avgCost) row.avgCost ??= avgCost;
 }
 
-// ML Kit can return several adjacent headings as one line. Split only
-// fully recognized runs, keeping unknown columns in their original slot.
+// An unknown run could represent several joined columns. Counting it as
+// one can cancel out a missing value and shift market value into cost.
 function tableHeaders(text: string) {
-  if (!/^(证券|股票|基金)代码/.test(text)) return;
-  const cells = text.split(/\s+/).flatMap((part) => {
-    const labels = part.match(
-      /(?:证券|股票|基金)代码|(?:证券|股票|基金)?名称|持仓数量|持股数|持有份额|持仓份额|份额|[成咸]本价|成本均价|单位成本|平均成本|最新价|现价|市值|盈亏/g,
-    );
-    return labels?.join("") === part ? labels : [part];
-  });
+  const compact = text.replaceAll("咸本价", "成本价");
+  const cells = compact.match(
+    /(?:证券|股票|基金)代码|(?:证券|股票|基金)?名称|持仓数量|持股数|持有份额|持仓份额|份额|成本价|成本均价|单位成本|平均成本|可用数量|可卖数量|最新价|现价|市值|盈亏|累计收益/g,
+  );
   if (
-    /^(证券|股票|基金)代码$/.test(cells[0]) &&
-    /^(证券|股票|基金)?名称$/.test(cells[1]) &&
-    cells.slice(2).some((c) => quantityHeader.test(c) || costHeader.test(c))
+    !cells ||
+    cells.join("") !== compact ||
+    !/^(证券|股票|基金)代码$/.test(cells[0]) ||
+    !/^(证券|股票|基金)?名称$/.test(cells[1])
   )
-    return cells.map((c) => (c === "咸本价" ? "成本价" : c));
+    return;
+  const fields = cells.slice(2);
+  const quantities = fields.filter((c) => quantityHeader.test(c)).length;
+  const costs = fields.filter((c) => costHeader.test(c)).length;
+  if (
+    fields.some((c) => /代码|名称/.test(c)) ||
+    new Set(fields).size !== fields.length ||
+    quantities > 1 ||
+    costs > 1 ||
+    !(quantities || costs)
+  )
+    return;
+  return cells;
 }
 
 // A missing column is ambiguous: never shift a current price into unit cost.
 function tableRow(headers: string[], cells: string[]) {
-  if (cells.length !== headers.length) return;
+  if (cells.length !== headers.length || !nameToken.test(cells[1])) return;
+  // A split name can also hide a missing numeric field.
+  const numericCell =
+    /^(?:--?|—|[-+]?(?:HK\$|[$¥])?\d[\d,]*(?:\.\d+)?(?:股|份|元|%)?)$/;
+  if (!cells.slice(2).every((c) => numericCell.test(c))) return;
   const value = (field: RegExp) =>
     cells[headers.findIndex((h) => field.test(h))];
   const row = instrument(cells[0], headers[0] === "基金代码" ? "基金" : "");
@@ -190,7 +204,8 @@ export function parseHoldingScreenshot({
       .normalize("NFKC")
       .replace(/\p{Cf}/gu, "")
       .trim();
-    if (personal.test(text.replace(/\s/g, ""))) {
+    const compact = text.replace(/\s/g, "");
+    if (personal.test(compact)) {
       // An unfilled private label owns subsequent ambiguous rows. Only an
       // explicit instrument or column header can start a new section.
       privateSection ||= incompleteIdentity(text);
@@ -198,10 +213,9 @@ export function parseHoldingScreenshot({
       headers = undefined;
       continue;
     }
-    const headings = tableHeaders(text);
-    if (headings) {
-      privateSection = false;
-      headers = headings;
+    if (/^(证券|股票|基金)代码(?:证券|股票|基金)?名称/.test(compact)) {
+      headers = tableHeaders(compact);
+      if (headers) privateSection = false;
       current = undefined;
       continue;
     }
@@ -219,16 +233,21 @@ export function parseHoldingScreenshot({
       headers = undefined;
       continue;
     }
-    // Recover a complete joined position, after privacy checks. Never
-    // infer a security from bare numbers or carry its name into another row.
-    const joined = text.match(
-      /^(?:A股\s*)?(\d{6})(?!\d)\s*(?:[\p{Script=Han}]{1,16}[:\s]*)?([\d,.]+)股$/u,
+    // A share unit alone does not distinguish positions from trades.
+    // Never discard arbitrary words between the ticker and the amount.
+    if (
+      /卖出|清仓|成交|可用|可卖|买入|昨日|曾经|不再|未持有|已售|sold|available/i.test(
+        compact,
+      )
+    ) {
+      current = undefined;
+      continue;
+    }
+    const joined = compact.match(
+      /^(?:A股)?(\d{6})[\p{Script=Han}]{0,16}?(?:持有|持仓|持股)(?:数量|数)?:?([\d,.]+)股$/u,
     );
     const units =
-      joined ??
-      text.match(
-        /^([A-Z]{1,6})\s+(?:[A-Za-z]+\s+)?([\d,.]+)\s+(?:shares|SHARES)$/,
-      );
+      joined ?? text.match(/^([A-Z]{1,6})\s+([\d,.]+)\s+(?:shares|SHARES)$/);
     if (!privateSection && units) {
       current = instrument(units[1], joined ? "A股" : "美股");
       if (current && decimal(units[2])) {

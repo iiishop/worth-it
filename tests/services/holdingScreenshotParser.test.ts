@@ -396,7 +396,8 @@ it("requires a clear quantity boundary and unit for unlabeled rows", () => {
     parse(
       "600002 100",
       "600000100股",
-      "600519 州茅台100股",
+      "600518 州茅台100股",
+      "600519 州茅台持有100股",
       "TSLA 100 shares",
       "MSFT 25 120.00 135.00",
       "电话 600003 200股",
@@ -404,5 +405,62 @@ it("requires a clear quantity boundary and unit for unlabeled rows", () => {
   ).toEqual([
     { market: "CN_A", symbol: "600519", shares: "100" },
     { market: "US", symbol: "TSLA", shares: "100" },
+  ]);
+});
+
+it.each([
+  "已卖出",
+  "已清仓",
+  "成交量",
+  "可用数量",
+  "可卖",
+  "买入",
+  "昨日持有",
+  "已不再持有",
+])("never presents %s as a current holding", (label) => {
+  expect(
+    parse(
+      "我的持仓",
+      "600021合成甲持有200股",
+      "600022合成乙" + label + "100股",
+      "600023 合成丙 " + label + " 300 股",
+      "600024 合成丁 持有 400 股",
+    ),
+  ).toEqual([
+    { market: "CN_A", symbol: "600021", shares: "200" },
+    { market: "CN_A", symbol: "600024", shares: "400" },
+  ]);
+});
+it("does not treat an English transaction as a position", () => {
+  expect(parse("TSLA sold 100 shares", "MSFT available 40 shares")).toEqual([]);
+});
+it.each(["可用数量市值", "未识别字段市值", "可卖股数市值", "成本均价市值"])(
+  "cannot compensate for an omitted cost by collapsing %s",
+  (labels) => {
+    expect(
+      parse(
+        "证券代码证券名称 持仓数量 " + labels + " 成本价 最新价",
+        "600025 合成甲 100 80 1100 11.00",
+      ),
+    ).toEqual([]);
+  },
+);
+it("distinguishes available shares, market value and unit cost in a complete table", () => {
+  expect(
+    parse(
+      "证券代码证券名称 持仓数量 可用数量市值 成本价 最新价",
+      "600025 合成甲 100 80 1100 -- 11.00",
+      "600026 合成乙 200 90 2200 9.00 11.00",
+      "600027 合成 丙 200 90 2200 11.00",
+    ),
+  ).toEqual([
+    { market: "CN_A", symbol: "600025", name: "合成甲", shares: "100" },
+    {
+      market: "CN_A",
+      symbol: "600026",
+      name: "合成乙",
+      shares: "200",
+      avgCost: "9.00",
+    },
   ]);
 });
