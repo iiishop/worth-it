@@ -421,6 +421,9 @@ export class Library extends Dexie {
     });
   }
   async initialize(lookup?: Lookup) {
+    await this.initializeWithReport(lookup);
+  }
+  async initializeWithReport(lookup?: Lookup) {
     await this.transaction("rw", this.categories, this.settings, async () => {
       for (const category of builtins) {
         if (!(await this.categories.get(category.id)))
@@ -429,7 +432,7 @@ export class Library extends Dexie {
       if (!(await this.settings.get("app")))
         await this.settings.add(defaults, "app");
     });
-    await scanDue(this, shanghaiDate(Date.now()), lookup);
+    return scanDue(this, shanghaiDate(Date.now()), lookup);
   }
   async preferences() {
     return settingsSchema.parse(await this.settings.get("app"));
