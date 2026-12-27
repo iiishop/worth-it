@@ -1,5 +1,7 @@
 import { purchase } from "../domain/currency";
-import { Journal, Batches, type BatchAction } from "./Journal";
+import { Ledger } from "./Ledger";
+import type { CashFlowRecord } from "../domain/cashflow";
+import { Batches, type BatchAction } from "./Journal";
 import { kinds, type Kind, presets } from "./Quick";
 import { Actions } from "../components/Actions";
 import { OwnerChoice } from "./Labels";
@@ -45,6 +47,8 @@ function totals(items: ItemRecord[], today: string) {
   }
 }
 type Props = {
+  flows?: CashFlowRecord[];
+  openFlow?: (id: string) => void;
   kind?: Kind;
   changeKind?: (k: Kind) => void;
   action?: BatchAction;
@@ -63,6 +67,8 @@ type Props = {
 export function Grid({
   temporary,
   items: allItems,
+  flows,
+  openFlow,
   kind = "durable",
   changeKind,
   action,
@@ -91,11 +97,17 @@ export function Grid({
   const [query, search] = useState("");
   const tags = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const i of items)
-      if (matches(i, { ...pending, tag: "" }))
+    for (const i of kind === "instant"
+      ? [...allItems, ...(flows ?? [])]
+      : items)
+      if (
+        kind === "instant"
+          ? !pending.owner || i.ownerId === pending.owner
+          : "itemKind" in i && matches(i, { ...pending, tag: "" })
+      )
         for (const tag of i.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
     return [...counts.keys()].sort((a, b) => counts.get(b)! - counts.get(a)!);
-  }, [items, pending]);
+  }, [items, pending, kind, allItems, flows]);
   const all = useMemo(
     () =>
       totals(
@@ -482,7 +494,25 @@ export function Grid({
       )}
       {(!all || !visible) && <em>合计超出显示范围，请核对金额</em>}
       {kind === "instant" && (
-        <Journal items={results} today={today} open={open} />
+        <Ledger
+          items={allItems}
+          flows={flows ?? []}
+          today={today}
+          open={open}
+          openFlow={openFlow!}
+          filter={f}
+          keyword={keyword}
+          clear={(scope) => {
+            find("");
+            update(
+              scope
+                ? { ...f, tag: "", scene: "", owner: "" }
+                : { ...f, scene: "" },
+            );
+          }}
+          quick={quick}
+          clearScene={() => update({ ...f, scene: "" })}
+        />
       )}
       {kind === "consumable" && action && (
         <Batches
@@ -494,7 +524,7 @@ export function Grid({
           action={action}
         />
       )}
-      {results.length ? (
+      {results.length || kind === "instant" ? (
         kind !== "durable" ? null : (
           <Gallery
             items={results}
@@ -512,11 +542,9 @@ export function Grid({
           <h2>
             {items.length || temporary
               ? "这个范围还没有物品"
-              : kind === "instant"
-                ? "今天花了多少？"
-                : kind === "consumable"
-                  ? "记录一件正在用的日用品"
-                  : "记下第一件好物"}
+              : kind === "consumable"
+                ? "记录一件正在用的日用品"
+                : "记下第一件好物"}
           </h2>
           {temporary ? null : items.length ? (
             <button

@@ -1,3 +1,4 @@
+import { defaultSelection } from "./flowDraft";
 import { screenshotPrice } from "../services/screenshotPrice";
 import { recommendItemKind } from "../domain/itemKind";
 import { objectClass } from "../data/categoryStats";
@@ -51,6 +52,7 @@ export function startDraft(
     currency,
     quote: undefined as { rate: string; source: string } | undefined,
     baseCurrency,
+    selection: defaultSelection,
     initialKind,
     kind: base?.itemKind ?? initialKind,
     gift: base?.isReceivedGift ?? false,
@@ -110,6 +112,34 @@ export function startDraft(
   };
 }
 export type Draft = ReturnType<typeof startDraft>;
+// Cash entries carry only the shared fields. A kind switch caches settlements
+// separately, so inspect inactive kinds as well as the visible one.
+export function hasItemContent(d: Draft) {
+  return Boolean(
+    d.name ||
+    d.share ||
+    d.scan ||
+    d.image ||
+    d.url ||
+    d.current ||
+    d.scene ||
+    d.time ||
+    d.gift ||
+    d.from ||
+    d.quantity ||
+    d.status !== "active" ||
+    d.refund ||
+    d.refundRate ||
+    d.unknown ||
+    d.end !== d.initial.date ||
+    Object.entries(d.settlements).some(
+      ([kind, s]) =>
+        kind !== d.kind && (s.status !== "active" || s.end !== d.initial.date),
+    ) ||
+    d.category !== d.initial.category ||
+    d.channel !== d.initial.channel,
+  );
+}
 export function edit(d: Draft, patch: Partial<Draft>): Draft {
   if (patch.kind && patch.kind !== d.kind) {
     patch = {

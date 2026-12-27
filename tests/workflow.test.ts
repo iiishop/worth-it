@@ -4,6 +4,7 @@ import { Library } from "../src/data/library";
 import { item } from "./item";
 import {
   adoptSource,
+  hasItemContent,
   startDraft,
   selectCurrency,
   validate,
@@ -285,6 +286,46 @@ it("reads whole yen on a restored JPY base and preserves separate resale units",
     resalePrice: 32050,
     fxRateToBase: "0.048",
   });
+});
+
+it("distinguishes shared cash fields from retained item-only drafts", () => {
+  const draft = edit(startDraft("2026-02-01"), {
+    paid: "6",
+    date: "2026-01-05",
+    tags: ["交通"],
+    ownerId: "partner",
+    note: "备注",
+  });
+  expect(hasItemContent(draft)).toBe(false);
+  const instant = edit(draft, { kind: "instant" });
+  expect(hasItemContent(instant)).toBe(false);
+  expect(hasItemContent(edit(instant, { time: "11:23" }))).toBe(true);
+  for (const status of ["sold", "retired", "finished"] as const) {
+    const settled = edit(draft, {
+      kind: status === "finished" ? "consumable" : "durable",
+      status,
+    });
+    expect(hasItemContent(edit(settled, { kind: "instant" }))).toBe(true);
+  }
+  const cached = edit(edit(draft, { status: "sold" }), { kind: "instant" });
+  expect(
+    hasItemContent(
+      edit(edit(cached, { kind: "durable" }), { status: "active" }),
+    ),
+  ).toBe(false);
+  for (const field of [
+    "quantity",
+    "from",
+    "refund",
+    "refundRate",
+    "url",
+    "image",
+    "name",
+    "share",
+    "current",
+  ]) {
+    expect(hasItemContent(edit(instant, { [field]: "1" })), field).toBe(true);
+  }
 });
 
 it("changes a new purchase unit without reusing imported amounts or losing manual edits", () => {

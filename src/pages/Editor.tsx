@@ -1,3 +1,6 @@
+import { FlowChoice } from "./FlowChoice";
+import { actionLabel, makeFlow, flowNames } from "./flowDraft";
+import type { CashFlowRecord } from "../domain/cashflow";
 import { Scenes, presets } from "./Quick";
 import { Actions } from "../components/Actions";
 import { OwnerChoice, Tags, useRecommendations } from "./Labels";
@@ -40,6 +43,7 @@ import {
 } from "../components/Parts";
 import { Layer } from "../components/Layer";
 import {
+  hasItemContent,
   selectCurrency,
   adoptSource,
   previewShare,
@@ -141,6 +145,7 @@ type Props = {
   categories: CategoryRecord[];
   today: string;
   close: (draft?: Draft) => void;
+  saveFlow: (row: CashFlowRecord, rect: DOMRect) => void;
   save: (item: ItemRecord, rect: DOMRect) => Promise<boolean>;
   busy: boolean;
   error: string;
@@ -151,6 +156,7 @@ export function Editor({
   categories,
   today,
   close,
+  saveFlow,
   save,
   busy,
   error,
@@ -206,8 +212,12 @@ export function Editor({
       active = false;
     };
   }, [pendingRate, rateFailed, currency, baseCurrency, today]);
+  const { direction } = d.selection;
+  const living = direction === "living";
   const amount =
-    d.kind === "durable" && d.gift ? formatCurrency(0, currency) : d.paid;
+    living && d.kind === "durable" && d.gift
+      ? formatCurrency(0, currency)
+      : d.paid;
   useLayoutEffect(() => {
     const input = paid.current;
     if (!input) return;
@@ -237,8 +247,18 @@ export function Editor({
     item,
     errors: all,
     preview,
-  } = validate({ ...d, category, tags: recommendations.tags }, today);
-  const errors = submitted ? all : {};
+  } = validate(
+    { ...d, gift: living && d.gift, category, tags: recommendations.tags },
+    today,
+  );
+  const problems: Record<string, string> = living ? all : {};
+  if (!living) {
+    if (all.currency) problems.currency = all.currency;
+    if (all.paid || !item.purchasePrice)
+      problems.paid = all.paid || "金额必须大于零";
+    if (all.date || d.date > today) problems.date = "请选择不晚于今天的日期";
+  }
+  const errors = submitted ? problems : {};
   const change: Change = (patch) => set((old) => edit(old, patch));
   function stop() {
     clearTimeout(typing.current);
@@ -343,7 +363,7 @@ export function Editor({
   function persist(event: React.MouseEvent<HTMLButtonElement>) {
     if (busy) return;
     submit(true);
-    const first = Object.keys(all)[0];
+    const first = Object.keys(problems)[0];
     if (first) {
       const input = body.current?.querySelector<HTMLElement>(
         '[name="' + first + '"]',
@@ -355,6 +375,11 @@ export function Editor({
     cancel();
     loading(false);
     setPhoto("");
+    if (!living)
+      return saveFlow(
+        makeFlow(d, item.purchasePrice, item),
+        event.currentTarget.getBoundingClientRect(),
+      );
     void save(item, event.currentTarget.getBoundingClientRect());
   }
   const result = d.hints && "status" in d.hints ? d.hints : undefined;
@@ -470,6 +495,31 @@ export function Editor({
             className="stack body"
           >
             {!d.base && (
+              <FlowChoice
+                value={d.selection}
+                select={(selection) => {
+                  cancel();
+                  loading(false);
+                  setPhoto("");
+                  submit(false);
+                  change({ selection });
+                }}
+              />
+            )}
+            {!living && hasItemContent(d) && (
+              <button
+                className="hint"
+                onClick={() => {
+                  pulse();
+                  change({
+                    selection: { ...d.selection, direction: "living" },
+                  });
+                }}
+              >
+                保存流水将放弃本次物品内容 · 返回支出
+              </button>
+            )}
+            {living && !d.base && (
               <Choice
                 label="记录类型"
                 style="textAxis"
@@ -485,7 +535,7 @@ export function Editor({
             <div className="amountInput">
               <div className="paidUnit">
                 <label htmlFor="paid">
-                  实付金额
+                  {living ? "实付金额" : "流水金额"}
                   {d.base || currency === "CNY"
                     ? " · " + currencyPrefix(currency, symbol)
                     : ""}
@@ -494,7 +544,7 @@ export function Editor({
                   <div className="status">
                     <select
                       name="currency"
-                      aria-label="实付币种"
+                      aria-label={living ? "实付币种" : "流水币种"}
                       value={currency}
                       onChange={(e) => {
                         const code = e.target.value as Currency;
@@ -524,7 +574,7 @@ export function Editor({
                   " " +
                   formatCurrency(0, currency)
                 }
-                disabled={d.kind === "durable" && d.gift}
+                disabled={living && d.kind === "durable" && d.gift}
                 ref={paid}
                 value={amount}
                 onChange={(e) => change({ paid: e.target.value })}
@@ -549,331 +599,342 @@ export function Editor({
                 </small>
               )}
             </div>
-            {d.kind === "durable" && (
+            {living && (
               <>
-                <button
-                  className="soft"
-                  role="switch"
-                  aria-checked={d.gift}
-                  onClick={() => {
-                    pulse();
-                    change({ gift: !d.gift });
-                  }}
-                >
-                  收到的礼物 <span className="toggle" />
-                </button>
-                {d.gift && (
-                  <label>
-                    谁送的
-                    <input
-                      placeholder="选填"
-                      value={d.from}
-                      onChange={(e) => change({ from: e.target.value })}
-                    />
-                  </label>
-                )}
-              </>
-            )}
-            <Scanner
-              cover={
-                <button
-                  type="button"
-                  className="preview"
-                  aria-label="封面操作"
-                  onClick={() => {
-                    pulse();
-                    if (d.image) showCover(true);
-                    else coverInput.current?.click();
-                  }}
-                >
-                  {d.image ? (
-                    <Cover category={category} image={d.image} preview />
-                  ) : (
-                    <span>添加封面</span>
-                  )}
-                  <ImagePlus size={18} />
-                </button>
-              }
-              linkEntry={(close) => (
-                <button
-                  type="button"
-                  className="soft linkEntry"
-                  aria-expanded={links}
-                  onClick={() => {
-                    close();
-                    expand(true);
-                    pulse();
-                  }}
-                >
-                  <ClipboardPaste size={18} />
-                  <span>粘贴商品链接</span>
-                </button>
-              )}
-              d={d}
-              set={set}
-              inbox={inbox}
-              cancelRef={scanStop}
-              replace={() => coverInput.current?.click()}
-            />
-            {links && (
-              <Actions title="粘贴商品链接" close={() => expand(false)}>
-                <section className="paste">
-                  <label className="pasteLabel" htmlFor={"share-" + d.id}>
-                    粘贴链接或分享口令自动识别
-                  </label>
-                  <div className="row">
-                    <textarea
-                      ref={shareBox}
-                      rows={2}
-                      id={"share-" + d.id}
-                      placeholder="粘贴链接或分享口令自动识别"
-                      aria-label="粘贴链接或分享口令自动识别"
-                      value={d.share}
-                      onPaste={(e) => {
-                        e.preventDefault();
-                        expand(false);
-                        void identify(e.clipboardData.getData("text/plain"));
-                      }}
-                      onChange={(e) => void identify(e.target.value, true)}
-                    />
-                    <button className="soft" onClick={paste}>
-                      <ClipboardPaste size={18} />
-                      粘贴
-                    </button>
-                  </div>
-                  {d.share && !quiet && message !== "已停止读取" && (
-                    <i key={d.request} className="shine" />
-                  )}
-                </section>
-                <small>粘贴后会读取商品公开信息</small>
-              </Actions>
-            )}
-            <section
-              hidden={!message && !d.share && !pending}
-              className={blocked ? "hint" : "progress"}
-              aria-live="polite"
-            >
-              {!d.share && !message && <small>粘贴后会读取商品公开信息</small>}
-              {d.hints && (
-                <small>
-                  已识别{d.hints.channel} {d.hints.title}
-                </small>
-              )}
-              {pending ? (
-                <div className="between">
-                  正在读取公开信息
-                  <button
-                    onClick={() => {
-                      stop();
-                      loading(false);
-                      report("已停止读取");
-                    }}
-                  >
-                    停止
-                  </button>
-                </div>
-              ) : (
-                message && (
-                  <motion.div
-                    key={message}
-                    initial={quiet ? false : { opacity: 0, y: 4 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.16 }}
-                  >
-                    {result?.status === "success" && <Check size={16} />}
-                    {message}
-                  </motion.div>
-                )
-              )}
-              {d.hints?.sourceUrl && (
-                <div className="row wrap">
-                  <Original label="打开原页" url={d.hints.sourceUrl} />
-                  {!pending && (
-                    <button onClick={() => identify(d.share)}>重试</button>
-                  )}
-                  <button
-                    onClick={() =>
-                      body.current
-                        ?.querySelector<HTMLInputElement>("input[name=paid]")
-                        ?.focus()
-                    }
-                  >
-                    手动填价
-                  </button>
-                </div>
-              )}
-              {needsSourceChoice(d) && d.hints?.sourceUrl ? (
-                <div>
-                  <p>
-                    {result &&
-                    result.currentPrice === undefined &&
-                    !result.imageUrl
-                      ? "新链接未读取到价格和图片，采用后会移除旧来源的参考价和网络封面。手动填写的内容与本地照片保留。"
-                      : "识别链接不同，采用后将更换来源并更新关联的参考价和网络封面。"}
-                  </p>
-                  <button
-                    className="soft"
-                    onClick={() => {
-                      set(adoptSource);
-                      pulse();
-                    }}
-                  >
-                    采用新链接 · {d.hints.sourceUrl}
-                  </button>
-                </div>
-              ) : (
-                Object.entries(suggestions).map(([k, v]) =>
-                  v && v !== d[k as keyof Draft] ? (
+                {d.kind === "durable" && (
+                  <>
                     <button
-                      key={k}
+                      className="soft"
+                      role="switch"
+                      aria-checked={d.gift}
                       onClick={() => {
-                        if (k !== "current") return change({ [k]: v });
-                        set((old) => {
-                          const manual = new Set(old.manual);
-                          manual.delete("current");
-                          return {
-                            ...old,
-                            current: v,
-                            stamp: Date.now(),
-                            manual,
-                          };
-                        });
+                        pulse();
+                        change({ gift: !d.gift });
                       }}
                     >
-                      采用识别值 · {k === "image" ? "封面" : v}
+                      收到的礼物 <span className="toggle" />
                     </button>
-                  ) : null,
-                )
-              )}
-              {(
-                [
-                  [
-                    "文案价",
-                    currency === "CNY" ? d.hints?.priceHint : undefined,
-                  ],
-                  ["参考现价", result?.currentPrice],
-                ] as const
-              ).map(
-                ([label, value]) =>
-                  value !== undefined && (
-                    <div className="between" key={label}>
-                      <span>
-                        {label} <Money currency={currency} value={value} />
-                      </span>
+                    {d.gift && (
+                      <label>
+                        谁送的
+                        <input
+                          placeholder="选填"
+                          value={d.from}
+                          onChange={(e) => change({ from: e.target.value })}
+                        />
+                      </label>
+                    )}
+                  </>
+                )}
+                <Scanner
+                  cover={
+                    <button
+                      type="button"
+                      className="preview"
+                      aria-label="封面操作"
+                      onClick={() => {
+                        pulse();
+                        if (d.image) showCover(true);
+                        else coverInput.current?.click();
+                      }}
+                    >
+                      {d.image ? (
+                        <Cover category={category} image={d.image} preview />
+                      ) : (
+                        <span>添加封面</span>
+                      )}
+                      <ImagePlus size={18} />
+                    </button>
+                  }
+                  linkEntry={(close) => (
+                    <button
+                      type="button"
+                      className="soft linkEntry"
+                      aria-expanded={links}
+                      onClick={() => {
+                        close();
+                        expand(true);
+                        pulse();
+                      }}
+                    >
+                      <ClipboardPaste size={18} />
+                      <span>粘贴商品链接</span>
+                    </button>
+                  )}
+                  d={d}
+                  set={set}
+                  inbox={inbox}
+                  cancelRef={scanStop}
+                  replace={() => coverInput.current?.click()}
+                />
+                {links && (
+                  <Actions title="粘贴商品链接" close={() => expand(false)}>
+                    <section className="paste">
+                      <label className="pasteLabel" htmlFor={"share-" + d.id}>
+                        粘贴链接或分享口令自动识别
+                      </label>
+                      <div className="row">
+                        <textarea
+                          ref={shareBox}
+                          rows={2}
+                          id={"share-" + d.id}
+                          placeholder="粘贴链接或分享口令自动识别"
+                          aria-label="粘贴链接或分享口令自动识别"
+                          value={d.share}
+                          onPaste={(e) => {
+                            e.preventDefault();
+                            expand(false);
+                            void identify(
+                              e.clipboardData.getData("text/plain"),
+                            );
+                          }}
+                          onChange={(e) => void identify(e.target.value, true)}
+                        />
+                        <button className="soft" onClick={paste}>
+                          <ClipboardPaste size={18} />
+                          粘贴
+                        </button>
+                      </div>
+                      {d.share && !quiet && message !== "已停止读取" && (
+                        <i key={d.request} className="shine" />
+                      )}
+                    </section>
+                    <small>粘贴后会读取商品公开信息</small>
+                  </Actions>
+                )}
+                <section
+                  hidden={!message && !d.share && !pending}
+                  className={blocked ? "hint" : "progress"}
+                  aria-live="polite"
+                >
+                  {!d.share && !message && (
+                    <small>粘贴后会读取商品公开信息</small>
+                  )}
+                  {d.hints && (
+                    <small>
+                      已识别{d.hints.channel} {d.hints.title}
+                    </small>
+                  )}
+                  {pending ? (
+                    <div className="between">
+                      正在读取公开信息
                       <button
                         onClick={() => {
-                          change({ paid: formatCurrency(value, currency) });
+                          stop();
+                          loading(false);
+                          report("已停止读取");
+                        }}
+                      >
+                        停止
+                      </button>
+                    </div>
+                  ) : (
+                    message && (
+                      <motion.div
+                        key={message}
+                        initial={quiet ? false : { opacity: 0, y: 4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.16 }}
+                      >
+                        {result?.status === "success" && <Check size={16} />}
+                        {message}
+                      </motion.div>
+                    )
+                  )}
+                  {d.hints?.sourceUrl && (
+                    <div className="row wrap">
+                      <Original label="打开原页" url={d.hints.sourceUrl} />
+                      {!pending && (
+                        <button onClick={() => identify(d.share)}>重试</button>
+                      )}
+                      <button
+                        onClick={() =>
+                          body.current
+                            ?.querySelector<HTMLInputElement>(
+                              "input[name=paid]",
+                            )
+                            ?.focus()
+                        }
+                      >
+                        手动填价
+                      </button>
+                    </div>
+                  )}
+                  {needsSourceChoice(d) && d.hints?.sourceUrl ? (
+                    <div>
+                      <p>
+                        {result &&
+                        result.currentPrice === undefined &&
+                        !result.imageUrl
+                          ? "新链接未读取到价格和图片，采用后会移除旧来源的参考价和网络封面。手动填写的内容与本地照片保留。"
+                          : "识别链接不同，采用后将更换来源并更新关联的参考价和网络封面。"}
+                      </p>
+                      <button
+                        className="soft"
+                        onClick={() => {
+                          set(adoptSource);
                           pulse();
                         }}
                       >
-                        填入购入价
+                        采用新链接 · {d.hints.sourceUrl}
                       </button>
                     </div>
-                  ),
-              )}
-            </section>
-            <div className="row identity">
-              <label className="grow">
-                物品名称
+                  ) : (
+                    Object.entries(suggestions).map(([k, v]) =>
+                      v && v !== d[k as keyof Draft] ? (
+                        <button
+                          key={k}
+                          onClick={() => {
+                            if (k !== "current") return change({ [k]: v });
+                            set((old) => {
+                              const manual = new Set(old.manual);
+                              manual.delete("current");
+                              return {
+                                ...old,
+                                current: v,
+                                stamp: Date.now(),
+                                manual,
+                              };
+                            });
+                          }}
+                        >
+                          采用识别值 · {k === "image" ? "封面" : v}
+                        </button>
+                      ) : null,
+                    )
+                  )}
+                  {(
+                    [
+                      [
+                        "文案价",
+                        currency === "CNY" ? d.hints?.priceHint : undefined,
+                      ],
+                      ["参考现价", result?.currentPrice],
+                    ] as const
+                  ).map(
+                    ([label, value]) =>
+                      value !== undefined && (
+                        <div className="between" key={label}>
+                          <span>
+                            {label} <Money currency={currency} value={value} />
+                          </span>
+                          <button
+                            onClick={() => {
+                              change({ paid: formatCurrency(value, currency) });
+                              pulse();
+                            }}
+                          >
+                            填入购入价
+                          </button>
+                        </div>
+                      ),
+                  )}
+                </section>
+                <div className="row identity">
+                  <label className="grow">
+                    物品名称
+                    <input
+                      name="name"
+                      value={d.name}
+                      placeholder="这件物品叫什么？"
+                      onCompositionStart={() => change({ name: d.name })}
+                      onChange={(e) => change({ name: e.target.value })}
+                    />
+                    <em>{errors.name}</em>
+                  </label>
+                </div>
                 <input
-                  name="name"
-                  value={d.name}
-                  placeholder="这件物品叫什么？"
-                  onCompositionStart={() => change({ name: d.name })}
-                  onChange={(e) => change({ name: e.target.value })}
+                  hidden
+                  ref={coverInput}
+                  type="file"
+                  accept="image/*"
+                  aria-label="从相册选图"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (file) void pick(file);
+                  }}
                 />
-                <em>{errors.name}</em>
-              </label>
-            </div>
-            <input
-              hidden
-              ref={coverInput}
-              type="file"
-              accept="image/*"
-              aria-label="从相册选图"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                e.target.value = "";
-                if (file) void pick(file);
-              }}
-            />
-            {coverMenu && (
-              <Actions title="封面操作" close={() => showCover(false)}>
-                <button
-                  className="soft"
-                  onClick={() => {
-                    showCover(false);
-                    coverInput.current?.click();
-                  }}
-                >
-                  <ImagePlus />
-                  从相册换图
-                </button>
-                <button
-                  className="danger"
-                  onClick={() => {
-                    showCover(false);
-                    picture.current++;
-                    change({ image: "" });
-                    setPhoto("");
-                  }}
-                >
-                  移除封面
-                </button>
-              </Actions>
-            )}
-            {photo && (
-              <div className="row">
-                <small>{photo}</small>
-                {photo === "正在压缩…" && (
-                  <button
-                    onClick={() => {
-                      picture.current++;
-                      setPhoto("");
-                    }}
-                  >
-                    取消选图
-                  </button>
+                {coverMenu && (
+                  <Actions title="封面操作" close={() => showCover(false)}>
+                    <button
+                      className="soft"
+                      onClick={() => {
+                        showCover(false);
+                        coverInput.current?.click();
+                      }}
+                    >
+                      <ImagePlus />
+                      从相册换图
+                    </button>
+                    <button
+                      className="danger"
+                      onClick={() => {
+                        showCover(false);
+                        picture.current++;
+                        change({ image: "" });
+                        setPhoto("");
+                      }}
+                    >
+                      移除封面
+                    </button>
+                  </Actions>
                 )}
-              </div>
-            )}
-            {d.kind === "instant" && (
-              <>
-                <Scenes
-                  value={d.scene}
-                  select={(scene) =>
-                    change({
-                      scene,
-                      ...(!d.name || (d.scene && d.name === presets[d.scene])
-                        ? { name: presets[scene] }
-                        : {}),
-                    })
-                  }
-                />
-                <label>
-                  时间（选填）
-                  <input
-                    type="time"
-                    name="time"
-                    value={d.time}
-                    onChange={(e) => change({ time: e.target.value })}
-                  />
-                  <em>{errors.time}</em>
-                </label>
+                {photo && (
+                  <div className="row">
+                    <small>{photo}</small>
+                    {photo === "正在压缩…" && (
+                      <button
+                        onClick={() => {
+                          picture.current++;
+                          setPhoto("");
+                        }}
+                      >
+                        取消选图
+                      </button>
+                    )}
+                  </div>
+                )}
+                {d.kind === "instant" && (
+                  <>
+                    <Scenes
+                      value={d.scene}
+                      select={(scene) =>
+                        change({
+                          scene,
+                          ...(!d.name ||
+                          (d.scene && d.name === presets[d.scene])
+                            ? { name: presets[scene] }
+                            : {}),
+                        })
+                      }
+                    />
+                    <label>
+                      时间（选填）
+                      <input
+                        type="time"
+                        name="time"
+                        value={d.time}
+                        onChange={(e) => change({ time: e.target.value })}
+                      />
+                      <em>{errors.time}</em>
+                    </label>
+                  </>
+                )}
+                {d.kind === "consumable" && (
+                  <label>
+                    数量
+                    <input
+                      placeholder="如 3 盒"
+                      value={d.quantity}
+                      onChange={(e) => change({ quantity: e.target.value })}
+                    />
+                  </label>
+                )}
               </>
             )}
-            {d.kind === "consumable" && (
-              <label>
-                数量
-                <input
-                  placeholder="如 3 盒"
-                  value={d.quantity}
-                  onChange={(e) => change({ quantity: e.target.value })}
-                />
-              </label>
-            )}
             <label>
-              购买日期
+              {living ? "购买日期" : "交易日期"}
               <span className="calendar">
                 <span aria-hidden>{chineseDate(d.date)}</span>
                 <input
@@ -885,22 +946,28 @@ export function Editor({
               </span>
               <em>{errors.date}</em>
             </label>
-            {matched && (
-              <small role="status">已为你自动匹配分类 · {matched.name}</small>
+            {living && (
+              <>
+                {matched && (
+                  <small role="status">
+                    已为你自动匹配分类 · {matched.name}
+                  </small>
+                )}
+                <button
+                  className="selectRow"
+                  onClick={() => {
+                    pulse();
+                    pickField("分类");
+                  }}
+                >
+                  分类{" "}
+                  <span>
+                    <Mark id={category} />{" "}
+                    {categories.find((c) => c.id === category)?.name} ›
+                  </span>
+                </button>
+              </>
             )}
-            <button
-              className="selectRow"
-              onClick={() => {
-                pulse();
-                pickField("分类");
-              }}
-            >
-              分类{" "}
-              <span>
-                <Mark id={category} />{" "}
-                {categories.find((c) => c.id === category)?.name} ›
-              </span>
-            </button>
             <button
               className="selectRow"
               onClick={() => {
@@ -939,7 +1006,7 @@ export function Editor({
                 )}
               </Actions>
             )}
-            {d.kind !== "instant" && (
+            {living && d.kind !== "instant" && (
               <>
                 <div>
                   状态
@@ -965,7 +1032,7 @@ export function Editor({
                 <Settlement {...fields} />
               </>
             )}
-            {d.kind === "durable" && (
+            {living && d.kind === "durable" && (
               <>
                 <label>
                   参考现价 · {currency}
@@ -1012,53 +1079,67 @@ export function Editor({
                 </label>
               </>
             )}
-            <details className="extra">
-              <summary>
-                更多{" "}
-                <small>
-                  {[d.channel, ...recommendations.tags, d.note]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </small>
-              </summary>
-              <div className="stack">
-                {" "}
-                <button
-                  type="button"
-                  aria-label={"购买渠道 · " + d.channel}
-                  aria-haspopup="dialog"
-                  className="soft"
-                  onClick={() => {
-                    pulse();
-                    showChannels(true);
-                  }}
-                >
-                  <Store size={16} />
-                  渠道 · {d.channel} ⌄
-                </button>
-                {channelMenu && (
-                  <Actions title="购买渠道" close={() => showChannels(false)}>
-                    <Choice
-                      label="渠道"
-                      options={channels.map((c) => [
-                        c,
-                        <>
-                          <Store size={16} />
-                          {c}
-                        </>,
-                      ])}
-                      value={d.channel}
-                      select={(channel) => {
-                        change({ channel });
-                        showChannels(false);
-                      }}
+            {living ? (
+              <details className="extra">
+                <summary>
+                  更多{" "}
+                  <small>
+                    {[d.channel, ...recommendations.tags, d.note]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </small>
+                </summary>
+                <div className="stack">
+                  {" "}
+                  <button
+                    type="button"
+                    aria-label={"购买渠道 · " + d.channel}
+                    aria-haspopup="dialog"
+                    className="soft"
+                    onClick={() => {
+                      pulse();
+                      showChannels(true);
+                    }}
+                  >
+                    <Store size={16} />
+                    渠道 · {d.channel} ⌄
+                  </button>
+                  {channelMenu && (
+                    <Actions title="购买渠道" close={() => showChannels(false)}>
+                      <Choice
+                        label="渠道"
+                        options={channels.map((c) => [
+                          c,
+                          <>
+                            <Store size={16} />
+                            {c}
+                          </>,
+                        ])}
+                        value={d.channel}
+                        select={(channel) => {
+                          change({ channel });
+                          showChannels(false);
+                        }}
+                      />
+                    </Actions>
+                  )}
+                  <Tags
+                    {...recommendations}
+                    change={(tags) => change({ tags })}
+                  />
+                  <label>
+                    备注
+                    <textarea
+                      value={d.note}
+                      placeholder="可选"
+                      onChange={(e) => change({ note: e.target.value })}
                     />
-                  </Actions>
-                )}
-                <Tags
-                  {...recommendations}
-                  change={(tags) => change({ tags })}
-                />
+                  </label>
+                </div>
+              </details>
+            ) : (
+              <>
+                <Tags tags={d.tags} change={(tags) => change({ tags })} />
                 <label>
                   备注
                   <textarea
@@ -1067,14 +1148,24 @@ export function Editor({
                     onChange={(e) => change({ note: e.target.value })}
                   />
                 </label>
-              </div>
-            </details>
+              </>
+            )}
           </motion.div>
           <footer>
             {error && <em role="alert">{error}</em>}
             <div className="between">
               <div>
-                {d.kind === "instant" ? (
+                {direction !== "living" ? (
+                  <>
+                    <small>{flowNames[d.selection[direction]]}</small>
+                    <div>
+                      <Money
+                        currency={currency}
+                        value={all.paid ? undefined : item.purchasePrice}
+                      />
+                    </div>
+                  </>
+                ) : d.kind === "instant" ? (
                   <>
                     <small>记入账本 · {item.tags.length} 个标签</small>
                     <Money
@@ -1104,11 +1195,13 @@ export function Editor({
               >
                 {busy
                   ? "保存中…"
-                  : d.kind === "instant"
-                    ? "记一笔"
-                    : d.kind === "consumable"
-                      ? "保存消耗品"
-                      : "保存"}
+                  : !living
+                    ? actionLabel(d.selection)
+                    : d.kind === "instant"
+                      ? "记一笔"
+                      : d.kind === "consumable"
+                        ? "保存消耗品"
+                        : "保存"}
               </button>
             </div>
           </footer>
