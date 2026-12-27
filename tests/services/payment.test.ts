@@ -806,3 +806,21 @@ it("does not silently choose between distinct unlabelled receipt totals", () => 
     reviewReason: "payment",
   });
 });
+
+it.each([
+  "优惠 ¥7.20 (已减)",
+  "优惠 7.20 明细",
+  "优惠 ¥7 / 2项",
+  "优惠 7元 (2项)",
+])(
+  "keeps the next debit independent after an annotated detail %s",
+  (detail) => {
+    expect(
+      parse("支付成功", "青竹饭堂", "消费金额 ¥25", detail, "-¥17.80"),
+    ).toMatchObject({ purchasePriceCents: null, reviewReason: "payment" });
+    expect(
+      parse("支付成功", "青竹饭堂", "订单金额 ¥25", detail, "-¥17.80")
+        .purchasePriceCents,
+    ).toBe(1780);
+  },
+);

@@ -5,7 +5,10 @@ const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const browser = await chromium.launch();
 try {
   for (const [width, height, swap, refund] of [
+    [320, 480, "debit"],
     [360, 780, "debit"],
+    [390, 844, "debit"],
+    [412, 915, "debit"],
     [360, 780, "uncategorized"],
     [320, 480, "payment"],
     [360, 780, "manual-refund", ["当前状态 支付成功（已退款）"]],
@@ -184,33 +187,83 @@ try {
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).last().click();
     if (swap === "debit") {
-      async function replace(index, debit) {
+      const prices = () =>
+        page.evaluate(
+          () =>
+            new Promise((resolve, reject) => {
+              const open = indexedDB.open("WorthIt");
+              open.onerror = () => reject(open.error);
+              open.onsuccess = () => {
+                const db = open.result;
+                const rows = db
+                  .transaction("items")
+                  .objectStore("items")
+                  .getAll();
+                rows.onsuccess = () =>
+                  resolve(rows.result.map((row) => row.purchasePrice));
+                rows.onerror = () => reject(rows.error);
+                db.close();
+              };
+            }),
+        );
+      async function replace(index, debit, label = "订单金额领") {
         if (index) {
           await page.evaluate((n) => window.sendImage("rice" + n), index);
           await click("用于当前草稿");
         }
         await page.waitForFunction((n) => window.jobs.length === n + 1, index);
         await page.evaluate(
-          ({ index, debit }) =>
+          ({ index, debit, label }) =>
             window.jobs[index](false, 1, [
-              "支付戍功",
+              label === "订单金额领" ? "支付戍功" : "支付成功",
               "青竹饭堂",
               ...debit,
               "支付时间 2026-02-03 12:30:00",
-              "支付状态支付成功",
-              "订单金额领 ¥25.00",
+              "支付状态 支付成功",
+              label + " ¥25.00",
+              "优惠 ¥7.20",
             ]),
-          { index, debit },
+          { index, debit, label },
         );
-        await page
-          .getByText(debit.length ? /本地离线 · 付款记录/ : /请确认实付金额/)
-          .waitFor();
         await field("time").waitFor();
       }
-      await replace(0, ["-¥17.80"]);
+      for (const label of ["消费金额", "支付金额"]) {
+        await replace(0, ["-¥17.80"], label);
+        assert.equal(await field("paid").inputValue(), "", label);
+        await page.getByText(/付款待核对/).waitFor();
+        assert.doesNotMatch(
+          await page.locator(".scanReceipt").innerText(),
+          /退款|未结算/,
+        );
+        if (process.env.SCREENSHOTS && label === "消费金额") {
+          await page.waitForTimeout(400);
+          await page.screenshot({
+            path: process.env.SCREENSHOTS + "/" + width + "-conflict.png",
+          });
+        }
+        await click("记一笔");
+        await page
+          .getByText(/请填写非负金额/)
+          .first()
+          .waitFor();
+        await page.reload();
+        await click("账本");
+        await page.locator(".journal").waitFor();
+        assert.deepEqual(await prices(), []);
+        assert.equal(await page.locator(".entry").count(), 0);
+        await page.evaluate(() =>
+          sessionStorage.removeItem("coldAcknowledged"),
+        );
+        await page.reload();
+      }
+      await replace(0, ["-¥17.80"], "订单金额");
       assert.equal(await field("paid").inputValue(), "17.80");
       await field("name").fill("手填午餐");
-      await replace(1, []);
+      await replace(1, ["-¥17.80"], "支付金额");
+      await page.getByText(/请确认实付金额/).waitFor();
+      assert.equal(await field("paid").inputValue(), "");
+      await replace(2, []);
+      await page.getByText(/请确认实付金额/).waitFor();
       assert.equal(await field("paid").inputValue(), "");
       assert.equal(await field("name").inputValue(), "手填午餐");
       await click("记一笔");
@@ -219,7 +272,8 @@ try {
         .first()
         .waitFor();
       await field("paid").fill("17.80");
-      await replace(2, ["-¥19.00"]);
+      await replace(3, ["-¥19.00"]);
+      await page.getByText(/本地离线 · 付款记录/).waitFor();
       assert.equal(await field("paid").inputValue(), "17.80");
       await click("记一笔");
       await page.locator(".sheet").waitFor({ state: "detached" });
@@ -231,12 +285,15 @@ try {
       assert.match(await entry.innerText(), /手填午餐/);
       assert.match(await entry.innerText(), /17[.]80/);
       assert.deepEqual(errors, []);
+      assert.deepEqual(await prices(), [1780]);
       console.log(
-        "damaged bill title, missing debit, manual correction and single persisted debit passed",
+        width,
+        "two cold conflicts blocked, zero writes, subtotal and single manual debit passed",
       );
       await page.close();
       continue;
     }
+
     if (swap === "uncategorized") {
       await page.waitForFunction(() => window.jobs?.length === 1);
       await page.evaluate(() =>

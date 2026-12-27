@@ -142,6 +142,9 @@ const money = /^[-−]?\s*¥?\s*([\d,.]+)\s*元?$/;
 const debit = /^[-−]\s*¥?\s*([\d,.]+)\s*元?$/;
 const excluded =
   /优惠|折扣|原价|退款|减免|立减|运费|余额|配送费|订单金额|商品金额|小计/;
+// A detail can have trailing annotations. A count like "(2项)" alone
+// does not close the field and its amount may still wrap onto the next row.
+const inlineDetailAmount = /¥\s*[-−]?\s*\d|\d\.\d|\d\s*(?:元|$)/;
 function settledAmount(clean: string[], takeout: boolean) {
   const actual = new Set<number>();
   const nominal = new Set<number>();
@@ -161,7 +164,8 @@ function settledAmount(clean: string[], takeout: boolean) {
     const detail = !label && text.match(excluded);
     if (detail) {
       const suffix = text.slice(detail.index! + detail[0].length);
-      if (!/\d\s*元?$/.test(suffix) && money.test(clean[i + 1] ?? "")) i++;
+      if (!inlineDetailAmount.test(suffix) && money.test(clean[i + 1] ?? ""))
+        i++;
       continue;
     }
 

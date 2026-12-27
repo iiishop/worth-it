@@ -241,7 +241,7 @@ export function Scanner({
       set((old) => applyScan(old, result, cover));
       highlight(id);
       if (result.itemKind && result.purchasePriceCents === null) {
-        tell("本地离线 · 付款待核对，可能存在退款或未结算，请确认实付金额");
+        tell("本地离线 · 付款待核对，请确认实付金额");
         pulse("Warning", "scan");
         return;
       }
