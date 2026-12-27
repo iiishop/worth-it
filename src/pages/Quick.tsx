@@ -1,3 +1,11 @@
+import { FlowChoice } from "./FlowChoice";
+import {
+  actionLabel,
+  defaultSelection,
+  makeFlow,
+  flowNames,
+} from "./flowDraft";
+import type { CashFlowRecord } from "../domain/cashflow";
 import { type Currency } from "../domain/currency";
 import {
   useContext,
@@ -178,6 +186,7 @@ export function quickDraft(
   );
   return {
     order,
+    selection: defaultSelection,
     baseCurrency,
     id: crypto.randomUUID(),
     date: localDay(new Date()),
@@ -194,6 +203,7 @@ export function Quick({
   busy,
   error,
   close,
+  saveFlow,
   save,
   waiting,
 }: {
@@ -203,6 +213,7 @@ export function Quick({
   error: string;
   waiting: boolean;
   close: (d?: QuickDraft) => void;
+  saveFlow: (row: CashFlowRecord, rect: DOMRect) => void;
   save: (row: ItemRecord, rect: DOMRect) => void;
 }) {
   const [d, set] = useState(initial),
@@ -216,6 +227,9 @@ export function Quick({
   const note = useRef<HTMLInputElement>(null);
   const { baseCurrency } = d;
   const amount = calculate(d.expression, baseCurrency);
+  const { direction } = d.selection;
+  const living = direction === "living";
+  const label = actionLabel(d.selection);
   const old = d.date !== today && confirmed !== today;
   const problem = old
     ? "请选择入账日期"
@@ -225,11 +239,13 @@ export function Quick({
         : "请补全金额"
       : amount < 0
         ? "合计不能为负数"
-        : !d.scene
-          ? "请选择场景"
-          : !owners.some((o) => o.id === d.ownerId)
-            ? "请重新选择归属"
-            : "";
+        : !living && amount === 0
+          ? "金额必须大于零"
+          : living && !d.scene
+            ? "请选择场景"
+            : !owners.some((o) => o.id === d.ownerId)
+              ? "请重新选择归属"
+              : "";
   function key(k: string) {
     if (busy) return;
     pulse("Light", "key" + k);
@@ -291,11 +307,23 @@ export function Quick({
       return;
     }
     close(
-      d.expression || d.scene || d.note || d.ownerId !== "self" ? d : undefined,
+      !living || d.expression || d.scene || d.note || d.ownerId !== "self"
+        ? d
+        : undefined,
     );
   }
   function submit(rect: DOMRect) {
-    if (problem || !d.scene || busy || localDay(new Date()) !== today) return;
+    if (problem || busy || localDay(new Date()) !== today) return;
+    if (!living)
+      return saveFlow(
+        makeFlow(d, amount!, {
+          baseCurrency,
+          currency: baseCurrency,
+          fxRateToBase: "1",
+        }),
+        rect,
+      );
+    if (!d.scene) return;
     const now = new Date();
     save(
       itemSchema.parse({
@@ -354,11 +382,17 @@ export function Quick({
             <button onClick={() => set({ ...d, date: today })}>今天</button>
           </div>
         )}
-        <Scenes
-          value={d.scene}
-          select={(scene) => set({ ...d, scene })}
-          order={d.order}
+        <FlowChoice
+          value={d.selection}
+          select={(selection) => set({ ...d, selection })}
         />
+        {living && (
+          <Scenes
+            value={d.scene}
+            select={(scene) => set({ ...d, scene })}
+            order={d.order}
+          />
+        )}
         <div className="between readout">
           <button aria-label="清空金额" onClick={() => key("清空")}>
             {d.expression || "输入金额"}
@@ -381,7 +415,14 @@ export function Quick({
           />
         </div>
         <small role="status">
-          {error || warn || problem || "将记入账本 · " + d.date}
+          {error ||
+            warn ||
+            problem ||
+            (direction === "living"
+              ? "将记入账本"
+              : flowNames[d.selection[direction]]) +
+              " · " +
+              d.date}
         </small>
         {writing ? (
           <button
@@ -412,7 +453,7 @@ export function Quick({
             ].map((k) => (
               <button
                 key={k}
-                aria-label={k}
+                aria-label={k === "记一笔" ? label : k}
                 className={k === "记一笔" ? "primary" : "soft"}
                 disabled={k === "记一笔" && !!problem}
                 onContextMenu={(e) => e.preventDefault()}
@@ -453,7 +494,17 @@ export function Quick({
                   else if (k !== "退格" || !erased.current || !e.detail) key(k);
                 }}
               >
-                {k === "退格" ? <Delete /> : k}
+                {k === "退格" ? (
+                  <Delete />
+                ) : k === "记一笔" ? (
+                  busy ? (
+                    "保存中…"
+                  ) : (
+                    label
+                  )
+                ) : (
+                  k
+                )}
               </button>
             ))}
           </div>

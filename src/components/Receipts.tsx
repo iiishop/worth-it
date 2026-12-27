@@ -4,10 +4,12 @@ import { Check, X } from "lucide-react";
 import { toastSpring, useQuiet, fade } from "../theme/motion";
 import { pulse } from "../services/haptics";
 import type { ItemRecord } from "../domain/model";
+import type { CashFlowRecord } from "../domain/cashflow";
 export type Receipt = {
   key: number;
   message: string;
   draftKey?: string;
+  flow?: CashFlowRecord;
   removed?: ItemRecord;
   change?: { after: ItemRecord; before?: ItemRecord };
   view?: string;
@@ -17,14 +19,22 @@ type Props = {
   paused: boolean;
   remove: (r: Receipt) => void;
   view: (id: string) => void;
+  undoFlow: (row: CashFlowRecord) => Promise<boolean>;
   undo: (item: ItemRecord, change?: Receipt["change"]) => Promise<boolean>;
 };
-export function Receipts({ queue, paused, remove, view, undo }: Props) {
+export function Receipts({
+  queue,
+  paused,
+  remove,
+  view,
+  undo,
+  undoFlow,
+}: Props) {
   const r = queue[0],
     quiet = useQuiet(),
     x = useMotionValue(0);
   const swiped = useRef(false);
-  const reversible = r.removed ?? r.change?.after;
+  const reversible = r.removed ?? r.change?.after ?? r.flow;
   const [collapsed, hide] = useState(false),
     [focus, hold] = useState(false),
     [drag, touch] = useState(false),
@@ -89,7 +99,12 @@ export function Receipts({ queue, paused, remove, view, undo }: Props) {
   }
   async function restore() {
     if (!reversible || paused) return;
-    if (await undo(reversible, r.change)) remove(r);
+    if (
+      await ("direction" in reversible
+        ? undoFlow(reversible)
+        : undo(reversible, r.change))
+    )
+      remove(r);
     else fail(true);
   }
   return (
@@ -105,7 +120,11 @@ export function Receipts({ queue, paused, remove, view, undo }: Props) {
     >
       {collapsed ? (
         <button className="paper" onClick={restore}>
-          {failed ? "恢复失败，重试" : r.change ? "撤销操作" : "撤销删除"}
+          {failed
+            ? "恢复失败，重试"
+            : r.change || r.flow
+              ? "撤销操作"
+              : "撤销删除"}
         </button>
       ) : (
         <>
@@ -130,7 +149,7 @@ export function Receipts({ queue, paused, remove, view, undo }: Props) {
           <motion.div
             role="status"
             className={
-              r.change || r.message.startsWith("已保存")
+              r.flow || r.change || r.message.startsWith("已保存")
                 ? "toast celebrate"
                 : "toast"
             }
@@ -151,9 +170,8 @@ export function Receipts({ queue, paused, remove, view, undo }: Props) {
                 }}
               />
             )}
-            {(r.change || r.message.startsWith("已保存")) && !quiet && (
-              <Burst />
-            )}
+            {(r.flow || r.change || r.message.startsWith("已保存")) &&
+              !quiet && <Burst />}
             <motion.span
               className="grow"
               onPointerDown={() => {

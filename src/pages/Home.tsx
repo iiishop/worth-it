@@ -1,3 +1,6 @@
+import { type CashFlowRecord } from "../domain/cashflow";
+import { flowNames } from "./flowDraft";
+import { FlowDetail } from "./Ledger";
 import { Add, Quick, quickDraft, type QuickDraft, type Kind } from "./Quick";
 import type { BatchAction } from "./Journal";
 import { sameItem } from "../domain/model";
@@ -38,6 +41,7 @@ import { Editor } from "./Editor";
 import { commit, Conflict, startDraft, type Draft } from "./workflow";
 
 export type Snapshot = {
+  flows: CashFlowRecord[];
   items: ItemRecord[];
   owners: import("../domain/model").OwnerRecord[];
   categories: CategoryRecord[];
@@ -52,6 +56,7 @@ function useLibrary() {
     const query = liveQuery(() =>
       library.transaction("r", library.tables, async () => ({
         owners: await library.listOwners(),
+        flows: await library.cashFlows.toArray(),
         items: await library.items.toArray(),
         categories: await library.categories.orderBy("order").toArray(),
         settings: await library.preferences(),
@@ -237,7 +242,16 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   useEffect(() => {
     celebrate(undefined);
   }, [id, session]);
-  const modal = quick || !!draft || !!item || updating;
+  const [flowId, selectFlow] = useState<string>();
+  const flow = data?.flows.find((f) => f.id === flowId);
+  useEffect(() => {
+    if (flowId && !flow) selectFlow(undefined);
+  }, [flowId, flow]);
+  function openFlow(id: string) {
+    selectFlow(id);
+    pulse("Medium");
+  }
+  const modal = !!flow || quick || !!draft || !!item || updating;
   useLayoutEffect(() => {
     if (!modal) return;
     const saved = document.body.style.overflow;
@@ -269,24 +283,27 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     const r = { ...receipt, key: ++serial.current };
     queue((old) => {
       // A later write supersedes only the receipt for that same item.
-      const changedId = r.removed?.id ?? r.view;
+      const changedId = r.flow ? undefined : (r.removed?.id ?? r.view);
       const undo = old.filter(
         (t) =>
-          (t.removed || t.change) &&
-          (!changedId || (t.removed?.id ?? t.change?.after.id) !== changedId),
+          t.flow ||
+          ((t.removed || t.change) &&
+            (!changedId ||
+              (t.removed?.id ?? t.change?.after.id) !== changedId)),
       );
       const normal = old.filter(
         (t) =>
+          !t.flow &&
           !t.removed &&
           !t.change &&
           (!changedId || t.view !== changedId) &&
           t.message !== r.message &&
           (!r.removed || t.view !== r.removed.id),
       );
-      if (r.change) undo.unshift(r);
+      if (r.flow || r.change) undo.unshift(r);
       else if (r.removed) {
         // Keep deletes FIFO, ahead of unrelated creation receipts.
-        const next = undo.findIndex((t) => t.change);
+        const next = undo.findIndex((t) => t.change || t.flow);
         undo.splice(next < 0 ? undo.length : next, 0, r);
       } else normal.unshift(r);
       return [...undo, ...normal.slice(0, Math.max(0, 3 - undo.length))];
@@ -296,11 +313,14 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   useLayoutEffect(() => {
     if (!stored) return;
     const rows = new Map(stored.items.map((row) => [row.id, row]));
+    const flows = new Map(stored.flows.map((f) => [f.id, f]));
     queue((old) =>
       old.filter((r) =>
-        r.change
-          ? sameItem(rows.get(r.change.after.id), r.change.after)
-          : !r.removed || !rows.has(r.removed.id),
+        r.flow
+          ? sameFlow(flows.get(r.flow.id), r.flow)
+          : r.change
+            ? sameItem(rows.get(r.change.after.id), r.change.after)
+            : !r.removed || !rows.has(r.removed.id),
       ),
     );
   }, [stored]);
@@ -415,6 +435,56 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       },
     );
   };
+  function sameFlow(
+    current: CashFlowRecord | undefined,
+    expected: CashFlowRecord,
+  ) {
+    return !!current && JSON.stringify(current) === JSON.stringify(expected);
+  }
+  function saveFlow(row: CashFlowRecord, rect: DOMRect) {
+    void transact(
+      () =>
+        library.transaction(
+          "rw",
+          [library.cashFlows, library.items, library.settings, library.owners],
+          async () => {
+            if (await library.cashFlows.get(row.id)) throw new Conflict();
+            await library.saveCashFlow(row);
+          },
+        ),
+      () => {
+        protect(rect);
+        if (quick) {
+          showQuick(false);
+          remember(undefined);
+        } else dismiss();
+        notify({
+          flow: row,
+          view: row.id,
+          message:
+            "已记" +
+            flowNames[row.category] +
+            " " +
+            (row.direction === "income" ? "+" : "−") +
+            currencyPrefix(row.currency, data!.settings.currencySymbol) +
+            formatCurrency(row.amountCents, row.currency),
+        });
+      },
+    );
+  }
+  function undoFlow(row: CashFlowRecord) {
+    return transact(
+      () =>
+        library.transaction("rw", library.cashFlows, async () => {
+          if (!sameFlow(await library.cashFlows.get(row.id), row))
+            throw new Conflict();
+          await library.cashFlows.delete(row.id);
+        }),
+      () => notify({ message: "已撤销" }),
+      false,
+      true,
+    );
+  }
   function saveQuick(row: ItemRecord, rect: DOMRect) {
     void transact(
       () => commit(library, undefined, row),
@@ -557,6 +627,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       data &&
       images.length &&
       !draft &&
+      !flow &&
       !quick &&
       !id &&
       !busy &&
@@ -566,7 +637,18 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       !drafts.current.has("")
     )
       useImage();
-  }, [data, images, draft, quick, id, busy, updating, managing, deferred]);
+  }, [
+    data,
+    images,
+    draft,
+    flow,
+    quick,
+    id,
+    busy,
+    updating,
+    managing,
+    deferred,
+  ]);
   useLayoutEffect(() => {
     const dock = document.querySelector<HTMLElement>(".dock");
     if (!dock) return;
@@ -631,7 +713,8 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
               queue={receipts}
               remove={remove}
               paused={modal || busy || tab === "设置"}
-              view={open}
+              view={receipts[0].flow ? openFlow : open}
+              undoFlow={undoFlow}
               undo={(row, change) => {
                 if (change)
                   return transact(
@@ -729,6 +812,8 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
               <>
                 <Grid
                   key={kind}
+                  flows={data.flows}
+                  openFlow={openFlow}
                   kind={kind}
                   changeKind={changeKind}
                   quick={startQuick}
@@ -796,7 +881,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
               data={data}
               manage={manage}
               drafts={drafts.current.size + Number(!!savedQuick)}
-              undo={receipts.some((r) => r.removed || r.change)}
+              undo={receipts.some((r) => r.flow || r.removed || r.change)}
               removed={(id) => {
                 for (const [key, d] of drafts.current) {
                   const base =
@@ -906,6 +991,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
               categories={data.categories}
               today={today}
               close={dismiss}
+              saveFlow={saveFlow}
               save={save}
               busy={busy}
               error={error}
@@ -927,7 +1013,20 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                 report("");
                 if (images.length) defer(true);
               }}
+              saveFlow={saveFlow}
               save={saveQuick}
+            />
+          )}
+        </AnimatePresence>
+        <AnimatePresence>
+          {flow && (
+            <FlowDetail
+              row={flow}
+              close={() => selectFlow(undefined)}
+              open={(id) => {
+                selectFlow(undefined);
+                open(id);
+              }}
             />
           )}
         </AnimatePresence>

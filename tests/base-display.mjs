@@ -63,7 +63,19 @@ try {
       console.log({ base, stored: item.purchasePrice, journal, daily, period });
       assert.equal(item.currency, base);
       assert.equal(item.purchasePrice, base === "JPY" ? 20 : 2000);
-      assert.deepEqual([...journal, daily, period], Array(5).fill(expected));
+      const zero = expected.replace("20", "0");
+      assert.deepEqual(
+        [...journal, daily, period],
+        [
+          "−" + expected,
+          zero,
+          expected,
+          "−" + expected,
+          expected,
+          expected,
+          expected,
+        ],
+      );
     } catch (e) {
       failures.push(base);
       console.error(base, e.message);

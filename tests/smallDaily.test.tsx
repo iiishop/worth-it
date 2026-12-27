@@ -1,4 +1,4 @@
-import { Journal } from "../src/pages/Journal";
+import { Ledger } from "../src/pages/Ledger";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { Display, ItemDaily } from "../src/components/Parts";
@@ -75,7 +75,23 @@ it.each([
             owners: [],
           }}
         >
-          <Journal items={items} today={today} open={() => {}} />
+          <Ledger
+            flows={[]}
+            keyword=""
+            filter={{
+              owner: "",
+              tag: "",
+              sort: "new",
+              category: "",
+              status: "",
+            }}
+            clear={() => {}}
+            clearScene={() => {}}
+            openFlow={() => {}}
+            items={items}
+            today={today}
+            open={() => {}}
+          />
         </Display.Provider>,
       );
       return Array.from(
@@ -83,7 +99,13 @@ it.each([
         (m) => m[1],
       );
     }
-    expect(amounts([])).toEqual([zero, zero]);
-    expect(amounts([entry])).toEqual([amount, amount, amount]);
+    expect(amounts([])).toEqual([zero, zero, zero]);
+    expect(amounts([entry])).toEqual([
+      "−" + amount,
+      zero,
+      amount,
+      "−" + amount,
+      amount,
+    ]);
   },
 );

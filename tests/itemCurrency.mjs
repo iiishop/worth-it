@@ -172,22 +172,25 @@ try {
     },
     { ...usd, id: "batch", name: "合成消耗", itemKind: "consumable" },
   ];
-  await page
-    .locator(".preferences input[type=file]")
-    .setInputFiles({
-      name: "mixed.json",
-      mimeType: "application/json",
-      buffer: Buffer.from(JSON.stringify(backup)),
-    });
+  await page.locator(".preferences input[type=file]").setInputFiles({
+    name: "mixed.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(backup)),
+  });
   await press("确认替换本机数据");
   await page.locator(".sheet").waitFor({ state: "detached" });
   await page.reload();
   await press("账本");
   await page.locator(".journal .entry").first().waitFor();
   assert.deepEqual(await amounts(".journal"), [
+    "−JPY 620",
+    "JPY 0",
+    "JPY 620",
+    "−JPY 20",
     "JPY 20",
-    "JPY 320",
-    "JPY 20",
+    "−JPY 600",
+    "JPY 300",
+    "USD 2.00",
     "JPY 300",
     "USD 2.00",
   ]);

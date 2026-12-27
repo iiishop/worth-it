@@ -1,3 +1,4 @@
+import { defaultSelection } from "./flowDraft";
 import { screenshotPrice } from "../services/screenshotPrice";
 import { recommendItemKind } from "../domain/itemKind";
 import { objectClass } from "../data/categoryStats";
@@ -41,6 +42,7 @@ export function startDraft(
   return {
     base,
     baseCurrency,
+    selection: defaultSelection,
     initialKind,
     kind: base?.itemKind ?? initialKind,
     gift: base?.isReceivedGift ?? false,
