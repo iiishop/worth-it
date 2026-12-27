@@ -1,4 +1,4 @@
-import { TodayLink, Reminder } from "./pay/Today";
+import { Finance, TodayLink, Reminder } from "./pay/Today";
 import { PayLink } from "./pay/Privacy";
 import { useContext, useState, useMemo } from "react";
 import { motion } from "motion/react";
@@ -96,7 +96,7 @@ type Props = {
 export function Ledger({
   items,
   flows,
-  today,
+  today: deviceDay,
   filter,
   keyword,
   open,
@@ -105,6 +105,7 @@ export function Ledger({
   clearScene,
   quick,
 }: Props) {
+  const today = useContext(Finance)?.today ?? deviceDay;
   const { owners, baseCurrency } = useContext(Display),
     quiet = useQuiet();
   const current = today.slice(0, 7);

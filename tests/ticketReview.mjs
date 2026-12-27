@@ -288,6 +288,17 @@ async function periods() {
     .first()
     .waitFor();
   await checkCash(page, "¥310.00");
+  await tap("物品");
+  await tap("账本");
+  assert.equal(
+    await page
+      .locator(".flowTotals div")
+      .filter({ hasText: "生活支出" })
+      .locator(".sr-only")
+      .textContent(),
+    "¥310.00",
+  );
+  await tap("统计");
   await page.getByRole("button", { name: /用今天的成本算回本/ }).click();
   await page
     .locator(".earnings-result")
