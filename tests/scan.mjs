@@ -5,6 +5,7 @@ const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const browser = await chromium.launch();
 try {
   for (const [width, height, swap, refund] of [
+    [360, 780, "debit"],
     [360, 780, "uncategorized"],
     [320, 480, "payment"],
     [360, 780, "manual-refund", ["当前状态 支付成功（已退款）"]],
@@ -182,6 +183,60 @@ try {
       page.locator(".layer:not([inert]) input[name=" + n + "]");
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).last().click();
+    if (swap === "debit") {
+      async function replace(index, debit) {
+        if (index) {
+          await page.evaluate((n) => window.sendImage("rice" + n), index);
+          await click("用于当前草稿");
+        }
+        await page.waitForFunction((n) => window.jobs.length === n + 1, index);
+        await page.evaluate(
+          ({ index, debit }) =>
+            window.jobs[index](false, 1, [
+              "支付戍功",
+              "青竹饭堂",
+              ...debit,
+              "支付时间 2026-02-03 12:30:00",
+              "支付状态支付成功",
+              "订单金额领 ¥25.00",
+            ]),
+          { index, debit },
+        );
+        await page
+          .getByText(debit.length ? /本地离线 · 付款记录/ : /请确认实付金额/)
+          .waitFor();
+        await field("time").waitFor();
+      }
+      await replace(0, ["-¥17.80"]);
+      assert.equal(await field("paid").inputValue(), "17.80");
+      await field("name").fill("手填午餐");
+      await replace(1, []);
+      assert.equal(await field("paid").inputValue(), "");
+      assert.equal(await field("name").inputValue(), "手填午餐");
+      await click("记一笔");
+      await page
+        .getByText(/请填写非负金额/)
+        .first()
+        .waitFor();
+      await field("paid").fill("17.80");
+      await replace(2, ["-¥19.00"]);
+      assert.equal(await field("paid").inputValue(), "17.80");
+      await click("记一笔");
+      await page.locator(".sheet").waitFor({ state: "detached" });
+      await page.reload();
+      await click("账本");
+      const entry = page.locator(".entry");
+      await entry.first().waitFor();
+      assert.equal(await entry.count(), 1);
+      assert.match(await entry.innerText(), /手填午餐/);
+      assert.match(await entry.innerText(), /17[.]80/);
+      assert.deepEqual(errors, []);
+      console.log(
+        "damaged bill title, missing debit, manual correction and single persisted debit passed",
+      );
+      await page.close();
+      continue;
+    }
     if (swap === "uncategorized") {
       await page.waitForFunction(() => window.jobs?.length === 1);
       await page.evaluate(() =>

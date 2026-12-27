@@ -16,7 +16,7 @@ const merchant =
   /^(?:商户全称|商户名称|商家名称|收款商家|收款方|商家|店铺名称|店铺|商户)[:\s]*/;
 const merchantField = new RegExp(merchant.source + "$");
 const business =
-  /(?:公司|商行|商店|店|餐厅|食堂|厨房|餐饮|茶饮|饭馆|咖啡|面馆|超市|便利|商场|出行|打车|地铁|公交|交通|出租车|奶茶|汉堡|快餐|小吃|烘焙)(?:\([^()]+\))?$/;
+  /(?:公司|商行|商店|店|餐厅|食堂|饭堂|厨房|餐饮|茶饮|饭馆|咖啡|面馆|超市|便利|商场|出行|打车|地铁|公交|交通|出租车|奶茶|汉堡|快餐|小吃|烘焙)(?:\([^()]+\))?$/;
 const dish = /^(?:主菜品?|菜品(?:名称)?|商品名称)[:\s]*/;
 const dishField = new RegExp(dish.source + "$");
 const timestamp = /^(?:下单|付款|支付|交易|创建)时间[:\s]*/;
@@ -57,10 +57,15 @@ function receiptPage(
       receiptHeader.test(t),
   );
   if (header && (platformFact(header) || orderHeader.test(header))) return null;
+  // A compressed screenshot can lose the page title. Status labels
+  // identify a bill whether OCR joins their values or wraps them.
+  const timed = fields.some((t) => /^(?:支付|付款|交易)时间/.test(t));
   const billFields = fields.some(
     (t) =>
-      /^(?:当前状态|交易状态|商户全称|商户名称|支付金额|付款金额)/.test(t) ||
-      (method && debit.test(t)),
+      /^(?:(?:当前|交易|支付|付款)状态|商户全称|商户名称|支付金额|付款金额)/.test(
+        t,
+      ) ||
+      ((method || timed) && debit.test(t)),
   );
   // A cropped rejection must not fall through to generic price extraction
   // when the status was the only field on a masked row.
@@ -162,10 +167,7 @@ function settledAmount(clean: string[], takeout: boolean) {
     }
   }
   const best = final.size ? final : nominal.size ? nominal : standalone;
-  return {
-    purchasePriceCents: best.size === 1 ? [...best][0] : null,
-    conflict: best.size > 1,
-  };
+  return best.size === 1 ? [...best][0] : null;
 }
 
 // Admit only merchant and dish slots. A wallet screenshot never falls back
@@ -214,9 +216,7 @@ export function parsePayment(
   const page = receiptPage(clean, platformFact, rejected);
   if (!page) return null;
   const { channel, takeout } = page;
-  const { purchasePriceCents, conflict } = rejected
-    ? { purchasePriceCents: null, conflict: true }
-    : settledAmount(clean, takeout);
+  const purchasePriceCents = rejected ? null : settledAmount(clean, takeout);
   let storeName: string | null = null,
     name: string | null = null,
     purchaseDate: string | null = null,
@@ -291,7 +291,7 @@ export function parsePayment(
       .length / 4;
   return {
     recognitionMode: "order_screenshot",
-    reviewReason: conflict ? "payment" : null,
+    reviewReason: purchasePriceCents === null ? "payment" : null,
     sourceEngine: "ocr",
     itemKind: "instant",
     channel,
