@@ -1,12 +1,17 @@
 import { purchase } from "../domain/currency";
 import { Living } from "./Living";
 import { isDurable } from "../domain/model";
-import { useId } from "react";
-import { OwnerChoice } from "./Labels";
+import { StatsFilter, type Range } from "./StatsFilter";
+
 import { Portfolio, Ownership, Popular } from "./Portfolio";
 import { useLayoutEffect, useRef, useEffect, useMemo, useState } from "react";
-import { motion } from "motion/react";
-import { Check, ChevronRight, ChartNoAxesColumn } from "lucide-react";
+
+import {
+  SlidersHorizontal,
+  Check,
+  ChevronRight,
+  ChartNoAxesColumn,
+} from "lucide-react";
 import {
   categoryStyle,
   Choice,
@@ -19,7 +24,7 @@ import {
 import { cost, summary } from "../domain/cost";
 import type { ItemRecord } from "../domain/model";
 import { pulse } from "../services/haptics";
-import { controlSpring, useQuiet } from "../theme/motion";
+
 import type { Snapshot } from "./Home";
 
 export type Slice = { label: string; matches: (item: ItemRecord) => boolean };
@@ -36,77 +41,6 @@ type Group = ReturnType<typeof summary>["categories"][number] & {
   name: string;
   color: string;
 };
-function Ring({
-  groups,
-  selected,
-  total,
-  choose,
-}: {
-  groups: Group[];
-  selected?: Group;
-  total: number;
-  choose: (g: Group) => void;
-}) {
-  const gradient = useId();
-  const quiet = useQuiet(),
-    amount = selected?.amount ?? total;
-  const outside = amount >= 1000000 || (selected?.name.length ?? 0) > 6;
-  let angle = -Math.PI / 2;
-  const center = (
-    <div className={outside ? "ringBelow" : "ringCenter"}>
-      <small>{selected?.name ?? "总投入"}</small>
-      <Money value={amount} />
-      {selected && <small>{selected.basisPoints / 100}%</small>}
-    </div>
-  );
-  if (!total) return <p>暂无可计算的占比</p>;
-  return (
-    <div className="donut">
-      <svg width="196" height="196" viewBox="0 0 196 196" aria-hidden>
-        {groups.map((g, index) => {
-          const arc = (g.amount / total) * 2 * Math.PI,
-            mid = angle + arc / 2,
-            start = angle;
-          angle += arc;
-          if (!arc) return null;
-          const move = selected === g ? 6 : 0;
-          return (
-            <motion.g
-              key={g.categoryId}
-              animate={{ x: move * Math.cos(mid), y: move * Math.sin(mid) }}
-              transition={quiet ? { duration: 0 } : controlSpring}
-            >
-              <defs>
-                <linearGradient id={gradient + index} x2="1" y2="1">
-                  <stop stopColor={g.color} />
-                  <stop offset="1" stopColor={g.color} stopOpacity=".62" />
-                </linearGradient>
-              </defs>
-              <motion.circle
-                initial={quiet ? false : { strokeDasharray: "0 500" }}
-                animate={{
-                  strokeDasharray:
-                    Math.max(0, arc * 78 - (arc === Math.PI * 2 ? 0 : 2)) +
-                    " 500",
-                }}
-                transition={{ duration: quiet ? 0 : 0.42 }}
-                cx="98"
-                cy="98"
-                r="78"
-                fill="none"
-                stroke={"url(#" + gradient + index + ")"}
-                strokeWidth="22"
-                transform={"rotate(" + (start * 180) / Math.PI + " 98 98)"}
-                onClick={() => choose(g)}
-              />
-            </motion.g>
-          );
-        })}
-      </svg>
-      {center}
-    </div>
-  );
-}
 function Bar({ ratio, color }: { ratio: number; color?: string }) {
   return (
     <span className="track">
@@ -182,6 +116,11 @@ export function Insights({
     [period, pick] = useState("");
   const thisYear = today.slice(0, 4),
     current = time === "year" ? thisYear : year;
+  const [filtering, filter] = useState(false);
+  const [ledger, setLedger] = useState<{ range: Range; tag: string }>({
+    range: "month",
+    tag: "",
+  });
   const [tag, setTag] = useState("");
   const pool = useMemo(
     () =>
@@ -326,18 +265,54 @@ export function Insights({
   const top = (ids: string[]) => ids.slice(0, 5).map((id) => byId!.get(id)!);
   return (
     <>
-      <header>
+      <header className="pageHead">
         <h1>统计</h1>
-        {view === "goods" && <small>按购买日期 · {items.length} 件</small>}
+        <button
+          aria-label="统计筛选"
+          onClick={() => {
+            filter(true);
+            pulse();
+          }}
+        >
+          <SlidersHorizontal size={19} />
+        </button>
       </header>
+      {filtering && (
+        <StatsFilter
+          initial={{
+            owner,
+            tag: view === "goods" ? tag : ledger.tag,
+            time,
+            scope,
+            range: ledger.range,
+          }}
+          goods={view === "goods"}
+          items={
+            view === "goods"
+              ? data.items
+              : raw.items.filter((i) => !i.isReceivedGift)
+          }
+          close={() => filter(false)}
+          apply={(f) => {
+            selectOwner(f.owner);
+            if (view === "goods") {
+              if (time !== f.time) reset();
+              span(f.time);
+              status(f.scope);
+              setTag(f.tag);
+              say("");
+            } else setLedger({ range: f.range, tag: f.tag });
+          }}
+        />
+      )}
       <Choice
-        style="strip modes"
+        style="textAxis"
         label="统计视角"
         value={view}
         select={switchView}
         options={[
-          ["goods", "好物视角"],
-          ["all", "总账视角"],
+          ["goods", "好物", "好物视角"],
+          ["all", "总账", "总账视角"],
         ]}
       />
       <div hidden={view !== "all"}>
@@ -346,7 +321,7 @@ export function Insights({
           data={raw}
           today={today}
           owner={owner}
-          selectOwner={selectOwner}
+          {...ledger}
           open={open}
         />
       </div>
@@ -362,76 +337,44 @@ export function Insights({
             查看总账
           </button>
         )}
-        <OwnerChoice all value={owner} select={selectOwner} />
-        {tag && (
-          <button className="tag" onClick={() => setTag("")}>
-            #{tag} ×
-          </button>
-        )}
-        <Choice
-          label="统计状态"
-          style="sort"
-          options={[
-            ["active", "在役物品"],
-            ["all", "全部含已出退役"],
-          ]}
-          value={scope}
-          select={(s) => {
-            status(s);
-            say("");
-          }}
-        />
-        <Choice
-          label="购买范围"
-          style="sort"
-          options={[
-            ["year", "今年"],
-            ["all", "全部时间"],
-          ]}
-          value={time}
-          select={(s) => {
-            if (time !== s) reset();
-            span(s);
-          }}
-        />
+        <small className="scopeLine">
+          {data.owners.find((o) => o.id === owner)?.name ?? "全部归属"} ·{" "}
+          {range} · 按购买日期 · {items.length} 件
+          {tag && (
+            <button className="tag" onClick={() => setTag("")}>
+              #{tag} ×
+            </button>
+          )}
+        </small>
         {notice && <small role="status">{notice}</small>}
         {!stats ? (
           <em>合计超出显示范围，请核对金额</em>
         ) : (
           <>
-            <div className="portfolio">
-              <div className="paper metrics kpi" aria-live="polite">
-                <div>
-                  <small>总投入</small>
-                  <Money value={stats.investment} />
-                </div>
-                <div>
-                  <small>净成本</small>
-                  <Money value={stats.net} />
-                </div>
-                <div>
-                  <small>
-                    {scope === "all" && time === "all" && !owner && !tag
-                      ? "全库"
-                      : "范围"}
-                    日均
-                  </small>
-                  <Money daily value={stats.daily} />
-                </div>
-                <div>
-                  <small>在役件数</small>
-                  <b>
-                    <Count n={stats.active} />
-                  </b>
-                </div>
+            <div className="kpi totals" aria-live="polite">
+              <div>
+                <small>总投入</small>
+                <Money value={stats.investment} />
               </div>
-              <Ownership
-                today={today}
-                rows={pool.filter((i) => !tag || i.tags.includes(tag))}
-                value={owner}
-                select={selectOwner}
-              />
-              <Portfolio items={items} today={today} open={open} />
+              <div>
+                <small>净成本</small>
+                <Money value={stats.net} />
+              </div>
+              <div>
+                <small>
+                  {scope === "all" && time === "all" && !owner && !tag
+                    ? "全库"
+                    : "范围"}
+                  日均
+                </small>
+                <Money daily value={stats.daily} />
+              </div>
+              <div>
+                <small>在役件数</small>
+                <b>
+                  <Count n={stats.active} />
+                </b>
+              </div>
             </div>
             {!items.length ? (
               <section className="empty">
@@ -467,13 +410,8 @@ export function Insights({
                       <small>按购入金额</small>
                     )}
                   </div>
-                  <Ring
-                    groups={groups}
-                    total={stats.investment}
-                    selected={selected}
-                    choose={choose}
-                  />
                   <div>
+                    {!stats.investment && <small>暂无可计算的占比</small>}
                     {groups.map((g) => (
                       <button
                         key={g.categoryId}
@@ -488,7 +426,9 @@ export function Insights({
                             {selected === g && <Check size={16} />}
                           </span>
                           <Money value={g.amount} />
-                          <small>{g.basisPoints / 100}%</small>
+                          <small>
+                            {stats.investment ? g.basisPoints / 100 + "%" : "—"}
+                          </small>
                         </span>
                         <Bar ratio={g.basisPoints / 10000} color={g.color} />
                       </button>
@@ -501,6 +441,16 @@ export function Insights({
                       (i) => i.categoryId === selected.categoryId,
                     )}
                 </section>
+                <div className="topics">
+                  {" "}
+                  <Ownership
+                    today={today}
+                    rows={pool.filter((i) => !tag || i.tags.includes(tag))}
+                    value={owner}
+                    select={selectOwner}
+                  />
+                  <Portfolio items={items} today={today} open={open} />
+                </div>{" "}
                 <Popular
                   today={today}
                   rows={pool.filter((i) => !owner || i.ownerId === owner)}

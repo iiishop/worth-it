@@ -41,6 +41,8 @@ export function Layer({
   children,
   close,
   detail = false,
+  itemId,
+  source,
   onEntered,
   label,
   blocked = false,
@@ -48,6 +50,8 @@ export function Layer({
   children: ReactNode;
   close: () => void;
   detail?: boolean;
+  itemId?: string;
+  source?: string;
   onEntered?: () => void;
   label: string;
   blocked?: boolean;
@@ -152,6 +156,9 @@ export function Layer({
     >
       <motion.div
         role="dialog"
+        data-anchor={itemId ? "surface" : undefined}
+        data-detail-id={itemId}
+        data-source={source}
         aria-modal="true"
         aria-label={label}
         tabIndex={-1}

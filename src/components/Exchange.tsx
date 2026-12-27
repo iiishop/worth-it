@@ -13,7 +13,12 @@ import { currencies, decimal, type Currency } from "../domain/currency";
 import { day } from "../domain/model";
 import { quote, type Quote } from "../services/exchange";
 import { pulse } from "../services/haptics";
-import { converted, locks, type Draft } from "../pages/workflow";
+import {
+  converted,
+  locks,
+  needsRefundRate,
+  type Draft,
+} from "../pages/workflow";
 import { Layer } from "./Layer";
 import { Money } from "./Parts";
 import "./exchange.css";
@@ -95,8 +100,10 @@ export function Unit({
             <span>{names[currency]}</span>
           </>
         )}
-        {currency}
-        <ChevronDown size={16} />
+        <span className="fxCode">
+          {currency}
+          <ChevronDown size={16} />
+        </span>
       </button>
       {open && (
         <Sheet label={label} close={() => set(false)}>
@@ -162,7 +169,7 @@ export function useDraftQuotes(d?: Draft) {
     d?.resaleCurrency ?? d?.currency ?? "CNY",
     d?.baseCurrency ?? "CNY",
     d?.end ?? "",
-    d?.status === "sold" && !d.unknown && !locks(d).sale,
+    d?.status === "sold" && !d.unknown && !needsRefundRate(d) && !locks(d).sale,
   );
   return { purchase, sale };
 }
@@ -213,7 +220,8 @@ export function Rate({
           ≈ <Money currency={base} value={estimate} />
         </span>
         <span>
-          1 {currency} = {current || "…"} {base} · 微调
+          1 {currency} = {current || "…"} {base} ·{" "}
+          <span style={{ whiteSpace: "nowrap" }}>微调</span>
         </span>
         <small>
           {manual

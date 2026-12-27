@@ -84,7 +84,9 @@ export async function layout(browser, url, width, height) {
   });
   await page.reload({ timeout: 30000 });
   await tap("统计");
+  await tap("统计筛选");
   await tap("全部含已出退役");
+  await tap("应用");
   const rows = find(".insights section:last-child .rankRow");
   await rows.last().waitFor();
   await settle();
@@ -166,6 +168,7 @@ export async function layout(browser, url, width, height) {
     await tap("取消");
   }
   await tap("编辑");
+  await tap("导入链接或图片");
   await tap("粘贴商品链接");
   const paste = find(".sheet .paste textarea");
   await paste.fill("https://item.jd.com/blocked");
@@ -181,6 +184,7 @@ export async function layout(browser, url, width, height) {
     await settle();
     await tap("继续填写");
     await settle();
+    await tap("导入链接或图片");
     await tap("粘贴商品链接");
     check(
       (await paste.inputValue()) === "https://item.jd.com/blocked",

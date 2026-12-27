@@ -46,7 +46,11 @@ async function detailTransition(browser, url, theme) {
   await page.reload();
   const right = find(".card").nth(1);
   await right.waitFor();
-  if (theme === "light") await button("切换昼夜").tap();
+  if (theme === "light") {
+    await button("设置").tap();
+    await button("浅色").tap();
+    await button("物品").tap();
+  }
   if (theme)
     await page.addStyleTag({ content: "html{font-size:200% !important}" });
   await page.waitForTimeout(350);
@@ -130,7 +134,9 @@ async function detailTransition(browser, url, theme) {
   contained(await result());
   await button("返回").waitFor({ state: "hidden" });
   await session.detach();
+  await button("筛选与排序").click();
   await find(".strip button").filter({ hasText: "数码" }).click();
+  await button("应用").click();
   await page.waitForTimeout(500);
   await page.evaluate(() => scrollTo(0, 900));
   await page.waitForTimeout(180);
@@ -138,17 +144,17 @@ async function detailTransition(browser, url, theme) {
   await page.evaluate(async () => {
     for (let i = 0; i < 12; i++) {
       await new Promise(requestAnimationFrame);
-      if (document.querySelector(".metrics .past,main header .past"))
+      if (document.querySelector(".overview .past,main header .past"))
         throw Error("stale digits on re-entry");
     }
   });
   assert.equal(
-    await find(".metrics .sr-only").first().textContent(),
+    await find(".overview small .sr-only").first().textContent(),
     "¥13,999.00",
   );
   for (const i of [0, 1]) {
     await find(".card")
-      .filter({ hasText: new RegExp("^样品" + i + "京东") })
+      .filter({ hasText: new RegExp("^样品" + i + "现价|^样品" + i + "陪伴") })
       .click();
     await button("更多").click();
     await button("删除").click();
@@ -167,7 +173,9 @@ async function detailTransition(browser, url, theme) {
   await right.click();
   await button("更多").click();
   await button("删除").click();
+  await button("筛选与排序").click();
   await find(".strip button").filter({ hasText: "家居" }).click();
+  await button("应用").click();
   await button("撤销").click();
   await page.waitForFunction(
     () => document.activeElement === document.querySelector("main h1"),
@@ -178,6 +186,7 @@ async function detailTransition(browser, url, theme) {
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 480 });
     await button("记一物").click();
+    await button("导入链接或图片").click();
     await button("粘贴商品链接").click();
     const label = find(".layer:not([inert]) .pasteLabel");
     await label.waitFor();
@@ -199,7 +208,7 @@ async function detailTransition(browser, url, theme) {
     await button("关闭").click();
     if (width === 390) await right.click();
     const money = find(
-      width === 390 ? ".detail .display .money" : ".metrics .money",
+      width === 390 ? ".detail .display .money" : ".overview .money",
     ).first();
     await money.waitFor();
     await page.waitForTimeout(520);
@@ -251,8 +260,10 @@ export async function sources(browser, url) {
   const identify = async () => {
     if (
       !(await page.locator(".layer:not([inert]) .paste textarea").isVisible())
-    )
+    ) {
+      await click("导入链接或图片");
       await click("粘贴商品链接");
+    }
     await page.locator(".layer:not([inert]) .paste textarea").fill(second);
     await click("完成");
     await page.getByText(/已读取公开信息/).waitFor();
@@ -373,12 +384,18 @@ export async function sourceEdits(browser, url) {
   const original = await saveAndRead();
   assert.equal(original[1], 1900);
   assert.ok(original[2] > 0);
-  await click("粘贴商品链接");
+  {
+    await click("导入链接或图片");
+    await click("粘贴商品链接");
+  }
   await share.fill("【淘宝】台灯 ¥25");
   await click("完成");
   await page.getByText(/未找到可打开的链接/).waitFor();
   assert.deepEqual(await saveAndRead(), original);
-  await click("粘贴商品链接");
+  {
+    await click("导入链接或图片");
+    await click("粘贴商品链接");
+  }
   await share.pressSequentially(source);
   await click("完成");
   await page.getByText(/已读取公开信息/).waitFor();
@@ -386,7 +403,10 @@ export async function sourceEdits(browser, url) {
   await field("url").fill("h");
   await field("url").fill("");
   assert.deepEqual(await saveAndRead(), original);
-  await click("粘贴商品链接");
+  {
+    await click("导入链接或图片");
+    await click("粘贴商品链接");
+  }
   await share.fill(source);
   await click("完成");
   await page.getByText(/已读取公开信息/).waitFor();
@@ -401,23 +421,35 @@ export async function sourceEdits(browser, url) {
   await click("封面操作");
   await click("移除封面");
   await saveAndRead();
-  await click("粘贴商品链接");
+  {
+    await click("导入链接或图片");
+    await click("粘贴商品链接");
+  }
   await share.fill(source);
   await click("完成");
   await page.getByText(/已读取公开信息/).waitFor();
   assert.equal(await field("current").inputValue(), "765.00");
-  await click("粘贴商品链接");
+  {
+    await click("导入链接或图片");
+    await click("粘贴商品链接");
+  }
   await share.fill("");
   await click("完成");
   blocked = true;
-  await click("粘贴商品链接");
+  {
+    await click("导入链接或图片");
+    await click("粘贴商品链接");
+  }
   await share.fill(source);
   await click("完成");
   await page.getByText(/平台需要登录或验证/).waitFor();
   const filled = await saveAndRead();
   assert.ok(filled[2] > accepted[2]);
   assert.deepEqual(filled, [source, 76500, filled[2], image, 2500]);
-  await click("粘贴商品链接");
+  {
+    await click("导入链接或图片");
+    await click("粘贴商品链接");
+  }
   await share.fill("https://item.jd.com/blocked-change");
   await click("完成");
   await page

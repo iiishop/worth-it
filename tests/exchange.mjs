@@ -34,7 +34,9 @@ try {
       if (name !== "settings")
         assert.ok(
           await p
-            .locator(".layer,.sheet,.detail")
+            .locator(
+              name === "gallery" ? ".cardPosition" : ".layer,.sheet,.detail",
+            )
             .evaluateAll(
               (els) =>
                 els.length > 0 &&
@@ -117,6 +119,24 @@ try {
       await click("保存");
       await p.locator(".card").first().waitFor();
       await p.reload();
+      await p.locator(".cardExchange").filter({ hasText: "¥480.00" }).waitFor();
+      const card = p.locator(".card").first();
+      await card.scrollIntoViewIfNeeded();
+      await shot("gallery");
+      assert.ok(
+        await card.evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          return [".cardExchange", ".cardMetric"].every((selector) => {
+            const line = el.querySelector(selector).getBoundingClientRect();
+            return (
+              line.left >= box.left &&
+              line.right <= box.right &&
+              line.bottom <= box.bottom
+            );
+          });
+        }),
+        "FX and daily amounts fit the card",
+      );
       await p.locator(".card").first().click();
       await click("已出闲置");
       await input("end").fill("2026-06-11");

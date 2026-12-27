@@ -34,6 +34,11 @@ import { Preferences } from "./Preferences";
 import { useBack } from "../components/Layer";
 import { Choice, Display } from "../components/Parts";
 import { GainReceipt, Receipts, type Receipt } from "../components/Receipts";
+import {
+  rememberPosition,
+  restorePosition,
+  type ScrollPosition,
+} from "./Gallery";
 import { Grid, matches } from "./Grid";
 import { Detail } from "./Detail";
 import { Editor } from "./Editor";
@@ -175,7 +180,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   function changeKind(next: Kind) {
     if (next === kind) return;
     filters.current.set(kind, filter);
-    anchors.current.set("grid-" + kind, scrollY);
+    anchors.current.set("grid-" + kind, rememberPosition());
     choose(next);
     update({
       ...(filters.current.get(next) ?? {
@@ -188,7 +193,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     });
   }
   useLayoutEffect(() => {
-    window.scrollTo(0, anchors.current.get("grid-" + kind) ?? 0);
+    restorePosition(anchors.current.get("grid-" + kind));
   }, [kind]);
   const [session, newSession] = useState(0);
   const [id, select] = useState<string>(),
@@ -203,17 +208,17 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
 
   const [visited, visit] = useState(false);
   const [managing, manage] = useState(false);
-  const anchors = useRef(new Map<string, number>());
+  const anchors = useRef(new Map<string, ScrollPosition>());
   function navigate(value: string) {
     if (value === tab) return;
-    if (!slice) anchors.current.set(tab, window.scrollY);
+    if (!slice) anchors.current.set(tab, rememberPosition());
     report("");
     if (value !== "物品") drill(undefined);
     if (value === "统计") visit(true);
     switchTo(value);
   }
   useLayoutEffect(() => {
-    window.scrollTo(0, slice ? 0 : (anchors.current.get(tab) ?? 0));
+    restorePosition(slice ? undefined : anchors.current.get(tab));
   }, [tab]);
   const today = useDay(),
     quiet = useQuiet();
@@ -753,14 +758,6 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                   continued={!!savedQuick}
                   action={batch}
                   busy={busy}
-                  theme={() =>
-                    void prefs.save({
-                      themeMode:
-                        document.documentElement.dataset.theme === "light"
-                          ? "dark"
-                          : "light",
-                    })
-                  }
                   items={data.items}
                   categories={data.categories}
                   today={today}
@@ -886,6 +883,15 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
           <AnimatePresence>
             {item && (
               <Detail
+                source={
+                  tab !== "物品"
+                    ? "stats"
+                    : slice
+                      ? "slice"
+                      : kind === "consumable"
+                        ? "batches"
+                        : "home"
+                }
                 key={item.id}
                 items={data.items}
                 action={batch}

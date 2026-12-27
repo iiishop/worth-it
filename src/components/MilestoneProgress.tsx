@@ -4,6 +4,7 @@ import {
   formatCurrency,
   type Currency,
 } from "../domain/currency";
+import { chineseDate } from "./Parts";
 import { formatMoney } from "../domain/cost";
 import { milestone } from "../domain/milestone";
 import type { ItemRecord } from "../domain/model";
@@ -92,7 +93,9 @@ export function MilestoneProgress({
             <strong>
               再过 {result.daysRemaining} 天 · {perDay(result.nextTargetCents)}
             </strong>
-            <span>{result.estimatedDate}</span>
+            <span>
+              {result.estimatedDate && chineseDate(result.estimatedDate)}
+            </span>
           </div>
           <div
             role="progressbar"

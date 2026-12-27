@@ -1,0 +1,495 @@
+main {
+  padding-top: calc(4px + env(safe-area-inset-top));
+}
+.pageHead {
+  min-height: 52px;
+  margin: 0;
+}
+.pageHead button {
+  color: var(--ink);
+}
+.pageHead [data-active="true"] {
+  background: var(--selected);
+  color: var(--accent);
+}
+.textAxis {
+  display: flex;
+  border-bottom: 1px solid var(--hairline);
+}
+.textAxis button {
+  position: relative;
+  border-radius: 0;
+  flex: 1;
+  padding: 0;
+  color: var(--muted);
+  font-size: 1rem;
+  font-weight: 500;
+}
+.textAxis button[aria-pressed="true"] {
+  font-weight: 700;
+  color: var(--ink);
+}
+.textAxis .pill {
+  inset: auto 30% 0;
+  height: 3px;
+  background: var(--accent);
+  box-shadow: none;
+}
+.summaryLine {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+  gap: 12px;
+  padding: 0;
+}
+.summaryLine button {
+  flex: none;
+}
+.summaryLine span,
+.cardFace .title,
+.cardPhoto .corner {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  display: block;
+}
+.overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  padding: 18px 0 20px;
+}
+.overview > .money {
+  font-size: 2.5rem;
+  line-height: 3.125rem;
+  font-weight: 700;
+}
+.overview > .money .wheel {
+  max-width: calc(100% - 2rem);
+}
+.overview small .money {
+  font-weight: inherit;
+}
+@media (min-width: 410px), (max-width: 355px) {
+  .overview {
+    padding: 10px 0 12px;
+  }
+}
+.actions .filterMenu .strip,
+.filterMenu .tools,
+.filterMenu .sort {
+  flex-flow: row wrap;
+  overflow: visible;
+  background: none;
+  gap: 4px;
+  padding: 0;
+  margin: 0;
+}
+.actions .filterMenu .strip button {
+  font-size: 0.875rem;
+  padding: 4px 10px;
+  gap: 5px;
+}
+.gridlist {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  overflow-anchor: none;
+}
+.gridlist .card:active:not(:disabled) {
+  scale: 1;
+  box-shadow: none;
+}
+.gridlist .card {
+  -webkit-touch-callout: none;
+  user-select: none;
+  width: 100%;
+  height: calc(190px + var(--card-extra, 0px));
+  padding: 0;
+  display: block;
+  scale: 1;
+  overflow: visible;
+  box-shadow: none;
+  color: inherit;
+  text-align: left;
+  border-radius: 20px;
+}
+.cardFace {
+  display: flex;
+  flex-direction: column;
+  background: var(--ui-pane);
+  height: 100%;
+  border-radius: 20px;
+  padding: 8px 12px;
+  box-shadow:
+    inset 0 0 0 1px var(--ui-stroke),
+    var(--shadow-card);
+  transition: transform 90ms;
+}
+.card:active .cardFace {
+  transform: translateY(2px) scale(0.982);
+  box-shadow: var(--shadow-down);
+}
+.cardPhoto {
+  min-height: 0;
+  position: relative;
+  display: block;
+  width: calc(100% + 8px);
+  max-width: 165px;
+  aspect-ratio: 5/3;
+  margin: 0 -4px 6px;
+  align-self: center;
+  flex: none;
+}
+.cardPhoto .cover {
+  aspect-ratio: auto;
+  height: 100%;
+  background: radial-gradient(var(--metal), var(--slot)) !important;
+}
+.cardPhoto .corner {
+  position: absolute;
+  bottom: 6px;
+  left: 6px;
+  max-width: calc(100% - 12px);
+  padding: 2px 6px;
+  border-radius: 7px;
+  font: 600 13px/18px system-ui;
+  background: var(--petal);
+  color: var(--rose);
+}
+.corner[data-state="sold"] {
+  color: var(--info);
+  background: var(--lilac);
+}
+.corner[data-state="retired"] {
+  color: var(--muted);
+  background: var(--raised);
+}
+.cardFace .title {
+  font-size: 0.9375rem;
+  line-height: 1.375rem;
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+.cardSub,
+.metricLine {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.cardSub span {
+  display: block;
+  width: max-content;
+}
+.cardSub {
+  height: 1.125rem;
+  flex: none;
+  position: relative;
+}
+.cardSub span:last-child {
+  transform: scaleX(var(--day-fit, 1));
+  transform-origin: left;
+}
+.cardSub[data-days] span:first-child {
+  position: absolute;
+  visibility: hidden;
+}
+.metricLine {
+  margin-top: auto;
+}
+.cardMetric {
+  display: block;
+  width: max-content;
+  line-height: 1.625rem;
+  font-size: 1.125rem;
+  font-variant-numeric: tabular-nums;
+  transform: scaleX(var(--fit, 1));
+  transform-origin: left;
+}
+.cardExchange {
+  grid-column: 1 / -1;
+  width: max-content;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transform: scaleX(var(--fit, 1));
+  transform-origin: left;
+}
+.cardPosition:has(.cardExchange) .card {
+  --card-extra: 1.375rem;
+}
+.cardMetric small {
+  margin-left: 3px;
+}
+.gridlist[data-single] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.gridlist[data-single] .card {
+  height: calc(162px + var(--card-extra, 0px));
+}
+[data-single] .cardFace {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  grid-template-rows: 1fr 1fr auto;
+  column-gap: 10px;
+  padding: 10px 12px;
+}
+[data-single] .cardPhoto {
+  grid-row: 1/3;
+  width: 76px;
+  aspect-ratio: 1;
+  margin: 0;
+}
+[data-single] .title {
+  align-self: end;
+}
+[data-single] .metricLine {
+  grid-column: 1/-1;
+  display: flex;
+  justify-content: flex-end;
+}
+[data-single] .cardMetric {
+  flex: none;
+  min-width: max-content;
+  transform-origin: right;
+}
+@media (prefers-reduced-motion: reduce) {
+  .card:active .cardFace {
+    transform: none;
+  }
+}
+.detail {
+  height: 100dvh;
+}
+.detail:has(> .cover) {
+  padding-top: var(--top);
+}
+.detail:has(> .cover) > header {
+  position: static;
+  min-height: 52px;
+  margin-bottom: 14px;
+}
+.detail > header button {
+  background: none;
+  box-shadow: none;
+}
+.detail > .cover,
+.detail > .cover:not(:has(img)) {
+  width: min(100%, 228px, 34dvh);
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: 22px !important;
+  margin: 0 auto 18px;
+}
+.detail > .cover img {
+  object-fit: contain;
+}
+.detail > .cover:after {
+  display: none;
+}
+.detail > h1 {
+  font-size: 1.3125rem;
+  line-height: 1.75rem;
+}
+
+.insights > section.paper,
+.living .sunrise,
+.detail .milestone,
+.topics > section {
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  border: 0;
+  border-radius: 0;
+}
+.detail .display {
+  font-size: 2.125rem;
+  line-height: 1.344em;
+}
+.detail [data-anchor="metric"] {
+  display: inline-block;
+  max-width: 100%;
+}
+.detail [data-anchor="metric"] .money,
+.overview > .money {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+}
+.detail [data-anchor="metric"] .money small,
+.overview > .money small {
+  flex: none;
+  margin: 0;
+}
+.detail .estimate {
+  font-size: 1rem;
+  color: var(--muted);
+}
+.reference .refresh {
+  float: right;
+}
+.costFacts {
+  gap: 6px;
+}
+.detail .reference,
+.detail .provenance,
+.insights > section.paper,
+.living > section,
+.topics,
+.extra {
+  border-top: 1px solid var(--hairline);
+  margin-top: 8px;
+  padding-top: 18px;
+}
+@container (max-width:15rem) {
+  .detail > .cover,
+  .detail > .cover:not(:has(img)) {
+    max-width: 136px;
+  }
+}
+.scopeLine {
+  margin-top: 18px;
+}
+.totals > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  flex-wrap: wrap;
+  min-height: 40px;
+  border-bottom: 1px solid var(--hairline);
+}
+.totals > div:first-child {
+  display: grid;
+  font-size: 2.5rem;
+  font-weight: 700;
+  line-height: 1.25;
+  padding-bottom: 14px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.ledgerCategories .line[aria-pressed] {
+  background: linear-gradient(var(--accent), var(--accent)) left bottom
+    no-repeat;
+  border-radius: 0;
+  padding: 10px 0;
+}
+.body > .textAxis {
+  flex: none;
+}
+.paidUnit {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+}
+.amountInput {
+  overflow-wrap: anywhere;
+}
+.amountInput label {
+  text-align: center;
+  display: block;
+}
+.amountInput input[name="paid"] {
+  font-size: 2.25rem;
+  line-height: 3rem;
+  text-align: center;
+  font-weight: 700;
+  color: var(--ink);
+  background: transparent;
+  box-shadow: none;
+  min-height: 56px;
+  padding: 0;
+  border: 0;
+}
+.calendar {
+  position: relative;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  color: var(--ink);
+  font-size: 1rem;
+}
+.calendar input:not(:focus) {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+.calendar:focus-within span {
+  display: none;
+}
+.selectRow,
+.extra summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0;
+  min-height: 48px;
+  color: var(--ink);
+  border-radius: 0;
+  gap: 10px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 1rem;
+}
+.selectRow span {
+  display: flex;
+  align-items: center;
+  color: var(--accent);
+  gap: 8px;
+}
+.extra summary {
+  flex-wrap: nowrap;
+  cursor: pointer;
+}
+.extra summary small {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.extra summary:after {
+  content: "＋";
+}
+.extra[open] summary:after {
+  content: "−";
+}
+.sheet .scanTools {
+  grid-template-columns: min(30%, 96px) minmax(0, 1fr);
+}
+.scanTools .coverAction {
+  min-height: 70px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.coverAction .preview {
+  position: relative;
+  padding-block: 6px;
+}
+.body > .textAxis {
+  order: -4;
+}
+.body > .amountInput {
+  order: -3;
+}
+.filterMenu .sort {
+  padding: 4px;
+}
+.detail .valuePanel .value {
+  display: block;
+  padding: 8px 0;
+  background: none;
+}
+.detail .depreciation {
+  display: block;
+}
+.detail .display {
+  color: var(--ink);
+}
+.detail > .cover:not(:has(img)) {
+  background: radial-gradient(var(--metal), var(--slot)) !important;
+}

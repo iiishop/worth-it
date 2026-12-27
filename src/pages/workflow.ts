@@ -100,6 +100,7 @@ export function startDraft(
     note: base?.note ?? "",
     status: base?.status ?? "active",
     end: (base && endDate(base)) || today,
+    refundRate: "",
     refund: amount(
       base?.status === "sold" ? base.resalePrice : undefined,
       base?.status === "sold" ? (base.resaleCurrency ?? currency) : currency,
@@ -144,6 +145,28 @@ export function edit(d: Draft, patch: Partial<Draft>): Draft {
     ...patch,
     manual: new Set([...d.manual, ...Object.keys(patch)]),
   };
+}
+
+// Keep manual input, but never relabel an imported price as another currency.
+export function selectCurrency(d: Draft, currency: Currency): Draft {
+  if (d.base || d.currency === currency) return d;
+  const next = edit(d, { currency });
+  next.hints = d.share ? extractShare(d.share) : undefined;
+  if (!d.manual.has("current")) {
+    next.current = "";
+    next.stamp = undefined;
+  }
+  if (d.scan) {
+    const { paid, ...fields } = d.scan.fields;
+    if (!d.manual.has("paid") && paid === d.paid) next.paid = "";
+    next.scan = {
+      ...d.scan,
+      fields,
+      orderTotalCents: undefined,
+      applied: d.scan.applied.filter((key) => key !== "paid"),
+    };
+  }
+  return next;
 }
 
 // Intermediate typing never switches the source or makes a pending result valid.
@@ -279,6 +302,28 @@ export function converted(
     return;
   }
 }
+// A v5 row without a resale amount cannot retain its independent FX rate.
+export function needsRefundRate(d: Draft) {
+  return (
+    d.status === "sold" &&
+    !d.unknown &&
+    d.base?.status === "sold" &&
+    (d.resaleCurrency ?? d.currency) === d.base.resaleCurrency &&
+    !resaleLock(d.base)
+  );
+}
+
+// The v5 resale field is numeric. Don't silently round a manually entered rate.
+function parseRefundRate(text: string) {
+  const input = text.trim();
+  if (!decimal.safeParse(input).success) return;
+  const rate = Number(input);
+  const normalized = input.includes(".")
+    ? input.replace(/0+$/, "").replace(/\.$/, "")
+    : input;
+  return String(rate) === normalized ? rate : undefined;
+}
+
 export function validate(
   draft: Draft,
   today: string,
@@ -302,8 +347,13 @@ export function validate(
     currency === d.baseCurrency
       ? "1"
       : (d.manualRate ?? existing.purchase?.fxRateToBase ?? quotes.purchase);
-  const saleRate =
-    resaleCurrency === d.baseCurrency
+  if (!rate) errors.currency = "请等待汇率更新";
+  const restoring = needsRefundRate(d);
+  const restored = restoring ? parseRefundRate(d.refundRate) : undefined;
+  if (restoring && !restored) errors.refundRate = "请填写有效的售出汇率";
+  const saleRate = restoring
+    ? restored?.toString()
+    : resaleCurrency === d.baseCurrency
       ? "1"
       : (d.manualSale ??
         (existing.sale && resaleLock(existing.sale)?.fxRateToBase) ??
@@ -320,6 +370,7 @@ export function validate(
   if (
     d.status === "sold" &&
     !d.unknown &&
+    !errors.refundRate &&
     refund !== undefined &&
     (!saleRate ||
       !decimal.safeParse(String(Number(saleRate))).success ||
@@ -330,7 +381,7 @@ export function validate(
         String(Number(saleRate)),
       ) === undefined)
   )
-    errors.refund = "请检查回血汇率与折算金额";
+    errors.refund = saleRate ? "折算金额超出范围" : "请检查回血汇率与折算金额";
   if (instant && d.time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(d.time))
     errors.time = "请填写有效时间";
   if (instant && d.date > today) errors.date = "不能晚于今天";
@@ -465,7 +516,13 @@ export function validate(
   return {
     item,
     errors,
-    preview: !errors.paid && !errors.date && !errors.end && !errors.refund,
+    preview:
+      !errors.currency &&
+      !errors.refundRate &&
+      !errors.paid &&
+      !errors.date &&
+      !errors.end &&
+      !errors.refund,
   };
 }
 

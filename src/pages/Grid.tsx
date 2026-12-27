@@ -2,21 +2,14 @@ import { purchase } from "../domain/currency";
 import { Journal, Batches, type BatchAction } from "./Journal";
 import { kinds, type Kind, presets } from "./Quick";
 import { Actions } from "../components/Actions";
-import { Labels, OwnerChoice } from "./Labels";
-import { useContext, useState, useMemo, useRef } from "react";
-import { motion, useInView } from "motion/react";
-import {
-  computePortfolioValuation,
-  computeItemValuation,
-} from "../domain/valuation";
+import { OwnerChoice } from "./Labels";
+import { Gallery } from "./Gallery";
+import { useContext, useState, useMemo } from "react";
 import {
   ArrowUp,
   ArrowDown,
   Search,
-  Sun,
-  Moon,
   SlidersHorizontal,
-  Sparkles,
   Archive,
   ChevronDown,
   PackageOpen,
@@ -24,19 +17,8 @@ import {
 import { cost, summary } from "../domain/cost";
 import type { CategoryRecord, ItemRecord } from "../domain/model";
 import { pulse } from "../services/haptics";
-import { controlSpring, useQuiet } from "../theme/motion";
-import {
-  Display,
-  Original,
-  categoryStyle,
-  Choice,
-  Count,
-  Cover,
-  Mark,
-  Money,
-  ItemDaily,
-} from "../components/Parts";
-import { statuses } from "./workflow";
+
+import { Display, Choice, Count, Mark, Money } from "../components/Parts";
 
 export type Filter = {
   scene?: string;
@@ -62,125 +44,6 @@ function totals(items: ItemRecord[], today: string) {
     return undefined;
   }
 }
-function Card({
-  item,
-  index,
-  today,
-  open,
-}: {
-  index: number;
-  item: ItemRecord;
-  today: string;
-  open: (id: string) => void;
-}) {
-  const [actions, showActions] = useState(false);
-  const held = useRef(false);
-  const v = computeItemValuation(item, today, useContext(Display).rates),
-    rate = v?.retentionRate,
-    win = rate != null && rate >= 100;
-  const c = cost(item, today),
-    quiet = useQuiet(),
-    ref = useRef<HTMLButtonElement>(null),
-    visible = useInView(ref);
-  return (
-    <motion.div
-      onContextMenu={(e) => {
-        if (!actions) {
-          e.preventDefault();
-          held.current = true;
-          pulse("Medium");
-          showActions(true);
-        }
-      }}
-      className="cardPosition"
-      data-lifted={actions}
-      initial={quiet ? false : { opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      layout={!quiet && visible ? "position" : false}
-      transition={{
-        ...controlSpring,
-        delay: quiet ? 0 : Math.min(index, 5) * 0.028,
-        layout: controlSpring,
-      }}
-    >
-      <button
-        ref={ref}
-        data-item-id={item.id}
-        className="paper card"
-        style={{ borderRadius: 20 }}
-        onContextMenu={(e) => e.preventDefault()}
-        onPointerDown={() => {
-          held.current = false;
-        }}
-        onPointerCancel={() => {
-          held.current = false;
-        }}
-        onClick={() => {
-          if (!held.current) open(item.id);
-        }}
-      >
-        <Cover category={item.categoryId} image={item.imageDataUrl} />
-        {v && (
-          <span className={"glassBadge " + (win ? "gain" : "")}>
-            {win && <Sparkles size={12} />}
-            {win ? "买值了" : rate == null ? "保值 —" : "保值"}
-            {rate !== null && " " + Number(rate!.toFixed(1)) + "%"}
-          </span>
-        )}
-        <span className="info">
-          <span className="title">{item.name}</span>
-          <small className="meta">
-            <Mark id={item.categoryId} />
-            {item.channel} ·
-            <span>{c.days ? "陪伴 " + c.days + " 天" : "待生效 · 0 天"}</span>
-          </small>
-          {item.status !== "active" && <small>{statuses[item.status]}</small>}
-          {item.currency !== item.baseCurrency && (
-            <small className="fxCard">
-              <Money currency={item.currency} value={item.purchasePrice} />{" "}
-              <span>
-                ≈ <Money value={purchase(item)} />
-              </span>
-            </small>
-          )}
-          <span className="rate">
-            <ItemDaily {...c} />
-          </span>
-          {v && (
-            <span className={"delta " + (win ? "gain" : "")}>
-              {v.priceDeltaCents > 0 ? "+" : v.priceDeltaCents < 0 ? "−" : ""}
-              <Money value={Math.abs(v.priceDeltaCents)} />
-            </span>
-          )}
-          <Labels item={item} today={today} />
-        </span>
-        {rate != null && (
-          <span className="retention">
-            <i
-              className={win ? "gain" : ""}
-              style={{ width: Math.min(100, rate) + "%" }}
-            />
-          </span>
-        )}
-      </button>
-      {actions && (
-        <Actions title={item.name} close={() => showActions(false)}>
-          <button
-            className="soft"
-            onClick={() => {
-              showActions(false);
-              open(item.id);
-            }}
-          >
-            查看物品详情
-          </button>
-          {item.sourceUrl && <Original url={item.sourceUrl} />}
-        </Actions>
-      )}
-    </motion.div>
-  );
-}
-
 type Props = {
   kind?: Kind;
   changeKind?: (k: Kind) => void;
@@ -188,7 +51,7 @@ type Props = {
   busy?: boolean;
   quick?: () => void;
   continued?: boolean;
-  theme?: () => void;
+
   temporary?: boolean;
   items: ItemRecord[];
   categories: CategoryRecord[];
@@ -198,7 +61,6 @@ type Props = {
   open: (id: string) => void;
 };
 export function Grid({
-  theme,
   temporary,
   items: allItems,
   kind = "durable",
@@ -219,20 +81,21 @@ export function Grid({
   );
   const [menu, setMenu] = useState(""),
     [keyword, find] = useState("");
-  const { owners, rates } = useContext(Display);
+  const { owners } = useContext(Display);
   const owner = owners.find((o) => o.id === f.owner);
   const openPanel = (id: string) => {
     setMenu((old) => (old === id ? "" : id));
     pulse();
   };
+  const [pending, stage] = useState(f);
   const [query, search] = useState("");
   const tags = useMemo(() => {
     const counts = new Map<string, number>();
     for (const i of items)
-      if (matches(i, { ...f, tag: "" }))
+      if (matches(i, { ...pending, tag: "" }))
         for (const tag of i.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
     return [...counts.keys()].sort((a, b) => counts.get(b)! - counts.get(a)!);
-  }, [items, f]);
+  }, [items, pending]);
   const all = useMemo(
     () =>
       totals(
@@ -245,7 +108,7 @@ export function Grid({
     () => items.filter((i) => matches(i, { ...f, category: "" })),
     [items, f.status, f.owner, f.tag, f.scene],
   );
-  const { rows, visible, future } = useMemo(() => {
+  const { rows, visible: total } = useMemo(() => {
     const rows = scope.filter((i) => matches(i, f)),
       visible = totals(rows, today);
     const metrics = new Map(rows.map((i) => [i.id, cost(i, today)]));
@@ -290,46 +153,56 @@ export function Grid({
     return {
       rows,
       visible,
-      future: rows.filter((i) => i.purchaseDate > today).length,
     };
   }, [scope, f, today, kind]);
+  const pendingRows =
+    menu === "filter"
+      ? items.filter((i) => matches(i, { ...pending, category: "" }))
+      : [];
   const count = (id: string) =>
-    scope.filter((i) => i.purchaseDate <= today && (!id || id === i.categoryId))
-      .length;
+    pendingRows.filter(
+      (i) => i.purchaseDate <= today && (!id || id === i.categoryId),
+    ).length;
   const results = rows.filter((i) =>
     [i.name, i.channel, ...i.tags]
       .join(" ")
       .toLowerCase()
       .includes(keyword.trim().toLowerCase()),
   );
-  const retention = useMemo(() => {
-    try {
-      return computePortfolioValuation(rows, today, "retention", rates)
-        .overallRetentionRate;
-    } catch {
-      return null;
-    }
-  }, [rows, today, rates]);
-  const filtered = f.category || f.status || f.tag || f.owner;
+
+  const visible = keyword.trim() ? totals(results, today) : total;
+  const future = results.filter((i) => i.purchaseDate > today).length;
+  const clear = { category: "", owner: "", tag: "", status: "", sort: "new" };
+  const summaryText = [
+    keyword,
+    owner?.name,
+    categories.find((c) => c.id === f.category)?.name,
+    f.tag,
+    f.scene && presets[f.scene as keyof typeof presets],
+    f.status &&
+      (kind === "consumable"
+        ? f.status === "active"
+          ? "在用"
+          : "已用完"
+        : f.status === "active"
+          ? "服役中"
+          : "已退役与出闲置"),
+    (
+      { daily: "日均最低", price: "总价最高", days: "陪伴最久" } as Record<
+        string,
+        string
+      >
+    )[f.sort],
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const filtered = keyword.trim() || f.category || f.status || f.tag || f.owner;
   return (
     <>
-      <header className="vaultHeader">
-        <h1 tabIndex={-1}>
-          {temporary ? (
-            "记物"
-          ) : (
-            <button
-              aria-label="切换归属"
-              aria-expanded={menu === "owner"}
-              onClick={() => openPanel("owner")}
-            >
-              记物 · {owner?.name ?? "全部"}
-              <ChevronDown size={17} />
-            </button>
-          )}
-        </h1>
+      <header className="pageHead">
+        <h1 tabIndex={-1}>记物</h1>
         {!temporary && (
-          <div className="vaultTools">
+          <div className="row">
             <button
               aria-label="搜索物品"
               aria-expanded={menu === "search"}
@@ -337,15 +210,15 @@ export function Grid({
             >
               <Search size={19} />
             </button>
-            <button aria-label="切换昼夜" onClick={theme}>
-              <Sun className="nightMode" size={19} />
-              <Moon className="dayMode" size={19} />
-            </button>
             <button
               aria-label="筛选与排序"
               aria-expanded={menu === "filter"}
-              data-active={!!(f.tag || f.status || f.scene || f.sort !== "new")}
-              onClick={() => openPanel("filter")}
+              data-active={!!summaryText}
+              onClick={() => {
+                stage(f);
+                search("");
+                openPanel("filter");
+              }}
             >
               <SlidersHorizontal size={19} />
             </button>
@@ -354,7 +227,7 @@ export function Grid({
       </header>
       {!temporary && (
         <Choice
-          style="strip modes"
+          style="textAxis"
           label="形态"
           options={Object.entries(kinds)}
           value={kind}
@@ -363,13 +236,8 @@ export function Grid({
       )}
       {menu && (
         <Actions
-          title={
-            menu === "owner"
-              ? "切换归属"
-              : menu === "filter"
-                ? "筛选与排序"
-                : "搜索物品"
-          }
+          title={menu === "filter" ? "筛选与排序" : "搜索物品"}
+          dismissLabel={menu === "filter" ? "取消" : "完成"}
           close={() => setMenu("")}
         >
           {menu === "search" && (
@@ -397,26 +265,54 @@ export function Grid({
             </div>
           )}
 
-          {menu === "owner" && (
-            <OwnerChoice
-              all
-              value={f.owner}
-              select={(owner) => {
-                update({ ...f, owner });
-                setMenu("");
-              }}
-            />
-          )}
           {menu === "filter" && (
-            <div className="paper filterMenu">
+            <div className="filterMenu stack">
+              <OwnerChoice
+                all
+                value={pending.owner}
+                select={(owner) => stage({ ...pending, owner })}
+              />
+              {kind !== "instant" && (
+                <Choice
+                  label="筛选分类"
+                  options={[
+                    [
+                      "",
+                      <>
+                        全部 <Count n={count("")} />
+                      </>,
+                    ],
+                    ...categories
+                      .filter(
+                        (c) =>
+                          pending.category === c.id ||
+                          pendingRows.some((i) => i.categoryId === c.id),
+                      )
+                      .map((c): [string, React.ReactNode] => [
+                        c.id,
+                        <>
+                          <Mark id={c.id} />
+                          {c.name} <Count n={count(c.id)} />
+                        </>,
+                      ]),
+                  ]}
+                  value={pending.category}
+                  select={(category) => {
+                    if (category && category === pending.category) pulse();
+                    stage({
+                      ...pending,
+                      category: category === pending.category ? "" : category,
+                    });
+                  }}
+                />
+              )}
               {kind === "instant" ? (
                 <Choice
                   label="筛选场景"
-                  value={f.scene ?? ""}
+                  value={pending.scene ?? ""}
                   options={[["", "全部场景"], ...Object.entries(presets)]}
                   select={(scene) => {
-                    update({ ...f, scene });
-                    setMenu("");
+                    stage({ ...pending, scene });
                   }}
                 />
               ) : (
@@ -424,10 +320,10 @@ export function Grid({
                   <div className="status">
                     <select
                       aria-label="状态筛选"
-                      value={f.status}
+                      value={pending.status}
                       onChange={(e) => {
-                        update({ ...f, status: e.target.value });
-                        setMenu("");
+                        stage({ ...pending, status: e.target.value });
+
                         pulse();
                       }}
                     >
@@ -478,25 +374,23 @@ export function Grid({
                         "陪伴最久",
                       ],
                     ]}
-                    value={f.sort}
+                    value={pending.sort}
                     select={(sort) => {
-                      update({ ...f, sort });
-                      setMenu("");
+                      stage({ ...pending, sort });
                     }}
                   />
                 </div>
               )}
-              {(tags.length > 0 || f.tag) && (
+              {(tags.length > 0 || pending.tag) && (
                 <div className="row wrap">
-                  {f.tag && (
+                  {pending.tag && (
                     <button
                       className="tag"
                       onClick={() => {
-                        update({ ...f, tag: "" });
-                        setMenu("");
+                        stage({ ...pending, tag: "" });
                       }}
                     >
-                      {f.tag} ×
+                      {pending.tag} ×
                     </button>
                   )}
                   {tags.length > 0 && (
@@ -517,8 +411,8 @@ export function Grid({
                             className="soft"
                             key={tag}
                             onClick={() => {
-                              update({ ...f, tag });
-                              setMenu("");
+                              stage({ ...pending, tag });
+
                               search("");
                               pulse();
                             }}
@@ -530,166 +424,63 @@ export function Grid({
                   )}
                 </div>
               )}
+              <div className="between">
+                <button
+                  onClick={() => {
+                    stage(clear);
+                    search("");
+                    pulse();
+                  }}
+                >
+                  重置
+                </button>
+                <button
+                  className="primary"
+                  onClick={() => {
+                    update(pending);
+                    setMenu("");
+                    pulse();
+                  }}
+                >
+                  应用
+                </button>
+              </div>
             </div>
           )}
         </Actions>
       )}
-      {keyword && <button onClick={() => find("")}>搜索 · {keyword} ×</button>}
+      {!temporary && summaryText && (
+        <div className="summaryLine">
+          <span>{summaryText}</span>
+          <button
+            onClick={() => {
+              find("");
+              update(clear);
+              pulse();
+            }}
+          >
+            清除
+          </button>
+        </div>
+      )}
       {kind === "durable" && (
-        <section
-          className="paper metrics vault"
-          data-rose={owner?.colorToken === "rose"}
-          aria-live="polite"
-          onPointerMove={(e) => {
-            const r = e.currentTarget.getBoundingClientRect();
-            e.currentTarget.style.setProperty(
-              "--shine",
-              ((e.clientX - r.left) / r.width) * 100 + "%",
-            );
-          }}
-        >
-          <span className="dust" aria-hidden>
-            {Array.from({ length: 14 }, (_, i) => (
-              <i
-                key={i}
-                style={{
-                  left: ((i * 37) % 99) + "%",
-                  top: ((i * 61) % 93) + "%",
-                  animationDelay: -i * 0.63 + "s",
-                }}
-              />
-            ))}
-          </span>
-          <div className="passFigures">
-            <small>
-              {filtered ? "筛选投入" : "好物投入"} · {rows.length - future} 件
-              {future > 0 && " · " + future + " 件待生效"}
-            </small>
+        <section className="overview" aria-live="polite">
+          <small>
+            {temporary
+              ? "范围日均"
+              : f.owner
+                ? owner?.name + " · 归属日均"
+                : "今日好物日均"}
+          </small>
+          <Money value={all?.daily} daily />
+          <small>
+            {results.length - future} 件 · {filtered ? "筛选投入" : "好物投入"}{" "}
             <Money value={visible?.investment} />
-            <div className="passDaily">
-              <small>
-                {temporary ? "范围日均" : f.owner ? "归属日均" : "今日好物日均"}
-              </small>
-              <Money value={all?.daily} daily />
-            </div>
-          </div>
-          <div className="dial">
-            <svg viewBox="0 0 112 112" aria-hidden>
-              <circle
-                cx="56"
-                cy="56"
-                r="52"
-                fill="none"
-                stroke="currentColor"
-                strokeDasharray="1 4.445"
-                strokeWidth="4"
-              />
-              <circle
-                cx="56"
-                cy="56"
-                r="45"
-                fill="none"
-                stroke="currentColor"
-                opacity=".18"
-                strokeWidth="3"
-              />
-              <circle
-                cx="56"
-                cy="56"
-                r="45"
-                fill="none"
-                stroke="currentColor"
-                pathLength="100"
-                strokeDasharray={Math.min(100, retention ?? 0) + " 100"}
-                strokeLinecap="round"
-                strokeWidth="3"
-                transform="rotate(-90 56 56)"
-              />
-            </svg>
-            <small>在役保值</small>
-            <b>
-              {retention === null ? "—" : Number(retention.toFixed(1)) + "%"}
-            </b>
-          </div>
-          <span className="spectrum" aria-label="分类投入占比">
-            {visible?.categories.map((c) => {
-              const record = categories.find((row) => row.id === c.categoryId);
-              return (
-                c.basisPoints > 0 && (
-                  <i
-                    key={c.categoryId}
-                    title={record?.name + " " + c.basisPoints / 100 + "%"}
-                    style={{
-                      flex: c.basisPoints,
-                      background: categoryStyle(record)[1],
-                    }}
-                  />
-                )
-              );
-            })}
-          </span>
+            {future > 0 && " · " + future + " 件待生效"}
+          </small>
         </section>
       )}
       {(!all || !visible) && <em>合计超出显示范围，请核对金额</em>}
-      {!temporary && kind !== "instant" && items.length > 0 && (
-        <>
-          <Choice
-            label="筛选分类"
-            options={[
-              [
-                "",
-                <>
-                  全部 <Count n={count("")} />
-                </>,
-              ],
-              ...categories
-                .filter(
-                  (c) =>
-                    f.category === c.id ||
-                    scope.some((i) => i.categoryId === c.id),
-                )
-                .map((c): [string, React.ReactNode] => [
-                  c.id,
-                  <>
-                    <Mark id={c.id} />
-                    {c.name} <Count n={count(c.id)} />
-                  </>,
-                ]),
-            ]}
-            value={f.category}
-            select={(category) => {
-              if (category && category === f.category) pulse();
-              update({
-                ...f,
-                category: category === f.category ? "" : category,
-              });
-            }}
-          />
-        </>
-      )}
-      {(f.tag || f.status || f.scene) && (
-        <button
-          className="tag"
-          onClick={() => update({ ...f, tag: "", scene: "", status: "" })}
-        >
-          {[
-            f.tag,
-            f.scene && presets[f.scene as keyof typeof presets],
-            f.status
-              ? kind === "consumable"
-                ? f.status === "active"
-                  ? "在用"
-                  : "已用完"
-                : f.status === "active"
-                  ? "服役中"
-                  : "已退役与出闲置"
-              : "",
-          ]
-            .filter(Boolean)
-            .join(" · ")}{" "}
-          ×
-        </button>
-      )}
       {kind === "instant" && (
         <Journal items={results} today={today} open={open} />
       )}
@@ -705,19 +496,12 @@ export function Grid({
       )}
       {results.length ? (
         kind !== "durable" ? null : (
-          <div className="gridHost">
-            <div className="gridlist">
-              {results.map((item, index) => (
-                <Card
-                  index={index}
-                  key={item.id}
-                  item={item}
-                  today={today}
-                  open={open}
-                />
-              ))}
-            </div>
-          </div>
+          <Gallery
+            items={results}
+            today={today}
+            open={open}
+            source={temporary ? "slice" : "home"}
+          />
         )
       ) : (
         <section className="empty">
