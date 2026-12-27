@@ -1,3 +1,11 @@
+import {
+  continuesValue,
+  follows,
+  bindValue,
+  receiptLayout,
+  type Field,
+} from "./receiptLayout";
+import { recommendPaymentTags } from "./tagRecommender";
 import { day, type QuickPreset } from "../domain/model";
 import { isPrivateOrderText } from "./orderScreenshotPrivacy";
 import type {
@@ -14,11 +22,7 @@ const orderHeader =
 const paymentMethod = /^(?:支付|付款)方式[:\s]*/;
 const merchant =
   /^(?:商户全称|商户名称|商家名称|收款商家|收款方|商家|店铺名称|店铺|商户)[:\s]*/;
-const merchantField = new RegExp(merchant.source + "$");
-const business =
-  /(?:公司|商行|商店|店|餐厅|食堂|饭堂|厨房|餐饮|茶饮|饭馆|咖啡|面馆|超市|便利|商场|出行|打车|地铁|公交|交通|出租车|奶茶|汉堡|快餐|小吃|烘焙)(?:\([^()]+\))?$/;
 const dish = /^(?:主菜品?|菜品(?:名称)?|商品名称)[:\s]*/;
-const dishField = new RegExp(dish.source + "$");
 const timestamp = /^(?:下单|付款|支付|交易|创建)时间[:\s]*/;
 
 // Resolve the document before selecting an amount or a merchant.
@@ -33,19 +37,11 @@ function receiptPage(
   // label nor its value is a page header. Keep later order evidence visible.
   const fields: string[] = [];
   let method: string | undefined;
-  for (let i = 0; i < texts.length; i++) {
-    const text = texts[i];
-    if (merchantField.test(texts[i - 1] ?? "")) continue;
+  for (const text of texts) {
     if (paymentMethod.test(text)) {
-      const inline = text.replace(paymentMethod, "");
-      const value = (inline || texts[i + 1] || "").match(wallet);
-      if (value) {
-        method = value[1];
-        if (!inline) i++;
-      }
-      continue;
-    }
-    fields.push(text);
+      const methodName = text.replace(paymentMethod, "").match(wallet);
+      if (methodName) method = methodName[1];
+    } else fields.push(text);
   }
   const takeout = fields.find((t) => delivery.test(t));
   if (takeout) return { channel: takeout.match(delivery)![1], takeout: true };
@@ -76,61 +72,148 @@ function receiptPage(
 
 // Refund fields are independent of the payment status and may follow the
 // total. Read masked rows here only for a veto, never for output values.
-const reversal = /退款|退回|退还|已退|部分退|全额退|原路返还/;
-const statusField =
-  /状态|(?:交易|支付|付款|订单|结算)(?:结果|处理中|中|成功|完成|已|未|失败|取消|关闭|撤销)|^(?:款项|资金|钱款|已|未|尚|待|等待|失败|取消|关闭|撤销|超时|不成功)/;
+const status = /^(?:当前|交易|支付|付款|订单|结算)?(?:状态|结果)/;
+const refund =
+  /^(?:商户|商家)?(?:(?:实际|累计|部分|全额|正在|已完成)?(?:退款|退回|退还)(?:金额|去向|状态|结果|成功|完成|中|至|到|已|申请|[:¥\d]|$)|已退)/;
 const unsettled =
   /处理中|(?:支付|付款|交易|结算)中|失败|关闭|取消|撤销|超时|未成功|未完成|未结算|未支付|未付款|不成功|(?:等待|待)(?:支付|付款|结算)/;
-const guidance =
-  /(?:退款|原路退回)(?:到账时间|金额|去向|申请)?(?:规则|说明|政策|入口|须知|帮助|指南|教程|流程|服务|问题)/g;
-const action =
-  /(?:如何|怎么|(?<!已)申请|查看|点击|发起|支持(?:七天无理由)?|可)(?:原路退回|退款)(?!成功|中|处理中|金额|已|到账|完成|结果|状态|[:¥\d])/g;
-const dishName =
-  /(?:面|饭|粥|汤|粉|饺|堡|套餐|沙拉|奶茶|拿铁|鸡腿|披萨|米线|馄饨)$/;
-
-// A merchant can be the actor of a refund. A wrapped dish label can
-// also be followed by a new field when OCR misses the dish itself.
-const refundField =
-  /^(?:已退|(?:实际|累计|部分|全额|正在|已完成)(?:退款|退回|退还)|(?:退款|退回|退还)(?:金额|去向|状态|结果|成功|完成|中|至|到|已|[:¥\d]|$))/;
-function isRefundField(text: string) {
-  return refundField.test(text.replace(merchant, "").replace(/\s/g, ""));
+const stateContext =
+  /状态|结果|(?:交易|支付|付款|订单|结算)(?:处理中|中|成功|完成|已|未|失败|取消|关闭|撤销)|^(?:已|未|尚|待|等待|失败|取消|关闭|撤销|超时|不成功)/;
+const evidence = /(?:部分|全额|实际|累计)退款|原路退[回还]|原路返还|退款到账/;
+const request =
+  /(?<!已)(?:如何|怎么|可|查看|申请|支持|点击|发起)(?:(?!退款).)*退款$/;
+const help = new RegExp(
+  "(?:规则|说明|政策|入口|须知|帮助|指南|教程|流程|服务|问题)$|^" +
+    request.source,
+);
+const refundEvent =
+  /已(?:申请|部分|全额)?退|退款(?:申请)?(?:成功|处理中|中|完成|已)/;
+const quantity = /(?<![×xX*])[×xX*]\s*\d+(?:$|\s|¥)/;
+const unit = /\s*(?:[×xX*]\s*\d+|¥\s*[\d.]+).*$/;
+function compact(text: string) {
+  return text.replace(/[\s\p{Cf}]/gu, "");
 }
 
-function vetoed(rows: OcrLine[]) {
-  const fields: string[] = [];
-  for (const [i, { text }] of rows.entries()) {
-    const value = text.replace(/[\s\p{Cf}]/gu, "");
-    const previous = rows[i - 1]?.text ?? "";
-    if (
-      business.test(value) ||
-      dishName.test(value.replace(/[×xX*¥].*$/, "")) ||
-      (!isRefundField(value) &&
-        (merchant.test(value) ||
-          dish.test(value) ||
-          (dishField.test(previous) && safeLabel(text))))
-    ) {
-      fields.push("");
-      continue;
-    }
-    // Join OCR fragments within a field, keeping adjacent facts separate
-    // so removing a help link cannot consume a later refund.
-    const last = fields[fields.length - 1] ?? "";
-    if (
-      /(?:状态:?|申请|原|未|待|已|原路|退)$/.test(last) ||
-      (/^(?:退款|原路退回)$/.test(last) && (last + value).match(guidance)) ||
-      (last.endsWith("申请退款") && /^(?:成功|处理中|中)$/.test(value))
-    ) {
-      fields[fields.length - 1] += value;
-    } else {
-      fields.push(value);
-    }
+const refundSlot = /^(?:退款|退回|退还)(?:金额|去向|状态|结果)/;
+
+// Terminal predicates are evidence even if OCR removes all spacing before
+// a trailing control. A topic alone (e.g. a refund label in a guide) is not.
+function confirmed(text: string) {
+  return (
+    (stateContext.test(text) && unsettled.test(text)) ||
+    refundEvent.test(text) ||
+    (refundSlot.test(text) && /[¥\d]/.test(text))
+  );
+}
+
+// Apply the same boundaries to geometric continuation and text-only
+// labels. A standalone fact must keep its own mask and its own role.
+function startsField(raw: string) {
+  const text = compact(raw);
+  return (
+    help.test(text) ||
+    refund.test(text) ||
+    evidence.test(text) ||
+    confirmed(text)
+  );
+}
+
+// A labelled value or counted line is content even when its name contains
+// a status phrase. A bare actor prefix, by contrast, can introduce a fact.
+function contentSlot({ key, value }: Field) {
+  const text = compact(key + value);
+  if (status.test(key) || refundSlot.test(text)) return false;
+  return (
+    quantity.test(text) ||
+    ((merchant.test(key) || dish.test(key)) && !refund.test(text))
+  );
+}
+
+// A status owns the following predicate even when it shares a box with
+// a trailing action. A bare guide or unrelated field is not a status value.
+function statusValue(key: string, raw: string) {
+  const value = compact(raw).replace(request, "");
+  return (
+    status.test(key) &&
+    (unsettled.test(value) ||
+      confirmed(value) ||
+      evidence.test(value) ||
+      refund.test(value))
+  );
+}
+
+// Build a read-only view for settlement only. Keep the original fields
+// intact so neither an individual veto nor a privacy boundary can be lost.
+function settlementRuns(fields: readonly Field[]) {
+  const runs = new Map<Field, string>();
+  let owner: Field | undefined;
+  let prior: Field | undefined;
+  let parts: string[] = [];
+  function close() {
+    if (owner && parts.length > 1) runs.set(owner, parts.join(""));
+    parts = [];
+    owner = undefined;
   }
-  return fields.some((field) => {
-    const evidence = field.replace(guidance, "").replace(action, "");
-    return (
-      reversal.test(evidence) ||
-      (statusField.test(evidence) && unsettled.test(evidence))
-    );
+  for (const f of fields) {
+    const word = compact(f.value);
+    const action = help.test(word) && !request.test(word);
+    const stop = f.guidance || contentSlot(f) || (f.key && !status.test(f.key));
+    if (stop || f.key || (prior && !continuesValue(prior, f))) close();
+    const openValue =
+      owner &&
+      status.test(owner.key) &&
+      (!/成功$/.test(owner.value) || /^\p{P}/u.test(word));
+    if (!stop && (!action || openValue)) {
+      owner ??= f;
+      parts.push(word);
+    }
+    if (action) close();
+    prior = f;
+  }
+  close();
+  return runs;
+}
+
+function vetoed(fields: Field[]) {
+  const runs = settlementRuns(fields);
+  return fields.some((field, i) => {
+    const { key, value } = field;
+    if (refundSlot.test(key) || statusValue(key, value)) return true;
+    if (contentSlot(field)) return false;
+    let text = compact(key + value);
+    if (refundEvent.test(text)) return true;
+    if (field.guidance && !refundSlot.test(text)) return false;
+    if (status.test(key)) text = text.replace(request, "");
+    const run = runs.get(field);
+    if (
+      run &&
+      (statusValue(key, run) ||
+        confirmed(run.replace(request, "")) ||
+        evidence.test(run.replace(request, "")))
+    )
+      return true;
+    if (confirmed(text)) return true;
+    if (help.test(text)) return false;
+    if (evidence.test(text)) return true;
+    if (/^(?:退款|原路退回)$/.test(text)) {
+      const previous = fields[i - 1];
+      if (
+        previous &&
+        continuesValue(previous, field) &&
+        help.test(compact(previous.value) + text)
+      )
+        return false;
+      const next = fields[i + 1];
+      if (
+        next &&
+        !next.key &&
+        continuesValue(field, next) &&
+        help.test(text + compact(next.value))
+      )
+        return false;
+    }
+    if (refund.test(text)) return true;
+    return status.test(key) && /^(?:退[款回还])/.test(value);
   });
 }
 
@@ -141,7 +224,7 @@ const totalLabel =
 const money = /^[-−]?\s*¥?\s*([\d,.]+)\s*元?$/;
 const debit = /^[-−]\s*¥?\s*([\d,.]+)\s*元?$/;
 const excluded =
-  /优惠|折扣|原价|退款|减免|立减|运费|余额|配送费|订单金额|商品金额|小计/;
+  /优惠|折扣|原价|减免|立减|运费|余额|配送费|订单金额|商品金额|小计/;
 // A detail can have trailing annotations. A count like "(2项)" alone
 // does not close the field and its amount may still wrap onto the next row.
 const inlineDetailAmount = /¥\s*[-−]?\s*\d|\d\.\d|\d\s*(?:元|$)/;
@@ -203,7 +286,7 @@ function settledAmount(clean: string[], takeout: boolean) {
 function safeLabel(text: string) {
   return (
     !isPrivateOrderText(text) &&
-    /^[\p{Script=Han}a-zA-Z·() ]{2,48}$/u.test(text) &&
+    /^[\p{L}·() ]{2,48}$/u.test(text) &&
     !/单号|编号|订单|支付|付款|配送|骑手|备注|收款人|收款方|转账|用户|详情|成功|状态|优惠|时间|金额|复制|联系|取餐|账号|客户|顾客|买家|商户|门牌/.test(
       text,
     )
@@ -211,36 +294,76 @@ function safeLabel(text: string) {
 }
 
 function scene(
-  text: string,
+  name: string | null,
+  storeName: string | null,
   time: string | undefined,
   takeout: boolean,
 ): [QuickPreset, string[]] {
-  if (/咖啡|拿铁|美式/.test(text)) return ["coffee", ["咖啡"]];
-  if (/打车|出行|公交|交通|地铁|出租车/.test(text))
-    return ["transport", ["交通"]];
-  if (/超市|便利|商场/.test(text)) return ["daily", ["商超"]];
-  if (takeout || /餐|食堂|饭|面馆|小吃|汉堡/.test(text)) {
-    const hour = Number(time?.slice(0, 2));
-    const preset =
-      hour < 10
-        ? "breakfast"
-        : hour < 15
-          ? "lunch"
-          : hour < 22
-            ? "dinner"
-            : "snack";
-    return [time ? preset : "other", takeout ? ["外卖", "餐饮"] : ["餐饮"]];
-  }
-  return ["other", []];
+  const tags = recommendPaymentTags({ name, storeName });
+  if (takeout && !tags.includes("餐饮")) tags.push("餐饮");
+  if (tags.length !== 1) return ["other", []];
+  const [tag] = tags;
+  if (tag === "咖啡") return ["coffee", tags];
+  if (tag === "交通") return ["transport", tags];
+  if (tag === "商超") return ["daily", tags];
+  const hour = Number(time?.slice(0, 2));
+  const meal =
+    hour < 10
+      ? "breakfast"
+      : hour < 15
+        ? "lunch"
+        : hour < 22
+          ? "dinner"
+          : "snack";
+  return [time ? meal : "other", takeout ? ["外卖", "餐饮"] : ["餐饮"]];
 }
+
+const head = new RegExp(
+  [merchant, dish, timestamp, status, totalLabel, paymentMethod]
+    .map((re) => re.source)
+    .join("|"),
+);
 
 export function parsePayment(
   rows: OcrLine[],
   blocked: ReadonlySet<OcrLine>,
   platformFact: PlatformFact,
 ): OrderScreenshotParseResult | null {
-  const rejected = vetoed(rows);
-  const clean = rows.map((row) => (blocked.has(row) ? "" : row.text));
+  const fields = receiptLayout(rows, blocked, {
+    head,
+    startsField,
+    action: (text) => help.test(text),
+    ownsValue: statusValue,
+  });
+  // Text-only OCR may put a label on its own line. A new settlement
+  // field always wins over an empty merchant or item slot.
+  for (let i = 0; i < fields.length; i++) {
+    const f = fields[i],
+      next = fields[i + 1];
+    if (
+      !next ||
+      next.key ||
+      f.value ||
+      !f.key ||
+      !follows(f, next) ||
+      (startsField(next.value) && !statusValue(f.key, next.value))
+    )
+      continue;
+    if (
+      merchant.test(f.key) ||
+      dish.test(f.key) ||
+      status.test(f.key) ||
+      timestamp.test(f.key) ||
+      paymentMethod.test(f.key)
+    ) {
+      bindValue(f, next.value, next.sources, next.masked);
+      fields.splice(i + 1, 1);
+    }
+  }
+  const rejected = vetoed(fields);
+  const clean = fields.map((f) =>
+    f.masked || f.zone === "footer" ? "" : [f.key, f.value].join(" ").trim(),
+  );
   const page = receiptPage(clean, platformFact, rejected);
   if (!page) return null;
   const { channel, takeout } = page;
@@ -258,17 +381,17 @@ export function parsePayment(
   let restricted = false;
   let timeRank = 0;
   for (const [index, text] of clean.entries()) {
-    if (blocked.has(rows[index])) restricted = true;
+    if (fields[index].masked) restricted = true;
     if (!text) continue;
     const next = clean[index + 1] ?? "";
-    const field = (pattern: RegExp) => text.replace(pattern, "").trim() || next;
+
     const rank = text.startsWith("创建")
       ? 1
       : text.startsWith(takeout ? "下单" : "付款")
         ? 3
         : 2;
     if (timestamp.test(text) && rank > timeRank) {
-      const value = field(timestamp);
+      const value = fields[index].value;
       const match = value.match(
         /^((?:19|20)\d\d)[年./-](\d\d?)[月./-](\d\d?)日?(?!\d)/,
       );
@@ -282,41 +405,53 @@ export function parsePayment(
           purchaseDate = date;
           timeRank = rank;
           occurredTime = undefined;
-          const time = (
-            value.slice(match[0].length).trim() ||
-            clean[index + (value === next ? 2 : 1)] ||
-            ""
-          ).match(/^([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/);
+          const time = (value.slice(match[0].length).trim() || next).match(
+            /^([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/,
+          );
           if (time) occurredTime = time[1].padStart(2, "0") + ":" + time[2];
         }
       }
     }
-    const labeled = merchant.test(text);
-    const candidate = labeled ? field(merchant) : text;
+    const { key, value, zone } = fields[index];
+    const explicit = merchant.test(key) && contentSlot(fields[index]);
+    const item = (dish.test(key) ? value : text).replace(unit, "").trim();
+    const counted = unit.test(text) || /^[×xX*¥]\s*\d/.test(next);
     if (
-      (labeled || (!storeName && !restricted)) &&
-      safeLabel(candidate) &&
-      business.test(candidate)
+      takeout &&
+      !name &&
+      !merchant.test(key) &&
+      !totalLabel.test(text) &&
+      (dish.test(key) || counted) &&
+      safeLabel(item) &&
+      (contentSlot(fields[index]) || !refund.test(compact(item))) &&
+      !excluded.test(item)
     ) {
+      name = item;
+      continue;
+    }
+    const candidate = explicit ? value : text;
+    // Require context for a free-standing heading. A cropped wallet may
+    // show a person's name where a business heading normally sits.
+    if (
+      (explicit ||
+        (!storeName &&
+          !restricted &&
+          zone === "hero" &&
+          !wallet.test(text) &&
+          !delivery.test(text) &&
+          !receiptHeader.test(text) &&
+          !counted &&
+          !refund.test(text) &&
+          !help.test(text))) &&
+      safeLabel(candidate) &&
+      (candidate.length >= 4 || /[a-z]/i.test(candidate))
+    )
       storeName = candidate;
-    }
-    if (takeout && !name) {
-      const dishText = (dish.test(text) ? field(dish) : text)
-        .replace(/\s*(?:[×xX*]\s*\d+|¥\s*[\d.]+).*$/, "")
-        .trim();
-      if (
-        safeLabel(dishText) &&
-        !isRefundField(dishText) &&
-        (dish.test(text) ||
-          (dishName.test(dishText) &&
-            (/[×xX*¥]/.test(text) || /^[×xX*¥]\s*\d/.test(next))))
-      )
-        name = dishText;
-    }
   }
   name ??= storeName;
   const [quickPreset, suggestedTags] = scene(
-    [name, storeName].join(" "),
+    name,
+    storeName,
     occurredTime,
     takeout,
   );
