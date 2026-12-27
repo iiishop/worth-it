@@ -1,0 +1,381 @@
+.earnings {
+  --cool: #70e3ff;
+  --land: 116px;
+  margin: 24px 0;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+}
+:root[data-theme="light"] .earnings {
+  --cool: var(--value);
+}
+.earnings-pair,
+.earnings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  flex-wrap: wrap;
+}
+.earnings .earnings-row {
+  width: 100%;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  border-radius: 6px;
+  min-height: 48px;
+}
+.earnings-row > :first-child {
+  flex: auto;
+}
+.earnings-row > svg {
+  color: var(--muted);
+}
+.earnings-meta {
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+.earnings-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  background: var(--cool);
+  border-radius: 50%;
+  margin-right: 6px;
+  vertical-align: 2px;
+}
+.earnings[data-working="false"] .earnings-dot {
+  animation: earnings-rest 3s ease-in-out infinite alternate;
+}
+.earnings-main {
+  font-size: clamp(2rem, 12cqi, 3rem);
+  font-weight: 720;
+  letter-spacing: -0.025em;
+  line-height: 1.24;
+  margin-top: 5px;
+}
+.earnings-money > span {
+  display: inline-block;
+  white-space: nowrap;
+}
+.earnings-main .earnings-symbol {
+  font-size: 0.62em;
+  color: var(--accent);
+  margin-right: 5px;
+}
+.earnings-digit {
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+.earnings-digit > span {
+  display: block;
+  position: relative;
+}
+.earnings-digit > span:before {
+  content: attr(data-previous);
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+}
+.earnings-work .earnings-row {
+  flex-wrap: nowrap;
+}
+.earnings-work .earnings-row > div {
+  flex: 1;
+}
+.earnings-row:has(.earnings-result) {
+  display: block;
+  position: relative;
+}
+.earnings-row:has(.earnings-result) > svg {
+  position: absolute;
+  right: 0;
+  bottom: 3px;
+}
+.earnings-result strong {
+  font-size: 1.25rem;
+}
+.earnings-result .earnings-pair > span {
+  color: var(--accent);
+}
+.earnings-result .earnings-meta {
+  padding-right: 20px;
+  margin-top: 6px;
+}
+.earnings-covered {
+  color: var(--cool);
+}
+.earnings-land {
+  position: relative;
+  height: var(--land);
+  overflow: hidden;
+  margin: 8px 0 14px;
+  background: radial-gradient(
+    ellipse 65% 88% at 72% 48%,
+    color-mix(in srgb, var(--brand) 24%, transparent),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 14%,
+    #000 82%,
+    transparent
+  );
+  color: var(--brand);
+}
+.earnings-land[data-covered="true"] {
+  color: var(--cool);
+}
+.earnings-sun {
+  position: absolute;
+  left: 72%;
+  top: 46%;
+  transform: translate(-50%, -50%);
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: linear-gradient(
+    155deg,
+    #fff 3%,
+    #e3efff 20%,
+    #86aaff 54%,
+    #5178e6 66%,
+    #bbdeff 95%
+  );
+  box-shadow: inset 1px 1px 2px #fff9;
+}
+.earnings-sun:before {
+  content: "";
+  position: absolute;
+  inset: -24px;
+  background: radial-gradient(
+    circle,
+    transparent 38px,
+    var(--line) 39px,
+    transparent 40px 45px,
+    var(--line) 46px,
+    transparent 47px 53px,
+    var(--line) 54px,
+    transparent 55px
+  );
+  opacity: 0.46;
+  border-radius: 50%;
+}
+.earnings-sea {
+  position: absolute;
+  inset: 0;
+  border-top: 2px solid currentColor;
+  background:
+    linear-gradient(transparent, var(--canvas) 64%),
+    repeating-radial-gradient(
+      ellipse 70% 9% at 72% 0,
+      transparent 0 44%,
+      color-mix(in srgb, currentColor 30%, transparent) 46%,
+      transparent 52%
+    ),
+    linear-gradient(
+      color-mix(in srgb, currentColor 26%, var(--canvas)),
+      var(--canvas)
+    );
+}
+.earnings-sea:before {
+  content: "";
+  position: absolute;
+  left: 59%;
+  width: 26%;
+  height: 60%;
+  background: repeating-linear-gradient(
+    transparent 0 6px,
+    var(--ink) 7px,
+    transparent 8px 10px
+  );
+  mask-image: radial-gradient(ellipse at 50% 0, #000, transparent 68%);
+}
+.earnings[data-live="true"] :is(.earnings-sea, .earnings-track i) {
+  transition: transform 0.28s cubic-bezier(0.23, 1, 0.32, 1);
+}
+.earnings-line {
+  position: absolute;
+  inset: 50% 0 auto;
+  height: 2px;
+  background: repeating-linear-gradient(
+    90deg,
+    var(--line) 0 3px,
+    transparent 3px 7px
+  );
+}
+.earnings-line:before {
+  content: "";
+  position: absolute;
+  top: -2px;
+  width: 6px;
+  height: 6px;
+  background: var(--accent);
+  border-radius: 50%;
+}
+.earnings-flash {
+  display: block;
+  height: 100%;
+}
+.earnings-flash:after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--cool);
+  box-shadow: 0 0 10px var(--cool);
+  animation: earnings-glow 0.28s 0.08s both;
+}
+.earnings-flash:before,
+.earnings-track span {
+  content: "";
+  display: block;
+  width: 24%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, var(--spark), transparent);
+  animation: earnings-sweep 0.42s linear both;
+}
+.earnings-flash i {
+  position: absolute;
+  top: 0;
+  left: 68%;
+  width: 2px;
+  height: 2px;
+  background: var(--ink);
+  animation: earnings-rise 0.56s both;
+}
+.earnings-flash i + i {
+  left: 72%;
+  top: -3px;
+}
+.earnings-flash i:last-child {
+  left: 77%;
+}
+.earnings-work {
+  margin-top: 22px;
+  padding: 18px 0 10px;
+  border-block: 1px solid var(--hairline);
+}
+.earnings-track {
+  height: 4px;
+  background: var(--hairline);
+  margin: 12px 0;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.earnings-track i {
+  display: block;
+  height: 100%;
+  transform-origin: left;
+  background: var(--brand);
+  overflow: hidden;
+}
+.earnings-track span {
+  animation-duration: 0.36s;
+}
+.earnings-work .earnings-meta {
+  margin-top: 5px;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.6em;
+}
+.earnings-days {
+  display: inline-block;
+}
+.earnings-mask {
+  margin-block: 22px;
+  color: var(--muted);
+}
+.earnings-empty {
+  background: radial-gradient(
+    ellipse at top left,
+    var(--halo-a),
+    transparent 70%
+  );
+  padding: 20px 12px;
+  border-radius: 24px;
+}
+.earnings-empty h2 {
+  font-weight: 700;
+  font-size: 1.4rem;
+  margin: 10px 0;
+}
+.earnings-empty p {
+  color: var(--muted);
+}
+.earnings-empty button {
+  background: var(--ui-action);
+  color: var(--on-brand);
+  padding-inline: 20px;
+  margin-top: 18px;
+}
+@keyframes earnings-rest {
+  to {
+    opacity: 0.45;
+  }
+}
+@keyframes earnings-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(430%);
+  }
+}
+@keyframes earnings-rise {
+  to {
+    transform: translateY(-8px);
+    opacity: 0;
+  }
+}
+@keyframes earnings-glow {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@media (max-width: 339px) {
+  .earnings {
+    --land: 92px;
+    margin: 16px 0;
+  }
+  .earnings-main {
+    font-size: 2rem;
+  }
+}
+@media (min-width: 340px) and (max-width: 379px) {
+  .earnings {
+    --land: 108px;
+  }
+}
+@media (min-width: 410px) {
+  .earnings {
+    --land: 124px;
+  }
+}
+@container (max-width: 14rem) {
+  .earnings-main {
+    font-size: 1.4rem;
+  }
+  .earnings-pair,
+  .earnings-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .earnings-row > svg {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .earnings *,
+  .earnings *:before {
+    animation: none !important;
+    transition: none !important;
+  }
+}
