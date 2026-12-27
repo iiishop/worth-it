@@ -1625,6 +1625,13 @@ html::after {
 }
 
 /* The dock and notices share one measured bottom inset. */
+/* A narrow Android window can retain a launcher gesture region extending
+   42dp above the reported navigation inset after a density change. */
+@media (max-width: 360px) {
+  html[data-platform="android"] :is(main, .receipts, .sheet:has(.quick)) {
+    --bottom: max(48px, calc(8px + env(safe-area-inset-bottom)));
+  }
+}
 main {
   padding-bottom: calc(var(--bottom) + var(--dock-height, 68px) + 76px);
 }

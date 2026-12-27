@@ -1,3 +1,4 @@
+import { Capacitor } from "@capacitor/core";
 import { Component, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { Home } from "./pages/Home";
@@ -21,6 +22,7 @@ class Boundary extends Component<{ children: ReactNode }> {
     );
   }
 }
+document.documentElement.dataset.platform = Capacitor.getPlatform();
 installBack();
 createRoot(document.getElementById("root")!).render(
   <Boundary>

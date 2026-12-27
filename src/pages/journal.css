@@ -360,7 +360,7 @@
     transition: transform 0.18s;
   }
 }
-@media (max-height: 560px) {
+@media (max-height: 560px), (max-width: 360px) and (max-height: 620px) {
   .sheet:has(.quick) .handle {
     display: none;
   }
@@ -419,7 +419,7 @@
     flex-basis: 100%;
   }
 }
-@media (max-height: 560px) {
+@media (max-height: 560px), (max-width: 360px) and (max-height: 620px) {
   .quick .readout {
     min-height: 48px;
   }

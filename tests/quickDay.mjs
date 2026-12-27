@@ -233,7 +233,50 @@ async function check(zone, stamp, date, time, width, price, light) {
     "meal, bonus, reload, mixed and restored draft passed",
   );
 }
+async function narrowAndroid(height) {
+  const page = await browser.newPage({
+    viewport: { width: 320, height },
+    hasTouch: true,
+    isMobile: true,
+    reducedMotion: "reduce",
+  });
+  page.setDefaultTimeout(5000);
+  await page.goto(url);
+  await page.evaluate(
+    () => (document.documentElement.dataset.platform = "android"),
+  );
+  await reveal(page);
+  const button = (name) =>
+    page.getByRole("button", { name, exact: true }).last();
+  await button("账本").click();
+  async function center(target) {
+    await target.waitFor();
+    const { x, y, width, height: h } = await target.boundingBox();
+    // On the 320 dpi AVD the launcher intercepted the bottom 42 CSS px
+    // inside the WebView after switching navigation modes.
+    assert(y >= 0 && y + h <= height - 42, JSON.stringify({ height, y, h }));
+    return [x + width / 2, y + h / 2];
+  }
+  await page.mouse.move(...(await center(page.locator(".dock .add"))));
+  await page.mouse.down();
+  await page.waitForTimeout(550);
+  await page.mouse.up();
+  await page.mouse.move(0, 0);
+  for (const key of ["早餐", "2", "0", "0"])
+    await page.touchscreen.tap(...(await center(button(key))));
+  assert.equal(await page.locator(".readout button").innerText(), "200");
+  await page.touchscreen.tap(...(await center(button("记一笔"))));
+  const meal = page.locator(".journal .entry").filter({ hasText: "早餐" });
+  await meal.first().waitFor();
+  assert.equal(await meal.count(), 1);
+  assert.match(await meal.innerText(), /200/);
+  const undo = page.locator(".island button").filter({ hasText: "撤销" });
+  await page.touchscreen.tap(...(await center(undo)));
+  await meal.waitFor({ state: "detached" });
+  await page.close();
+}
 try {
+  for (const height of [592, 568]) await narrowAndroid(height);
   for (const light of [false, true]) {
     const args = light
       ? ["Europe/London", "2026-04-07T16:30:00Z", "2026-04-08", "00:30"]
