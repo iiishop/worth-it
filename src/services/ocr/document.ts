@@ -252,6 +252,16 @@ export function analyzeDocument(
   const { unit, unitConflict } = documentUnit(rows, blocked);
   const conditional = conditionalRows(rows, masked);
   const bands = baselines(rows);
+  // A bare integer beside a dated heading is not a monetary cell.
+  // Remove it before vertical matching can attach a payment label.
+  const badges = new Set(
+    bands.flatMap((band) =>
+      band.some((r) => date.test(r.text)) &&
+      !band.some((r) => keyPattern.test(r.text))
+        ? band.filter((r) => /^\d+$/.test(r.text))
+        : [],
+    ),
+  );
   const table = itemRows(bands, unit);
   const itemCells = new Set(
     [...table].flatMap(([row, entry]) => [...entry.header, ...row]),
@@ -261,6 +271,7 @@ export function analyzeDocument(
   const cells = monetaryRows(
     rows,
     (r) =>
+      !badges.has(r) &&
       !itemCells.has(r) &&
       !conditional.has(r) &&
       (visible.has(r) || (!masked.has(r) && !!priceParts(r.text).digits)) &&
@@ -277,7 +288,6 @@ export function analyzeDocument(
       roleOf(c.text.match(keyPattern)?.[0] ?? ""),
     ),
   );
-  const principal = prominentQuote([...visible], cells);
   const completion = fields.filter(
     (f) =>
       !f.masked &&
@@ -287,7 +297,12 @@ export function analyzeDocument(
   const settled = completion.length > 0;
   // Occupancy is a property of the source boxes, not of the chosen
   // price. Losing bids and incomplete fields cannot become titles.
-  const consumed = new Set([...blocked, ...conditional, ...itemCells]);
+  const consumed = new Set([
+    ...blocked,
+    ...conditional,
+    ...badges,
+    ...itemCells,
+  ]);
   for (const row of visible) {
     const t = row.text;
     if (
@@ -319,17 +334,75 @@ export function analyzeDocument(
       (r) => r && visible.has(r) && counted.test(r.text),
     );
   };
-  const entries = cells.flatMap((cell) => {
-    const { text, sources } = cell;
-    const key = text.match(keyPattern)?.[0] ?? "";
-    if (!key && !visible.has(sources[0])) return [];
-    const role =
+  // An unknown key has no lexical role. The minus sign and the
+  // adjacent column or gross amount distinguish an adjustment from
+  // a wallet debit. Keep the original boxes and only parse the value.
+  const classified = cells.map((cell) => {
+    const key = cell.text.match(keyPattern)?.[0] ?? "";
+    const role: Role =
       singleItem && productPayment.test(key)
         ? "actual"
         : /^消费(?:金额|总额)$/.test(key) && !itemized
           ? "nominal"
           : roleOf(key);
-    const value = text.slice(key.length).replace(/^[:\s]+/, "");
+    return { ...cell, key, role };
+  });
+  const principal = prominentQuote([...visible], classified);
+  const gross = classified.filter((c) => c.role === "original");
+  const hasGross =
+    gross.length > 0 ||
+    (table.size > 0 && classified.some((c) => c.role === "total"));
+  // A wallet's standalone signed posting can accompany a separate
+  // saving, or a payment timestamp and an order amount. Neither a
+  // timestamp by itself nor a difference between prices is a debit.
+  const walletContext =
+    gross.length === 1 &&
+    /^(?:订单|消费)(?:金额|总额)$/.test(gross[0].key) &&
+    (classified.some((c) => c.role === "benefit") ||
+      fields.some(
+        (f) => !f.masked && /^(?:付款|支付)(?:时间|日期)/.test(f.key),
+      ));
+  const entries = classified.flatMap((cell, index) => {
+    const { text, key } = cell;
+    let { role, sources } = cell;
+    if (!key && !visible.has(sources[0])) return [];
+    let value = text.slice(key.length).replace(/^[:\s]+/, "");
+    const sign = value.search(/[-−]/);
+    if (
+      !detached.has(sources[0]) &&
+      (!key || (role === "success" && sources.length > 1)) &&
+      sign >= 0
+    ) {
+      const prefix = value.slice(0, sign).trim();
+      const inline =
+        /^\p{L}+[:：]?$/u.test(prefix) && !isCurrencyMarker(prefix);
+      const pair =
+        !inline &&
+        !key &&
+        [classified[index - 1], classified[index + 1]].find(
+          (peer) =>
+            peer &&
+            peer.role === "unlabelled" &&
+            visible.has(peer.sources[0]) &&
+            sameBaseline(peer.sources[0], sources[0]) &&
+            /^\p{L}+[:：]?$/u.test(peer.text) &&
+            !isCurrencyMarker(peer.text),
+        );
+      const numeric = inline ? value.slice(sign) : value;
+      // Only a separate, signed currency posting may compete in this
+      // context. A dated subtotal and a plain reduction are insufficient.
+      const walletPosting =
+        walletContext &&
+        /^[-−]\s*(?:[A-Z]{3}|(?:[A-Z]{2})?\p{Sc})/iu.test(numeric);
+      if (
+        priceParts(numeric).digits &&
+        (inline || pair || (hasGross && !walletPosting))
+      ) {
+        role = "benefit";
+        value = numeric;
+        if (pair) sources = [...pair.sources, ...sources];
+      }
+    }
     const match = value.match(amount);
     const parts = fieldAmount(value, role, !!unit, match);
     const raw =
@@ -343,13 +416,15 @@ export function analyzeDocument(
     const cents = toFen(raw);
     const negative =
       /^[-−]/.test(value) || /[-−]\s*$/.test(value.slice(0, match?.index));
-    const signed = (!key || role === "success") && debit.test(value);
+    const signed =
+      (role === "unlabelled" || role === "success") && debit.test(value);
     const free =
       !key && !parts.markers.length && !match && !/^\d+\.\d\d$/.test(text);
     if (key || parts.digits) for (const row of sources) consumed.add(row);
-    let rank = !key && cell === principal ? 2 : tier[role];
-    if (!key && open && sameBaseline(open, sources[0])) return [];
-    if (!key) {
+    let rank = role === "unlabelled" && cell === principal ? 2 : tier[role];
+    if (role === "unlabelled" && open && sameBaseline(open, sources[0]))
+      return [];
+    if (role === "unlabelled") {
       if (
         detached.has(sources[0]) ||
         (signed && protectedTail.has(sources[0])) ||
@@ -431,8 +506,13 @@ export function analyzeDocument(
       e.rank > 0 &&
       (e.signed || ["actual", "nominal", "basket", "success"].includes(e.role)),
   );
+  const adjustmentOnly =
+    !charge &&
+    observations.some((o) => o.role === "benefit") &&
+    !observations.some((o) => o.role === "total") &&
+    !entries.some((e) => e.rank && e.cents === undefined);
   const paymentProof =
-    settled ||
+    (settled && !adjustmentOnly) ||
     observations.some(
       (e) =>
         e.rank > 0 &&
@@ -525,7 +605,7 @@ export function analyzeDocument(
     consumed,
     observations,
     orderTotal,
-    settled,
+    settled: settled && !adjustmentOnly,
     charge,
     rejected,
     purchasePriceCents,

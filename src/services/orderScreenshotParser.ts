@@ -310,7 +310,7 @@ function pageRows(input: OcrResult) {
     input.lines
       .filter(screenContent)
       .map(({ text, box }, i) => ({
-        text: financialLabel(text.trim())
+        text: financialLabel(text.trim().replace(/\u3000/g, "  "))
           .split("…")
           .map((t) => t.normalize("NFKC"))
           .join("…")

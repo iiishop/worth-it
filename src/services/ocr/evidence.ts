@@ -174,6 +174,7 @@ export function annotate(
         if (
           paid !== gross.cents &&
           saving &&
+          !saving.sources.some((r) => /[-−]/.test(r.text)) &&
           saving.cents > gross.cents + (fee?.cents ?? 0)
         ) {
           delete evidence.discountCents;

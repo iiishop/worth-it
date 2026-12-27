@@ -1,4 +1,4 @@
-import { entities as extractEntities } from "./ocr/entities";
+import { businessValue, entities as extractEntities } from "./ocr/entities";
 import { annotate } from "./ocr/evidence";
 import { analyzeDocument, debit } from "./ocr/document";
 import {
@@ -35,7 +35,7 @@ const methodName = /^(?:\p{L}+支付|支付\p{L}+|\p{L}+钱包)$/u;
 const receiptHeader =
   /^receipt\b|^(?:电子小票|付款回单|消费明细|消费凭证|交易凭证|账单详情|(?:支付|付款)凭证|支付成功|付款成功|交易(?:成功|完成|详情))/i;
 const orderHeader =
-  /^(?:order\b|订单详情|订单信息|订单记录|商品详情|商品信息|下单时间|拼单时间|已收货|待发货)/i;
+  /^(?:order\b|(?:我的|个人)?(?:订单(?:详情|信息|记录|明细|列表|$)|(?:购物|购货|购买)(?:记录|明细|清单|详情))|商品详情|商品信息|下单时间|拼单时间|已收货|待发货)/i;
 const paymentMethod = /^(?:支付|付款)方式[:\s]*/;
 const dish = /^(?:主菜品?|菜品(?:名称)?|商品名称)[:\s]*/;
 // Projection metadata only. No price, date or status is selected here.
@@ -333,6 +333,10 @@ export function safeLabel(text: string) {
   );
 }
 
+function safeBusiness(text: string) {
+  return safeLabel(text) && businessValue(text);
+}
+
 function scene(
   name: string | null,
   storeName: string | null,
@@ -434,9 +438,21 @@ export function readDocument(
   }
   const explicitStore = fields.find(
     (f) =>
-      !f.masked && merchant.test(f.key) && contentSlot(f) && safeLabel(f.value),
+      !f.masked &&
+      merchant.test(f.key) &&
+      contentSlot(f) &&
+      safeBusiness(f.value),
   );
-  const layout = extractEntities(document, blocked, safeLabel, explicitStore);
+  const layout = extractEntities(
+    document,
+    blocked,
+    safeBusiness,
+    explicitStore,
+    {
+      order: clean.some((t) => orderHeader.test(t)),
+      receipt: clean.some((t) => receiptHeader.test(t)),
+    },
+  );
   const merchantName = layout.merchant?.value;
   return {
     document,
@@ -506,6 +522,7 @@ export function projectReceipt(
       (explicit ||
         (!storeName &&
           !restricted &&
+          !layout.reservedMerchant &&
           !fields[index].sources.some((r) => document.consumed.has(r)) &&
           (zone === "hero" ||
             (zone === "detail" &&
@@ -519,7 +536,7 @@ export function projectReceipt(
           !counted &&
           !refund.test(text) &&
           !help.test(text))) &&
-      safeLabel(candidate) &&
+      safeBusiness(candidate) &&
       (explicit
         ? document.purchasePriceCents != null ||
           (document.settled &&
