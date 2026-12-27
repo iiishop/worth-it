@@ -8,8 +8,14 @@ public class OcrTilesTest {
         float dense = PaddleOcr.proposalScore(80, 20, 4, .8f);
         float sparse = PaddleOcr.proposalScore(40, 20, 4, .8f);
         assertEquals(.8f, dense, .001f);
-        assertEquals(.4f, sparse, .001f);
+        assertEquals(.3f, sparse, .001f);
         assertEquals(sparse, PaddleOcr.proposalScore(160, 40, 8, .8f), .001f);
+    }
+
+    @Test public void twoUncertainSignalsRequireAnotherRead() {
+        // Product exceeds one half, but the two errors can be disjoint.
+        assertEquals(.45f, PaddleOcr.proposalScore(70, 10, 10, .75f), .001f);
+        assertEquals(0f, PaddleOcr.proposalScore(20, 10, 10, .6f), .001f);
     }
 
     @Test public void overlappingTilesHaveExactlyOneOwnerForEachPixel() {

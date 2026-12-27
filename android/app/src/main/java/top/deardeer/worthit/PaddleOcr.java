@@ -130,7 +130,10 @@ final class PaddleOcr {
         }
     }
     static float proposalScore(float mass, int width, int height, float recognition) {
-        return recognition * mass / (width * height);
+        // Detection and recognition share the same pixels. Without assuming
+        // independence, subtract both error budgets from full support.
+        float support = mass / (width * height);
+        return Math.max(0f, support + recognition - 1f);
     }
 
     // DB probability map -> 8-connected components. Expand the shrunken
@@ -210,7 +213,7 @@ final class PaddleOcr {
                 Bitmap inner = Bitmap.createBitmap(src, x, y, right - x, bottom - y);
                 try {
                     Word second = direction == 0 ? read(inner) : rotated(inner, direction * 90);
-                    if (!second.text.equals(word.text) && second.confidence < WORD_THRESHOLD)
+                    if (!second.text.equals(word.text) || second.confidence < WORD_THRESHOLD)
                         continue;
                 } finally {
                     if (inner != src) inner.recycle();
