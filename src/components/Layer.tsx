@@ -71,7 +71,7 @@ export function Layer({
     active: boolean;
   } | null>(null);
   const sheet = !detail;
-  useDetailFlight(panel, detail, quiet, onEntered);
+  useDetailFlight(panel, detail, quiet, y, onEntered);
   useBack(close, present);
   useLayoutEffect(() => {
     if (!present) return;

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
-import { usePresence } from "motion/react";
+import { usePresence, type MotionValue } from "motion/react";
 import { cardExpandSpring } from "../theme/motion";
 import "./detailFlight.css";
 
@@ -32,7 +32,7 @@ function sourceFor(panel: HTMLElement) {
   return card?.querySelector<HTMLElement>('[data-anchor="surface"]') ?? card;
 }
 
-type Draw = (p: number) => void;
+type Draw = (p: number, lift: number) => void;
 function pair(
   from: HTMLElement,
   to: HTMLElement,
@@ -107,15 +107,15 @@ function pair(
     for (const key of ["transform", "radius", "media", "alpha"])
       to.style.removeProperty("--flight-" + key);
   });
-  return (p) => {
+  return (p, lift) => {
     const x = mix(a.x, b.x, p),
-      y = mix(a.y, b.y, p);
+      y = mix(a.y, b.y - lift, p);
     const sx = photo ? mix(a.width / b.width, 1, p) : mix(ratio, 1, p);
     stack?.style.setProperty("--flight-clearance", clearance * (1 - p) + "px");
     const sy = photo ? mix(a.height / b.height, 1, p) : sx;
     to.style.setProperty(
       "--flight-transform",
-      `translate3d(${x - b.x}px,${y - b.y}px,0) scale(${sx},${sy})`,
+      `translate3d(${x - b.x}px,${y - b.y + lift}px,0) scale(${sx},${sy})`,
     );
     if (photo) {
       const r = mix(radius, targetRadius, p);
@@ -197,15 +197,15 @@ function prepare(panel: HTMLElement, source: HTMLElement) {
   layer.prepend(shell);
   panel.dataset.flight = "";
   return {
-    draw(p: number, header: number, extras: number) {
+    draw(p: number, header: number, extras: number, lift: number) {
       const w = mix(a.width, b.width, p),
         h = mix(a.height, b.height, p);
-      shell.style.transform = `translate3d(${mix(a.x, b.x, p)}px,${mix(a.y, b.y, p)}px,0) scale(${w / b.width},${h / b.height})`;
+      shell.style.transform = `translate3d(${mix(a.x, b.x, p)}px,${mix(a.y, b.y - lift, p)}px,0) scale(${w / b.width},${h / b.height})`;
       shell.style.borderRadius = `${(radius * (1 - p) * b.width) / w}px / ${(radius * (1 - p) * b.height) / h}px`;
       if (card)
         shell.style.setProperty("--card-tint", String(1 - clamp(p * 3)));
       else shell.style.opacity = String(clamp(p * 3));
-      for (const track of tracks) track(p);
+      for (const track of tracks) track(p, lift);
       panel.style.setProperty("--header", String(header));
       panel.style.setProperty("--extras", String(extras));
     },
@@ -223,6 +223,7 @@ export function useDetailFlight(
   ref: RefObject<HTMLElement | null>,
   enabled: boolean,
   quiet: boolean,
+  drag: MotionValue<number>,
   onEntered?: () => void,
 ) {
   const [present, remove] = usePresence(enabled);
@@ -239,11 +240,20 @@ export function useDetailFlight(
       layer = panel.parentElement!;
     const main = document.querySelector("main")!;
     const source = sourceFor(panel);
-    if (present && progress.current.value === 1) return;
+    if (
+      present &&
+      progress.current.value === 1 &&
+      progress.current.extras === 1 &&
+      !drag.get()
+    )
+      return;
     const shared =
       !quiet && source && visible(source.getBoundingClientRect())
         ? prepare(panel, source)
         : null;
+    // AnimatePresence can revive the very same panel during a pull-back.
+    // Bring the drag offset home on the same clock as the measured anchors.
+    const offset = present ? drag.get() : 0;
     const start = progress.current;
     const delay = present ? 0 : 40 * start.extras;
     const duration = quiet ? 80 : shared ? 320 + delay : 120;
@@ -275,8 +285,10 @@ export function useDetailFlight(
       const header = fade(start.header, 30),
         extras = fade(start.extras, 70);
       progress.current = { value, header, extras };
+      const lift = offset * step;
+      if (offset) drag.set(offset - lift);
       if (shared) {
-        shared.draw(value, header, extras);
+        shared.draw(value, header, extras, lift);
         main.style.opacity = String(1 - 0.6 * value);
       } else {
         layer.style.opacity = String(value);
@@ -293,5 +305,5 @@ export function useDetailFlight(
     }
     draw(time);
     return clear;
-  }, [enabled, ref, present, quiet]);
+  }, [enabled, ref, present, quiet, drag]);
 }
