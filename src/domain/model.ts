@@ -51,6 +51,7 @@ const preset = z.enum([
 ]);
 export type QuickPreset = z.infer<typeof preset>;
 const common = {
+  potBalanceId: z.string().trim().min(1).optional(),
   ...lockedFields,
   itemKind: z.enum(["durable", "consumable", "instant"]).default("durable"),
   isReceivedGift: z.boolean().default(false).optional(),
@@ -110,6 +111,7 @@ export const itemSchema = z
       status: z.literal("sold"),
       soldDate: day,
       resalePrice: money.optional(),
+      resalePotId: z.string().trim().min(1).optional(),
       resaleCurrency: currency.optional(),
       priorResaleRates: z.partialRecord(currency, decimal).optional(),
       resaleFxRateToBase: z

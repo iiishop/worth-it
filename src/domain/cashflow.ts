@@ -14,6 +14,7 @@ const id = z
   .min(1)
   .refine((s) => !!s.trim());
 const fields = {
+  potBalanceId: z.string().trim().min(1).optional(),
   ...lockedFields,
   id,
   ownerId: id,
@@ -51,6 +52,7 @@ export const cashFlowSchema = z
     z.strictObject({
       ...fields,
       direction: z.literal("non_living_outflow"),
+      feeForTransferId: id.optional(),
       category: z.enum([
         "investment_loss",
         "transfer_out",

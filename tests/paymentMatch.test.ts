@@ -1,0 +1,156 @@
+import { expect, it } from "vitest";
+import { parseOrderScreenshot } from "../src/services/orderScreenshotParser";
+import type { PaymentContext } from "../src/services/paymentMatch";
+
+function context(...types: ("debit" | "credit" | "ewallet")[]): PaymentContext {
+  const accounts = types.map((type, i) => ({
+    id: String(i),
+    type,
+    name: type === "ewallet" ? "微信零钱" : "合成银行",
+    last4: type === "ewallet" ? undefined : "0318",
+    themeToken: "metal",
+    isDefault: false,
+    archived: false,
+    order: i,
+  }));
+  const pots = accounts.map(({ id }, order) => ({
+    id,
+    accountId: id,
+    name: "主余额",
+    defaultApyBps: 0,
+    interestMode: "none" as const,
+    isPrimary: true,
+    order,
+  }));
+  const balances = pots.map(({ id }) => ({
+    id: "slot" + id,
+    potId: id,
+    currency: "CNY" as const,
+    balanceCents: 1000,
+    updatedAt: 0,
+  }));
+  return { accounts, pots, balances, currency: "CNY" };
+}
+function candidates(value: string, ctx = context("debit", "ewallet")) {
+  const lines = value.split("\n").map((text, i) => ({
+    text,
+    box: { x: 0.1, y: 0.2 + i * 0.2, width: 0.8, height: 0.04 },
+  }));
+  return parseOrderScreenshot(
+    { lines, imageLabels: [], imageWidth: 800, imageHeight: 1200 },
+    ctx,
+  ).paymentCandidates;
+}
+it.each([
+  "付款方式：储蓄卡尾号0318",
+  "付款方式：微信支付（储蓄卡尾号0318）",
+  "付款方式：微信支付（储蓄卡尾号0318）\n收货手机尾号6751",
+  "付款方式：微信支付（招商银行储蓄卡尾号0318）",
+  "付款方式：微信支付（招商银行储蓄卡（尾号0318））",
+  "付款方式：微信支付（尾号0318）",
+  "微信支付（储蓄卡尾号0318）\n收货手机尾号6751",
+  "尾号0318的储蓄卡",
+  "付款方式：尾号0318（储蓄卡）",
+  "付款方式：微信支付（储蓄卡尾号0318） 收货手机尾号6751",
+  "付款方式：储蓄卡尾号0318\n办信用卡立减20元",
+  "储蓄卡尾号0318\n办信用卡立减20元",
+  "扣款 账户：云闪付（借记卡尾号 • ０３１８\n尾号6751",
+  "支付渠道 Apple Pay - 招行 尾号为 0318）",
+  "付款方式：\n储蓄卡尾号 *0318",
+  "微信支付 尾号：0318",
+  "付款方式：尾号0318\n账户余额 ¥500",
+  "储蓄卡尾号0318\n账户余额 ¥500",
+])("selects the local funding card in %s", (s) =>
+  expect(candidates(s)).toEqual(["slot0"]),
+);
+it.each([
+  "收货手机尾号0318",
+  "尾号0318的手机号",
+  "尾号0318的订单",
+  "收货手机 尾号0318",
+  "订单号：尾号0318",
+  "付款方式：微信支付 收货手机尾号0318",
+  "付款方式：微信支付（尾号0318的手机号）",
+  "支付宝订单尾号0318",
+  "银行客服电话尾号0318",
+  "会员卡尾号0318",
+  "尾号0318的快递",
+  "尾号0318的任意词",
+  "尾号0318 手机",
+  "尾号0318 的订单",
+  "订单尾号0318（储蓄卡）",
+  "银行卡尾号03189",
+  "收件人银行尾号0318",
+  "付款方式：微信支付\n尾号0318",
+  "微信支付",
+  "支付宝",
+  "账户余额 ¥500",
+  "微信支付零钱 信用卡尾号0318",
+  "信用卡尾号0318 微信支付零钱",
+  "付款方式：微信支付（零钱）+ 储蓄卡尾号0318",
+  "微信支付零钱 储蓄卡尾号0318",
+  "储蓄卡尾号0318 微信支付零钱",
+  "付款方式：储蓄卡 + 微信支付零钱",
+  "微信支付零钱 支付宝余额",
+  "微信支付（零钱）\n支付宝余额",
+  "储蓄卡尾号0318\n信用卡尾号0318",
+  "储蓄卡尾号0318\n借记卡尾号1234",
+  "储蓄卡尾号0318 尾号1234",
+])("declines unrelated or conflicting evidence in %s", (s) =>
+  expect(candidates(s)).toEqual([]),
+);
+it.each([
+  "微信支付（零钱）",
+  "微信支付 零钱",
+  "付款方式：微信支付（零钱） 收货手机尾号0318",
+])("identifies an explicit wallet in %s", (s) =>
+  expect(candidates(s)).toEqual(["slot1"]),
+);
+it("keeps type evidence local and exposes all matching IDs", () => {
+  const ctx = context("credit", "debit", "debit");
+  expect(candidates("付款方式：支付宝（招行信用卡尾号0318）", ctx)).toEqual([
+    "slot0",
+  ]);
+  expect(candidates("京东支付·贷记卡尾号·0318", ctx)).toEqual(["slot0"]);
+  expect(candidates("招行储蓄卡尾号0318\n工行储蓄卡尾号0318", ctx)).toEqual([
+    "slot1",
+    "slot2",
+  ]);
+  expect(candidates("尾号0318\n办信用卡立减20元", ctx)).toEqual([
+    "slot0",
+    "slot1",
+    "slot2",
+  ]);
+});
+it("keeps split labels attached to their own fields on a baseline", () => {
+  const ctx = context("debit", "credit", "ewallet");
+  expect(
+    candidates("微信支付（储蓄卡 尾号 0318） 收货手机 尾号 6751", ctx),
+  ).toEqual(["slot0"]);
+  expect(candidates("信用卡 尾号 0318 储蓄卡 尾号 0318", ctx)).toEqual([]);
+  expect(candidates("付款方式：储蓄卡 微信支付 零钱", ctx)).toEqual([]);
+  expect(candidates("付款方式：微信支付 零钱 储蓄卡", ctx)).toEqual([]);
+  expect(candidates("微信支付零钱 信用卡 尾号 0318", ctx)).toEqual([]);
+  expect(candidates("微信支付(零钱) 储蓄卡 尾号 0318", ctx)).toEqual([]);
+  expect(candidates("付款方式：微信支付（收货手机 尾号 0318）", ctx)).toEqual(
+    [],
+  );
+  expect(candidates("微信支付（尾号 0318 的手机号）", ctx)).toEqual([]);
+  expect(
+    candidates("付款方式：微信支付（招商银行 储蓄卡 尾号 0318）", ctx),
+  ).toEqual(["slot0"]);
+});
+it("uses local digits and wallet providers regardless of the example number", () => {
+  const ctx = context("debit", "ewallet");
+  ctx.accounts[0].last4 = "9207";
+  ctx.accounts[1].name = "支付宝";
+  expect(candidates("支付宝余额", ctx)).toEqual(["slot1"]);
+  expect(candidates("支付方式：支付宝（招行借记卡尾号 9207）", ctx)).toEqual([
+    "slot0",
+  ]);
+  expect(
+    candidates("付款方式：支付宝（尾号9207 的订单） 收货手机尾号1111", ctx),
+  ).toEqual([]);
+  expect(candidates("支付宝（尾号92 07）", ctx)).toEqual([]);
+  expect(candidates("付款方式：储蓄卡尾号**** + 支付宝余额", ctx)).toEqual([]);
+});

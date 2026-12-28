@@ -450,6 +450,7 @@ export function validate(
     priorRates: existing.purchase?.priorRates,
     baseCurrency: d.base?.baseCurrency ?? d.baseCurrency,
     itemKind: d.kind,
+    potBalanceId: durable && d.gift ? undefined : d.base?.potBalanceId,
     isReceivedGift: durable && d.gift,
     giftFrom: durable && d.gift ? d.from.trim() || undefined : undefined,
     quantity:
@@ -486,6 +487,8 @@ export function validate(
           soldDate: d.end,
           resalePrice: d.unknown ? undefined : refund,
           resaleCurrency: d.resaleCurrency,
+          resalePotId:
+            d.base?.status === "sold" ? d.base.resalePotId : undefined,
           priorResaleRates: d.unknown
             ? undefined
             : existing.sale?.priorResaleRates,
@@ -577,6 +580,7 @@ export function commit(
 }
 type ScanKey = "name" | "paid" | "date" | "category" | "channel" | "image";
 type Scan = {
+  paymentCandidates?: string[];
   orderTotalCents?: number;
   payment?: boolean;
   suggestedTags?: string[];
@@ -653,6 +657,7 @@ export function applyScan(
       currency === "CNY" && result.priceCurrency === currency
         ? result.orderTotalCents
         : undefined,
+    paymentCandidates: result.paymentCandidates,
     payment: !!result.itemKind,
     suggestedTags: result.suggestedTags,
     fields,

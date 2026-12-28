@@ -17,6 +17,11 @@ test("Preview uses the validated original, never the file modification time", as
     holdings,
     netWorthSnapshots,
     fxCache,
+    accounts,
+    pots,
+    potBalances,
+    transfers,
+    adjustments,
     engine,
     ...v1
   } = JSON.parse(raw);
