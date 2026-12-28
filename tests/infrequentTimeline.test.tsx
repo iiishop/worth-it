@@ -65,8 +65,9 @@ function click(name: string) {
   flushSync(() => button(name).click());
 }
 
-it("shows every touched period and the open union before confirmation, cancels cleanly and reopens", () => {
+it("shows only intersections across rows, cancels cleanly and reopens with a fresh ID", () => {
   const confirm = vi.fn();
+  const ids: string[] = [];
   function Harness() {
     const [edit, setEdit] = useState<InfrequentPeriod | null>(null);
     return edit ? (
@@ -80,7 +81,10 @@ it("shows every touched period and the open union before confirmation, cancels c
     ) : (
       <InfrequentTimeline
         {...context}
-        onAdd={() => setEdit(draft)}
+        onAdd={(id) => {
+          ids.push(id);
+          setEdit({ ...draft, id });
+        }}
         onEdit={setEdit}
         onResume={confirm}
       />
@@ -94,20 +98,23 @@ it("shows every touched period and the open union before confirmation, cancels c
   click("补录时段");
   expect(
     Array.from(host.querySelectorAll("li"), (el) => el.textContent),
-  ).toEqual([
-    "2026-01-02 至 2026-01-05 · 完全暂停",
-    "2026-01-12 至今 · 快速指数",
-  ]);
-  expect(host.textContent).toContain("合并后 · 2026-01-02 至今 · 双曲对数");
+  ).toEqual(["2026-01-05 · 完全暂停", "2026-01-12 · 快速指数"]);
+  expect(host.textContent).toContain(
+    "本次选区 · 2026-01-05 至 2026-01-12 · 双曲对数",
+  );
   click("完全暂停");
-  expect(host.textContent).toContain("19 天 · 计入 0.0 天");
+  expect(host.textContent).toContain("8 天 · 计入 0.0 天");
   click("取消");
   expect(host.textContent).toBe(original);
   expect(confirm).not.toHaveBeenCalled();
   click("补录时段");
-  click("合并并保存");
+  expect(ids[1]).toBeTruthy();
+  expect(ids[1]).not.toBe(ids[0]);
+  expect(host.textContent).not.toContain("合并");
+  click("保存");
   expect(confirm).toHaveBeenCalledExactlyOnceWith(
-    previewPeriod(history, draft).periods,
+    previewPeriod(history, { ...draft, id: ids[1] }).periods,
+    history,
   );
 });
 
@@ -180,7 +187,7 @@ it.each(["", "2025-12-31", "2026-01-13"])(
     render(<InfrequentPreview {...props} draft={{ ...draft, startDate }} />);
     expect(host.querySelector('[role="alert"]')).toBeTruthy();
     expect(button("保存").disabled).toBe(true);
-    expect(host.textContent).not.toContain("合并后");
+    expect(host.textContent).not.toContain("修改后");
     click("保存");
     expect(onConfirm).not.toHaveBeenCalled();
   },
@@ -209,7 +216,7 @@ it("keeps a one-day pause visible over years and freezes the timeline on disposa
   expect(host.textContent).not.toMatch(/恢复常用|至今|目标/);
 });
 
-it("editing a period excludes itself and leaves adjacent history alone", () => {
+it("editing a period reports the covered dates and leaves adjacent history alone", () => {
   const onConfirm = vi.fn();
   const edited = { ...a, endDate: "2026-01-11" };
   render(
@@ -223,5 +230,142 @@ it("editing a period excludes itself and leaves adjacent history alone", () => {
   );
   expect(host.textContent).not.toContain("合并");
   click("保存");
-  expect(onConfirm).toHaveBeenCalledExactlyOnceWith([edited, b]);
+  expect(onConfirm).toHaveBeenCalledExactlyOnceWith([edited, b], history);
+});
+
+const january = { ...observation, today: "2026-01-30", netCents: 29000 };
+const pause: InfrequentPeriod = {
+  id: "patch",
+  startDate: "2026-01-10",
+  endDate: "2026-01-12",
+  mode: "pause",
+};
+
+it("keeps the legacy 29 elapsed days and includes all three selected dates", () => {
+  render(
+    <InfrequentPreview
+      {...context}
+      observation={january}
+      history={[]}
+      draft={pause}
+      onChange={vi.fn()}
+      onCancel={vi.fn()}
+      onConfirm={vi.fn()}
+    />,
+  );
+  expect(host.textContent).toContain("有效 29.0 天 · 自然 29 天");
+  expect(host.textContent).toContain("日均 ¥10.00/天");
+  expect(host.textContent).toContain("3 天 · 计入 0.0 天");
+  expect(host.textContent).toContain("有效 26.0 天 · 自然 29 天");
+});
+
+it.each(["2026-01-31", null])(
+  "preserves daily weights, split IDs, curve origin and undo snapshot for end %s",
+  (endDate) => {
+    const input = { ...january, today: "2026-02-01" };
+    const original: InfrequentPeriod = {
+      id: "old",
+      startDate: january.purchaseDate,
+      endDate,
+      mode: "log",
+      scaleDays: 17,
+    };
+    const rows = [{ ...original }];
+    const confirm = vi.fn();
+    render(
+      <InfrequentPreview
+        {...context}
+        observation={input}
+        history={rows}
+        draft={pause}
+        onConfirm={confirm}
+        onCancel={vi.fn()}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(host.querySelector("li")?.textContent).toBe(
+      "2026-01-10 至 2026-01-12 · 双曲对数",
+    );
+    click("保存");
+    const [after, undo] = confirm.mock.calls[0] as [
+      InfrequentPeriod[],
+      InfrequentPeriod[],
+    ];
+    expect(after).toEqual(previewPeriod(rows, pause).periods);
+    expect(after[2]).toMatchObject({
+      startDate: "2026-01-13",
+      curveStartDate: original.startDate,
+      endDate,
+      scaleDays: 17,
+    });
+    expect(new Set(after.map((p) => p.id)).size).toBe(3);
+    for (let d = 1; d <= 31; d++) {
+      const at = { ...input, today: "2026-01-" + String(d).padStart(2, "0") };
+      const before = weightedUsage(at, [original]);
+      expect(weightedUsage(at, after).currentWeight).toBe(
+        d >= 10 && d <= 12 ? 0 : before.currentWeight,
+      );
+    }
+    const [beforeText, afterText] = host.textContent.split("修改后");
+    for (const [text, periods] of [
+      [beforeText, rows],
+      [afterText, after],
+    ] as const) {
+      const usage = weightedUsage(input, periods);
+      expect(text).toContain("有效 " + usage.effectiveDays.toFixed(1) + " 天");
+      expect(text).toContain(context.formatAmount(usage.dailyCents!));
+    }
+    const view = (history: InfrequentPeriod[]) => (
+      <InfrequentTimeline
+        {...context}
+        observation={input}
+        history={history}
+        onResume={vi.fn()}
+        onAdd={vi.fn()}
+        onEdit={vi.fn()}
+      />
+    );
+    render(view(after));
+    const tail = weightedUsage(input, [after[2]]);
+    expect(button("2026-01-13").textContent).toContain(
+      "计入 " + (tail.effectiveDays - tail.normalDays).toFixed(1) + " 天",
+    );
+    expect(undo).toEqual([original]);
+    render(view(undo));
+    expect(host.querySelectorAll("li")).toHaveLength(1);
+    expect(host.textContent).toContain(
+      context.formatAmount(weightedUsage(input, [original]).dailyCents!),
+    );
+  },
+);
+
+it("blocks moving a split row before its origin or outside its ID range until corrected", () => {
+  const tail = previewPeriod([b], {
+    ...pause,
+    endDate: "2026-01-15",
+  }).periods.at(-1)!;
+  const onConfirm = vi.fn();
+  const view = (draft: InfrequentPeriod) => (
+    <InfrequentPreview
+      {...context}
+      history={[tail]}
+      draft={draft}
+      onChange={vi.fn()}
+      onCancel={vi.fn()}
+      onConfirm={onConfirm}
+    />
+  );
+  for (const startDate of ["2026-01-11", "2026-01-13"]) {
+    render(view({ ...tail, startDate, endDate: "2026-01-14" }));
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("补录");
+    expect(button("保存").disabled).toBe(true);
+    click("保存");
+  }
+  expect(onConfirm).not.toHaveBeenCalled();
+  render(view({ ...tail, mode: "log" }));
+  click("保存");
+  expect(onConfirm).toHaveBeenCalledExactlyOnceWith(
+    [{ ...tail, mode: "log" }],
+    [tail],
+  );
 });

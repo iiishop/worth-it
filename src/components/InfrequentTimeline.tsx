@@ -21,22 +21,21 @@ type Context = {
 
 const modes = { log: "双曲对数", decay: "快速指数", pause: "完全暂停" };
 
-function describe(p: Period) {
-  return (
-    p.startDate +
-    (p.endDate ? " 至 " + p.endDate : " 至今") +
-    " · " +
-    modes[p.mode]
-  );
+function describe(p: Pick<Period, "startDate" | "endDate" | "mode">) {
+  const end =
+    p.endDate === p.startDate ? "" : p.endDate ? " 至 " + p.endDate : " 至今";
+  return p.startDate + end + " · " + modes[p.mode];
 }
 
 function contribution(input: Observation, p: Period) {
-  const part = weightedUsage(
-    { ...input, purchaseDate: p.startDate, endedOn: p.endDate ?? undefined },
-    [p],
-  );
+  // Preserve the purchase date and curve origin. Remove only ordinary days.
+  const part = weightedUsage(input, [p]);
   return (
-    part.naturalDays + " 天 · 计入 " + part.effectiveDays.toFixed(1) + " 天"
+    part.naturalDays -
+    part.normalDays +
+    " 天 · 计入 " +
+    (part.effectiveDays - part.normalDays).toFixed(1) +
+    " 天"
   );
 }
 
@@ -94,7 +93,7 @@ function Summary({ usage, context }: { usage: Usage; context: Context }) {
 // Include both sides of each boundary so even a single paused day stays visible.
 function WeightCurve({ input, usage }: { input: Observation; usage: Usage }) {
   const points = useMemo(() => {
-    const last = usage.naturalDays - 1;
+    const last = daysBetween(input.purchaseDate, input.endedOn ?? input.today);
     const offsets = new Set<number>();
     const samples = Math.min(120, last);
     for (let i = 0; i < samples; i++)
@@ -140,7 +139,7 @@ function WeightCurve({ input, usage }: { input: Observation; usage: Usage }) {
 export function InfrequentTimeline(
   props: Context & {
     onEdit: (p: Period) => void;
-    onAdd: () => void;
+    onAdd: (id: string) => void;
     onResume: (periods: Period[]) => void;
   },
 ) {
@@ -168,7 +167,11 @@ export function InfrequentTimeline(
       <header>
         <h3>不常用时段</h3>
         {canAdd && (
-          <button type="button" disabled={busy} onClick={onAdd}>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onAdd(crypto.randomUUID())}
+          >
             ＋ 补录时段
           </button>
         )}
@@ -203,13 +206,13 @@ export function InfrequentTimeline(
   );
 }
 
-// The host owns the draft and supplies a fresh id for additions, the original id for edits.
+// Use the ID from onAdd for backfills. Keep the exact prior history for undo.
 export function InfrequentPreview(
   props: Context & {
     draft: Period;
     onChange: (draft: Period) => void;
     onCancel: () => void;
-    onConfirm: (periods: Period[]) => void;
+    onConfirm: (periods: Period[], previous: readonly Period[]) => void;
   },
 ) {
   const { history, observation, draft, onChange, onConfirm, onCancel, busy } =
@@ -225,7 +228,11 @@ export function InfrequentPreview(
       return "不能早于购入日 " + observation.purchaseDate;
     if (value > latest) return "不能晚于 " + latest;
   }
-  const startError = error(startDate);
+  const startError =
+    error(startDate) ??
+    (draft.curveStartDate && startDate < draft.curveStartDate
+      ? "开始日期早于原衰减起点，请另行补录"
+      : undefined);
   const endError =
     endDate === null
       ? observation.endedOn
@@ -235,10 +242,18 @@ export function InfrequentPreview(
         (!startError && endDate < startDate
           ? "结束日期不能早于开始日期"
           : undefined));
-  const result =
-    !startError && !endError ? previewPeriod(history, draft) : null;
-  const merged = result?.periods.find((p) => p.id === draft.id);
-  const merging = !!result?.affected.length;
+  function preview() {
+    if (startError || endError) return null;
+    try {
+      return previewPeriod(history, draft);
+    } catch (error) {
+      // A moved edit may no longer intersect the row whose ID it carries.
+      if (error instanceof RangeError) return null;
+      throw error;
+    }
+  }
+  const result = preview();
+  const originals = new Map(result?.affected.map((p) => [p.id, p.mode]));
   function field(
     key: "startDate" | "endDate",
     title: string,
@@ -291,22 +306,25 @@ export function InfrequentPreview(
         ))}
       </div>
       <div aria-live="polite">
-        {result && merged && (
+        {!result && !startError && !endError && (
+          <small role="alert">选区已离开原时段，请用补录时段新增记录。</small>
+        )}
+        {result && (
           <>
-            {merging && (
+            <strong>本次选区 · {describe(draft)}</strong>
+            <p>{contribution(observation, draft)}</p>
+            {result.intersections.length > 0 && (
               <>
-                <strong>将合并以下时段，按本次档位重新计算</strong>
+                <strong>以下日期将改用所选档位，其他日期保留原进度</strong>
                 <ul>
-                  {result.affected.map((p) => (
-                    <li key={p.id}>{describe(p)}</li>
+                  {result.intersections.map((range) => (
+                    <li key={range.id}>
+                      {describe({ ...range, mode: originals.get(range.id)! })}
+                    </li>
                   ))}
                 </ul>
               </>
             )}
-            <strong>
-              {merging ? "合并后" : "本段"} · {describe(merged)}
-            </strong>
-            <p>{contribution(observation, merged)}</p>
             <strong>修改前</strong>
             <Summary
               usage={weightedUsage(observation, history)}
@@ -328,9 +346,9 @@ export function InfrequentPreview(
           type="button"
           className="usage-primary"
           disabled={!result}
-          onClick={() => result && onConfirm(result.periods)}
+          onClick={() => result && onConfirm(result.periods, history)}
         >
-          {merging ? "合并并保存" : "保存"}
+          保存
         </button>
       </div>
     </fieldset>
