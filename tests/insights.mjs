@@ -261,7 +261,7 @@ export async function insights(browser, url, width = 390, height = 844) {
     JSON.stringify({
       ...snap,
       version: 1,
-      items: [{ ...row, purchasePrice: 0 }],
+      items: [{ ...row, id: "new:durable", purchasePrice: 0 }],
     }),
   );
   await page.getByText("导出时间未提供").waitFor();
@@ -273,6 +273,32 @@ export async function insights(browser, url, width = 390, height = 844) {
   assert.equal(await button("撤销").count(), 0);
   await click("统计");
   await page.getByText("暂无可计算的占比").waitFor();
+  // A valid imported ID may equal the key used for a new item draft.
+  await click("物品");
+  const old = find('.card[data-item-id="new:durable"]');
+  const title = find(".layer:not([inert]) input[name=name]");
+  await old.click();
+  await click("编辑");
+  await title.fill("编辑草稿");
+  await click("关闭");
+  await click("返回");
+  await find(".dock .add").click();
+  await click(/^记好物/);
+  assert.equal(await title.inputValue(), "");
+  await title.fill("新增物品");
+  await find(".layer:not([inert]) input[name=paid]").fill("456");
+  await click("保存");
+  await find(".card").nth(1).waitFor();
+  await old.click();
+  await click("继续填写");
+  assert.equal(await title.inputValue(), "编辑草稿");
+  await click("关闭");
+  await click("返回");
+  await click("设置");
+  const saved = (await exportFile()).items;
+  assert.equal(saved.length, 2);
+  assert.equal(saved.find((i) => i.id === "new:durable").name, row.name);
+  assert.equal(saved.find((i) => i.name === "新增物品").purchasePrice, 45600);
   assert.deepEqual(errors, []);
   console.log(width, "insights & restore passed");
   await page.close();

@@ -55,7 +55,7 @@ import {
 import { Grid, matches } from "./Grid";
 import { Detail } from "./Detail";
 import { CreateMenu } from "./CreateMenu";
-import { newDraftKey } from "./createEntries";
+import { editDraftKey, newDraftKey, type DraftKey } from "./createEntries";
 import { Editor } from "./Editor";
 import { commit, Conflict, startDraft, type Draft } from "./workflow";
 
@@ -276,7 +276,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   const [session, newSession] = useState(0);
   const [id, select] = useState<string>(),
     [draft, show] = useState<Draft>(),
-    drafts = useRef(new Map<string, Draft>());
+    drafts = useRef(new Map<DraftKey, Draft>());
   const [busy, setBusy] = useState(false),
     [error, report] = useState(""),
     lock = useRef(false);
@@ -557,7 +557,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     pulse("Medium");
   }
   function editor(base?: ItemRecord, entry = kind) {
-    const key = base?.id ?? newDraftKey(entry);
+    const key = base ? editDraftKey(base.id) : newDraftKey(entry);
     if (drafts.current.has(key))
       queue((old) => old.filter((r) => r.draftKey !== key));
     newSession((n) => n + 1);
@@ -575,7 +575,10 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     pulse("Medium");
   }
   function dismiss(saved?: Draft) {
-    const key = draft?.base?.id ?? newDraftKey(draft!.initialKind);
+    if (!draft) return;
+    const key = draft.base
+      ? editDraftKey(draft.base.id)
+      : newDraftKey(draft.initialKind);
     if (saved) {
       drafts.current.set(key, saved);
       notify({ message: "草稿仅本次保留，刷新后失效", draftKey: key });
@@ -773,7 +776,9 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
           });
         else {
           select(undefined);
-          drafts.current.delete(before.id);
+          const key = editDraftKey(before.id);
+          if (drafts.current.delete(key))
+            queue((old) => old.filter((r) => r.draftKey !== key));
           notify({ message: "已删除「" + before.name + "」", removed: before });
         }
       },
@@ -1312,7 +1317,9 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                       write={write}
                       busy={busy}
                       error={error}
-                      hasDraft={!!draft || drafts.current.has(item.id)}
+                      hasDraft={
+                        !!draft || drafts.current.has(editDraftKey(item.id))
+                      }
                     />
                   )}
                 </AnimatePresence>

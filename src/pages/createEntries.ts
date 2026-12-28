@@ -65,4 +65,7 @@ export function createGroups(extra?: Extension) {
     groups.push({ title: "账户", entries: [{ type: "extension", ...extra }] });
   return groups;
 }
-export const newDraftKey = (kind: Kind) => "new:" + kind;
+// Imported item IDs are arbitrary strings. Never use a raw ID as a draft key.
+export type DraftKey = `new:${Kind}` | `edit:${string}`;
+export const newDraftKey = (kind: Kind): DraftKey => `new:${kind}`;
+export const editDraftKey = (id: string): DraftKey => `edit:${id}`;
