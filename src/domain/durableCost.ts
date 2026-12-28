@@ -1,7 +1,7 @@
 import { saleId, type CashFlowRecord } from "./cashflow";
-import { daysBetween } from "./civil";
+import { day, daysBetween } from "./civil";
 import { resaleLock, tryConvert, validLock, type Locked } from "./currency";
-import { day, type ItemRecord } from "./model";
+import type { ItemRecord } from "./model";
 import {
   alignMinor,
   roundMinor,
@@ -135,24 +135,14 @@ export function durableCost(
     list.push({ id: f.id, date: f.date, amountMinor: value });
     refunds.set(item.id, list);
   }
-  let from: string | undefined;
   for (const item of byId.values()) {
-    if (
-      item.itemKind !== "durable" ||
-      !includes(item.ownerId) ||
-      item.purchaseDate > to
-    )
-      continue;
-    if (!day.safeParse(item.purchaseDate).success) {
-      gaps.push({ id: item.id, reason: "invalid_date" });
-      continue;
-    }
-    if (!from || item.purchaseDate < from) from = item.purchaseDate;
-    const paid = amount(
-      item,
-      item.isReceivedGift ? 0 : item.purchasePrice,
-      query,
-    );
+    if (item.itemKind !== "durable" || !includes(item.ownerId)) continue;
+    // A missing purchase date invalidates the purchase curve only.
+    const dated = day.safeParse(item.purchaseDate).success;
+    if (dated && item.purchaseDate > to) continue;
+    const paid = dated
+      ? amount(item, item.isReceivedGift ? 0 : item.purchasePrice, query)
+      : "invalid_date";
     if (typeof paid === "string") gaps.push({ id: item.id, reason: paid });
     else {
       let principal = paid;
@@ -178,15 +168,16 @@ export function durableCost(
         ),
       );
     }
-    if (item.status !== "sold" || item.soldDate > to) continue;
+    if (item.status !== "sold") continue;
     const id = saleId(item.id);
     if (
       !day.safeParse(item.soldDate).success ||
-      item.soldDate < item.purchaseDate
+      (dated && item.soldDate < item.purchaseDate)
     ) {
       gaps.push({ id, reason: "invalid_date" });
       continue;
     }
+    if (item.soldDate > to) continue;
     if (item.resalePrice === undefined) {
       gaps.push({ id, reason: "unknown_sale" });
       continue;
@@ -206,6 +197,9 @@ export function durableCost(
   }
   sources.sort((a, b) => compare(a.id, b.id));
   gaps.sort((a, b) => compare(a.id, b.id));
+  let from: string | undefined;
+  for (const { interval } of sources)
+    if (!from || interval.from < from) from = interval.from;
   const rawMinor = sumMinor(sources);
   const displayMinor = roundMinor(rawMinor);
   return {

@@ -308,3 +308,20 @@ it("reconciles finite daily sums with the balance after a partial refund", () =>
   expect(sumMinor(series)).toBeCloseTo(source.accruedMinor, 7);
   expect(sumMinor(series) + source.remainingMinor).toBeCloseTo(600000, 7);
 });
+
+it("keeps independently dated proceeds when the purchase date is missing", () => {
+  const legacy = { ...old, purchaseDate: undefined } as unknown as ItemRecord;
+  expect(at(1459, [legacy])).toMatchObject({
+    state: "insufficient_history",
+    sources: [],
+    gaps: [{ id: "pc", reason: "invalid_date" }],
+  });
+  const result = at(1460, [legacy], [sale(old)!]);
+  expect(result.rawMinor).toBeCloseTo(-200000 * k, 9);
+  expect(result).toMatchObject({
+    state: "insufficient_history",
+    interval: { from: date(1460), to: date(1460) },
+    sources: [{ reason: "sale", principalMinor: -200000 }],
+    gaps: [{ id: "pc", reason: "invalid_date" }],
+  });
+});
