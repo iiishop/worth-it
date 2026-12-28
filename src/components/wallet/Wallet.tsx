@@ -1,12 +1,9 @@
 import { useBack } from "../Layer";
-import { useContext } from "react";
-import { Privacy } from "../../pages/pay/Privacy";
 import type {
   AccountRecord,
   PotRecord,
   PotBalanceRecord,
 } from "../../domain/accountModel";
-import { flushSync } from "react-dom";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   Banknote,
@@ -14,8 +11,6 @@ import {
   Landmark,
   WalletCards,
   Smartphone,
-  Eye,
-  EyeOff,
   ChevronDown,
   ArrowLeft,
 } from "lucide-react";
@@ -73,7 +68,6 @@ type Props = {
   ) => Promise<void>;
   finishControls?: ReactNode;
   material?: (accountId: string) => ReactNode;
-  locked?: boolean;
   close?: () => void;
   selection?: { id?: string; select: (id?: string) => void };
   onNew?: () => void;
@@ -100,14 +94,6 @@ function amount(sum: Sum | undefined, base: Currency, positive = false) {
   if (sum.total === null) return "已知 " + money(sum.known, base) + " · 缺汇率";
   return (positive && sum.total > 0 ? "+" : "") + money(sum.total, base);
 }
-function Mask() {
-  return (
-    <span>
-      <span aria-hidden="true">****</span>
-      <span className="sr-only">金额已隐藏</span>
-    </span>
-  );
-}
 function CurrencyRows({ children }: { children: ReactNode }) {
   const present = useIsPresent();
   return (
@@ -129,12 +115,10 @@ function Pocket({
   base,
   value,
   interest,
-  hidden,
   onSlot,
 }: Pick<Props, "base" | "value" | "interest" | "onSlot"> & {
   pot: Pot;
   rows: Slot[];
-  hidden: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const multiple = rows.length > 1;
@@ -160,28 +144,22 @@ function Pocket({
           </small>
         </span>
         <span>
-          {hidden ? (
-            <Mask />
-          ) : (
-            <>
-              {money(row.balanceCents, row.currency)}
-              <small>
-                预计{" "}
-                {!daily
-                  ? "超出计算范围"
-                  : daily.converted === null
-                    ? "缺汇率"
-                    : daily.positive && !daily.converted
-                      ? "不足 " + money(1, base)
-                      : (daily.converted > 0 ? "+" : "") +
-                        money(daily.converted, base)}
-              </small>
-            </>
-          )}
+          {money(row.balanceCents, row.currency)}
+          <small>
+            预计{" "}
+            {!daily
+              ? "超出计算范围"
+              : daily.converted === null
+                ? "缺汇率"
+                : daily.positive && !daily.converted
+                  ? "不足 " + money(1, base)
+                  : (daily.converted > 0 ? "+" : "") +
+                    money(daily.converted, base)}
+          </small>
         </span>
       </>
     );
-    return onSlot && !hidden ? (
+    return onSlot ? (
       <button className="wi-line" key={row.id} onClick={() => onSlot(row.id)}>
         {content}
       </button>
@@ -207,23 +185,15 @@ function Pocket({
             <ChevronDown size={16} aria-hidden />
           </span>
           <span>
-            {hidden ? (
-              <Mask />
-            ) : (
-              <>
-                {amount(value.pots.get(pot.id), base)}
-                <small>
-                  预计 {amount(interest.pots.get(pot.id), base, true)}
-                </small>
-              </>
-            )}
+            {amount(value.pots.get(pot.id), base)}
+            <small>预计 {amount(interest.pots.get(pot.id), base, true)}</small>
           </span>
         </button>
       )}
       {!multiple || quiet ? (
         (!multiple || open) && lines
       ) : (
-        <AnimatePresence initial={false} key={String(hidden)}>
+        <AnimatePresence initial={false}>
           {open && <CurrencyRows>{lines}</CurrencyRows>}
         </AnimatePresence>
       )}
@@ -297,7 +267,6 @@ function Face({
   card,
   active,
   front,
-  hidden,
   image,
   children,
   onToggle,
@@ -307,7 +276,6 @@ function Face({
   card: Card;
   active: boolean;
   front: boolean;
-  hidden: boolean;
   image?: string;
   children: ReactNode;
   onToggle: () => void;
@@ -354,22 +322,18 @@ function Face({
       }}
     >
       <span className="wi-film" aria-hidden>
-        {!hidden && image && <Photo key={image} image={image} />}
-        {active && !hidden && material?.(card.id)}
+        {image && <Photo key={image} image={image} />}
+        {active && material?.(card.id)}
         <span ref={beam} className="wi-beam" />
       </span>
       <span className="wi-name">
         <Icon size={20} aria-hidden />
         <span className="sr-only">{label}</span>
         {card.name}
-        {card.last4 && <span>{hidden ? "****" : "·· " + card.last4}</span>}
+        {card.last4 && <span>{"·· " + card.last4}</span>}
       </span>
-      <CardAmount
-        key={hidden ? "private" : String(children)}
-        active={active}
-        quiet={quiet}
-      >
-        {hidden ? <Mask /> : children}
+      <CardAmount key={String(children)} active={active} quiet={quiet}>
+        {children}
       </CardAmount>
     </motion.button>
   );
@@ -383,7 +347,6 @@ export function Wallet(props: Props) {
     base,
     value,
     interest,
-    locked,
     encodeCardArt,
     setCardArt,
   } = props;
@@ -393,10 +356,7 @@ export function Wallet(props: Props) {
   const [local, choose] = useState<string>();
   const selected = props.selection ? props.selection.id : local;
   const select = props.selection?.select ?? choose;
-  const privacy = useContext(Privacy);
-  const [masked, mask] = useState(true);
   const [editing, edit] = useState(false);
-  const hidden = (privacy?.workspacePaused ?? masked) || !!locked;
   const current = cards.find((c) => c.id === selected);
   const CardIcon = current ? kinds[current.type][0] : undefined;
   const index = useRef(0);
@@ -411,26 +371,6 @@ export function Wallet(props: Props) {
     pulse("Light", "wallet");
     select(current ? undefined : id);
   }
-  useLayoutEffect(() => {
-    if (privacy) return;
-    function lock() {
-      mask(true);
-      edit(false);
-    }
-    function background() {
-      flushSync(lock);
-    }
-    function visibility() {
-      if (document.hidden) background();
-    }
-    if (locked || document.hidden) lock();
-    window.addEventListener("pagehide", background);
-    document.addEventListener("visibilitychange", visibility);
-    return () => {
-      window.removeEventListener("pagehide", background);
-      document.removeEventListener("visibilitychange", visibility);
-    };
-  }, [locked]);
   const activeId = current?.id;
   const previous = useRef<string>(undefined);
   useLayoutEffect(() => {
@@ -493,21 +433,9 @@ export function Wallet(props: Props) {
         {current && props.onEdit && (
           <button onClick={() => props.onEdit?.(current.id)}>编辑</button>
         )}
-        {current && !hidden && encodeCardArt && setCardArt && (
+        {current && encodeCardArt && setCardArt && (
           <button onClick={() => edit(true)}>换卡面</button>
         )}
-        <button
-          disabled={locked}
-          aria-label={hidden ? "显示金额" : "隐藏金额"}
-          onClick={() => {
-            pulse();
-            if (privacy) void privacy.toggle();
-            else mask(!masked);
-            edit(false);
-          }}
-        >
-          {hidden ? <EyeOff /> : <Eye />}
-        </button>
       </header>
       {!cards.length ? (
         <div className="wi-empty">
@@ -525,8 +453,8 @@ export function Wallet(props: Props) {
           {!current && (
             <div className="wi-summary">
               卡包余额 · {base}
-              <strong>{hidden ? <Mask /> : amount(value, base)}</strong>
-              今日预计利息 {hidden ? <Mask /> : amount(total, base, true)}
+              <strong>{amount(value, base)}</strong>
+              今日预计利息 {amount(total, base, true)}
             </div>
           )}
           <div className="wi-stack">
@@ -540,7 +468,6 @@ export function Wallet(props: Props) {
                   card={card}
                   active={card === current}
                   front={card === current || i === cards.length - 1}
-                  hidden={hidden}
                   image={art?.find((a) => a.accountId === card.id)?.image}
                   quiet={quiet}
                   material={props.material}
@@ -573,7 +500,7 @@ export function Wallet(props: Props) {
             >
               <div className="between">
                 <h2>口袋</h2>
-                {!hidden && props.finishControls}
+                {props.finishControls}
                 {props.onNewPot && (
                   <button onClick={() => props.onNewPot?.(current.id)}>
                     ＋口袋
@@ -583,7 +510,7 @@ export function Wallet(props: Props) {
               <p>
                 今日预计利息 · {base}
                 {"　"}
-                {hidden ? <Mask /> : amount(total, base, true)}
+                {amount(total, base, true)}
               </p>
               {pots
                 .filter((p) => p.accountId === current.id)
@@ -602,7 +529,6 @@ export function Wallet(props: Props) {
                       base={base}
                       value={value}
                       interest={interest}
-                      hidden={hidden}
                       onSlot={props.onSlot}
                     />
                     {props.onPot && (
@@ -631,9 +557,7 @@ export function Wallet(props: Props) {
                   {current.last4 && " ·· " + current.last4}
                 </>
               }
-              amount={
-                hidden ? "****" : amount(value.accounts.get(current.id), base)
-              }
+              amount={amount(value.accounts.get(current.id), base)}
               encode={encodeCardArt}
               save={(blob, valid) => setCardArt(current.id, blob, valid)}
               close={() => edit(false)}

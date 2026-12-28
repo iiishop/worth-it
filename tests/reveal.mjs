@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
-// Financial scenarios explicitly opt in after each cold start and restore.
+// Existing scenarios call this after startup or restore. Never unlock for them.
 export async function reveal(page) {
-  await page.getByRole("button", { name: "显示薪资", exact: true }).click();
+  await page.locator("main").waitFor({ state: "attached" });
+  assert.equal(
+    await page.locator(".payEye,.wi-locked,.earnings-mask").count(),
+    0,
+  );
+  assert.doesNotMatch(
+    await page.locator("body").innerText(),
+    /金额已隐藏|薪资已隐藏/,
+  );
 }
 
 export async function background(page) {
@@ -16,18 +24,12 @@ export async function background(page) {
   });
 }
 
-export async function pickWhileLocked(page, input, file) {
+export async function pickAcrossBackground(page, input, file) {
   const waiting = page.waitForEvent("filechooser");
   await input.evaluate((el) => el.click());
   const chooser = await waiting;
   await background(page);
   assert(await chooser.element().evaluate((el) => el.isConnected));
   await chooser.setFiles(file);
-  await page.getByText("金额已隐藏").waitFor();
-  assert.equal(
-    await page.locator(".layer,input:not([type=file]),.fxPortal").count(),
-    0,
-  );
-  assert(!(await page.locator("body").ariaSnapshot()).includes(file.name));
   await reveal(page);
 }

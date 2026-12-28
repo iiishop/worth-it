@@ -21,7 +21,6 @@ export async function installMarketBridge(page) {
           "AppUpdater",
           "CapacitorHttp",
           "WindowTheme",
-          "ScreenPrivacy",
         ].map((name) => ({
           name,
           methods: [
@@ -34,8 +33,6 @@ export async function installMarketBridge(page) {
             "getInstalledVersion",
             "get",
             "apply",
-            "protect",
-            "masked",
           ].map((name) => ({
             name,
             rtype: name === "addListener" ? "callback" : "promise",
@@ -45,7 +42,6 @@ export async function installMarketBridge(page) {
           return "1";
         },
         async nativePromise(plugin, method, opts) {
-          if (plugin === "ScreenPrivacy") return;
           if (method === "apply") return { light: opts.mode === "light" };
           if (method === "getInstalledVersion")
             return { versionName: "1.3.0", versionCode: 4 };

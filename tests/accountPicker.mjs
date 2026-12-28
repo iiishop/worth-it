@@ -97,7 +97,6 @@ function bridge() {
   window.androidBridge = {};
   window.Capacitor = {
     PluginHeaders: [
-      "ScreenPrivacy",
       "App",
       "OrderScreenshot",
       "Haptics",
@@ -112,8 +111,6 @@ function bridge() {
         "peekScreenshot",
         "recognizeText",
         "acknowledgeScreenshot",
-        "protect",
-        "masked",
         "impact",
         "notification",
         "apply",

@@ -1,3 +1,4 @@
+import { onBackground } from "./onBackground";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
 // A successful write can outlive the gesture that submitted it. Invalidate
@@ -8,7 +9,10 @@ export function useSaveGuard(paused: boolean) {
     rect?: DOMRect;
   }>({ session: 0 });
   useLayoutEffect(() => {
-    if (paused) set((current) => ({ session: current.session + 1 }));
+    const invalidate = () =>
+      set((current) => ({ session: current.session + 1 }));
+    if (paused) invalidate();
+    else return onBackground(invalidate);
   }, [paused]);
   function protect(rect: DOMRect) {
     if (!paused)

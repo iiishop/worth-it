@@ -3,7 +3,7 @@ import { WalletPage, WalletRoute } from "./WalletPage";
 import { UnavailableBalance } from "../data/wallet";
 import { paymentSlots, type Slot } from "../components/AccountPicker";
 import { PrivateSurface } from "../components/PrivateSurface";
-import { Privacy, Masked, usePrivacyState } from "./pay/Privacy";
+import { Privacy, usePrivacyState } from "./pay/Privacy";
 import { Salary } from "./pay/Salary";
 import { useInvestments } from "./useInvestments";
 import { currencies, type FxRecord } from "../domain/currency";
@@ -260,7 +260,6 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       walletOrigin.current?.focus({ preventScroll: true }),
     );
   }
-  useBack(closeWallet, wallet && privacy.masked);
   const [restoredCount, setRestoredCount] = useState<number>();
   const prefs = usePreferences(stored?.settings);
   const data = stored && { ...stored, settings: prefs.settings! };
@@ -982,23 +981,12 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
             <WalletRoute.Provider value={showWallet}>
             <main
               hidden={wallet}
-                inert={
-                  wallet || privacy.salaryActive || (!privacy.masked && modal)
-                }
+              inert={wallet || privacy.salaryActive || modal}
               data-rose={
                 data.owners.find((o) => o.id === filter.owner)?.colorToken ===
                 "rose"
               }
             >
-              {privacy.masked && (
-                <Masked
-                  tab={tab}
-                  ledger={kind === "instant"}
-                  choose={(ledger) =>
-                    changeKind(ledger ? "instant" : "durable")
-                  }
-                />
-              )}
               <PrivateSurface key={privacy.generation}>
                 {wall === undefined && receipts[0] && (
                   <Receipts
@@ -1243,7 +1231,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
               </PrivateSurface>
               <div
                 className="dock"
-                inert={!privacy.masked && (managing || busy)}
+                inert={managing || busy}
               >
                 <Choice
                   label="底部导航"
@@ -1280,14 +1268,6 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
               </div>
             </main>
             {wallet && (
-              <>
-                {privacy.masked && (
-                  <div className="wi-locked">
-                    <button onClick={closeWallet}>返回</button>
-                    <span>金额已隐藏</span>
-                    <button onClick={privacy.toggle}>显示金额</button>
-                  </div>
-                )}
                 <PrivateSurface key={"wallet-" + privacy.generation}>
                   <WalletPage
                     close={closeWallet}
@@ -1295,7 +1275,6 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                     materialEnabled={data.settings.cardMaterialEnabled}
                   />
                 </PrivateSurface>
-              </>
             )}
             </WalletRoute.Provider>
             <Salary key={privacy.generation} />

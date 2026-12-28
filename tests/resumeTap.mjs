@@ -43,8 +43,10 @@ async function heldGuard(page, tap, mode, peer) {
     ),
   );
   if (mode === "background") await background(page);
-  if (mode === "peer") await button(peer, "隐藏薪资").click();
-  if (mode !== "normal") await page.getByText("金额已隐藏").waitFor();
+  if (mode === "peer")
+    await peer.evaluate(() =>
+      localStorage.setItem("worthit:mask", crypto.randomUUID()),
+    );
   await page.mouse.up();
   await page.waitForTimeout(600);
   if (mode !== "normal") await reveal(page);
@@ -104,10 +106,8 @@ async function delayed(page, tap, mode) {
     { item: "保存", batch: "已用完", flow: "记入账", quick: "记一笔" }[mode],
   );
   await background(page);
-  await page.getByText("金额已隐藏").waitFor();
-  if (mode === "flow") await page.locator("main .payLink").click();
-  if (mode === "flow") await page.locator(".payPage .payEye").click();
-  else await reveal(page);
+  if (mode === "flow")
+    await page.locator("main .payLink").evaluate((el) => el.click());
   await page.evaluate(() => window.releaseWrite());
   if (mode === "flow") {
     await page.getByLabel("税后到手").fill("7");

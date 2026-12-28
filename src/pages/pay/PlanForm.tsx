@@ -19,7 +19,6 @@ import {
   type Charge,
 } from "./tickets";
 import type { Snapshot } from "../Home";
-import { EyeButton } from "./Privacy";
 const units = {
   week: "每周",
   month: "每月",
@@ -205,7 +204,6 @@ export function PlanForm({
             <ArrowLeft />
           </button>
           <h2>{initial ? "编辑计划" : "新增计划"}</h2>
-          <EyeButton />
         </header>
         <label>
           计划名称

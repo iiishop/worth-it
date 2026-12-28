@@ -1,4 +1,4 @@
-import { reveal, pickWhileLocked } from "./reveal.mjs";
+import { reveal, pickAcrossBackground } from "./reveal.mjs";
 import { chromium } from "playwright";
 import { preview } from "vite";
 import assert from "node:assert/strict";
@@ -95,7 +95,6 @@ try {
           "AppUpdater",
           "CapacitorHttp",
           "WindowTheme",
-          "ScreenPrivacy",
         ].map((name) => ({
           name,
           methods: [
@@ -114,8 +113,6 @@ try {
             "cancelDownload",
             "installApk",
             "apply",
-            "protect",
-            "masked",
           ].map((name) => ({
             name,
             rtype: name === "addListener" ? "callback" : "promise",
@@ -127,7 +124,6 @@ try {
           return "1";
         },
         async nativePromise(plugin, method, opts) {
-          if (plugin === "ScreenPrivacy") return;
           if (method === "getInstalledVersion")
             return { versionName: "1.1.0", versionCode: 2 };
           if (plugin === "CapacitorHttp" && method === "get") {
@@ -781,7 +777,7 @@ try {
         buffer: await page.screenshot(),
       };
       const picker = page.getByLabel("选择商品截图");
-      await pickWhileLocked(page, picker, screenshot);
+      await pickAcrossBackground(page, picker, screenshot);
       await page.waitForFunction(() => window.jobs.length === 4);
       await click("停止");
       await picker.setInputFiles(screenshot);
@@ -813,7 +809,7 @@ try {
       await click("新增记录");
       await click("记好物");
       await click("导入链接或图片");
-      await pickWhileLocked(
+      await pickAcrossBackground(
         page,
         page.locator(".actions input[type=file]"),
         screenshot,

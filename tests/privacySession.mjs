@@ -2,68 +2,16 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import { preview } from "vite";
-import { reveal, background, pickWhileLocked } from "./reveal.mjs";
-import { installMarketBridge } from "./marketBridge.mjs";
-
-async function delayedProtection(browser) {
-  const page = await browser.newPage();
-  page.setDefaultTimeout(5000);
-  await installMarketBridge(page);
-  await page.goto(server.resolvedUrls.local[0]);
-  await page.evaluate(() => {
-    const original = window.Capacitor.nativePromise;
-    window.Capacitor.nativePromise = (plugin, method, options) => {
-      if (plugin === "ScreenPrivacy" && method === "protect")
-        return new Promise((resolve) => (window.allowReveal = resolve));
-      return original(plugin, method, options);
-    };
-  });
-  await reveal(page);
-  await page.waitForFunction(() => !!window.allowReveal);
-  await locked(page);
-  await nativeLock(page);
-  await page.evaluate(() => window.allowReveal());
-  await page.waitForFunction(() => document.readyState === "complete");
-  await locked(page);
-  await page.close();
-}
-
+import { reveal, background, pickAcrossBackground } from "./reveal.mjs";
 const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const browser = await chromium.launch();
 const button = (p, name) => p.getByRole("button", { name, exact: true }).last();
-async function nativeLock(page) {
-  // Android can lose focus while visibilityState is still visible. The
-  // acknowledgement must follow DOM redaction in the same JS call.
-  const state = await page.evaluate(() => {
-    const acknowledged = !window.dispatchEvent(
-      new Event("worthit:shield", { cancelable: true }),
-    );
-    return {
-      acknowledged,
-      visible: !document.hidden,
-      exposed: /5432|合成耳机|¥/.test(document.body.innerHTML),
-    };
-  });
-  assert.deepEqual(state, { acknowledged: true, visible: true, exposed: false });
-}
 const open = async (ctx) => {
   const page = await ctx.newPage();
   await page.goto(server.resolvedUrls.local[0]);
   await reveal(page);
   return page;
 };
-async function locked(page) {
-  await page.getByText("金额已隐藏").waitFor();
-  for (const contents of [
-    await page.locator("body").innerHTML(),
-    await page.locator("body").ariaSnapshot(),
-  ])
-    assert.doesNotMatch(contents, /合成耳机|5432|¥|same.json/);
-  assert.equal(
-    await page.locator(".sheet,.layer,input:not([type=file])").count(),
-    0,
-  );
-}
 async function drafts(ctx, quick) {
   const peer = await open(ctx),
     page = await open(ctx);
@@ -85,15 +33,15 @@ async function drafts(ctx, quick) {
       : [await field("name").inputValue(), await field("paid").inputValue()];
   const initial = await values();
   assert.deepEqual(initial, quick ? ["5432"] : ["合成耳机", "5432.10"]);
-  for (const lock of [
-    () => nativeLock(page),
+  for (const interrupt of [
+    () => page.evaluate(() => window.dispatchEvent(new Event("pagehide"))),
     () => background(page),
-    () => button(peer, "隐藏薪资").click(),
+    () =>
+      peer.evaluate(() =>
+        localStorage.setItem("worthit:mask", crypto.randomUUID()),
+      ),
   ]) {
-    await lock();
-    await locked(page);
-    await page.keyboard.press("Escape");
-    await page.keyboard.press("7");
+    await interrupt();
     await reveal(page);
     assert.deepEqual(await values(), initial);
   }
@@ -119,7 +67,7 @@ async function restore(ctx) {
   await button(b, "封面操作").click();
   const pending = await waiting;
   await background(b);
-  await locked(b);
+  assert(await pending.element().evaluate((el) => el.isConnected));
   const input = a.locator(".preferences input[type=file]");
   const old = await input.elementHandle();
   await old.evaluate((el) => el.dispatchEvent(new Event("cancel")));
@@ -137,7 +85,7 @@ async function restore(ctx) {
   await input.setInputFiles({ ...file, buffer: Buffer.from("invalid") });
   await a.getByText("正在校验备份…").waitFor();
   await button(a, "取消").click();
-  await pickWhileLocked(a, input, file);
+  await pickAcrossBackground(a, input, file);
   const confirm = button(a, "确认替换本机数据");
   await confirm.waitFor();
   await a.evaluate(() => {
@@ -152,7 +100,7 @@ async function restore(ctx) {
   await input.setInputFiles(file);
   await confirm.waitFor();
   await confirm.click();
-  await locked(a);
+  await confirm.waitFor({ state: "detached" });
   await b.waitForFunction((el) => !el.isConnected, pending.element());
   await reveal(b);
   await button(b, "新增记录").click();
@@ -168,7 +116,6 @@ try {
     reducedMotion: "reduce",
   });
   ctx.setDefaultTimeout(5000);
-  await delayedProtection(browser);
   await drafts(ctx, false);
   await drafts(ctx, true);
   const salary = await open(ctx);
@@ -176,15 +123,30 @@ try {
   await salary.locator(".payLink:visible").first().click();
   const amount = salary.getByLabel("税后到手", { exact: true });
   await amount.fill("5432");
-  await nativeLock(salary);
-  await nativeLock(salary);
-  await salary.getByText("薪资已隐藏").waitFor();
-  await button(salary, "显示薪资").click();
+  await background(salary);
+  assert(await amount.evaluate((el) => el === document.activeElement));
   assert.equal(await amount.inputValue(), "5432");
   await salary.close();
   await restore(ctx);
+  const wallet = await open(ctx);
+  await button(wallet, "新增记录").click();
+  await button(wallet, "添加账户").click();
+  await wallet.getByLabel("账户名称").fill("合成账户");
+  await wallet.getByLabel("初始余额").fill("123");
+  await button(wallet, "保存").click();
+  await button(wallet, "收回卡片").waitFor();
+  await background(wallet);
+  await button(wallet, "收回卡片").click();
+  await wallet.reload();
+  await reveal(wallet);
+  await button(wallet, "设置").click();
+  await button(wallet, "账户与卡包").click();
+  await wallet.locator(".wi-face").waitFor();
+  assert.equal(await wallet.locator(".wi-face").count(), 1);
+  assert.match(await wallet.locator(".wi-summary").innerText(), /123\.00/);
+  await ctx.close();
   console.log(
-    "Foreground and peer locks, picker cancellation, same-name retry and restore passed",
+    "Background and legacy key, picker cancellation, same-name retry and restore passed",
   );
 } finally {
   await browser.close();

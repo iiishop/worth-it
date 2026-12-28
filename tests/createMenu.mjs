@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { preview } from "vite";
-import { reveal, pickWhileLocked } from "./reveal.mjs";
+import { reveal, pickAcrossBackground } from "./reveal.mjs";
 import { installMarketBridge } from "./marketBridge.mjs";
 
 const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
@@ -127,7 +127,7 @@ try {
   const png = await page.evaluate(
     () => document.createElement("canvas").toDataURL().split(",")[1],
   );
-  await pickWhileLocked(page, page.locator(".fxBody input[type=file]"), {
+  await pickAcrossBackground(page, page.locator(".fxBody input[type=file]"), {
     name: "fixture.png",
     mimeType: "image/png",
     buffer: Buffer.from(png, "base64"),

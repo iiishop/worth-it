@@ -2,7 +2,6 @@ import { WalletLink } from "./WalletPage";
 import { ChargeLink } from "./pay/Today";
 import { SessionFile, useWorkspacePaused } from "../components/PrivateSurface";
 import { PayLink } from "./pay/Privacy";
-import { EyeButton } from "./pay/Privacy";
 import { ExchangeSettings } from "./ExchangeSettings";
 import { UpdateSettings } from "./Updates";
 import { Owners } from "./Owners";
@@ -412,8 +411,7 @@ export function Preferences({
     <>
       <div inert={active || !!busy}>
         <header>
-          <h1>设置</h1>
-          <EyeButton />
+          <h1 tabIndex={-1}>设置</h1>
           <small className="versionSeal">记物 · 1.6.0</small>
         </header>
         <div className="stack preferences">

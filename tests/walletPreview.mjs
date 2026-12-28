@@ -252,13 +252,6 @@ try {
           ),
           [],
         );
-      const privateView = async () => {
-        assert.doesNotMatch(
-          await page.locator("body").innerText(),
-          /0623|¥|36,500/,
-        );
-        assert.equal(await page.locator("img,canvas").count(), 0);
-      };
       await layout();
       await body.evaluate((el) =>
         el.scrollTo({ top: 80, behavior: "instant" }),
@@ -361,9 +354,6 @@ try {
       );
       assert.equal(await lines.count(), 5);
       await shot("art");
-      await button("隐藏金额").tap();
-      await privateView();
-      await button("显示金额").tap();
       await button("换卡面").tap();
       await page.locator(".wi-editor input[type=file]").setInputFiles({
         name: "again.png",
@@ -371,16 +361,9 @@ try {
         buffer: Buffer.from(png, "base64"),
       });
       await page.locator(".wi-preview canvas").last().waitFor();
-      assert.equal(
-        await page.evaluate(() => {
-          window.dispatchEvent(new Event("pagehide"));
-          return document.querySelectorAll("canvas,img,dialog").length;
-        }),
-        0,
-      );
-      await button("显示金额").waitFor();
-      await privateView();
-      await button("显示金额").tap();
+      await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+      await page.locator(".wi-preview canvas").last().waitFor();
+      await page.keyboard.press("Escape");
       await photo.waitFor();
       await restart();
       await body.evaluate((el, top) => (el.scrollTop = top), anchor);
@@ -409,8 +392,11 @@ try {
       });
       await button("应用卡面").tap();
       await page.waitForFunction(() => !!window.releaseImage);
+      // A queued salary open suspends the editor and invalidates this crop.
+      await page.locator("main .payLink").evaluate((el) => el.click());
+      await page.locator(".payPage").waitFor();
       await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
-      await button("显示金额").tap();
+      await page.keyboard.press("Escape");
       await button("换卡面").tap();
       await button("恢复默认").tap();
       await button("应用卡面").tap();
@@ -435,13 +421,11 @@ try {
       await face.tap();
       assert.equal(await lines.count(), 2);
       await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
-      await button("显示金额").waitFor();
-      await privateView();
+      assert.equal(await lines.count(), 2);
       await page.evaluate(
         () => (document.documentElement.style.fontSize = "200%"),
       );
       await layout();
-      await button("显示金额").tap();
       await button("旅行").tap();
       await layout();
       await button("收回卡片").tap();

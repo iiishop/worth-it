@@ -1,3 +1,4 @@
+import { onBackground } from "./onBackground";
 import { useWorkspacePaused } from "./PrivateSurface";
 import { useDetailFlight } from "./detailFlight";
 import {
@@ -83,10 +84,13 @@ export function Layer({
   const paused = useWorkspacePaused();
   useBack(close, present);
   useLayoutEffect(() => {
-    if (paused && pointer.current) {
+    function cancelDrag() {
+      if (!pointer.current) return;
       pointer.current = null;
       y.jump(0);
     }
+    if (paused) cancelDrag();
+    else return onBackground(cancelDrag);
   }, [paused, y]);
   useLayoutEffect(() => {
     if (!present || paused) return;

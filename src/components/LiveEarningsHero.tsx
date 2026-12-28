@@ -14,7 +14,6 @@ export interface LiveEarningsProps {
   schedule: EarningsSchedule | null;
   /** Same basis as schedule.net, in CNY fen. null means incomplete pricing. */
   cost: number | null;
-  masked: boolean;
   active?: boolean;
   onConfigure: () => void;
   onPeriod?: () => void;
@@ -122,7 +121,7 @@ export function BreakEvenProgress({
   flash: boolean;
 }) {
   const { cost, live, result, now, breakEvenTime: at } = frame;
-  // This subtree unmounts on mask and is keyed by Shanghai date.
+  // The Shanghai date key resets the cost comparison on a new day.
   const previousCost = useRef(cost);
   const [recalculated, setRecalculated] = useState(false);
   useLayoutEffect(() => {
@@ -199,28 +198,21 @@ export function BreakEvenProgress({
 function Configured({
   schedule,
   cost,
-  masked,
   active = true,
   onConfigure,
   onPeriod,
   onCost,
   onWork,
 }: LiveEarningsProps & { schedule: EarningsSchedule }) {
-  const { ref, frame, hidden, continuous, flash } = useEarningsClock(
+  const { ref, frame, continuous, flash } = useEarningsClock(
     schedule,
     cost,
-    masked,
     active,
   );
   const { live, label, working, pay, hours, seconds } = frame;
   const quiet = useQuiet();
   const animate = continuous && !quiet;
   const roll = animate && working && !live.paidLeave;
-  const stars = (
-    <span role="img" aria-label="薪资已隐藏">
-      ****
-    </span>
-  );
   return (
     <section
       ref={ref}
@@ -236,26 +228,14 @@ function Configured({
         </span>
       </div>
       <div className="earnings-main">
-        {hidden ? (
-          stars
-        ) : live.missing ? (
-          "—"
-        ) : (
-          <Amount fen={live.today} roll={roll} />
-        )}
+        {live.missing ? "—" : <Amount fen={live.today} roll={roll} />}
       </div>
       <Row open={onPeriod}>
         <span className="earnings-meta">
           {schedule.cutoff && schedule.cutoff !== 31 ? "本周期" : "本月"}已赚 ·
           税后估算
         </span>
-        {hidden ? (
-          stars
-        ) : live.missing ? (
-          "—"
-        ) : (
-          <Amount fen={live.period} roll={roll} />
-        )}
+        {live.missing ? "—" : <Amount fen={live.period} roll={roll} />}
       </Row>
       {!live.known && <p>调休待确认 · 仅供参考</p>}
       <span
@@ -264,19 +244,15 @@ function Configured({
         aria-live="polite"
         aria-atomic="true"
       >
-        {flash && !hidden ? frame.breakEvenTime + " 已覆盖今日成本" : ""}
+        {flash ? frame.breakEvenTime + " 已覆盖今日成本" : ""}
       </span>
-      {hidden ? (
-        <p className="earnings-mask">薪资已隐藏</p>
-      ) : (
-        <Row open={live.missing ? onConfigure : onCost}>
-          <BreakEvenProgress
-            key={live.date}
-            frame={frame}
-            flash={flash && animate}
-          />
-        </Row>
-      )}
+      <Row open={live.missing ? onConfigure : onCost}>
+        <BreakEvenProgress
+          key={live.date}
+          frame={frame}
+          flash={flash && animate}
+        />
+      </Row>
       <div className="earnings-work">
         {hours !== null && (
           <>

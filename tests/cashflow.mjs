@@ -137,7 +137,6 @@ try {
     await balance("¥930.00");
     await click("清除筛选");
     await page.reload();
-    await click("显示薪资");
     await click("账本");
     await balance("¥930.00");
     assert.equal(await page.locator(".entry").count(), 3);
@@ -223,7 +222,6 @@ async function staleUndo() {
   assert.deepEqual(await update(false), [1000]);
   console.log("stale undo rejected after second page changed amount");
   await page.reload();
-  await click("显示薪资");
   await click("账本");
   await page.locator(".entry").waitFor();
   assert.equal(await page.locator(".balance .sr-only").innerText(), "¥10.00");

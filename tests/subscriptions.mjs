@@ -104,7 +104,7 @@ try {
         path: process.env.SCREENSHOTS + "/" + width + "-tickets.png",
       });
     await background(page);
-    assert(!(await page.locator("body").ariaSnapshot()).includes("云存储"));
+    assert((await page.locator("body").ariaSnapshot()).includes("云存储"));
     await reveal(page);
     await tap("返回");
     await tap("物品");
@@ -140,8 +140,8 @@ try {
       await page.screenshot({
         path: process.env.SCREENSHOTS + "/" + width + "-earnings.png",
       });
-    await tap("隐藏薪资");
-    assert.equal(await page.locator(".earnings").count(), 0);
+    await background(page);
+    assert.equal(await page.locator(".earnings").count(), 1);
     await reveal(page);
     await tap("返回");
     await today.click();
