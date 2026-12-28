@@ -75,23 +75,26 @@ it.each(totals)("takeout total %s", (_, expected, ...fields) => {
 });
 
 it.each([
-  ["JD", "京东", "微信支付", "支付成功"],
-  ["订单详情", "淘宝", "支付宝", "支付宝交易号 SYNTH"],
-])("preserves the original order for %s", (header, channel, ...fields) => {
-  const result = parse(
-    header,
-    "示例相机",
-    "实付 ¥80",
-    ...fields,
-    "下单时间 2026-02-01",
-  );
-  expect(result).toMatchObject({
-    channel,
-    name: "示例相机",
-    purchasePriceCents: 8000,
-  });
-  expect(result.itemKind).not.toBe("instant");
-});
+  ["JD", "JD", "微信支付", "支付成功"],
+  ["订单详情", "", "支付宝", "支付宝交易号 SYNTH"],
+] as const)(
+  "preserves the original order for %s",
+  (header, channel, ...fields) => {
+    const result = parse(
+      header,
+      "示例相机",
+      "实付 ¥80",
+      ...fields,
+      "下单时间 2026-02-01",
+    );
+    expect(result).toMatchObject({
+      channel: channel || null,
+      name: "示例相机",
+      purchasePriceCents: 8000,
+    });
+    expect(result.itemKind).not.toBe("instant");
+  },
+);
 
 for (const header of ["支付成功", "微信支付", "支付成动", ""]) {
   it.each([true, false])(
@@ -162,3 +165,27 @@ it("respects an order header before its payment status", () => {
   expect(result.itemKind).toBeUndefined();
   expect(result.purchasePriceCents).toBe(2000);
 });
+
+it.each(["-21.60元", "−21.60 CNY", "-CNY 21.60"])(
+  "keeps a signed wallet posting with a separate discount (%s)",
+  (posting) => {
+    const result = parse(
+      "支付成功",
+      "春溪小馆",
+      posting,
+      "支付时间 2026-02-03 12:30:00",
+      "支付状态 支付成功",
+      "订单金额 ¥30.00",
+      "优惠 ¥8.40",
+    );
+    expect(result).toMatchObject({
+      purchasePriceCents: 2160,
+      priceCurrency: "CNY",
+      evidence: {
+        originalCents: 3000,
+        discountCents: 840,
+        arithmeticVerified: true,
+      },
+    });
+  },
+);

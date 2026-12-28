@@ -1,3 +1,6 @@
+import { completed } from "./ocr/fields";
+import { amount } from "./priceLayout";
+import { baselines } from "./receiptLayout";
 import type { OcrLine } from "./orderScreenshotTypes";
 
 export type Payment = { box: OcrLine["box"]; rank: number; multiple: boolean };
@@ -9,14 +12,13 @@ function neighbours(a: OcrLine, b: OcrLine) {
   const l = a.box,
     r = b.box;
   const sameRow = Math.abs(l.y - r.y) < Math.min(l.height, r.height) * 0.6;
-  if (sameRow) return r.x >= l.x && r.x - l.x - l.width < 0.12;
+  if (sameRow) return r.x >= l.x && r.x - l.x - l.width < 4 * l.height;
   return (
-    r.y > l.y &&
-    r.y - l.y <= Math.max(0.07, 4.2 * l.height) &&
-    Math.abs(l.x - r.x) < 0.12
+    r.y > l.y && r.y - l.y <= 4 * l.height && Math.abs(l.x - r.x) < 4 * l.height
   );
 }
 
+const endingPrice = new RegExp(amount.source + "$", "iu");
 const numeral = "[0-9零一二三四五六七八九十百千两]+";
 const total = new RegExp(
   "(?:共计?|合计|总计|^)(" + numeral + ")(?:件|笔订单)(?!套|装)",
@@ -42,7 +44,7 @@ function counts(text: string) {
   for (const match of text.matchAll(count)) {
     const before = text.slice(0, match.index).trimEnd();
     const explicit = match[1].startsWith("数量");
-    const unitPrice = /(?:¥\s*[\d,.]+|[\d,.]+元)$/.test(before);
+    const unitPrice = endingPrice.test(before);
     if (
       explicit ||
       !before ||
@@ -70,11 +72,9 @@ export function orderMarker(text: string) {
     digits.test(token)
   );
 }
-// An isolated payment qualifier can survive OCR only in part. Known
-// payment methods identify a channel, not the number of purchases.
-const paymentLabel = /^([\p{Script=Han}]{2,})(?:支付|付款)[:：]?$/u;
-const paymentMethod =
-  /^(?:微信|支付宝|多多|京东|云闪付|银联|银行卡|余额|现金|花呗|实际|在线)$/;
+// An isolated payment qualifier can survive OCR only in part. Require
+// an explicit method field to resolve its scope within a product block.
+const paymentLabel = /^\p{L}{2,}(?:支付|付款)[:：]?$/u;
 function mergedPayment(rows: OcrLine[], start: number) {
   let part = rows[start].text.replace(/\s/g, "");
   for (let i = start; part; i++) {
@@ -98,18 +98,7 @@ const prefix = /(?:共计?|合计|总计|数量:?|[×xX*])$/;
 const digits = new RegExp("^" + numeral + "(?:件|笔订单)?$");
 
 export function readingOrder(lines: OcrLine[]) {
-  const rows: OcrLine[][] = [];
-  for (const line of lines) {
-    const last = rows.at(-1);
-    if (
-      last &&
-      Math.abs(last[0].box.y - line.box.y) <
-        Math.min(last[0].box.height, line.box.height) * 0.6
-    )
-      last.push(line);
-    else rows.push([line]);
-  }
-  return rows.flatMap((row) => row.sort((a, b) => a.box.x - b.box.x));
+  return baselines(lines).flat();
 }
 function purchaseRows(boxes: OcrLine[]) {
   const result: OcrLine[] = [];
@@ -176,7 +165,14 @@ export function reviewOrder(
     const compact = row.text.replace(/\s/g, "");
     if (mergedPayment(rows, i)) return "products";
     const label = paymentLabel.exec(compact);
-    if (label && !paymentMethod.test(label[1])) return "payment";
+    if (
+      label &&
+      !completed.test(compact) &&
+      newTitle &&
+      !/方式$/.test(rows[i - 1].text) &&
+      rows.slice(0, i).every((r) => r.text && !/实付|成交价/.test(r.text))
+    )
+      return "payment";
     for (const match of compact.matchAll(total))
       if (!single(match[1])) return "quantity";
     if (/数量:?$|×$/.test(compact)) return "quantity";
@@ -208,15 +204,9 @@ export function reviewOrder(
   }
   if (products.length > 1) return "products";
   // Compare the strongest actual payment fields, not the sum of every
-  // monetary value. Xianyu separately labels its transaction price.
+  // monetary value. Conflicting final amounts require review.
   const best = payments.reduce((rank, p) => Math.max(rank, p.rank), 0);
   const winners = payments.filter((p) => p.rank === best);
-  if (
-    winners.length > 1 ||
-    winners[0]?.multiple ||
-    (!visible.some((row) => row.text.includes("闲鱼")) &&
-      payments.filter((p) => p.rank >= 4).length > 1)
-  )
-    return "payment";
+  if (winners.length > 1 || winners[0]?.multiple) return "payment";
   return null;
 }

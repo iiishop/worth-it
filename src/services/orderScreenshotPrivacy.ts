@@ -13,12 +13,13 @@ function compactText(text: string) {
 // thumbnail model hints. Never include the rejected value in diagnostics.
 export function isPrivateOrderText(text: string): boolean {
   const compact = compactText(text);
+  if (compact === "已收货") return false;
   // Also reject embedded numbers and long payment identifiers.
   if (/[\d*]{11,}|\d{3}\*{2,}\d{2}/.test(phonePart(compact))) return true;
   return [
-    /收件|收货|寄件|送至|配送(?:至|信息|地址|地点)|自提|取件|提货|地址|住址|姓名|联系人|联络人|电话|手机号|联系方式|先生|女士|昵称|@/,
+    /(?:持有|开户|投资|受益|委托|申请)人|邮箱|收件|收货|寄件|送至|配送(?:至|信息|地址|地点)|自提|取件|提货|地址|住址|姓名|用户名|客户号|证件号|账号|账户|帐号|帐户|收款人|联系人|联络人|电话|手机号|^手机(?=[:*×\d]|$)|联系方式|先生|女士|昵称|@/,
     /银行|尾号|卡号|储蓄卡|信用卡|借记卡|身份证|(?:交易|订单|支付|物流|运单|快递|流水|商户)(?:编|单|流水|序列)?号/,
-    /省|自治区|街道|小区|社区|单元|宿舍|公寓|大厦|工业园|家居城|商城|鞋城|手机城|花园|酒店|广场|村|镇|乡|[\p{Script=Han}](?:(?<!超)市(?!场)|区|县|路(?!由器)|街|巷|弄)|[一二三四五六七八九十百零\dA-Z]+[栋幢楼室座院]|[一二三四五六七八九十百零\d]+号(?!耳机$|键盘$|电池$|球衣$)/u,
+    /省|自治区|街道|小区|社区|单元|宿舍|公寓|大厦|工业园|家居城|商城|鞋城|手机城|花园|酒店|广场|村|镇|乡|[\p{Script=Han}](?:(?<!超)市(?!场|值|价)|区|县|路(?!由)|街|巷|弄)|[一二三四五六七八九十百零\dA-Z]+[栋幢楼室座院]|[一二三四五六七八九十百零\d]+号(?![\p{L}]{2,}$)/u,
   ].some((pattern) => pattern.test(compact));
 }
 
@@ -33,9 +34,13 @@ function phonePart(compact: string) {
 
 const inlineName =
   /^(?:[\p{Script=Han}]{2,6}|[a-zA-Z]{2,32})(?=\+?0{0,2}86|1)/u;
-export function privateRows(rows: OcrLine[]) {
-  const blocked = new Set(rows.filter((row) => isPrivateOrderText(row.text)));
-  const parts = rows.map((row) => phonePart(compactText(row.text)));
+export function privateRows(
+  rows: OcrLine[],
+  sensitive = isPrivateOrderText,
+  normalize = compactText,
+) {
+  const blocked = new Set(rows.filter((row) => sensitive(row.text)));
+  const parts = rows.map((row) => phonePart(normalize(row.text)));
   for (let start = 0; start < rows.length; start++) {
     let number = "";
     for (let end = start; end < rows.length && end - start < 18; end++) {
@@ -59,4 +64,12 @@ export function privateRows(rows: OcrLine[]) {
     }
   }
   return blocked;
+}
+
+// A blank identity key owns the next unlabelled value. Keep this separate
+// from the broader address mask: complete labelled amounts remain usable.
+export function identityKey(text: string) {
+  return /^(?:(?:持有|开户|投资|受益|委托|申请)人|邮箱|收件人|收货人|联系人|(?:客户|用户)?姓名|昵称|(?:资金)?[账帐](?:户名?|号)|客户号|收款人|证件号|电话|手机号?|(?:收货|联系)?地址):?$/.test(
+    compactText(text),
+  );
 }

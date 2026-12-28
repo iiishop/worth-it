@@ -56,7 +56,7 @@ for (const name of [
       const { skuSpec, suggestedCategoryId, titleTruncated } = parse(...card);
       expect(r).toMatchObject({
         name,
-        channel: "京东",
+        channel: null,
         storeName: "京东自营",
         skuSpec,
         suggestedCategoryId,

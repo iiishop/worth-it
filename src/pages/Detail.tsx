@@ -33,7 +33,15 @@ import { historyForItem } from "../domain/priceHistory";
 import { isDurable } from "../domain/model";
 import { PriceTrendChart } from "../components/PriceTrendChart";
 import { MilestoneProgress } from "../components/MilestoneProgress";
-import { compress } from "../services/photo";
+import { ScanReview, SourceFields } from "./Scanner";
+import { scanChoice } from "./workflow";
+import type { OrderScreenshotParseResult as Parsed } from "../services/orderScreenshotTypes";
+import {
+  uprightSource,
+  normalizeOcr,
+  ocrInput,
+  scanFailure,
+} from "../services/photo";
 import { recognizeText } from "../services/nativeScreenshot";
 import { parseOrderScreenshot } from "../services/orderScreenshotParser";
 import { pulse } from "../services/haptics";
@@ -100,6 +108,18 @@ export function Detail({
   openEditor,
   write,
 }: Props) {
+  const activeItem = useRef(item.id);
+  const scanToken = useRef(0);
+  function currentScan(token: number) {
+    return activeItem.current === item.id && scanToken.current === token;
+  }
+  const [review, reviewing] = useState<{
+    token: number;
+    url: string;
+    result: Parsed;
+    base: Parsed;
+    index?: number;
+  }>();
   const [quick, change] = useState<{
     base: ItemRecord;
     tags?: string[];
@@ -114,10 +134,17 @@ export function Detail({
   async function update() {
     if (!quick) return;
     const { base, price, tags, candidate } = quick;
+    const valid = () =>
+      base.id === activeItem.current &&
+      (candidate?.source !== "screenshot_ocr" ||
+        (review &&
+          currentScan(review.token) &&
+          screenshotPrice(review.result, item.currency) === candidate.value));
+    if (!valid()) return;
     if (price && manualPrice === undefined) return;
     const now = Math.max(Date.now(), base.updatedAt + 1);
     if (
-      await write(
+      (await write(
         base,
         {
           ...base,
@@ -140,8 +167,10 @@ export function Detail({
                 }),
         },
         candidate?.source ?? (price ? "manual" : undefined),
-      )
+      )) &&
+      valid()
     ) {
+      reviewing(undefined);
       change(undefined);
       if (candidate) report("现价已更新");
     }
@@ -167,14 +196,23 @@ export function Detail({
   const panel = useRef<HTMLDivElement>(null);
   const autoPending = useRef(!hasDraft);
   function stop() {
+    scanToken.current++;
+    reviewing(undefined);
     autoPending.current = false;
     request.current?.abort();
     report("");
     change(undefined);
     loading(false);
   }
+  useLayoutEffect(() => {
+    if (activeItem.current !== item.id) {
+      activeItem.current = item.id;
+      stop();
+    }
+  }, [item.id]);
   useLayoutEffect(
     () => () => {
+      scanToken.current++;
       request.current?.abort();
       copies.current++;
       clearTimeout(timer.current);
@@ -189,7 +227,7 @@ export function Detail({
   function back() {
     if (busy) return;
     if (more) menu(false);
-    else if (quick) change(undefined);
+    else if (quick) stop();
     else if (d) set(undefined);
     else {
       stop();
@@ -250,28 +288,71 @@ export function Detail({
       if (!task.signal.aborted) loading(false);
     }
   }
+  function previewScan(
+    token: number,
+    url: string,
+    result: Parsed,
+    index?: number,
+    base = result,
+  ) {
+    if (!currentScan(token)) return;
+    if (result.nonTransaction) {
+      change(undefined);
+      reviewing(undefined);
+      report("帮助或示例页面，请点「截图识别」换图");
+      return;
+    }
+    const value = screenshotPrice(result, item.currency);
+    if (value !== null) index ??= result.selectedCandidateIndex;
+    reviewing({
+      token,
+      url,
+      result,
+      index,
+      base,
+    });
+    if (value === null || (result.candidates?.length && index === undefined)) {
+      change(undefined);
+      const explained =
+        result.fieldReviews?.length ||
+        (result.priceCurrency &&
+          result.priceCurrency !== item.currency &&
+          result.purchasePriceCents !== null);
+      const action = item.sourceUrl ? "手动改价" : "更新现价";
+      if (result.candidates?.length && index === undefined)
+        report("请选择对应商品");
+      else report(explained ? "" : "未识别到明确价格，请点「" + action + "」");
+    } else {
+      report("");
+      change({
+        base: item,
+        candidate: { value, at: Date.now(), source: "screenshot_ocr" },
+      });
+    }
+  }
   async function scan(file: File) {
     stop();
+    const token = scanToken.current;
     const task = new AbortController();
     request.current = task;
     loading(true);
     try {
-      const dataUrl = await compress(file);
-      if (task.signal.aborted) return;
-      const result = await recognizeText({ dataUrl });
-      if (task.signal.aborted) return;
-      const value =
-        result && screenshotPrice(parseOrderScreenshot(result), item.currency);
-      if (value === null) report("未识别到明确价格或币种不符，请手动改价");
-      else
-        change({
-          base: item,
-          candidate: { value, at: Date.now(), source: "screenshot_ocr" },
-        });
-    } catch {
-      if (!task.signal.aborted) report("截图无法读取，请手动改价");
+      const dataUrl = await ocrInput(file, task.signal);
+      if (!currentScan(token)) return;
+      const result = await recognizeText({ dataUrl }, undefined, task.signal);
+      if (!currentScan(token)) return;
+      if (!result) throw { code: "OCR_BRIDGE" };
+      const url = await uprightSource(dataUrl, result);
+      if (!currentScan(token)) return;
+      previewScan(
+        token,
+        url,
+        parseOrderScreenshot(normalizeOcr(result), { targetName: item.name }),
+      );
+    } catch (error) {
+      if (currentScan(token)) report(scanFailure(error));
     } finally {
-      if (!task.signal.aborted) loading(false);
+      if (currentScan(token)) loading(false);
     }
   }
   async function copyLink() {
@@ -525,6 +606,33 @@ export function Detail({
                   {notice}
                 </small>
               )}
+              {review && !reading && !d && (
+                <div>
+                  <ScanReview
+                    url={review.url}
+                    result={review.result}
+                    action={url ? "手动改价" : "更新现价"}
+                    index={review.index}
+                    currency={item.currency}
+                    select={(c, i) => {
+                      pulse();
+                      previewScan(
+                        review.token,
+                        review.url,
+                        scanChoice(review.base, c),
+                        i,
+                        review.base,
+                      );
+                    }}
+                  />
+                  {!review.result.fieldReviews?.length && (
+                    <SourceFields
+                      url={review.url}
+                      boxes={review.result.evidence?.sourceBoxes}
+                    />
+                  )}
+                </div>
+              )}
               {!quick ? (
                 <div className="row wrap">
                   <button
@@ -574,7 +682,11 @@ export function Detail({
                   {candidate ? (
                     <div className="pricePreview">
                       {candidate.source === "screenshot_ocr" && (
-                        <small>截图识别 · 请核对价格</small>
+                        <small>
+                          {review?.index === undefined
+                            ? "截图识别 · 请核对价格"
+                            : `${review.result.name} · 现价 ${item.currency} ${formatCurrency(candidate.value, item.currency)}`}
+                        </small>
                       )}
                       <div>
                         原现价{" "}
@@ -627,7 +739,7 @@ export function Detail({
                     </label>
                   )}
                   <div className="between">
-                    <button onClick={() => change(undefined)}>取消</button>
+                    <button onClick={stop}>取消</button>
                     <button
                       className="primary"
                       disabled={

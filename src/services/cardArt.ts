@@ -26,7 +26,11 @@ export async function readableArt(image: string) {
   }
 }
 async function check(dataUrl: string) {
-  const result = await recognizeText({ dataUrl });
+  const result = await recognizeText({
+    dataUrl,
+    includeLabels: true,
+    requireLabels: true,
+  });
   if (!result?.ocrComplete || !result.imageLabels?.length)
     throw Error("本机检测不可用，未保存图片");
   const text = result.lines

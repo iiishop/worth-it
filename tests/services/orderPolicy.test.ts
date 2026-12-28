@@ -31,7 +31,7 @@ for (const label of [
         "合成乙",
       );
       expect(r).toMatchObject({
-        channel: "拼多多",
+        channel: null,
         name: "合成相机",
         skuSpec: null,
         storeName: null,
@@ -106,7 +106,7 @@ it("allows a verified merchant following a destination without borrowing its pla
     "实付 ¥88",
   );
   expect(r).toMatchObject({
-    channel: "京东",
+    channel: null,
     storeName: "京东自营",
     name: "合成 1号耳机",
     purchasePriceCents: 8800,
@@ -118,10 +118,10 @@ for (const marker of [
   "再次拼单",
   "来拼小圈",
 ]) {
-  it("订单编号后识别 " + marker, () =>
-    expect(order("合成相机", "实付 ¥88", "订单编号: SYN", marker).channel).toBe(
-      "拼多多",
-    ),
+  it("订单编号后不猜平台 " + marker, () =>
+    expect(
+      order("合成相机", "实付 ¥88", "订单编号: SYN", marker).channel,
+    ).toBeNull(),
   );
 }
 it("收货地址中含平台和类别", () =>
@@ -134,7 +134,7 @@ it("收货地址中含平台和类别", () =>
 it("联系方式后保留商户", () =>
   expect(
     order("联系方式", "幻星丁", "京东超市", "合成耳机", "实付 ¥88"),
-  ).toMatchObject({ name: "合成耳机", channel: "京东" }));
+  ).toMatchObject({ name: "合成耳机", channel: null }));
 it("区号与手机同行", () =>
   expect(
     JSON.stringify(
@@ -223,7 +223,7 @@ it("keeps an unlabelled fragment private after a platform and a payment", () => 
   );
   expect(r).toMatchObject({
     name: null,
-    channel: "拼多多",
+    channel: null,
     purchaseDate: "2026-04-02",
     purchasePriceCents: 8800,
     thumbnailCropBox: null,
@@ -268,7 +268,7 @@ it("blocks every phone fragment intersecting the thumbnail", () => {
 
 it("does not treat an isolated platform as authorization for neighbouring free text", () => {
   expect(order("收货地址", "淘宝", "样本相机", "")).toMatchObject({
-    channel: "淘宝",
+    channel: null,
     name: null,
     thumbnailCropBox: null,
   });
@@ -324,7 +324,7 @@ it("does not use a generic payment fragment as a title or merchant", () => {
     name: null,
     skuSpec: null,
     storeName: null,
-    channel: "拼多多",
+    channel: null,
   });
 });
 it("does not recover an unsupported final fragment even after blank OCR lines", () => {
@@ -367,7 +367,7 @@ it("preserves the same purchase across independent changes to private metadata",
         expect(r).toMatchObject({
           name: "合成相机",
           storeName: null,
-          channel: "拼多多",
+          channel: null,
           purchasePriceCents: 8800,
           purchaseDate: "2026-04-02",
           skuSpec: null,

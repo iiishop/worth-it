@@ -34,26 +34,36 @@ it("anchors the JD cover to the product and preserves truncation", () => {
       "下单时间 2026年4月26日",
     ),
   ).toEqual({
-    reviewReason: null,
+    reviewReason: "payment",
+    evidence: expect.objectContaining({
+      arithmeticVerified: false,
+      originalCents: 39900,
+      discountCents: 10000,
+    }),
+    fieldReviews: [
+      expect.objectContaining({ code: "conflict" }),
+      expect.objectContaining({ code: "ambiguous_currency" }),
+      expect.objectContaining({ code: "truncated" }),
+    ],
     recognitionMode: "order_screenshot",
     imageLabels: [],
     modelHints: [],
     name: "CUKTEC…",
     titleTruncated: true,
-    purchasePriceCents: 28980,
-    priceCurrency: "CNY",
-    purchaseDate: "2026-04-26",
-    channel: "京东",
+    purchasePriceCents: null,
+    priceCurrency: undefined,
+    purchaseDate: "2026-04-27",
+    channel: null,
     storeName: "CUKTECH京东自...",
     suggestedCategoryId: "digital",
     skuSpec: "套装",
-    thumbnailCropBox: { x: 0.03, y: 0.28, width: 0.29, height: 0.145 },
-    confidence: 0.75,
-    warnings: ["title_truncated"],
+    thumbnailCropBox: { x: 0.025, y: 0.28, width: 0.3, height: 0.15 },
+    confidence: 0.5,
+    warnings: ["partial", "title_truncated"],
     sourceEngine: "ocr",
   });
 });
-it("ignores presale and promotion rows and uses a split creation date", () => {
+it("prioritizes payment over presale, promotion and split creation dates", () => {
   expect(
     parse(
       "预售，4月26日01:47前发货",
@@ -69,14 +79,14 @@ it("ignores presale and promotion rows and uses a split creation date", () => {
       "支付宝交易号 0000",
     ),
   ).toMatchObject({
-    channel: "淘宝",
+    channel: null,
     name: "星云手办",
     skuSpec: null,
     purchasePriceCents: 2870,
-    purchaseDate: "2026-04-24",
+    purchaseDate: "2026-04-25",
     suggestedCategoryId: "hobby",
-    confidence: 1,
-    warnings: [],
+    confidence: 0.75,
+    warnings: ["partial"],
     thumbnailCropBox: null,
   });
 });
@@ -95,11 +105,11 @@ it("stops at the PDD recommendation feed", () => {
       "下单时间 2026-03-03",
     ),
   ).toMatchObject({
-    channel: "拼多多",
+    channel: null,
     name: "纯棉短袖",
     skuSpec: "白色 XL",
     purchasePriceCents: 990,
-    purchaseDate: "2026-04-26",
+    purchaseDate: "2026-05-06",
     suggestedCategoryId: "clothes",
   });
 });
@@ -166,27 +176,34 @@ it("never invents missing data", () => {
     ),
   ).toMatchObject({
     name: null,
-    channel: "京东",
+    channel: "京东超市",
     purchasePriceCents: null,
     purchaseDate: null,
     thumbnailCropBox: null,
   });
 });
 
-it("rejects ambiguous geometry, bare quantities and unrelated dates", () => {
+it("keeps a unique date despite ambiguous geometry and a bare quantity", () => {
   expect(
     parse("天猫", ["星云纪念品", 0.24], "×1", "到手 ¥18", "2026-10-02"),
   ).toMatchObject({
     name: "星云纪念品",
     skuSpec: null,
-    purchaseDate: null,
+    purchaseDate: "2026-10-02",
     thumbnailCropBox: null,
     suggestedCategoryId: "other",
     purchasePriceCents: 1800,
   });
   expect(
     parse("秒送", "台灯", "合计 ¥40", "下单时间 2026-09-01"),
-  ).toMatchObject({ suggestedCategoryId: "home", purchasePriceCents: 4000 });
+  ).toMatchObject({
+    suggestedCategoryId: "home",
+    purchasePriceCents: null,
+    evidence: { orderTotalCents: 4000 },
+  });
+  expect(
+    parse("台灯", "交易完成", "合计 40 元", "下单时间 2026-09-01"),
+  ).toMatchObject({ purchasePriceCents: 4000 });
 });
 
 it("sorts a shared row, ignores integer IDs, and accepts receipt decimals", () => {
@@ -241,7 +258,7 @@ it("never borrows a discount after a split label or an adjacent fallback amount"
   ).toMatchObject({ purchasePriceCents: 7000 });
   expect(
     parse("闲鱼", "旅行箱", "挂牌价 ¥200", "实付 ¥99", "成交价 ¥85"),
-  ).toMatchObject({ purchasePriceCents: 8500 });
+  ).toMatchObject({ purchasePriceCents: null, reviewReason: "payment" });
 });
 
 it("suppresses crops intersecting contact rows or the recommendation feed", () => {
@@ -401,7 +418,7 @@ it("limits auxiliary model clues to a truncated item's own thumbnail", () => {
   });
 });
 
-it("keeps the item slot when the store falls inside the status bar mask", () => {
+it("keeps a verified heading and item regardless of the top margin", () => {
   const lines = [
     "京东自营",
     "合成蓝牙耳机",
@@ -420,12 +437,12 @@ it("keeps the item slot when the store falls inside the status bar mask", () => 
   const read = () =>
     parseOrderScreenshot({ imageWidth: 1000, imageHeight: 1700, lines });
   expect(read()).toMatchObject({
-    channel: null,
+    channel: "京东自营",
     name: "合成蓝牙耳机",
-    thumbnailCropBox: { x: 0.03, y: 0.22 },
+    thumbnailCropBox: { x: 0.0255, y: 0.22 },
   });
   lines.pop();
-  expect(read().thumbnailCropBox).toBeNull();
+  expect(read().thumbnailCropBox?.y).toBeCloseTo(0.22);
 });
 
 function posterOrder(
@@ -466,7 +483,7 @@ function posterOrder(
   });
 }
 it.each([
-  ["[企] 合成集市 >", "淘宝"],
+  ["[企] 合成集市 >", null],
   ["京东", "京东"],
   ["拼多多", "拼多多"],
 ])("ignores left poster text on %s", (platform, channel) => {
@@ -495,11 +512,11 @@ it("keeps the first item as a cue but never assigns the total despite a conflict
 });
 
 for (const [platform, channel] of [
-  ["[企] 合成集市 >", "淘宝"],
+  ["[企] 合成集市 >", null],
   ["淘宝", "淘宝"],
   ["京东", "京东"],
   ["拼多多", "拼多多"],
-]) {
+] as const) {
   it.each([
     [0.135, ""],
     [0.12, ""],

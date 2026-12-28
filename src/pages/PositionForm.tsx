@@ -6,9 +6,18 @@ import { Choice, Money } from "../components/Parts";
 import { Unit } from "../components/Exchange";
 import { type HoldingRecord } from "../domain/holdings";
 import { decimal } from "../domain/currency";
-import { compress } from "../services/photo";
+import {
+  uprightSource,
+  normalizeOcr,
+  ocrInput,
+  scanFailure,
+} from "../services/photo";
 import { recognizeText } from "../services/nativeScreenshot";
-import { parseHoldingScreenshot } from "../services/holdingScreenshotParser";
+import { SourceFields } from "./Scanner";
+import {
+  parseHoldingScreenshot,
+  type HoldingCandidate,
+} from "../services/holdingScreenshotParser";
 import { pulse } from "../services/haptics";
 import {
   unit,
@@ -40,7 +49,10 @@ export function PositionForm({
   const [rows, set] = useState<Draft[]>(() =>
     old || mode === "手动填写" ? [draft(old)] : [],
   );
-  const [fromScan, source] = useState(false);
+  const [fromScan, source] = useState<{
+    url: string;
+    rows: Map<string, HoldingCandidate>;
+  }>();
   const [error, warn] = useState(""),
     [scanning, scan] = useState(false),
     [busy, lock] = useState(false);
@@ -60,31 +72,43 @@ export function PositionForm({
       behavior: "instant",
     });
   }, [busy, failures]);
+  const active = useRef<AbortController | null>(null);
   const file = useRef<HTMLInputElement>(null),
     job = useRef(0);
   useLayoutEffect(
     () => () => {
+      active.current?.abort();
       job.current++;
     },
     [],
   );
   async function read(image: File) {
+    active.current?.abort();
+    const task = new AbortController();
+    active.current = task;
     const ticket = ++job.current;
     scan(true);
     warn("");
     try {
-      const dataUrl = await compress(image);
+      const dataUrl = await ocrInput(image, task.signal);
       if (ticket !== job.current) return;
-      const result = await recognizeText({ dataUrl });
+      const result = await recognizeText({ dataUrl }, undefined, task.signal);
       if (ticket !== job.current) return;
-      const clues = result && parseHoldingScreenshot(result);
-      if (!clues?.length) throw Error();
-      source(true);
-      set(clues.map((c) => draft(undefined, c)));
+      if (!result) throw { code: "OCR_BRIDGE" };
+      const url = await uprightSource(dataUrl, result);
+      if (ticket !== job.current) return;
+      const clues = parseHoldingScreenshot(normalizeOcr(result));
+      if (!clues?.length)
+        return warn("未读到持仓，请在 Android 上换图或手动填写");
+      const next = clues.map((c) => draft(undefined, c));
+      source({
+        url,
+        rows: new Map(next.map((d, i) => [d.id, clues[i]])),
+      });
+      set(next);
       pulse();
-    } catch {
-      if (ticket === job.current)
-        warn("未读到持仓，请在 Android 上换图或手动填写");
+    } catch (error) {
+      if (ticket === job.current) warn(scanFailure(error));
     } finally {
       if (ticket === job.current) scan(false);
     }
@@ -135,6 +159,7 @@ export function PositionForm({
     lock(false);
   }
   const review = fromScan;
+  const selectedCount = rows.filter((d) => d.selected).length;
   return (
     <>
       {!rows.length && (
@@ -157,6 +182,7 @@ export function PositionForm({
             <button
               className="soft assetScan"
               onClick={() => {
+                active.current?.abort();
                 job.current++;
                 scan(false);
                 pulse();
@@ -180,6 +206,7 @@ export function PositionForm({
             className="soft"
             onClick={() => {
               pulse();
+              active.current?.abort();
               job.current++;
               scan(false);
               warn("");
@@ -195,6 +222,7 @@ export function PositionForm({
       {!!rows.length && (
         <div ref={group}>
           {rows.map((d, i) => {
+            const clue = fromScan?.rows.get(d.id);
             const failure = failures.get(d.id);
             const issue =
               failure instanceof PositionError &&
@@ -260,6 +288,30 @@ export function PositionForm({
                     {!decimal.safeParse(d.shares).success && "· 待补份额 "}
                     {d.avgCost ? "" : "· 缺成本，不计算盈亏"}
                   </label>
+                )}
+                {clue && fromScan && (
+                  <div>
+                    {clue.marketValue && (
+                      <small>
+                        原图市值 · {clue.currency} {clue.marketValue}
+                      </small>
+                    )}
+                    {clue.reviewNotes?.map((note) => (
+                      <small key={note}>
+                        {note === "请核对持仓数量" &&
+                        !clue.shares &&
+                        decimal.safeParse(d.shares).success &&
+                        Number(d.shares) > 0
+                          ? "份额已手填"
+                          : note}
+                      </small>
+                    ))}
+                    <SourceFields
+                      url={fromScan.url}
+                      boxes={clue.sourceBoxes}
+                      label={"核对第 " + (i + 1) + " 行来源"}
+                    />
+                  </div>
                 )}
                 {failure && !issue && (
                   <em role="alert" tabIndex={-1}>
@@ -421,7 +473,7 @@ export function PositionForm({
       {!!rows.length && (
         <button
           className="primary"
-          disabled={busy || !rows.some((d) => d.selected)}
+          disabled={busy || !selectedCount}
           onClick={save}
         >
           {remove
@@ -429,7 +481,9 @@ export function PositionForm({
             : manual
               ? "保存收盘价"
               : review
-                ? "确认保存所选"
+                ? selectedCount
+                  ? "确认保存 " + selectedCount + " 项"
+                  : "请先勾选持仓"
                 : "保存持仓"}
         </button>
       )}

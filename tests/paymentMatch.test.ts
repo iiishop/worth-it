@@ -154,6 +154,38 @@ it("uses local digits and wallet providers regardless of the example number", ()
   expect(candidates("支付宝（尾号92 07）", ctx)).toEqual([]);
   expect(candidates("付款方式：储蓄卡尾号**** + 支付宝余额", ctx)).toEqual([]);
 });
+
+it("matches a payment instrument and an exact target quote independently", () => {
+  const lines = [
+    ["云石托盘", "云石托盘套装"],
+    ["当前价", "当前价"],
+    ["32 元", "56 元"],
+    ["付款方式：储蓄卡尾号0318"],
+  ].flatMap((row, i) =>
+    row.map((text, j) => ({
+      text,
+      box: {
+        x: 0.07 + j * 0.45,
+        y: 0.04 + i * 0.08,
+        width: 0.36,
+        height: 0.03,
+      },
+    })),
+  );
+  const input = { imageWidth: 900, imageHeight: 1500, lines };
+  const targetName = "云石托盘套装";
+  expect(
+    parseOrderScreenshot(input, { ...context("debit"), targetName }),
+  ).toMatchObject({
+    paymentCandidates: ["slot0"],
+    selectedCandidateIndex: 1,
+    purchasePriceCents: 5600,
+  });
+  expect(
+    parseOrderScreenshot(input, { targetName, currency: "CNY" })
+      .paymentCandidates,
+  ).toBeUndefined();
+});
 it("scopes negation to its funding clause, including OCR word gaps", () => {
   const ctx = context("credit", "ewallet", "debit");
   for (const row of [

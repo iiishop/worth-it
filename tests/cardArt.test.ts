@@ -47,6 +47,9 @@ afterEach(async () => {
 it("keeps only a locally encoded crop and requires consent for full restore", async () => {
   vi.spyOn(native, "recognizeText").mockResolvedValue(safe);
   await db.setCardArt("b", file);
+  expect(native.recognizeText).toHaveBeenCalledWith(
+    expect.objectContaining({ includeLabels: true, requireLabels: true }),
+  );
   expect(await db.cardFace("b")).toEqual({
     themeToken: "metal",
     image: picture,

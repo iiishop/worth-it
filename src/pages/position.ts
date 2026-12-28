@@ -31,7 +31,7 @@ export function draft(h?: HoldingRecord, c?: HoldingCandidate) {
     market,
     symbol: h?.symbol ?? c?.symbol ?? "",
     name: h?.name ?? c?.name ?? "",
-    currency: h?.currency ?? unit(market),
+    currency: h?.currency ?? c?.currency ?? unit(market),
     shares: h?.shares ?? c?.shares ?? "",
     avgCost:
       h && h.avgCostCents !== undefined

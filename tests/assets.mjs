@@ -173,7 +173,7 @@ try {
       await page.getByRole("checkbox").last().check();
       await page.locator(".sheet").evaluate((el) => (el.scrollTop = 0));
       await shot("review");
-      await click("确认保存所选");
+      await click("确认保存 1 项");
       await page.locator(".position").filter({ hasText: "未填成本" }).waitFor();
       assert.equal(await page.locator(".position").count(), 2);
       await page.evaluate(() => window.scrollTo(0, 0));
@@ -250,16 +250,16 @@ try {
           "",
         );
       }
-      assert.ok(await button("确认保存所选").isDisabled());
+      assert.ok(await button("请先勾选持仓").isDisabled());
       await boxes.first().check();
-      await click("确认保存所选");
+      await click("确认保存 1 项");
       await form
         .getByRole("alert")
         .filter({ hasText: "请输入大于零的份额" })
         .waitFor();
       assert.equal(await page.locator(".position").count(), 1);
       await inputs.first().fill("100");
-      await click("确认保存所选");
+      await click("确认保存 1 项");
       await page.locator(".position").filter({ hasText: "600002" }).waitFor();
       assert.equal(await page.locator(".position").count(), 2);
       await click("设置");

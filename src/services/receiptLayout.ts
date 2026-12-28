@@ -176,22 +176,37 @@ export function receiptLayout(
   let column: OcrLine | undefined;
   let previous: OcrLine | undefined;
   let detail = false;
-  for (const baseline of baselines(rows)) {
+  const aligned = regularColumn(rows);
+  const bands = baselines(rows);
+  // A footer is a detached cluster. Compare spacing with the observed
+  // line pitch, so sparse forms do not lose their final merchant/status.
+  const gaps = bands
+    .slice(1)
+    .map((b, i) => b[0].box.y - bands[i][0].box.y)
+    .sort((a, b) => a - b);
+  const pitch = gaps[Math.floor(gaps.length / 2)];
+  for (const baseline of bands) {
     const top = baseline[0].box;
     const footerRow =
       top.height > 0 &&
-      top.y > 0.78 &&
-      (fields.at(-1)?.zone === "footer" ||
-        (!!previous &&
-          top.y - previous.box.y - previous.box.height > 2 * top.height));
-    for (const { cells, text } of segments(baseline, grammar, footerRow)) {
+      detail &&
+      !aligned &&
+      !!previous &&
+      top.y - previous.box.y > 2 * Math.max(pitch, top.height);
+    for (const { cells, text } of segments(
+      baseline,
+      grammar,
+      footerRow && !label(baseline[0].text, grammar.head),
+    )) {
       const [left, right] = cells;
       const masked = cells.some((line) => blocked.has(line));
       const last = fields.at(-1);
       const match = label(text, grammar.head);
       const title = !match && grammar.action(text);
       const pair =
-        right && !title && right.box.x >= left.box.x + left.box.width - 0.02;
+        right &&
+        !title &&
+        right.box.x >= left.box.x + left.box.width - left.box.height / 2;
       const gap = previous
         ? left.box.y - previous.box.y - previous.box.height
         : 0;
@@ -205,7 +220,7 @@ export function receiptLayout(
         column &&
         !/\d$/.test(last.value) &&
         gap < 1.25 * left.box.height &&
-        Math.abs(left.box.x - column.box.x) < 0.055 &&
+        Math.abs(left.box.x - column.box.x) < 2 * left.box.height &&
         !grammar.startsField(text)
       ) {
         bindValue(last, text, cells, masked);
@@ -227,4 +242,16 @@ export function receiptLayout(
     }
   }
   return fields;
+}
+
+// Call only for consecutive cells. A sibling on the same baseline can
+// occupy the far edge of the page. Vertical continuation must overlap.
+export function linked(a: OcrLine, b: OcrLine) {
+  return (
+    sameBaseline(a, b) ||
+    continuesValue({ sources: [a] }, { sources: [b] }) ||
+    (Math.abs(a.box.x - b.box.x) < Math.max(a.box.height, b.box.height) &&
+      b.box.y - a.box.y <=
+        4 * Math.max(a.box.height, b.box.height) + Number.EPSILON)
+  );
 }

@@ -62,7 +62,7 @@ export async function reviewShares(browser, url) {
         const count = path === "single" ? 1 : 2;
         await boxes.first().check();
         if (count === 2) await boxes.last().check();
-        await click("确认保存所选");
+        await click("确认保存 " + count + " 项");
         await errors.first().waitFor();
         await shot("invalid");
         assert.equal(await errors.count(), count);
@@ -100,7 +100,7 @@ export async function reviewShares(browser, url) {
         assert.equal(await errors.count(), count - 1);
         if (path === "cancel") await boxes.last().uncheck();
         if (path === "partial") {
-          await click("确认保存所选");
+          await click("确认保存 " + count + " 项");
           await form.getByText(/已保存 1 项/).waitFor();
           assert.equal(await inputs.count(), 1);
           assert.equal(await errors.count(), 1);
@@ -112,7 +112,7 @@ export async function reviewShares(browser, url) {
           assert(await form.getByText(/已保存 1 项/).isVisible());
         else assert.equal(await inputs.first().inputValue(), "100");
         await shot("fixed");
-        await click("确认保存所选");
+        await click("确认保存 " + (path === "both" ? 2 : 1) + " 项");
         await form.waitFor({ state: "detached" });
         await page.locator(".position").filter({ hasText: "600002" }).waitFor();
         assert.equal(
