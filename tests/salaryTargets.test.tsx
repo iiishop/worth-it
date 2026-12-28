@@ -12,6 +12,15 @@ import { startupSummary } from "../src/domain/startupSummary";
 import { itemSchema } from "../src/domain/model";
 import { plusDays } from "../src/domain/civil";
 
+import {
+  chargeSchema,
+  postingSchema,
+  periodKey,
+} from "../src/domain/recurring";
+import { cashFlowSchema } from "../src/domain/cashflow";
+import { automaticId } from "../src/domain/settlement";
+import type { PoolObservation } from "../src/domain/startupUsage";
+
 const date = "2026-04-07";
 function item(n: number, amount: number, patch = {}) {
   return itemSchema.parse({
@@ -150,13 +159,11 @@ it.each(["leave", "paidLeave", "rest"] as const)(
     expect(bars()).toEqual([]);
   },
 );
-it("rejects wrong scope, stale day, missing salary, partial and empty estimates", () => {
+it("rejects wrong scope, stale day, missing salary and empty estimates", () => {
   render({ summary: estimate(undefined, "all") });
   expect(host.textContent).toContain("等待本人");
   render({ salary: observation({}, "09:00", 100000, plusDays(date, 1)) });
   expect(host.innerHTML).not.toContain("¥");
-  render({ summary: estimate([item(0, 18000)]) });
-  expect(host.textContent).toContain("信息不足");
   render({ summary: estimate([]) });
   expect(host.textContent).toContain("暂无记录");
   const props = render({ salary: null });
@@ -216,4 +223,142 @@ it("does not show a foreign estimate or another person's target", () => {
   });
   expect(host.textContent).toContain("等待本人");
   expect(bars()).toEqual([]);
+});
+
+const pool: PoolObservation = {
+  id: "card",
+  ownerId: "self",
+  startDate: plusDays(date, -10),
+  status: "active",
+  baseCurrency: "CNY",
+  asOfDate: date,
+  through: date,
+  mode: "pending",
+  needsReview: false,
+  overall: null,
+};
+function mixed(pools: PoolObservation[], withCosts = true) {
+  const payment = {
+    currency: "CNY",
+    shareBps: 10000,
+    amountMinor: 1000,
+  } as const;
+  const key = periodKey("charge", "rent", date);
+  const rent = chargeSchema.parse({
+    ...payment,
+    id: "rent",
+    name: "日租",
+    ownerId: "self",
+    firstDue: date,
+    unit: "days",
+    step: 1,
+    autoPost: true,
+    active: true,
+    skip: [],
+  });
+  const post = postingSchema.parse({
+    ...payment,
+    kind: "charge",
+    sourceId: "rent",
+    date,
+    end: plusDays(date, 1),
+    amount: 1000,
+    periodKey: key,
+    skipped: false,
+    fx: {
+      baseCurrency: "CNY",
+      fxRateToBase: "1",
+      source: "s",
+      date,
+      manual: true,
+    },
+  });
+  const flow = cashFlowSchema.parse({
+    currency: "CNY",
+    shareBps: 10000,
+    ownerId: "self",
+    baseCurrency: "CNY",
+    fxRateToBase: "1",
+    tags: [],
+    id: automaticId(key),
+    periodKey: key,
+    date,
+    amountCents: 1000,
+    direction: "living",
+    category: "recurring",
+  });
+  return startupSummary(
+    { asOfDate: date, ownerScope: { ownerId: "self" }, baseCurrency: "CNY" },
+    {
+      pools,
+      items: withCosts
+        ? [item(0, 3990, { itemKind: "consumable", name: "洗发水" })]
+        : [],
+      charges: withCosts ? [rent] : [],
+      postings: withCosts ? [post] : [],
+      flows: withCosts ? [flow] : [],
+    },
+  );
+}
+it("counts first use and rent while a pool is pending, then updates without remount", () => {
+  const summary = mixed([pool]);
+  expect(summary.buckets.fixed.displayMinor).toBe(1000);
+  expect(summary.buckets.consumable.displayMinor).toBe(133);
+  expect(summary.displayMinor).toBe(1133);
+  render({ summary, salary: observation({}, "09:00") });
+  expect(host.textContent).toContain("¥11.33 × 30 ÷ 22 ≈ ¥15.45");
+  expect(host.textContent).toContain("仅按已知和估算部分");
+  expect(host.textContent).toContain("储值卡待估");
+  expect(host.textContent).toContain("首次估算");
+  expect(host.textContent?.match(/预计 /g)).toHaveLength(2);
+  expect(bars()).toEqual([0, 0]);
+  render({ summary });
+  expect(bars()).toEqual([100, 100]);
+  expect(host.textContent?.match(/估算部分达标时间/g)).toHaveLength(2);
+  expect(host.textContent).not.toContain("已覆盖于");
+  render({ summary: mixed([]) });
+  expect(host.textContent).not.toContain("储值卡待估");
+  expect(host.textContent).toContain("¥11.33");
+  render({
+    summary: mixed([
+      {
+        ...pool,
+        mode: "checkpoint",
+        overall: { days: 10, primaryConsumed: 1000 },
+      },
+    ]),
+  });
+  expect(host.textContent).not.toContain("储值卡待估");
+  expect(host.textContent).toContain("¥12.33 × 30 ÷ 22 ≈ ¥16.81");
+});
+it("does not infer zero from a pending pool alone", () => {
+  render({ summary: mixed([pool], false) });
+  expect(host.textContent).toContain("储值卡待估");
+  expect(host.textContent).not.toMatch(/无需覆盖|¥|暂无记录/);
+  expect(bars()).toEqual([]);
+});
+it("uses a single day of spending despite the history warning", () => {
+  render({ summary: estimate([item(0, 18000)]) });
+  expect(host.textContent).toContain("¥180.00");
+  expect(host.textContent).toContain("仅按已知和估算部分");
+  expect(bars()).toEqual([100, 100]);
+});
+it("keeps the daily line when the attendance period is unconfirmed", () => {
+  const day = "2028-04-07";
+  const summary = startupSummary(
+    { asOfDate: day, ownerScope: { ownerId: "self" }, baseCurrency: "CNY" },
+    {
+      items: [item(0, 3990, { purchaseDate: day, itemKind: "consumable" })],
+      flows: [],
+      charges: [],
+      postings: [],
+    },
+  );
+  const salary = observation({}, "09:00", 100000, day);
+  expect(salary.frame.live.known).toBe(false);
+  render({ summary, salary });
+  expect(host.textContent).toContain("本人今日估算 ¥1.33");
+  expect(host.textContent).toContain("分摊待估");
+  expect(bars()).toEqual([0]);
+  expect(host.textContent).toContain("预计");
 });
