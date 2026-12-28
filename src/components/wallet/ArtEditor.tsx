@@ -75,7 +75,6 @@ export function ArtEditor({
     setBusy(true);
     setError("");
     try {
-      // The final crop must never bypass inspection of the original.
       await encode(file);
       if (token !== sequence.current) return;
       const image = await createImageBitmap(file, {
@@ -89,7 +88,7 @@ export function ArtEditor({
       move(center);
     } catch {
       if (token === sequence.current)
-        setError("未通过本机检查或无法读图，请换一张");
+        setError("无法读取或处理图片，请换一张");
     } finally {
       if (token === sequence.current) setBusy(false);
     }
