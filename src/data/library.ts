@@ -421,6 +421,9 @@ export class Library extends Dexie {
     });
   }
   async initialize(lookup?: Lookup) {
+    await this.initializeWithReport(lookup);
+  }
+  async initializeWithReport(lookup?: Lookup) {
     await this.transaction("rw", this.categories, this.settings, async () => {
       for (const category of builtins) {
         if (!(await this.categories.get(category.id)))
@@ -429,7 +432,7 @@ export class Library extends Dexie {
       if (!(await this.settings.get("app")))
         await this.settings.add(defaults, "app");
     });
-    await scanDue(this, shanghaiDate(Date.now()), lookup);
+    return scanDue(this, shanghaiDate(Date.now()), lookup);
   }
   async preferences() {
     return settingsSchema.parse(await this.settings.get("app"));
@@ -602,7 +605,7 @@ export class Library extends Dexie {
     });
   }
   async saveItem(value: ItemRecord | LocalInput<ItemRecord>) {
-    await this.transaction("rw", this.itemWriteTables, async () => {
+    return this.transaction("rw", this.itemWriteTables, async () => {
       const { baseCurrency } = await this.preferences();
       const row = itemSchema.parse(withBase(value, baseCurrency));
       if (!(await this.categories.get(row.categoryId)))
@@ -617,6 +620,7 @@ export class Library extends Dexie {
       if (flow) await this.cashFlows.put(flow);
       else if (old?.status === "sold")
         await this.cashFlows.delete(saleId(row.id));
+      return row;
     });
   }
   markConsumableFinished(id: string, date: string) {
@@ -786,6 +790,9 @@ export class Library extends Dexie {
           : snapshot.cashFlows.some(salaryFlow),
       redacted: snapshot.version === 6 && snapshot.engine.redacted,
       itemCount: snapshot.items.length,
+      cashFlowCount: snapshot.cashFlows.length,
+      chargeCount: snapshot.version === 6 ? snapshot.engine.charges.length : 0,
+      holdingCount: snapshot.holdings.length,
       ownerCount: snapshot.owners.length,
       tagCount: new Set(snapshot.items.flatMap((i) => i.tags)).size,
       categoryCount: snapshot.categories.length,

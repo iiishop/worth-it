@@ -117,7 +117,7 @@
 :root {
   --pad: 16px;
   --top: calc(8px + env(safe-area-inset-top));
-  --bottom: calc(8px + env(safe-area-inset-bottom));
+  --bottom: max(calc(8px + env(safe-area-inset-bottom)), var(--gesture-bottom, 0px));
 
   --left: max(var(--pad), env(safe-area-inset-left));
   --right: max(var(--pad), env(safe-area-inset-right));
@@ -1686,8 +1686,13 @@ main[data-rose="true"] {
   inset: -3px;
   border: 1px solid var(--brand);
   border-radius: 50%;
-  animation: halo 2.6s ease-in-out alternate infinite;
+  opacity: 0.18;
+  animation: halo 240ms ease-in-out alternate 2;
   pointer-events: none;
+}
+main[inert] .dock .add:before,
+.dock[inert] .add:before {
+  animation-play-state: paused;
 }
 @keyframes halo {
   from {

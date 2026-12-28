@@ -83,8 +83,13 @@ export function describeFile(name: string, json: string) {
       items.filter((i) => !i.itemKind || i.itemKind === "durable").length +
       " · 消耗 " +
       items.filter((i) => i.itemKind === "consumable").length +
-      " · 账本 " +
-      items.filter((i) => i.itemKind === "instant").length,
+      " · 即时消费 " +
+      items.filter((i) => i.itemKind === "instant").length +
+      " · 周期计划 " +
+      meta.chargeCount +
+      " · 流水 " +
+      meta.cashFlowCount +
+      (meta.holdingCount ? " · 持仓 " + meta.holdingCount : ""),
     photos: photoCount(items),
   };
 }

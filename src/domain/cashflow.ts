@@ -45,6 +45,7 @@ export const cashFlowSchema = z
       direction: z.literal("living"),
       category: z.literal("recurring"),
       periodKey: id,
+      reversalOf: id.optional(),
       shareBps: z.int().min(0).max(10000),
     }),
     z.strictObject({
@@ -85,7 +86,9 @@ export function sale(item: ItemRecord): CashFlowRecord | undefined {
 }
 export function flowAmount(f: CashFlowRecord) {
   const full = convert(f.amountCents, f);
-  return f.direction === "living" ? share(full, f.shareBps) : full;
+  if (f.direction !== "living") return full;
+  const amount = share(full, f.shareBps);
+  return f.reversalOf && amount ? -amount : amount;
 }
 export function cashFlowSummary(
   items: readonly ItemRecord[],

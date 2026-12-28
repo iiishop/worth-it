@@ -199,6 +199,53 @@ export async function priceWindows(browser, url) {
       .waitFor({ state: "attached" });
     assert.equal(requests, 5, "one waiter takes over when the holder cancels");
     assert.equal((await readRow()).currentPrice, 19900);
+    await open(first);
+    await click(first, "已退役");
+    // Withhold the library read completion until this page is closed.
+    // Writes and the other tab's liveQuery still run normally.
+    await second.evaluate(() => {
+      const proto = IDBTransaction.prototype;
+      const complete = Object.getOwnPropertyDescriptor(proto, "oncomplete");
+      Object.defineProperty(proto, "oncomplete", {
+        ...complete,
+        set(listener) {
+          if (
+            this.mode === "readonly" &&
+            this.objectStoreNames.contains("items") &&
+            this.objectStoreNames.contains("cashFlows")
+          )
+            return;
+          complete.set.call(this, listener);
+        },
+      });
+    });
+    await click(second, "手动改价");
+    await second.getByLabel("现价 · 清空可移除").fill("275");
+    await click(second, "保存现价");
+    await price.filter({ hasText: "275.00" }).waitFor({ state: "attached" });
+    assert.equal(
+      await second.locator(".valuePanel dd .sr-only").textContent(),
+      "¥275.00",
+    );
+    await click(first, "确认退役");
+    await first.getByRole("alert").filter({ hasText: "记录已改变" }).waitFor();
+
+    await click(second, "刷新现价");
+    await second.getByRole("button", { name: "采用现价" }).waitFor();
+    await click(second, "采用现价");
+    await second.getByText("现价已更新").waitFor();
+    assert.equal(
+      await second.locator(".valuePanel dd .sr-only").textContent(),
+      "¥199.00",
+    );
+    await click(second, "已退役");
+    await click(second, "确认退役");
+    await second.getByText("结算已更新").waitFor();
+    assert.equal(
+      await second.getByRole("button", { name: "恢复服役中" }).count(),
+      1,
+    );
+    assert.equal((await readRow()).status, "retired");
     console.log(
       "price cancellation, cross-page cooldown, explicit refresh, stale waiter and cancellation handoff passed",
     );

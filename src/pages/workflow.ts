@@ -577,8 +577,8 @@ export function commit(
       (after && after.baseCurrency !== (await db.preferences()).baseCurrency)
     )
       throw new Conflict();
-    if (after) await db.saveItem(after);
-    else await db.removeItem(id);
+    if (after) return db.saveItem(after);
+    await db.removeItem(id);
   });
 }
 type ScanKey =

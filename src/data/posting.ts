@@ -235,8 +235,80 @@ export function scanDue(db: Library, today: string, lookup?: Lookup) {
     );
     await db.cashFlows.bulkAdd(flows);
     await db.postings.bulkAdd(rows);
-    return { added: rows.length, ...report };
+    const chargeKeys = rows.flatMap((p) =>
+      p.kind === "charge" && !p.skipped ? [p.periodKey] : [],
+    );
+    return { added: rows.length, chargeKeys, ...report };
   });
+}
+
+// Undo cash only. Keep the paid service interval and its original lock.
+export function reverseCharge(db: Library, key: string) {
+  return correctCharge(db, key);
+}
+
+type ChargeReceipt = Extract<Posting, { kind: "charge" }>;
+
+export function cancelChargeShare(db: Library, expected: ChargeReceipt) {
+  return correctCharge(db, expected.periodKey, expected);
+}
+
+function correctCharge(db: Library, key: string, cancel?: ChargeReceipt) {
+  return db.transaction(
+    "rw",
+    [db.charges, db.postings, db.cashFlows],
+    async () => {
+      const receipt = await db.postings.get(key);
+      if (receipt?.kind !== "charge" || receipt.skipped)
+        throw Error("本期没有可冲正的扣费");
+      const reverseKey = periodKey("reversal", key);
+      const keys = [key, reverseKey];
+      // Check both unique identities, including crossed id/period pairs.
+      const flows = await db.cashFlows
+        .where("periodKey")
+        .anyOf(keys)
+        .or("id")
+        .anyOf(keys.map(automaticId))
+        .toArray();
+      const { paired, conflicts } = pairLedger(
+        [receipt],
+        flows,
+        await db.charges.where("id").equals(receipt.sourceId).toArray(),
+      );
+      const original = paired.get(key);
+      if (!original || conflicts.has(key))
+        throw Error("扣费与流水不一致，请先核对");
+      if (cancel) {
+        if (!receipt.reversed) throw Error("请先撤销入账");
+        if (receipt.refund === receipt.amount) return false;
+        if (
+          JSON.stringify(postingSchema.parse(cancel)) !==
+          JSON.stringify(postingSchema.parse(receipt))
+        )
+          throw Error("期次已变化，请重新核对");
+        // v6 offsets service cost in the original locked share's units.
+        // The existing reversal already offsets cash. Keep both rows and the period key.
+        await db.postings.put(
+          postingSchema.parse({ ...receipt, refund: receipt.amount }),
+        );
+        return true;
+      }
+      if (receipt.reversed) return false;
+      await db.cashFlows.add(
+        cashFlowSchema.parse({
+          ...original,
+          id: automaticId(reverseKey),
+          periodKey: reverseKey,
+          reversalOf: key,
+          note: "冲正 · " + (original.note ?? "周期扣费"),
+        }),
+      );
+      await db.postings.put(
+        postingSchema.parse({ ...receipt, reversed: true }),
+      );
+      return true;
+    },
+  );
 }
 
 // Read the current base lock from the ledger. Receipts retain the original amount.

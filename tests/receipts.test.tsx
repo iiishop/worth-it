@@ -141,3 +141,40 @@ it("keeps siblings painted and inert while a local undo is committing", async ()
   render(rows.slice(0, 1), true);
   expect(stack.hidden).toBe(true);
 });
+
+it("updates the undo bar and label only at countdown boundaries across pauses", () => {
+  const row = deletion(19);
+  const advance = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+  function check(seconds: number, left: number) {
+    expect(host.querySelector(".toast > small")?.textContent).toBe(
+      seconds + " 秒",
+    );
+    const transform =
+      host.querySelector<HTMLElement>(".islandTrack i")!.style.transform;
+    expect(Number(/^scaleX\((.+)\)$/.exec(transform)?.[1])).toBeCloseTo(
+      left / 8500,
+      5,
+    );
+  }
+  render([row]);
+  check(9, 8500);
+  advance(499);
+  check(9, 8500);
+  advance(1);
+  check(8, 8000);
+  advance(315);
+  render([row], true);
+  advance(12000);
+  render([row]);
+  check(8, 7685);
+  advance(684);
+  check(8, 7685);
+  advance(1);
+  check(7, 7000);
+  for (let n = 6; n >= 1; n--) {
+    advance(999);
+    check(n + 1, (n + 1) * 1000);
+    advance(1);
+    check(n, n * 1000);
+  }
+});
