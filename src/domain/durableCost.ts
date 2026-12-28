@@ -31,7 +31,44 @@ export type DurableSource = CostSource & {
   remainingMinor: number;
   refunds: Refund[];
 };
-const dailyFraction = -Math.expm1(-Math.LN2 / 365);
+const halfLife = 365;
+const dailyFraction = -Math.expm1(-Math.LN2 / halfLife);
+
+function decayed(principal: number, days: number) {
+  const whole = Math.floor(days / halfLife);
+  return principal * 2 ** -whole * 2 ** (-(days % halfLife) / halfLife);
+}
+
+// Every 365 days halves the principal exactly. For age = 365*q + d,
+// sum P / 2^q in integer units of 2^-maxYears before applying the
+// shared fractional decay for d. This also nets split purchases exactly.
+function dailyTotal(sources: readonly DurableSource[]) {
+  const terms = sources.map(({ interval, principalMinor }) => {
+    const days = daysBetween(interval.from, interval.to);
+    return {
+      years: Math.floor(days / halfLife),
+      phase: days % halfLife,
+      principalMinor,
+    };
+  });
+  const maxYears = terms.reduce((max, t) => Math.max(max, t.years), 0);
+  const balances = new Map<number, bigint>();
+  for (const { years, phase, principalMinor } of terms) {
+    const units = BigInt(principalMinor) << BigInt(maxYears - years);
+    balances.set(phase, (balances.get(phase) ?? 0n) + units);
+  }
+  return sumMinor(
+    Array.from(balances, ([phase, units]) => {
+      // Limit the conversion to significant bits even for dates millennia apart.
+      const magnitude = units < 0n ? -units : units;
+      const shift = Math.max(0, magnitude.toString(2).length - 64);
+      const leading = Number(magnitude >> BigInt(shift));
+      const principal =
+        (units < 0n ? -leading : leading) * 2 ** (shift - maxYears);
+      return { rawMinor: decayed(principal, phase) * dailyFraction };
+    }),
+  );
+}
 
 function contribution(
   item: ItemRecord,
@@ -42,7 +79,7 @@ function contribution(
   refunds: Refund[] = [],
 ): DurableSource {
   const age = daysBetween(from, to);
-  const remainingMinor = principalMinor * 2 ** (-(age + 1) / 365);
+  const remainingMinor = decayed(principalMinor, age + 1);
   return {
     id: reason + ":" + item.id,
     itemId: item.id,
@@ -51,7 +88,7 @@ function contribution(
     interval: { from, to },
     principalMinor,
     refunds,
-    rawMinor: principalMinor * dailyFraction * 2 ** (-age / 365),
+    rawMinor: decayed(principalMinor, age) * dailyFraction,
     accruedMinor: principalMinor - remainingMinor,
     remainingMinor,
   };
@@ -200,7 +237,7 @@ export function durableCost(
   let from: string | undefined;
   for (const { interval } of sources)
     if (!from || interval.from < from) from = interval.from;
-  const rawMinor = sumMinor(sources);
+  const rawMinor = dailyTotal(sources);
   const displayMinor = roundMinor(rawMinor);
   return {
     kind: "durable",
