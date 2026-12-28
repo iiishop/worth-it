@@ -338,3 +338,26 @@ export function startupSummary(query: StartupQuery, s: StartupSnapshot) {
     },
   };
 }
+
+// Read the already allocated display amounts, including a separate sale leg.
+// No source (e.g. a stale meal) is distinct from a known zero contribution.
+export function itemContribution(
+  summary: ReturnType<typeof startupSummary>,
+  item: ItemRecord,
+) {
+  const { durable, consumable, instant } = summary.buckets;
+  const sources =
+    item.itemKind === "durable"
+      ? durable.sources.filter((s) => s.itemId === item.id)
+      : item.itemKind === "instant"
+        ? instant.sources.filter((s) => s.id === item.id)
+        : consumable.sources.filter(
+            (s) => s.openingBasis !== "pool" && s.id === item.id,
+          );
+  if (!sources.length) return undefined;
+  return {
+    sources,
+    rawMinor: sumMinor(sources),
+    displayMinor: sources.reduce((n, s) => n + s.displayMinor, 0),
+  };
+}

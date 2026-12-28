@@ -1,3 +1,4 @@
+import { itemRefunds, sameLock, type RefundInput } from "../domain/itemRefund";
 import { burnPoolSchema, type BurnPool } from "../domain/burnPool";
 import { checkPools, fundingLedger, poolFlow } from "./poolLedger";
 import { fallback } from "../services/fxRates";
@@ -739,6 +740,75 @@ export class Library extends Wallet {
       ...this.balanceTables,
     ];
   }
+
+  private linkedRefunds(id: string) {
+    return this.cashFlows
+      .where("linkedItemId")
+      .equals(id)
+      .filter((f) => f.category === "refund")
+      .toArray();
+  }
+  // Local replay barrier survives restart. A backup restore replaces the
+  // entire ledger and clears local operation receipts along with settings.
+  private get refundVoids() {
+    return this.table<boolean, string>("settings");
+  }
+  refundItem(expected: ItemRecord, input: RefundInput) {
+    return this.transaction("rw", this.flowTables, async () => {
+      const item = await this.items.get(expected.id);
+      if (
+        !item ||
+        item.createdAt !== expected.createdAt ||
+        item.ownerId !== expected.ownerId ||
+        item.purchaseDate !== expected.purchaseDate ||
+        item.purchasePrice !== expected.purchasePrice ||
+        item.potBalanceId !== expected.potBalanceId ||
+        !sameLock(item, expected)
+      )
+        throw Error("原单已变更，请刷新后核对");
+      const {
+        ownerId,
+        currency,
+        baseCurrency,
+        fxRateToBase,
+        priorRates,
+        potBalanceId,
+        tags,
+      } = item;
+      const row = cashFlowSchema.parse({
+        id: input.id,
+        date: input.date,
+        amountCents: input.amountCents,
+        direction: "income",
+        category: "refund",
+        linkedItemId: item.id,
+        ownerId,
+        currency,
+        baseCurrency,
+        fxRateToBase,
+        priorRates,
+        potBalanceId,
+        tags,
+      });
+      await this.saveCashFlow(row);
+      return row.id;
+    });
+  }
+  undoItemRefund(itemId: string, id: string) {
+    return this.transaction("rw", this.flowTables, async () => {
+      const row = await this.cashFlows.get(id);
+      if (!row) return;
+      const item = await this.items.get(itemId);
+      if (
+        !item ||
+        row.category !== "refund" ||
+        row.linkedItemId !== itemId ||
+        row.ownerId !== item.ownerId
+      )
+        throw Error("退款与原单不符");
+      await this.removeCashFlow(id);
+    });
+  }
   async removeCashFlow(id: string) {
     return this.transaction("rw", this.flowTables, async () => {
       const old = await this.cashFlows.get(id);
@@ -750,6 +820,8 @@ export class Library extends Wallet {
         id.startsWith("resale:")
       )
         throw Error("请通过原记录撤销");
+      if (old.category === "refund" && old.linkedItemId)
+        await this.refundVoids.put(true, "refund:" + id);
       await this.applyFlow(old);
       await this.cashFlows.delete(id);
     });
@@ -765,6 +837,8 @@ export class Library extends Wallet {
       "rw",
       [this.cashFlows, ...this.balanceTables],
       async () => {
+        if (flows.some((f) => f.category === "refund" && f.linkedItemId))
+          throw Error("请通过原单退款");
         const pending = new Set<string>();
         const accepted: CashFlowRecord[] = [];
         const match = salaryMatches(cash, flows);
@@ -805,6 +879,8 @@ export class Library extends Wallet {
       "rw",
       [this.cashFlows, ...this.balanceTables],
       async () => {
+        if (flows.some((f) => f.category === "refund" && f.linkedItemId))
+          throw Error("请通过原单退款");
         for (const flow of flows) await this.applyFlow(undefined, flow);
         await this.cashFlows.bulkAdd(flows);
       },
@@ -823,12 +899,38 @@ export class Library extends Wallet {
       )
         throw Error("自动流水需通过对应计划修改");
       if (row.id.startsWith("resale:")) throw Error("请编辑卖出物品");
-      if (
-        !(await this.owners.get(row.ownerId)) ||
-        (row.linkedItemId && !(await this.items.get(row.linkedItemId)))
-      )
+      const item = row.linkedItemId
+        ? await this.items.get(row.linkedItemId)
+        : undefined;
+      if (!(await this.owners.get(row.ownerId)) || (row.linkedItemId && !item))
         throw Error("关联记录不存在");
       if (row.baseCurrency !== baseCurrency) throw Error("主币种不符");
+      if (old?.category === "refund" && old.linkedItemId) {
+        if (
+          row.category === "refund" &&
+          row.linkedItemId === old.linkedItemId &&
+          row.ownerId === old.ownerId &&
+          row.amountCents === old.amountCents &&
+          row.date === old.date &&
+          row.potBalanceId === old.potBalanceId &&
+          sameLock(row, old)
+        )
+          return;
+        throw Error("退款流水已存在，请先撤销原记录");
+      }
+      if (row.category === "refund" && item) {
+        if (
+          old ||
+          (await this.items.get(row.id)) ||
+          (await this.refundVoids.get("refund:" + row.id))
+        )
+          throw Error("流水编号已使用或退款已撤销");
+        const { error } = itemRefunds(item, [
+          ...(await this.linkedRefunds(item.id)),
+          row,
+        ]);
+        if (error) throw Error(error);
+      }
       await this.applyFlow(old, row);
       await this.cashFlows.put(row);
     });
@@ -993,6 +1095,13 @@ export class Library extends Wallet {
       await updateCategories(this.categoryAffinity, old ? [old] : [], [row]);
       await updateAffinity(this.tagAffinity, old ? [old] : [], [row]);
       if (row.baseCurrency !== baseCurrency) throw Error("主币种不符");
+      if (old) {
+        const refunds = await this.linkedRefunds(row.id);
+        if (refunds.length) {
+          const { error } = itemRefunds(row, refunds);
+          if (error) throw Error(error);
+        }
+      }
       await this.applyPayment(old, row);
       await this.items.put(row);
       const flow = sale(row);
@@ -1101,6 +1210,8 @@ export class Library extends Wallet {
     return this.transaction("rw", this.itemWriteTables, async () => {
       const old = await this.items.get(id);
       if (!old) return;
+      if ((await this.linkedRefunds(id)).length)
+        throw Error("请先撤销原单退款");
       await updateCategories(this.categoryAffinity, [old], []);
       await updateAffinity(this.tagAffinity, [old], []);
       await this.cashFlows.delete(saleId(id));
