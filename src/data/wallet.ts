@@ -248,6 +248,15 @@ export class Wallet extends Dexie {
     previous?: CashFlowRecord,
     current?: CashFlowRecord,
   ) {
+    return this.applyFlows(
+      previous ? [previous] : [],
+      current ? [current] : [],
+    );
+  }
+  protected async applyFlows(
+    previous: CashFlowRecord[],
+    current: CashFlowRecord[],
+  ) {
     const changes = new Map<string, bigint>();
     const collect = async (f: CashFlowRecord, sign: bigint) => {
       if (!f.potBalanceId) return;
@@ -265,8 +274,8 @@ export class Wallet extends Dexie {
         (changes.get(slot.id) ?? 0n) + BigInt(amount) * (credit ? sign : -sign),
       );
     };
-    if (previous) await collect(previous, -1n);
-    if (current) await collect(current, 1n);
+    for (const f of previous) await collect(f, -1n);
+    for (const f of current) await collect(f, 1n);
     for (const [id, delta] of changes)
       if (delta) await this.move(id, Number(delta));
   }

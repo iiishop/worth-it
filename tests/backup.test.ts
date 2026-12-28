@@ -22,6 +22,7 @@ test("Preview uses the validated original, never the file modification time", as
     potBalances,
     transfers,
     adjustments,
+    pools,
     engine,
     ...v1
   } = JSON.parse(raw);

@@ -127,6 +127,7 @@ function calculate(data: Snapshot, today: string) {
     "",
     "",
     data.charges,
+    data.pools,
   );
   const base = data.settings.baseCurrency;
   const fx = data.cache.find(

@@ -6,7 +6,12 @@ import { day } from "./model";
 const id = z.string().trim().min(1);
 const money = z.int().nonnegative();
 // All amounts use the respective currency's minor unit (whole yen for JPY).
-const snapshot = { balance: money, primaryAmountCents: money };
+const snapshot = {
+  balance: money,
+  primaryAmountCents: money,
+  lockedRate: decimal.optional(),
+  priorRates: z.partialRecord(currency, decimal).optional(),
+};
 // Persist a shared sequence across both event kinds within a civil day.
 const event = { id, date: day, sequence: z.int().nonnegative() };
 const topUp = z.strictObject({

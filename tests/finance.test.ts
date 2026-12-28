@@ -276,6 +276,7 @@ it("round trips v5 and rejects orphan, duplicate, altered or absent sales atomic
     potBalances,
     transfers,
     adjustments,
+    pools,
     engine,
     cashFlows,
     holdings,
@@ -300,6 +301,7 @@ it("round trips v5 and rejects orphan, duplicate, altered or absent sales atomic
     potBalances: slots,
     transfers: moves,
     adjustments: corrections,
+    pools: poolRows,
     engine: ignored,
     ...v5
   } = data;
@@ -761,6 +763,7 @@ it("restores v4 atomically, rebuilding both affinity tables and one local resale
     potBalances,
     transfers,
     adjustments,
+    pools,
     engine,
     cashFlows,
     holdings,

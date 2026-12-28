@@ -104,6 +104,7 @@ export function describeFile(name: string, json: string) {
       items.filter((i) => i.itemKind === "instant").length +
       " · 周期计划 " +
       meta.chargeCount +
+      (meta.poolCount ? " · 储值池 " + meta.poolCount : "") +
       " · 流水 " +
       meta.cashFlowCount +
       (meta.holdingCount ? " · 持仓 " + meta.holdingCount : ""),

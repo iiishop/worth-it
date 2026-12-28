@@ -1,5 +1,6 @@
+import { analyzePool, type BurnPool } from "../domain/burnPool";
+import { addDaily, roundedDaily, add, computeDailyLivingCost } from "../domain/cost";
 import { automaticId, reconcile, pairLedger } from "../domain/settlement";
-import { computeDailyLivingCost } from "../domain/cost";
 import type { Library } from "./library";
 import { day } from "../domain/model";
 import {
@@ -340,7 +341,7 @@ export function openingCost(
   lookup?: Lookup,
   windowDays = 30,
 ) {
-  return db.transaction("rw", [db.items, ...tables(db)], async () => {
+  return db.transaction("rw", [db.items, db.pools, ...tables(db)], async () => {
     const { missingToday } = await scanDue(db, today, lookup);
     if (missingToday) return null;
 
@@ -357,6 +358,7 @@ export function openingCost(
       "",
       "",
       await db.charges.toArray(),
+      await db.pools.toArray(),
     );
   });
 }
@@ -368,6 +370,7 @@ export function withFixedCosts(
   owner = "",
   tag = "",
   charges?: RecurringChargeRecord[],
+  pools: BurnPool[] = [],
 ) {
   // Derive pending state from the same snapshot as the displayed cost. A
   // previous scan result may already be stale after a restore or FX update.
@@ -402,5 +405,22 @@ export function withFixedCosts(
       : 0;
     current.push({ ...p, amount, refund });
   }
-  return dailyLivingCost(items, current, today);
+  const totals = new Map<number, bigint>();
+  if (!tag)
+    for (const pool of pools) {
+      if (
+        pool.status !== "active" ||
+        pool.startDate > today ||
+        (owner && owner !== pool.ownerId)
+      )
+        continue;
+      const { overall } = analyzePool({
+        ...pool,
+        topUps: pool.topUps.filter((t) => t.date <= today),
+        checkpoints: pool.checkpoints.filter((t) => t.date <= today),
+      });
+      if (overall)
+        addDaily(totals, overall.days, BigInt(overall.primaryConsumed));
+    }
+  return dailyLivingCost(add(items, roundedDaily(totals)), current, today);
 }

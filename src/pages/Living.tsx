@@ -122,6 +122,7 @@ export function Living({
       owner,
       tag,
       data.charges,
+      data.pools,
     );
     const paid = payments.map((f) => ({
       ...f,

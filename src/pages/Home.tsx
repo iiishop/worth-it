@@ -70,6 +70,7 @@ export type Snapshot = {
   holdings: import("../domain/holdings").HoldingRecord[];
   cache: FxRecord[];
   charges: import("../domain/recurring").RecurringChargeRecord[];
+  pools?: import("../domain/burnPool").BurnPool[];
   postings: import("../domain/recurring").Posting[];
   flows: CashFlowRecord[];
   items: ItemRecord[];
@@ -104,6 +105,7 @@ function useLibrary(posted: (keys: string[]) => void) {
           : [],
         cache: await library.fxCache.toArray(),
         charges: await library.charges.toArray(),
+        pools: await library.pools.toArray(),
         postings: await library.postings
           .filter((p) => p.kind === "charge")
           .toArray(),

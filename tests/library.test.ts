@@ -60,7 +60,8 @@ it("restores a complete snapshot and rejects damaged or inconsistent input", asy
   for (const bad of [
     "{",
     null,
-    { version: 8 },
+    { version: 9 },
+    { pools: undefined },
     { engine: undefined },
     { version: 1 },
     { exportedAt: undefined },
@@ -159,10 +160,11 @@ it("previews v6, v3 and legacy v1/v2 without writing, then restores each", async
     potBalances,
     transfers,
     adjustments,
+    pools,
     engine,
     ...snapshot
   } = JSON.parse(current);
-  expect(snapshot.version).toBe(7);
+  expect(snapshot.version).toBe(8);
   const v3 = JSON.stringify({
     ...snapshot,
     owners,
@@ -187,6 +189,7 @@ it("previews v6, v3 and legacy v1/v2 without writing, then restores each", async
       itemCount: 1,
       cashFlowCount: 0,
       chargeCount: 0,
+      poolCount: 0,
       holdingCount: 0,
       categoryCount: 8,
       ownerCount: 2,
@@ -302,6 +305,7 @@ it("upgrades legacy preferences and all three backup formats without losing upda
     potBalances,
     transfers,
     adjustments,
+    pools,
     engine,
     cashFlows,
     holdings,
