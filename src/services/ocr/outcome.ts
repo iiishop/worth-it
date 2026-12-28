@@ -1,38 +1,36 @@
-import { follows, type Field } from "../receiptLayout";
+import { sameBaseline, follows, type Field } from "../receiptLayout";
 import type { PaymentVeto } from "../payment";
 import type { DocumentFacts } from "./document";
 import { completed, merchantLabel, productLabel } from "./fields";
 import {
-  principalClause,
+  completion,
+  subject,
   reviewSources,
   status,
-  clauses,
   unsuccessful,
 } from "./settlement";
 
 // Fulfilment is useful to locate the store but is not a financial event.
 export const fulfillment =
   /^(?:订单)?(?:已)?(?:发货|签收|送达|收货|配送|出库|发出|shipped|delivered)$/i;
-const independent =
-  /^(?:(?:交易|付款|支付|扣款|扣费|订单|结算)(?:已|待|尚|未|暂|正在|需|处于|将|被|无法|风控|中$)|(?:已?预?授权|预?授信)|(?:payment|transaction|order|settlement|authorization)\s+(?!date|time|amount|method|details|number|id))/i;
-const progress =
-  /待确认|审核中|挂起|预授权|处理中|pending|onhold|状态未知|退款未|退款申请中/i;
-const success =
-  /^(?:(?:支付|付款|交易|扣款|结算)(?:已)?(?:成功|完成)|已(?:完成|支付|付款?|扣款|结算|结账|成交|入账|结清|付清)|(?:payment|transaction|settlement)?(?:paid|settled|completed?|successful|succeeded))$/i;
-const guidance =
-  /^(?:如|若|假如|if|when)|如何|指南|规则|帮助|怎么办|[?？]|后可|后才/i;
-
-function normalizedValue(value: string) {
-  return value
-    .replace(/(?:售后|退款)(?:指南|帮助)$|如何申请.*$/, "")
-    .replace(/(?:[·,，]|\s+)\s*(?:\p{L}*已)?(?:同步|确认|到账|入账)$/u, "")
-    .replace(/\s/g, "");
+const metadata =
+  /^(?:宝|名称|全称|时间|日期|金额|总额|原价|实付|方式|渠道|账户|账号|卡号|尾号|币种|货币|币别|单位|详情|明细|信息|记录|列表|清单|登记|单(?:号|$|\s)|号|联|原付|编号|流水|凭证|回执|回单|收据|小票|方|对方|商户|商家|门店|店铺|人|说明|规则|帮助|指南|教程|备注|协议|客服|优惠|立减|折扣|红包|平台|机构|密码|安全|保障|合计|总计|总价|小计|date|time|amount|method|details|number|id|reference|receipt|currency|account|history|summary|fee)/i;
+const head = new RegExp(`^(?:已预?授权|${subject.source})`, "i");
+function independent(text: string) {
+  const match = text.match(head);
+  if (!match) return false;
+  if (/^结算\s*[A-Z]{3}\b/.test(text)) return false;
+  return !metadata.test(text.slice(match[0].length).trim());
 }
-
+const progress =
+  /^(?:(?:处理|审核|核验|复核|冻结|挂起|排队|清算|入账|扣款|确认|核对|校验)中|待(?:确认|复核|审核|核验|扣|入账|到账|结算|清算|支付|付款|处理)|(?:暂|尚|还)?未[扣付支结入到完成通批核授]|异常|冻结|挂起|暂停|风控|拦截|受限|限额|延迟|延期|次日[扣入到]|pending|processing|onhold|frozen|suspended|underreview|awaiting|notcharged|notcaptured|unsettled|状态未知|退款未|退款申请中)/i;
+const guidance =
+  /^(?:如|若|假如|if|when)|如何|常见问题|指南|规则|帮助|怎么办|[?？]|(?:成功|完成|已付[款]?)(?:后|才|方可|即可|便可|就能)/i;
 // Look only at the field's own value or a geometrically bound continuation.
 // A present but unreadable status must never behave like an absent one.
 export function outcome(fields: Field[], runs: ReadonlyMap<Field, string>) {
-  const uncertain: Field[] = [],
+  const conflicts: Field[] = [],
+    uncertain: Field[] = [],
     delivered: Field[] = [],
     paid: Field[] = [];
   for (const [index, f] of fields.entries()) {
@@ -41,7 +39,7 @@ export function outcome(fields: Field[], runs: ReadonlyMap<Field, string>) {
       f.guidance ||
       merchantLabel.test(raw) ||
       productLabel.test(raw) ||
-      /[×*x]\s*\d/i.test(raw)
+      /(?<![*x])[×*x]\s*\d/i.test(raw.replace(/[（(][^（）()]*[）)]/g, ""))
     )
       continue;
     const previous = fields[index - 1];
@@ -52,42 +50,64 @@ export function outcome(fields: Field[], runs: ReadonlyMap<Field, string>) {
     )
       continue;
     // A success key may be immediately followed by a second status field.
-    const embedded = success.test(f.key) && status.test(f.value);
+    const embedded = completed.test(f.key) && status.test(f.value);
     if (embedded) paid.push(f);
     const statement = embedded ? f.value : raw;
     const key = statement.match(status)?.[0];
-    const body = principalClause(
-      statement.slice(key?.length ?? 0).replace(/^[:：\s]+/, ""),
-    );
-    const [main, ...notes] = clauses(body);
-    if (!key && guidance.test(main)) continue;
-    const qualified = [main, ...notes].some(
-      (n) => !guidance.test(n) && progress.test(n.replace(/\s/g, "")),
-    );
-    let text = normalizedValue(main);
-    if (key && !success.test(text)) {
-      const next = fields[index + 1];
-      const continuation =
-        runs.get(f) ??
-        (!text && next && follows(f, next) ? next.key + next.value : "");
-      const combined = normalizedValue(continuation);
-      if (success.test(combined)) text = combined;
+    const body = statement.slice(key?.length ?? 0).replace(/^[:：\s]+/, "");
+    const next = fields[index + 1];
+    let sentence = statement;
+    if (
+      next &&
+      !next.guidance &&
+      !productLabel.test(next.key + " " + next.value) &&
+      !merchantLabel.test(next.key + " " + next.value)
+    ) {
+      const following = (next.key + " " + next.value).trim();
+      const adjacent = sameBaseline(f.sources.at(-1)!, next.sources[0]);
+      if (
+        (key &&
+          !body &&
+          follows(f, next) &&
+          (!next.key || completed.test(next.key))) ||
+        (statement.match(head)?.[0] === statement &&
+          (adjacent || /^(?:实付|实际支付|(?:date|time)\b)/i.test(following)))
+      )
+        sentence += following;
     }
-    if (fulfillment.test(text) && !qualified) {
+    // Additional detached annotations qualify the same event. A new
+    // key or a content field ends the statement, even on the same row.
+    if (completion(sentence) !== undefined) {
+      for (
+        let j = index + (sentence === statement ? 1 : 2);
+        j < fields.length;
+        j++
+      ) {
+        const part = fields[j];
+        if (part.key || part.guidance || !/^[（(，,；;·]/.test(part.value))
+          break;
+        sentence += part.value;
+      }
+    }
+    const text = body.replace(/\s/g, "");
+    if (fulfillment.test(text)) {
       delivered.push(f);
       continue;
     }
-    const explicit = !!key || independent.test(body) || qualified;
-    if (!explicit && !completed.test(main)) continue;
     const positive =
-      success.test(text) ||
-      (!!key &&
-        !/授权|authori[sz]/i.test(key) &&
-        /^(?:成功|完成|结清)$/.test(text));
-    if (positive && !qualified && !unsuccessful(raw)) paid.push(f);
-    else if (explicit && !unsuccessful(raw)) uncertain.push(f);
+      completion(sentence) ??
+      (key && runs.has(f) ? completion(key + runs.get(f)) : undefined);
+    if (positive === true) paid.push(f);
+    else if (positive === false) conflicts.push(f);
+    else if (
+      (key ||
+        (!guidance.test(text) &&
+          (independent(sentence) || progress.test(text)))) &&
+      !unsuccessful(raw)
+    )
+      uncertain.push(f);
   }
-  return { uncertain, delivered, paid };
+  return { conflicts, uncertain, delivered, paid };
 }
 
 type State = ReturnType<typeof outcome>;
@@ -98,6 +118,8 @@ export function statusVeto(
   state: State,
   veto?: PaymentVeto,
 ): PaymentVeto | undefined {
+  if (state.conflicts.length && (!veto || veto.code === "unpaid"))
+    return { code: "unknown", sources: state.conflicts.flatMap(reviewSources) };
   if (veto?.code === "unpaid" && state.paid.length)
     return { code: "unknown", sources: veto.sources };
   if (veto) return veto;

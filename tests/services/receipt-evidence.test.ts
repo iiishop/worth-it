@@ -96,9 +96,14 @@ it.each([
   },
 );
 
-for (const header of ["支付成功", "微信支付", "支付成动", ""]) {
+for (const [header, verified] of [
+  ["支付成功", true],
+  ["微信支付", true],
+  ["支付成动", false],
+  ["", true],
+] as const) {
   it.each([true, false])(
-    "uses the debit with header '" + header + "' and split fields %s",
+    "checks the debit against header '" + header + "' and split fields %s",
     (split) => {
       const field = (label: string, value: string) =>
         split ? [label, value] : [label + " " + value];
@@ -113,10 +118,10 @@ for (const header of ["支付成功", "微信支付", "支付成动", ""]) {
       expect(result).toMatchObject({
         itemKind: "instant",
         name: "青竹饭堂",
-        purchasePriceCents: 1780,
+        purchasePriceCents: verified ? 1780 : null,
         purchaseDate: "2026-12-27",
         occurredTime: "12:30",
-        reviewReason: null,
+        reviewReason: verified ? null : "payment",
       });
     },
   );
@@ -136,7 +141,7 @@ it.each([
 });
 
 it.each([["支付状态支付成功"], []])(
-  "recognizes a compressed bill even with damaged labels %j",
+  "retains the merchant but withholds payment on a damaged status %j",
   (...status) => {
     expect(
       parse(
@@ -149,8 +154,9 @@ it.each([["支付状态支付成功"], []])(
       ),
     ).toMatchObject({
       itemKind: "instant",
-      purchasePriceCents: 1780,
-      reviewReason: null,
+      purchasePriceCents: null,
+      evidence: { paymentStatus: "unknown" },
+      reviewReason: "payment",
     });
   },
 );

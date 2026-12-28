@@ -1,4 +1,4 @@
-import { principalClause, unsuccessful } from "./settlement";
+import { completion, principalClause, unsuccessful } from "./settlement";
 import { bindPrices } from "./spatial";
 import type { OcrLine } from "../orderScreenshotTypes";
 import { linked } from "../receiptLayout";
@@ -40,27 +40,11 @@ export const refund = new RegExp(
   "iu",
 );
 export const total = /\b(?:grand\s+)?total\b|(?:订单)?(?:合计|总计)/iu;
-const terminal =
-  /^(?:(?:payment|transaction|settlement)\s+(?:completed?|successful|succeeded)|paid|settled)\b(?!\s+date)|^(?:(?:当前|交易|支付|付款|扣款|结算|订单)?(?:状态|结果)[:\s]*)?(?:(?:交易|支付|付款|扣款|结算)(?:已)?(?:成功|完成)|已(?:支付|付款?|扣款|结算|完成|成交|入账|结账|付清|结清))/iu;
-// Completion belongs to a terminal statement, never a substring inside
-// instructions. The rest of a status line is free text, not a whitelist.
-const guidance = /(?:帮助|教程|指南|说明|示例|规则|如何|[?？])/;
 const future =
   /(?:即可|便可|方可|就能|才能|可)(?:领取|发货|生效|使用|下载|解锁|参与)/;
 export const completed = {
   test(text: string) {
-    text = principalClause(text);
-    const state = text.match(terminal);
-    if (
-      !state ||
-      guidance.test(text) ||
-      future.test(text) ||
-      hypothetical(text)
-    )
-      return false;
-    return !/^\s*(?:后|之前|以后|时才|前需|方能|则|才)/.test(
-      text.slice(state[0].length),
-    );
+    return completion(text) === true;
   },
 };
 export const reversal = new RegExp(

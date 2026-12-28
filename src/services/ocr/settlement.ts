@@ -2,11 +2,11 @@ import { continuesValue, sameBaseline, type Field } from "../receiptLayout";
 
 // Only bridge a short actor/reason within a clause. Digits, punctuation
 // and field labels are boundaries, even if OCR removed all whitespace.
-const subject =
-  /交易|支付|付款|扣款|扣费|订单|结算|授权|transaction|payment|charge|debit|order|settlement|authori[sz]ation/i;
+export const subject =
+  /交易|支付|付款|扣款|扣费|订单|结算|收款|款项|资金|预?授权|预?授信|transaction|payment|charge|debit|order|settlement|authori[sz]ation/i;
 const slot = /状态|结果|status|result/i;
 export const status = new RegExp(
-  `^(?:当前|收款|${subject.source})?\\s*(?:${slot.source})`,
+  `^(?:当前|${subject.source})?\\s*(?:${slot.source})`,
   "iu",
 );
 const negative = /尚未|还未|没有|没能|未|不|无/;
@@ -14,7 +14,7 @@ const modifier = /能|获(?:得)?|被|予|经/;
 const result =
   /成功|完成|通过|批准|核准|授权|扣款|扣费|支付|付款|付清|结清|缴清|到账|入账|成立|生效|收款|结算|全额/;
 const englishResult =
-  /paid|approved|authori[sz]ed|completed|succeeded|successful|settled|processed|accepted/;
+  /paid|approved|authori[sz]ed|completed|succeeded|successful|charged|captured|settled|processed|accepted/;
 const actor =
   /(?:(?!金额|时间|日期|名称|方式|商户|商品|amount|date)\p{L}){0,10}/u;
 const denied = new RegExp(
@@ -33,7 +33,7 @@ const event = new RegExp(
   "iu",
 );
 const standalone = new RegExp(
-  `^(?:已经?)?(?:${denied.source}|${failure.source})`,
+  `^(?:款项待扣|(?:款项|资金)?(?:暂|尚|还)?未扣|(?:已经?)?(?:${denied.source}|${failure.source}))`,
   "iu",
 );
 const support =
@@ -51,6 +51,62 @@ export function clauses(raw: string) {
     return "";
   });
   return [body.trim(), ...notes];
+}
+// Only a terminal event with fully explained qualifiers proves settlement.
+// Parse the complete sentence before stripping help or parenthetical notes.
+const terminal =
+  /^(?:(?:支付|付款|交易|扣款|结算)(?:已)?(?:成功|完成)|已(?:完成|支付|付款?|扣款|结算|结账|成交|入账|结清|付清)|(?:(?:payment|transaction|settlement)\s*)?(?:paid|settled|completed?|successful|succeeded)\b(?!\s+date))/i;
+const instruction =
+  /^(?:假如|如果|若|如|if|when|如何|帮助|说明|联系客服|可申请|申请退款|(?:退款|售后)(?:规则|指南|帮助)|[^，,。；;]*前请勿)/i;
+const confirmation =
+  /^(?:成功|(?:资金|款项)已到账|已(?:扣款|支付|到账|入账|签收|归档|生成回单)|(?:实时|即时)到账|(?:(?:本笔)?交易|电子凭单|回单)?已(?:确认|同步|生成)|款项已由对方签收|感谢使用|thankyou)$/i;
+const method =
+  /^(?:(?:小额)?免密|验密|指纹|刷脸|面容|零钱|储蓄卡|借记卡|信用卡|银行卡)(?:支付|付款|验证)?(?:尾号|[*•]+)?\d{0,4}$/;
+const maskedCard =
+  /^(?:(?:信用卡|借记卡|储蓄卡|银行卡)?尾号[*•]*|[*•]{2,})\d{4}$/;
+const currencySymbol = /^(?:[A-Z]{2,3})?[¥￥$€£]$/i;
+function benign(note: string) {
+  return note.split(/[，,。；;·]/).every((part) => {
+    const t = part.replace(/\s/g, "");
+    return (
+      !t ||
+      instruction.test(t) ||
+      confirmation.test(t) ||
+      method.test(t) ||
+      maskedCard.test(t)
+    );
+  });
+}
+export function completion(raw: string) {
+  const key = raw.match(status)?.[0];
+  const value = raw.slice(key?.length ?? 0).replace(/^[:：\s]+/, "");
+  const [main, ...notes] = clauses(
+    value.replace(/(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, ""),
+  );
+  const match =
+    main.match(terminal) ??
+    (key && !/授权|authori[sz]/i.test(key)
+      ? main.match(/^(?:成功|完成|结清)/)
+      : null);
+  if (!match) return;
+  const tail = main.slice(match[0].length).replace(/^[:：\s]+/, "");
+  if (
+    /^(?:后|以前|之前|即[可将]|方可|便可|就能|才|则|前需|可下载|帮助$|说明$|示例$|[?？])/.test(
+      tail,
+    )
+  )
+    return;
+  if (
+    !notes.length &&
+    /^(?:实付|实际支付)?\s*(?:[A-Z]{2,3})?[¥￥$€£]?\s*[\d,.]+\s*(?:元|円|[A-Z]{3})?$/i.test(
+      tail,
+    )
+  )
+    return true;
+  return (
+    notes.every(benign) &&
+    (currencySymbol.test(tail.replace(/\s/g, "")) || benign(tail))
+  );
 }
 export function unsuccessful(raw: string) {
   const text = principalClause(raw.replace(/[\s\p{Cf}]/gu, ""));
