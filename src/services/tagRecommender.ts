@@ -259,3 +259,62 @@ export function recommendPaymentTags(
     );
   });
 }
+
+const categoryTags = [
+  [
+    "peripheral",
+    ["键盘", "桌面好物", "鼠标", "鼠标垫", "显示器", "手柄", "扩展坞"],
+  ],
+  [
+    "clothes",
+    [
+      "穿搭",
+      "短袖",
+      "卫衣",
+      "裤装",
+      "半身裙",
+      "袜子",
+      "鞋履",
+      "包袋",
+      "行李箱",
+    ],
+  ],
+  [
+    "home",
+    [
+      "家具",
+      "灯具",
+      "桌子",
+      "椅子",
+      "床品",
+      "沙发",
+      "收纳",
+      "小家电",
+      "加湿器",
+      "枕头",
+    ],
+  ],
+  ["daily", ["美妆", "护肤", "个护", "洗发", "洁面", "牙刷", "日用囤货"]],
+  ["hobby", ["手办盲盒", "模型", "玩具", "积木", "收藏"]],
+  [
+    "digital",
+    [
+      "数码",
+      "数码配件",
+      "手机",
+      "电脑",
+      "笔记本",
+      "平板",
+      "耳机",
+      "摄影",
+      "存储",
+      "路由器",
+    ],
+  ],
+] as const satisfies readonly [string, readonly BuiltInTag[]][];
+export function categoryForName(name: string) {
+  const tags = new Set(recommendTags({ name }).map((t) => t.tag));
+  return categoryTags.find(([, roots]) =>
+    roots.some((tag) => tags.has(tag)),
+  )?.[0];
+}
