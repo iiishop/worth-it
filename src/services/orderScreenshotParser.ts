@@ -22,7 +22,7 @@ import {
   unitAmount,
   counter,
 } from "./productSlot";
-import { date } from "./ocr/document";
+import { date, receiptBody } from "./ocr/document";
 import {
   privateRows,
   isPrivateOrderText,
@@ -510,6 +510,7 @@ export function parseOrderScreenshot(
   input: OcrResult,
   options?: Partial<PaymentContext> & { targetName?: string },
 ): OrderScreenshotParseResult {
+  input = { ...input, lines: receiptBody(input.lines) };
   const result =
     separateReceipts(input, parseSingle) ??
     parseSingle(input, options?.targetName);

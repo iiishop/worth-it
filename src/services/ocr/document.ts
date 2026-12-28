@@ -43,6 +43,35 @@ for (const month of ["short", "long"] as const) {
 }
 export const date =
   /((?:19|20)\d{2})[-./年](\d{1,2})[-./月](\d{1,2})日?(?!\d)|\b(?:(\d{1,2})[\/.-](\d{1,2})|([a-z]+)\.?\s+(\d{1,2})|(\d{1,2})\s+([a-z]+)\.?)(?:[\/.-]|,?\s+)((?:19|20)\d{2})\b/i;
+const supplement =
+  /^(?:(?:本月|上月|当月|年度|季度|月度|本年|今日)?(?:消费|账单|交易|支出|支付|收支)(?:分析|统计|汇总)|往来记录|历史(?:记录|交易|订单)|相关推荐|(?:spending|payment|transaction|order|monthly|annual)(?:summary|history|analysis))[:：]?$/i;
+
+// Cut the page once, before amount, title and merchant extraction diverge.
+export function receiptBody(rows: OcrLine[]) {
+  let started = false;
+  const body: OcrLine[] = [];
+  const bands = rows.some((r) => !r.box)
+    ? rows.map((r) => [r])
+    : baselines(rows);
+  for (const band of bands) {
+    const text = band
+      .map((r) => r.text)
+      .join("")
+      .normalize("NFKC")
+      .replace(/\s/g, "");
+    if (started && supplement.test(text)) return body;
+    body.push(...band);
+    if (
+      date.test(text) ||
+      /\d{1,2}:\d{2}/.test(text) ||
+      (keyPattern.test(text) && /\d/.test(text)) ||
+      priceParts(text).digits
+    )
+      started = true;
+  }
+  return rows;
+}
+
 function calendar(match: RegExpMatchArray) {
   if (match[1]) return [match[1], match[2], match[3]];
   if (match[4]) {

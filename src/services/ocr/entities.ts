@@ -107,7 +107,11 @@ export function entities(
           /^(?:支付|付款|交易|结账|结算|收款)/.test(r.text),
       ));
   const receipt =
-    !context.order &&
+    (!context.order ||
+      bands.some(
+        (b) =>
+          b.length === 1 && /^(?:账单|交易|支付|付款)详情$/.test(b[0].text),
+      )) &&
     !document.receiptTable &&
     (context.receipt || paymentBody);
   let receiptBlock = false;
@@ -115,7 +119,8 @@ export function entities(
     row.some(
       (r) =>
         readable(r) &&
-        (documentLabel.test(r.text) ||
+        (/^(?:账单|交易|支付|付款|订单)详情$/.test(r.text) ||
+          documentLabel.test(r.text) ||
           timestamp.test(r.text) ||
           layoutState(r.text) ||
           settlementLabel.test(r.text)),

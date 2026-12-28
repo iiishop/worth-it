@@ -1,7 +1,7 @@
 import { completion, principalClause, unsuccessful } from "./settlement";
 import { bindPrices } from "./spatial";
 import type { OcrLine } from "../orderScreenshotTypes";
-import { linked } from "../receiptLayout";
+import { linked, sameBaseline } from "../receiptLayout";
 import { orderCurrency, isCurrencyMarker } from "../screenshotPrice";
 import { priceParts, withoutNotes, type PriceCell } from "../priceLayout";
 
@@ -144,6 +144,41 @@ export const receiptTitle =
   /^(?:电子)?(?:消费|交易|收款|付款|结算|支付)(?:单|回单|凭证|凭单|收据|小票)$/;
 export const productPayment = /(?:单品|单件|商品)(?:已付|实付|已支付)(?:金额)?/;
 export const summary = /(?:合计|总计)(?:已付|实付|已支付)(?:金额)?/;
+// Consume the qualifier and its monetary role together, before a shorter
+// role such as "paid" can be ranked as a charge on the current receipt.
+const period =
+  /(?:[上本当下前](?:个)?[周月季年]|今年|去年|近\d+[天周月年]|[周月季年]度|[日周月季年]均|历史|往期|(?:上|前|最近)一?[笔单次])/;
+const periodEn =
+  /\b(?:(?:last|previous|prior|this)\s+(?:month|year|week|quarter|order|transaction|payment)|cumulative|monthly|annual|historical)/;
+const qualifier = new RegExp(
+  "^(?:" +
+    period.source +
+    "|累计|统计|" +
+    periodEn.source +
+    "|previous|last|this|prior|account)$",
+  "iu",
+);
+const comparative = new RegExp(
+  "(?:" +
+    period.source +
+    "\\s*(?:累计|合计|总计)?|累计|统计)\\s*" +
+    "(?:实际支付|实际付款|实付|已支付|已付|支付|付款|消费|支出|交易|扣款)(?:金额|总额|合计|款)?",
+);
+const comparisonEn = new RegExp(
+  periodEn.source +
+    /\s+(?:(?:amount|total)\s+)?(?:paid|payment|spend(?:ing)?|amount|charge)(?:\s+amount)?\b/
+      .source,
+);
+const other = new RegExp(
+  [
+    comparative,
+    comparisonEn,
+    /\baccount\s+balance\b|余额|挂牌|历史(?:最低|最高)(?:价)?/,
+  ]
+    .map((r) => r.source)
+    .join("|"),
+  "iu",
+);
 const roles = {
   net,
   item: productPayment,
@@ -153,13 +188,13 @@ const roles = {
   shipping,
   refund,
   due,
+  other,
   nominal: /(?:支付|付款|消费|交易|扣款)?金额/,
   actual,
   current,
   offer,
   total,
   success: /(?:支付|付款)成功/,
-  other: /余额|挂牌|历史(?:最低|最高)(?:价)?/,
 };
 export const settlementLabel = new RegExp(
   "^(?:" +
@@ -265,9 +300,37 @@ export function monetaryRows(
 ) {
   const cells: PriceCell[] = [];
   const predicate = new RegExp("^" + credited.source);
-  for (const cell of rows.flatMap((r) =>
-    components(fragment(r)).flatMap((t) => spans(r, allowed(r), t)),
-  )) {
+  const parts: PriceCell[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    let text = fragment(row);
+    const sources = [row];
+    // A period may occupy its own cell. Merge only a complete comparative
+    // key on the same baseline, retaining all source boxes for occupancy.
+    if (allowed(row) && qualifier.test(text)) {
+      let candidate = text;
+      for (
+        let j = i + 1;
+        j < rows.length && sameBaseline(row, rows[j]) && allowed(rows[j]);
+        j++
+      ) {
+        candidate += " " + fragment(rows[j]);
+        const key = candidate.match(keyPattern)?.[0];
+        if (key && roleOf(key) === "other") {
+          sources.push(...rows.slice(i + 1, j + 1));
+          i = j;
+          text = candidate;
+          break;
+        }
+        if (!qualifier.test(candidate) && !qualifier.test(fragment(rows[j])))
+          break;
+      }
+    }
+    for (const t of components(text))
+      for (const part of spans(row, allowed(row), t))
+        parts.push({ ...part, sources });
+  }
+  for (const cell of parts) {
     const previous = cells.at(-1);
     if (
       previous &&
