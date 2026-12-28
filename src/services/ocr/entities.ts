@@ -17,18 +17,21 @@ import { columnPeer } from "./spatial";
 const detail = /^(?:商品|购物|购买)?(?:明细|品名|商品名称)[:：]?$/;
 const documentLabel =
   /(?:回执|凭证|凭单|确认单|回单|清单|收据|单据|小票|(?:交易|消费|购物|购货|购买|电子|结算|收款|付款|支付)单)$/;
-// Within a single item block a subordinate line can be a
-// material, size or colour without a unit suffix. Never join columns.
-function modifier(title: OcrLine, next: OcrLine) {
+// Leave close, unmarked words for titleRun. Only a separate line or
+// explicit variant should suppress wrapping, regardless of seller labels.
+function productTail(title: OcrLine, next: OcrLine) {
   const em = Math.max(title.box.height, next.box.height);
   const dy = next.box.y - title.box.y;
-  if (dy <= 0 || dy > 3 * em || !columnPeer(title, [next])) return false;
-  return (
-    /(?:款|码|型|色|装|版|号)$/.test(next.text) ||
-    (next.box.height <= title.box.height &&
-      next.text.length <= title.text.length &&
-      /^[\p{L}\d.-]+$/u.test(next.text))
-  );
+  if (dy <= 0 || dy > 3 * em || !columnPeer(title, [next])) return;
+  const suffixed = /[款码型色装版号]$/.test(next.text);
+  const compact =
+    next.box.height <= title.box.height &&
+    next.text.length <= title.text.length &&
+    /^[\p{L}\d.-]+$/u.test(next.text);
+  if (!suffixed && !compact) return;
+  // A size at the end of a wrapped phrase need not describe the whole line.
+  if (dy > 2.2 * em || !/\p{L}{2}/u.test(next.text)) return "variant";
+  return suffixed && !/\s/.test(next.text) ? "variant" : "continuation";
 }
 const business =
   /^(?:商户|商家|店铺|门店|商铺|卖家|销售方|店名|商店|seller|store|merchant)/i;
@@ -355,6 +358,7 @@ export function entities(
   ) {
     const titles = bands.flat().filter((r) => available(r) && beforePayment(r));
     const [store, item, option] = titles;
+    const tail = option && productTail(item, option);
     if (
       (titles.length === 2 || titles.length === 3) &&
       bands.some(
@@ -363,11 +367,11 @@ export function entities(
       ) &&
       columnPeer(store, [item]) &&
       !productLabel.test(store.text) &&
-      (!option || modifier(item, option))
+      (!option || tail)
     ) {
       bind(store);
       product = item;
-      variant = option;
+      if (tail === "variant") variant = option;
     }
   }
   if (document.receiptTable) {
@@ -399,18 +403,10 @@ export function entities(
           !productPayment.test(r.text),
       );
     const [first, next] = candidates;
-    if (
-      first &&
-      (!next || (candidates.length === 2 && modifier(first, next)))
-    ) {
+    const tail = next && productTail(first, next);
+    if (first && (!next || (candidates.length === 2 && tail))) {
       product = first;
-      variant =
-        next &&
-        (!/\p{L}{2}/u.test(next.text) ||
-          next.box.y - first.box.y >
-            2.2 * Math.max(first.box.height, next.box.height))
-          ? next
-          : undefined;
+      if (tail === "variant") variant = next;
     }
   }
   return {

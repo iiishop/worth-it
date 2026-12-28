@@ -54,6 +54,53 @@ for (const freight of ["配送费", "运费", "邮费"]) {
     });
   }
 }
+for (const shop of ["玉杓百货", "店铺 玉杓百货"]) {
+  it.each([
+    ["折叠式", 1.6, null],
+    ["带抽屉", 2, null],
+    ["绒面 36 码", 1.6, null],
+    ["36 码", 1.6, "36 码"],
+    ["折叠式", 2.6, "折叠式"],
+    ...["加厚款", "中码", "小型", "琥珀色", "双件装", "简版", "大号"].map(
+      (tail) => [tail, 1.6, tail] as const,
+    ),
+  ] as const)(
+    "assigns %s at %s line heights under " + shop,
+    (tail, gap, spec) => {
+      const item = "南枝竹木收纳架";
+      const lines = [
+        "我的订单",
+        shop,
+        item,
+        tail,
+        "配送费 3 元",
+        "实付 48 元",
+      ].map((text, i) => ({
+        text,
+        box: {
+          x: 0.08,
+          y: 0.05 + i * 0.08 + (i === 3 ? gap * 0.04 - 0.08 : 0),
+          width: 0.65,
+          height: 0.04,
+        },
+      }));
+      for (const order of [lines, [...lines].reverse()]) {
+        expect(
+          parseOrderScreenshot({
+            lines: order,
+            imageWidth: 840,
+            imageHeight: 1600,
+          }),
+        ).toMatchObject({
+          storeName: "玉杓百货",
+          name: spec ? item : item + " " + tail,
+          skuSpec: spec,
+          purchasePriceCents: 4800,
+        });
+      }
+    },
+  );
+}
 it("retains actual meal receipts and plain payments", () => {
   for (const r of [
     scan("外卖", vendor, "主菜 炖豆", "配送费 3 元", "实际支付 29 元"),
