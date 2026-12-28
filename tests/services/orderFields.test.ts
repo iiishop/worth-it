@@ -123,7 +123,7 @@ it("anchors the thumbnail only on the product after the entire contact block", (
     "成交价 ¥88",
   );
   expect(result.name).toBe("合成相机");
-  expect(result.thumbnailCropBox?.y).toBeCloseTo(0.3);
+  expect(result.thumbnailAnchor?.textBox.y).toBeCloseTo(0.3);
 });
 it("does not treat contact or identifier fragments after the product as SKU", () => {
   for (const rows of [

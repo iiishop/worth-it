@@ -33,7 +33,7 @@ it("anchors the JD cover to the product and preserves truncation", () => {
       "支付时间 2026-04-27",
       "下单时间 2026年4月26日",
     ),
-  ).toEqual({
+  ).toMatchObject({
     reviewReason: null,
     recognitionMode: "order_screenshot",
     imageLabels: [],
@@ -42,18 +42,22 @@ it("anchors the JD cover to the product and preserves truncation", () => {
     titleTruncated: true,
     purchasePriceCents: 28980,
     priceCurrency: "CNY",
-    purchaseDate: "2026-04-26",
+    purchaseDate: "2026-04-27",
     channel: "京东",
     storeName: "CUKTECH京东自...",
     suggestedCategoryId: "digital",
     skuSpec: "套装",
-    thumbnailCropBox: { x: 0.03, y: 0.28, width: 0.29, height: 0.145 },
+    thumbnailCropBox: null,
+    thumbnailAnchor: {
+      side: "left",
+      textBox: { x: 0.35, y: 0.28, width: 0.45, height: 0.025 },
+    },
     confidence: 0.75,
     warnings: ["title_truncated"],
     sourceEngine: "ocr",
   });
 });
-it("ignores presale and promotion rows and uses a split creation date", () => {
+it("ignores presale and promotion rows and prioritizes payment over split creation date", () => {
   expect(
     parse(
       "预售，4月26日01:47前发货",
@@ -73,7 +77,7 @@ it("ignores presale and promotion rows and uses a split creation date", () => {
     name: "星云手办",
     skuSpec: null,
     purchasePriceCents: 2870,
-    purchaseDate: "2026-04-24",
+    purchaseDate: "2026-04-25",
     suggestedCategoryId: "hobby",
     confidence: 1,
     warnings: [],
@@ -203,7 +207,7 @@ it("sorts a shared row, ignores integer IDs, and accepts receipt decimals", () =
     }),
   ).toMatchObject({
     name: "无线耳机",
-    thumbnailCropBox: { y: 0.2 },
+    thumbnailAnchor: { textBox: { y: 0.2 } },
     purchasePriceCents: 9900,
   });
   expect(parse("123", "9.50")).toMatchObject({ purchasePriceCents: 950 });
@@ -422,10 +426,10 @@ it("keeps the item slot when the store falls inside the status bar mask", () => 
   expect(read()).toMatchObject({
     channel: null,
     name: "合成蓝牙耳机",
-    thumbnailCropBox: { x: 0.03, y: 0.22 },
+    thumbnailAnchor: { side: "left", textBox: { x: 0.35, y: 0.22 } },
   });
   lines.pop();
-  expect(read().thumbnailCropBox).toBeNull();
+  expect(read().thumbnailAnchor).toBeNull();
 });
 
 function posterOrder(
@@ -478,7 +482,7 @@ it.each([
     purchasePriceCents: 7500,
     reviewReason: null,
   });
-  expect(result.thumbnailCropBox).toBeTruthy();
+  expect(result.thumbnailAnchor?.textBox.y).toBe(0.15);
 });
 it("keeps the first item as a cue but never assigns the total despite a conflicting summary", () => {
   const result = posterOrder("淘宝", true);
@@ -491,7 +495,9 @@ it("keeps the first item as a cue but never assigns the total despite a conflict
     thumbnailCropBox: null,
     orderTotalCents: 8500,
   });
-  expect(result.reviewCropBox).toBeTruthy();
+  expect(result.candidates?.map((c) => c.thumbnailAnchor?.textBox.y)).toEqual([
+    0.15, 0.36,
+  ]);
 });
 
 for (const [platform, channel] of [

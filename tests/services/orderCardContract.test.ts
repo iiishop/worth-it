@@ -34,8 +34,8 @@ for (const sep of ["·", "•", "・", "‐", "‑", "—", ".", "/", " ", "\u20
       purchasePriceCents: 8800,
     });
     expect(JSON.stringify(r)).not.toMatch(/幻星|0000/);
-    if (r.thumbnailCropBox)
-      expect(r.thumbnailCropBox.y).toBeCloseTo(
+    if (r.thumbnailAnchor)
+      expect(r.thumbnailAnchor.textBox.y).toBeCloseTo(
         0.1 + (contact.length + 2) * 0.04,
       );
   });

@@ -60,3 +60,23 @@ export function privateRows(rows: OcrLine[]) {
   }
   return blocked;
 }
+
+// The value of an order metadata label can be a separate OCR box. Protect
+// it before finding store headings, titles, prices or product slots.
+export function privateOrderFields(rows: OcrLine[]) {
+  const values = new Set<OcrLine>();
+  for (const [i, row] of rows.entries()) {
+    const label = row.text.replace(/\s/g, "");
+    const next = rows[i + 1];
+    if (!next || !/^(卖家昵称|支付宝交易号|银行卡(?:尾号)?):?$/.test(label))
+      continue;
+    if (
+      /^(?:成交价|实付|支付时间|付款时间|创建时间|下单时间|订单详情|¥)/.test(
+        next.text,
+      )
+    )
+      continue;
+    values.add(next);
+  }
+  return values;
+}
