@@ -54,7 +54,7 @@ repositories {
 
 dependencies {
     implementation "com.squareup.okhttp3:okhttp:4.12.0"
-    implementation "com.google.mlkit:text-recognition-chinese:16.0.1"
+    implementation "com.microsoft.onnxruntime:onnxruntime-android:1.22.0"
     implementation "com.google.mlkit:image-labeling:17.0.9"
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
@@ -78,3 +78,26 @@ try {
 } catch(Exception e) {
     logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
 }
+
+// Conversion happens once per clean build. Never put generated weights in
+// src/main/assets (cap sync owns that directory) or download them at runtime.
+def ocrAssets = layout.buildDirectory.dir("generated/ocrDetector")
+def prepareModel = { taskName, scriptName, requirementsName, assetDir ->
+    tasks.register(taskName, Exec) {
+        def tools = rootProject.file("ocr")
+        workingDir tools
+        inputs.files(new File(tools, "bundle.py"), new File(tools, scriptName), new File(tools, requirementsName))
+        outputs.dir(assetDir)
+        // GitHub's Ubuntu runner provides pipx. Local builds use the workspace uv.
+        def uv = System.getenv("GITHUB_ACTIONS") == "true" ?
+            ["pipx", "run", "--spec", "uv==0.9.11", "uv"] : ["uv"]
+        commandLine(uv + ["run", "--isolated", "--no-project", "--python", "3.11",
+            "--with-requirements", requirementsName, scriptName, assetDir.get().asFile.absolutePath])
+    }
+}
+def recAssets = layout.buildDirectory.dir("generated/ocrRecognizer")
+def prepareOcr = prepareModel("prepareOfflineOcr", "bundle.py", "requirements.txt", ocrAssets)
+def prepareRec = prepareModel("prepareRecognizer", "recognizer.py", "requirements-v5.txt", recAssets)
+android.sourceSets.main.assets.srcDir(ocrAssets)
+android.sourceSets.main.assets.srcDir(recAssets)
+tasks.named("preBuild").configure { dependsOn prepareOcr, prepareRec }

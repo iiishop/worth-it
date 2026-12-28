@@ -664,6 +664,12 @@ export function Detail({
                   <dd>{chineseDate(date)}</dd>
                 </>
               )}
+              {item.skuSpec && (
+                <>
+                  <dt>商品规格</dt>
+                  <dd>{item.skuSpec}</dd>
+                </>
+              )}
               <dt>购买渠道</dt>
               <dd>{item.channel}</dd>
             </dl>

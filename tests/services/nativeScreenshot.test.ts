@@ -117,3 +117,26 @@ it("uses only the local Android plugin, including on recognition failure", async
     vi.resetModules();
   }
 });
+
+it("cancels the matching native request and discards a late result", async () => {
+  const cancelRecognition = vi.fn(async () => {});
+  const abort = new AbortController();
+  let finish!: () => void;
+  const recognize = vi.fn(async (_input: { requestId?: string }) => {
+    await new Promise<void>((done) => {
+      finish = done;
+    });
+    return { lines: [], imageWidth: 80, imageHeight: 80 };
+  });
+  const pending = recognizeText(
+    { dataUrl: "data:image/png;base64,AA==" },
+    { recognizeText: recognize, cancelRecognition },
+    abort.signal,
+  );
+  abort.abort();
+  finish();
+  await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  expect(cancelRecognition).toHaveBeenCalledWith({
+    requestId: recognize.mock.calls[0][0].requestId,
+  });
+});
