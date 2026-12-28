@@ -7,7 +7,7 @@ import { milestone } from "../domain/milestone";
 
 import type { InfrequentPeriod } from "../domain/infrequentWeight";
 import { useMaterial } from "../graphics/useMaterial";
-import { SessionFile } from "../components/PrivateSurface";
+
 import { useDraftQuotes } from "../components/Exchange";
 import { JournalDetail, type BatchAction } from "./Journal";
 import { Actions } from "../components/Actions";
@@ -21,7 +21,7 @@ import {
   convert,
   resaleLock,
 } from "../domain/currency";
-import { VisionPrompt } from "./Vision";
+import { VisionPrompt, VisionPicker } from "./Vision";
 import type { VisionConfig } from "../services/vision/types";
 import { prepareVisionImage } from "../services/vision/imagePrep";
 import { runVisionTask } from "../services/vision/client";
@@ -188,7 +188,7 @@ export function Detail({
     rates = {},
     dates = {},
   } = useContext(Display);
-  const screenshot = useRef<HTMLInputElement>(null);
+
   const [touched, touch] = useState(false);
   const [more, menu] = useState(false),
     [d, set] = useState<Draft>();
@@ -202,7 +202,7 @@ export function Detail({
     url = item.sourceUrl;
   const panel = useRef<HTMLDivElement>(null);
   const autoPending = useRef(!hasDraft);
-  const [pendingImage, chooseImage] = useState<File>();
+  const [pendingImage, chooseImage] = useState<File | string>();
   function cancelVision() {
     request.current?.abort();
     loading(false);
@@ -696,7 +696,8 @@ export function Detail({
                   >
                     {url ? "手动改价" : "更新现价"}
                   </button>
-                  <button
+                  <VisionPicker
+                    label="选择商品截图"
                     disabled={
                       !isDurable(item) ||
                       busy ||
@@ -704,28 +705,18 @@ export function Detail({
                       !!d ||
                       (reading && !pendingImage)
                     }
-                    onClick={() => {
+                    begin={() => {
                       if (!pendingImage) stop();
-                      screenshot.current?.click();
+                      else if (reading) cancelVision();
                     }}
+                    select={(file) => {
+                      stop();
+                      chooseImage(file);
+                    }}
+                    fail={report}
                   >
                     截图识别
-                  </button>
-                  <SessionFile
-                    hidden
-                    ref={screenshot}
-                    type="file"
-                    accept="image/*"
-                    aria-label="选择商品截图"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      e.target.value = "";
-                      if (file) {
-                        stop();
-                        chooseImage(file);
-                      }
-                    }}
-                  />
+                  </VisionPicker>
                   {pendingImage && (
                     <VisionPrompt
                       input={pendingImage}

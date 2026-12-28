@@ -1,5 +1,8 @@
+import { Capacitor, registerPlugin } from "@capacitor/core";
+import { SessionFile } from "../components/PrivateSurface";
+import { scanFailure } from "../services/photo";
 import { maxVisionBytes } from "../services/vision/imagePrep";
-import { useState, useLayoutEffect } from "react";
+import { useState, useLayoutEffect, useRef } from "react";
 import {
   clearVisionConfig,
   loadVisionConfig,
@@ -214,5 +217,79 @@ export function VisionPrompt({
         )}
       </div>
     </div>
+  );
+}
+
+const picker = registerPlugin<{ select(): Promise<{ dataUrl?: string }> }>(
+  "VisionPicker",
+);
+export function VisionPicker({
+  label,
+  children,
+  disabled,
+  className,
+  begin,
+  select,
+  fail,
+}: {
+  label: string;
+  children: React.ReactNode;
+  disabled?: boolean;
+  className?: string;
+  begin: () => void;
+  select: (file: File | string) => void;
+  fail: (error: string) => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const active = useRef(false);
+  useLayoutEffect(
+    () => () => {
+      active.current = false;
+    },
+    [],
+  );
+  const native = Capacitor.isPluginAvailable("VisionPicker");
+  async function open() {
+    if (active.current) return;
+    begin();
+    if (!native) {
+      input.current?.click();
+      return;
+    }
+    active.current = true;
+    try {
+      const { dataUrl } = await picker.select();
+      if (active.current && dataUrl) select(dataUrl);
+    } catch (error) {
+      if (active.current) fail(scanFailure(error));
+    } finally {
+      active.current = false;
+    }
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className={className}
+        disabled={disabled}
+        onClick={open}
+      >
+        {children}
+      </button>
+      {!native && (
+        <SessionFile
+          hidden
+          ref={input}
+          type="file"
+          accept="image/*"
+          aria-label={label}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (file) select(file);
+          }}
+        />
+      )}
+    </>
   );
 }

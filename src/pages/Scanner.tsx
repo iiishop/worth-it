@@ -1,5 +1,5 @@
 import { library } from "../data/library";
-import { SessionFile, usePrivatePortal } from "../components/PrivateSurface";
+import { usePrivatePortal } from "../components/PrivateSurface";
 import { Display } from "../components/Parts";
 import { Actions } from "../components/Actions";
 import { createPortal } from "react-dom";
@@ -13,7 +13,7 @@ import {
 } from "react";
 import { Capacitor } from "@capacitor/core";
 import { ScanLine, Camera, Images } from "lucide-react";
-import { VisionPrompt } from "./Vision";
+import { VisionPrompt, VisionPicker } from "./Vision";
 import type { VisionConfig } from "../services/vision/types";
 import { prepareVisionImage } from "../services/vision/imagePrep";
 import { runVisionTask } from "../services/vision/client";
@@ -435,19 +435,24 @@ export function Scanner({
             {linkEntry?.(() => pick(false))}
             <h2>订单截图 / 拍物识图</h2>
             <div className="stack">
-              <label className="upload">
+              <VisionPicker
+                className="upload"
+                label="选择识图图片"
+                begin={() => {
+                  if (running) {
+                    cancelScan();
+                    tell("已停止识别");
+                  }
+                }}
+                select={start}
+                fail={(reason) => {
+                  pick(false);
+                  tell(reason);
+                }}
+              >
                 <Images />
                 从相册选图
-                <SessionFile
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    e.target.value = "";
-                    if (file) void start(file);
-                  }}
-                />
-              </label>
+              </VisionPicker>
               {native && (
                 <button className="upload" onClick={photograph}>
                   <Camera />

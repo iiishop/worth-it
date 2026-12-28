@@ -1,4 +1,3 @@
-import { SessionFile } from "../components/PrivateSurface";
 import { useLayoutEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import { ScanLine, PenLine } from "lucide-react";
@@ -6,7 +5,7 @@ import { Choice, Money } from "../components/Parts";
 import { Unit } from "../components/Exchange";
 import { type HoldingRecord } from "../domain/holdings";
 import { decimal } from "../domain/currency";
-import { VisionPrompt } from "./Vision";
+import { VisionPrompt, VisionPicker } from "./Vision";
 import type { VisionConfig } from "../services/vision/types";
 import { prepareVisionImage } from "../services/vision/imagePrep";
 import { runVisionTask } from "../services/vision/client";
@@ -63,10 +62,9 @@ export function PositionForm({
       behavior: "instant",
     });
   }, [busy, failures]);
-  const file = useRef<HTMLInputElement>(null),
-    job = useRef(0),
+  const job = useRef(0),
     request = useRef<AbortController | null>(null);
-  const [image, choose] = useState<File>();
+  const [image, choose] = useState<File | string>();
   function stop() {
     job.current++;
     request.current?.abort();
@@ -160,20 +158,6 @@ export function PositionForm({
       {!rows.length && (
         <>
           <small>仅提取持仓线索，核对后才保存。</small>
-          <SessionFile
-            hidden
-            ref={file}
-            type="file"
-            accept="image/*"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              e.target.value = "";
-              if (f) {
-                stop();
-                choose(f);
-              }
-            }}
-          />
           {image && (
             <VisionPrompt
               input={image}
@@ -186,16 +170,19 @@ export function PositionForm({
               }}
             />
           )}
-          <button
+          <VisionPicker
+            label="选择持仓图片"
             className="primary"
-            onClick={() => {
+            begin={() => {
               pulse();
-              file.current?.click();
+              stop();
             }}
+            select={choose}
+            fail={warn}
           >
             <ScanLine />
             {image ? "换图" : "选择持仓截图"}
-          </button>
+          </VisionPicker>
           <button
             className="soft"
             onClick={() => {

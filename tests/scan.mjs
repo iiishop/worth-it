@@ -56,7 +56,8 @@ try {
       window.cancelled = [];
       let wake,
         queue =
-          scenario === "camera" || sessionStorage.coldAcknowledged
+          ["京东", "camera"].includes(scenario) ||
+          sessionStorage.coldAcknowledged
             ? []
             : [{ id: "cold", dataUrl }];
       window.sendImage = (id) => {
@@ -72,6 +73,7 @@ try {
           "App",
           "OrderScreenshot",
           "VisionHttp",
+          ...(scenario === "京东" ? ["VisionPicker"] : []),
           "Haptics",
           "AppUpdater",
           "CapacitorHttp",
@@ -87,6 +89,7 @@ try {
             "cancel",
 
             "capturePhoto",
+            "select",
             "impact",
             "notification",
             "getInstalledVersion",
@@ -106,6 +109,10 @@ try {
           return "1";
         },
         async nativePromise(plugin, method, opts) {
+          if (plugin === "VisionPicker" && method === "select") {
+            window.picks = (window.picks ?? 0) + 1;
+            return window.picks === 1 ? {} : { dataUrl };
+          }
           if (method === "getInstalledVersion")
             return { versionName: "1.1.0", versionCode: 2 };
           if (plugin === "CapacitorHttp" && method === "get") {
@@ -242,6 +249,16 @@ try {
         "base64",
       ),
     };
+    if (scenario === "京东") {
+      await click("新增记录");
+      await click("记好物");
+      await click("导入链接或图片");
+      await click("从相册选图");
+      await page.waitForFunction(() => window.picks === 1);
+      assert.equal(await page.locator(".visionPrompt").count(), 0);
+      await click("从相册选图");
+      await page.waitForFunction(() => window.picks === 2);
+    }
     if (scenario === "camera") {
       await click("新增记录");
       await click("记好物");
@@ -302,11 +319,7 @@ try {
       assert.equal(await field("name").inputValue(), first.name);
       await send(3);
       await click("导入链接或图片");
-      await pickAcrossBackground(
-        page,
-        page.locator(".upload input[type=file]"),
-        file,
-      );
+      await pickAcrossBackground(page, page.getByLabel("选择识图图片"), file);
       await send(4);
       await respond(4, { kind: "photo", items: [{ name: "相机" }] });
       await waitName("相机");
