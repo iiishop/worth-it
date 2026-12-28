@@ -30,6 +30,7 @@ const amount = (n?: number) => (n ? formatMoney(n) : "");
 export function fields(p = initialPlan()) {
   const { pay, shifts: s } = p;
   const f: Fields = {
+    potBalanceId: p.potBalanceId ?? "",
     manual: p.manualNet !== undefined ? "yes" : "",
     net: amount(p.manualNet),
     base: amount(pay.base),
@@ -110,6 +111,7 @@ export function build(f: Fields, source = initialPlan()) {
   p.payDay = Number(f.payDay);
   p.monthOffset = f.offset === "1" ? 1 : 0;
   p.move = f.move as PayrollProfile["move"];
+  p.potBalanceId = f.potBalanceId || undefined;
   p.autoPost = !!f.auto;
   if (f.manual) {
     p.manualNet = money(f.net, "到手");

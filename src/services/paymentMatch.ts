@@ -49,13 +49,42 @@ function paymentRows(lines: readonly Pick<OcrLine, "text">[]) {
   };
 }
 
+const negative = /[未没不非无否]/;
+const grammaticalNegatives = new Set(
+  "没有 不是 并非 未能 并未 并不 从未 未曾 没用 不用 不能 不可 不要 不得 不必 不再 不会 无法 无须 无需 否认 否定 无效".split(
+    " ",
+  ),
+);
+
+function negated(part: string) {
+  if (!negative.test(part)) return false;
+  // Only receipt text can establish an issuer. Card nicknames are user notes.
+  const text = part.replace(/\s/g, "");
+  if (typeof Intl.Segmenter !== "function") return true;
+
+  const words = new Intl.Segmenter("zh", { granularity: "word" });
+  for (const { segment, index, isWordLike } of words.segment(text)) {
+    if (!negative.test(segment)) continue;
+    // 银行 can qualify an issuer name, but 银行卡 is a generic instrument.
+    if (
+      !isWordLike ||
+      segment.length < 2 ||
+      grammaticalNegatives.has(segment) ||
+      !/^银行(?!卡)/.test(text.slice(index + segment.length))
+    )
+      return true;
+  }
+  return false;
+}
+
 // Keep OCR word gaps until we can distinguish a new field from a split
 // instrument, number or qualifier. A trailing unknown qualifier stays attached.
 function* clauses(row: string) {
   // Collapse only gaps within a recognized number. Keep bank labels with
   // their number, even when OCR puts the label in a separate box.
   const normalized = row.replaceAll(new RegExp(tail, "g"), "尾号$1");
-  for (const part of normalized.split(/[+,;|、/]+/)) {
+  for (const part of normalized.split(/[+,;|、/。!?]+/)) {
+    if (negated(part)) continue;
     const words = part.trim().split(/\s+/);
     const lastNumber = words.reduce(
       (last, word, i) => (tail.test(word) ? i : last),

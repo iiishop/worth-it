@@ -1,0 +1,96 @@
+.transfer.body {
+  font-size: 1rem;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.transfer p {
+  margin-block: 14px 4px;
+}
+.transfer label {
+  display: block;
+  margin-top: 12px;
+}
+.transfer input:not([type="checkbox"]) {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--muted);
+  border-radius: 0;
+  font-size: 1.625rem;
+  font-weight: 600;
+  margin: 0;
+  padding: 4px 0;
+}
+.transfer .swap {
+  display: flex;
+  margin: 8px auto;
+}
+.transfer .feeLink {
+  width: 100%;
+  border-radius: 0;
+  border-bottom: 1px solid var(--muted);
+  justify-content: flex-start;
+  text-align: left;
+  padding: 0;
+  margin-top: 8px;
+}
+.transfer .primary {
+  width: 100%;
+  min-height: 52px;
+  margin-top: 16px;
+}
+.transferPath {
+  margin-top: 10px;
+}
+.transferPath small {
+  display: block;
+}
+.transfer button.accountChip {
+  width: 100%;
+  justify-content: space-between;
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+  font-size: 1rem;
+}
+.transfer .feeLink {
+  border-color: var(--hairline);
+  margin-bottom: 14px;
+}
+.transferAmounts {
+  border-bottom: 1px solid var(--hairline);
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+}
+.transferLine {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  font-size: 0.875rem;
+  line-height: 1.7;
+  color: var(--muted);
+}
+.transferLine b {
+  margin-left: auto;
+  color: var(--ink);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.transferAmounts .transferLine:nth-child(odd) {
+  font-size: 1rem;
+  color: var(--ink);
+}
+.transferAmounts .transferLine:nth-child(3) {
+  margin-top: 8px;
+}
+.transferAmounts .transferLine:nth-child(odd) b {
+  font-weight: 650;
+  color: var(--accent);
+}
+.transfer input:not([type="checkbox"]) {
+  border-color: var(--hairline);
+  box-shadow: none;
+}
+.transfer input:not([type="checkbox"]):focus {
+  border-color: var(--accent);
+}

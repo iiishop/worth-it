@@ -1,3 +1,4 @@
+import { AccountPicker, usePayment } from "../../components/AccountPicker";
 import { useState, useRef, useMemo, useLayoutEffect } from "react";
 import { ArrowLeft } from "lucide-react";
 import { motion, AnimatePresence, useIsPresent } from "motion/react";
@@ -17,7 +18,9 @@ import {
   template,
   type Fields,
 } from "./fields";
-import { clockTime, forecast, savePlan, StalePlan } from "./plan";
+import { parseAmount } from "../../services/shareText";
+import { formatCurrency } from "../../domain/currency";
+import { recordSalary, clockTime, forecast, savePlan, StalePlan } from "./plan";
 import { Breakdown, yuan } from "./Breakdown";
 
 const days = Object.fromEntries(
@@ -77,6 +80,7 @@ export function Salary() {
   const today = shanghaiDate(Date.now()),
     year = Number(today.slice(0, 4));
   const [index, select] = useState(Number(today.slice(5, 7)) - 1);
+  const defaultSlot = usePayment("CNY");
   const [draft, edit] = useState<{ source?: PayrollProfile; f: Fields }>();
   const [step, go] = useState(0);
   const [busy, wait] = useState(false),
@@ -87,7 +91,14 @@ export function Salary() {
   const [conflict, refresh] = useState(false);
   const top = useRef<HTMLElement>(null);
   const original = draft ? draft.source : profile;
-  const f = useMemo(() => draft?.f ?? fields(profile), [draft, profile]);
+  const f = useMemo(
+    () =>
+      draft?.f ??
+      (profile
+        ? fields(profile)
+        : { ...fields(), potBalanceId: defaultSlot ?? "" }),
+    [draft, profile, defaultSlot],
+  );
   const result = useMemo(
     () => (open && !masked ? preview(f, year, original) : { error: "" }),
     [open, masked, f, year, original],
@@ -346,6 +357,12 @@ export function Salary() {
         after: "顺延",
         none: "保持原日",
       })}
+      <AccountPicker
+        currency="CNY"
+        label="工资收款账户"
+        value={f.potBalanceId || undefined}
+        select={(id) => update({ potBalanceId: id ?? "" })}
+      />
       {toggle("auto", "发薪日自动记账")}
       <small>仅在本机记账，不会收款。未确认实发时不入账。</small>
     </>
@@ -662,6 +679,17 @@ export function Salary() {
                       </button>
                     </div>
                   )}
+                  {!editing &&
+                    saved &&
+                    profile &&
+                    saved[index].events.map((event) => (
+                      <SalaryReceipt
+                        key={profile.revision + event.start}
+                        event={event}
+                        profile={profile}
+                        today={today}
+                      />
+                    ))}
                   {!editing && saved && profile ? (
                     <Breakdown
                       profile={profile}
@@ -688,5 +716,82 @@ export function Salary() {
         </Layer>
       )}
     </AnimatePresence>
+  );
+}
+
+function SalaryReceipt({
+  event,
+  profile,
+  today,
+}: {
+  event: ReturnType<typeof forecast>[number]["events"][number];
+  profile: PayrollProfile;
+  today: string;
+}) {
+  const [open, show] = useState(false);
+  const [value, set] = useState(formatCurrency(event.net, "CNY"));
+  const [slot, choose] = useState(profile.potBalanceId);
+  const [message, report] = useState("");
+  const [busy, wait] = useState(false);
+  const saving = useRef(false);
+  const net = parseAmount(value, "CNY");
+  if (event.date > today) return null;
+  async function save() {
+    if (!net || saving.current) return;
+    saving.current = true;
+    wait(true);
+    try {
+      const linked = await recordSalary(
+        library,
+        profile,
+        event.nominal.slice(0, 7),
+        event.date,
+        today,
+        net,
+        slot,
+      );
+      report(linked ? "已关联原工资流水，未重复入账" : "工资已入账");
+      pulse("Success");
+    } catch (e) {
+      saving.current = false;
+      report(
+        e instanceof StalePlan
+          ? "方案已变更，请重开核对"
+          : e instanceof Error && e.name === "Error"
+            ? e.message
+            : "入账失败，请核对后重试",
+      );
+    } finally {
+      wait(false);
+    }
+  }
+  return (
+    <section className="paySection">
+      <button aria-expanded={open} onClick={() => show(!open)}>
+        核对到账 · {event.date}
+      </button>
+      {open && (
+        <fieldset disabled={busy || saving.current}>
+          <label>
+            实发金额 · CNY
+            <input
+              inputMode="decimal"
+              value={value}
+              onChange={(e) => set(e.target.value)}
+            />
+          </label>
+          <AccountPicker
+            label="本期收款账户"
+            value={slot}
+            currency="CNY"
+            select={choose}
+          />
+          <button className="primary" disabled={!net} onClick={save}>
+            确认实发入账
+          </button>
+        </fieldset>
+      )}
+      {message && <p role="status">{message}</p>}
+    </section>
   );
 }

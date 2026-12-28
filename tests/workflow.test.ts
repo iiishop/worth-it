@@ -440,3 +440,23 @@ it("requires a valid independent sale rate after clearing a third-currency refun
     resaleFxRateToBase: 7.125,
   });
 });
+it("clears purchase linkage on a gift and uses the receiving pot only in its selected currency", () => {
+  const d = startDraft("2026-01-01", { ...item, potBalanceId: "payer" });
+  const gift = edit(d, { gift: true });
+  expect(gift.potBalanceId).toBeUndefined();
+  expect(validate(gift, "2026-01-01").item.potBalanceId).toBeUndefined();
+  const sold = edit(d, {
+    status: "sold",
+    end: "2026-01-01",
+    refund: "8",
+    resalePotId: "pocket",
+  });
+  expect(validate(sold, "2026-01-01").item).toMatchObject({
+    resalePotId: "pocket",
+    potBalanceId: "payer",
+  });
+  expect(edit(sold, { resaleCurrency: "JPY" }).resalePotId).toBeUndefined();
+  expect(
+    validate(edit(sold, { unknown: true }), "2026-01-01").item,
+  ).not.toHaveProperty("resalePotId", "pocket");
+});
