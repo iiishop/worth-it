@@ -69,6 +69,66 @@ try {
   assert.match(await card.innerText(), /10\.00/);
   await card.click();
   await summary("有效 29.0 天");
+  await click("＋ 补录时段");
+  await fill("02", "28");
+  await click("完全暂停");
+  await submit();
+  const rows = page.locator(".usage-row");
+  async function reopen() {
+    await page.reload();
+    await card.click();
+  }
+  async function restorePartial() {
+    await rows.click();
+    await fill("10", "12");
+    await click("按常用计");
+    assert.match(
+      await preview.locator("li").innerText(),
+      /2026-01-10 至 2026-01-12 · 完全暂停/,
+    );
+    const [before, after] = (await preview.innerText()).split("修改后");
+    assert.match(before, /有效 2\.0 天.*¥145\.00/s);
+    assert.match(after, /有效 5\.0 天.*¥58\.00/s);
+  }
+  await restorePartial();
+  await click("取消");
+  await reopen();
+  await summary("日均 ¥145.00/天");
+  await restorePartial();
+  await submit();
+  await summary("日均 ¥58.00/天");
+  await click("撤销时段更改");
+  await summary("有效 2.0 天");
+  await reopen();
+  await summary("有效 2.0 天");
+  await restorePartial();
+  await submit();
+  await reopen();
+  await summary("日均 ¥58.00/天");
+  assert.deepEqual(
+    await rows
+      .allTextContents()
+      .then((items) => items.map((x) => x.split(" · ")[0])),
+    ["2026-01-13 至 2026-01-28", "2026-01-02 至 2026-01-09"],
+  );
+  for (const days of [21, 29]) {
+    await rows.first().click();
+    await click("按常用计");
+    assert.ok(
+      (await preview.innerText())
+        .split("修改后")[1]
+        .includes("有效 " + days + ".0 天"),
+    );
+    await submit();
+    await summary("有效 " + days + ".0 天");
+  }
+  await reopen();
+  await summary("日均 ¥10.00/天");
+  assert.equal(await rows.count(), 0);
+  console.log(
+    "Partial and full restoration, preview, cancellation, undo and reload passed",
+  );
+
   await click("选起始日");
   await fill("01");
   assert.match((await preview.innerText()).split("修改后")[1], /目标 ¥10.00/);

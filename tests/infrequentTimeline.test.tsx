@@ -412,3 +412,55 @@ it("previews through today with tomorrow's original clock and restores on the ov
     weightedUsage({ ...input, today: "2026-01-31" }, rows).currentWeight,
   ).toBe(0.5);
 });
+
+it("only saves the previewed regular days, preserving both sides and the decay clock", () => {
+  const original: InfrequentPeriod = {
+    id: "original",
+    startDate: "2026-01-02",
+    endDate: "2026-01-28",
+    mode: "log",
+    scaleDays: 17,
+  };
+  const confirm = vi.fn();
+  const view = (startDate: string) => (
+    <InfrequentPreview
+      {...context}
+      history={[original]}
+      observation={january}
+      draft={{ ...original, startDate, endDate: "2026-01-12" }}
+      onChange={vi.fn()}
+      onCancel={vi.fn()}
+      onConfirm={confirm}
+    />
+  );
+  render(view("2026-01-10"));
+  click("按常用计");
+  expect(confirm).not.toHaveBeenCalled();
+  render(view("2026-01-01"));
+  expect(button("保存").disabled).toBe(true);
+  expect(host.textContent).not.toContain("修改后");
+  render(view("2026-01-10"));
+  click("保存");
+  expect(confirm).toHaveBeenCalledOnce();
+  const [rows, undo] = confirm.mock.calls[0] as [
+    InfrequentPeriod[],
+    InfrequentPeriod[],
+  ];
+  expect(undo).toEqual([original]);
+  expect(rows).toHaveLength(2);
+  expect(rows[0].endDate).toBe("2026-01-09");
+  expect(rows[1]).toMatchObject({
+    startDate: "2026-01-13",
+    curveStartDate: original.startDate,
+    scaleDays: 17,
+  });
+  for (let day = 2; day <= 28; day++) {
+    const input = {
+      ...january,
+      today: "2026-01-" + String(day).padStart(2, "0"),
+    };
+    expect(weightedUsage(input, rows).currentWeight).toBe(
+      day >= 10 && day <= 12 ? 1 : weightedUsage(input, undo).currentWeight,
+    );
+  }
+});

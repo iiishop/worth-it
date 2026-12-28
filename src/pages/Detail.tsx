@@ -557,18 +557,6 @@ export function Detail({
                   onChange={(draft) => setUsageEdit({ ...usageEdit, draft })}
                   onCancel={() => setUsageEdit(undefined)}
                   onConfirm={saveUsage}
-                  onRemove={
-                    usageContext.history.some(
-                      (p) => p.id === usageEdit.draft.id,
-                    ) && !usageContext.history.some((p) => p.startDate > today)
-                      ? () =>
-                          saveUsage(
-                            usageContext.history.filter(
-                              (p) => p.id !== usageEdit.draft.id,
-                            ),
-                          )
-                      : undefined
-                  }
                 />
               )
             ) : (

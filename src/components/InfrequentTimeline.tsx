@@ -1,4 +1,4 @@
-import { useId, useMemo } from "react";
+import { useId, useMemo, useState } from "react";
 import { daysBetween, plusDays } from "../domain/civil";
 import { day } from "../domain/model";
 import {
@@ -22,10 +22,13 @@ type Context = {
 
 const modes = { log: "双曲对数", decay: "快速指数", pause: "完全暂停" };
 
-function describe(p: Pick<Period, "startDate" | "endDate" | "mode">) {
+function describe(
+  p: Pick<Period, "startDate" | "endDate" | "mode">,
+  label = modes[p.mode],
+) {
   const end =
     p.endDate === p.startDate ? "" : p.endDate ? " 至 " + p.endDate : " 至今";
-  return p.startDate + end + " · " + modes[p.mode];
+  return p.startDate + end + " · " + label;
 }
 
 function contribution(input: Observation, p: Period) {
@@ -251,7 +254,6 @@ export function InfrequentPreview(
     onChange: (draft: Period) => void;
     onCancel: () => void;
     targetFor?: (periods: Period[]) => number | undefined;
-    onRemove?: () => void;
     onConfirm: (periods: Period[], previous: readonly Period[]) => void;
   },
 ) {
@@ -260,6 +262,16 @@ export function InfrequentPreview(
   const id = useId();
   const { startDate, endDate } = draft;
   const latest = observation.endedOn ?? observation.today;
+  const [regular, setRegular] = useState(false);
+  const original = history.find((p) => p.id === draft.id);
+  // A continuation beginning tomorrow still depends on today's closed override.
+  const canRestore = original && !history.some((p) => p.startDate > latest);
+  const outsideOriginal =
+    regular &&
+    (!canRestore ||
+      startDate < original.startDate ||
+      (original.endDate !== null &&
+        (endDate === null || endDate > original.endDate)));
   function error(value: string) {
     if (!day.safeParse(value).success) return "请选择完整日期";
     if (value < observation.purchaseDate)
@@ -281,9 +293,17 @@ export function InfrequentPreview(
           ? "结束日期不能早于开始日期"
           : undefined));
   function preview() {
-    if (startError || endError) return null;
+    if (startError || endError || outsideOriginal) return null;
     try {
-      return previewPeriod(history, draft);
+      const change = previewPeriod(history, draft);
+      // The engine assigns fresh IDs to both preserved fragments. Only the
+      // selected interval has the draft ID, and regular days need no row.
+      return regular
+        ? {
+            ...change,
+            periods: change.periods.filter((p) => p.id !== draft.id),
+          }
+        : change;
     } catch (error) {
       // A moved edit may no longer intersect the row whose ID it carries.
       if (error instanceof RangeError) return null;
@@ -349,30 +369,48 @@ export function InfrequentPreview(
           <button
             key={mode}
             type="button"
-            aria-pressed={draft.mode === mode}
-            onClick={() => onChange({ ...draft, mode })}
+            aria-pressed={!regular && draft.mode === mode}
+            onClick={() => {
+              setRegular(false);
+              onChange({ ...draft, mode });
+            }}
           >
-            {draft.mode === mode && "✓ "}
+            {!regular && draft.mode === mode && "✓ "}
             {modes[mode]}
           </button>
         ))}
+        {canRestore && (
+          <button
+            type="button"
+            aria-pressed={regular}
+            onClick={() => setRegular(true)}
+          >
+            {regular && "✓ "}按常用计
+          </button>
+        )}
       </div>
-      {props.onRemove && (
-        <button type="button" onClick={props.onRemove}>
-          移除此段，按常用计
-        </button>
-      )}
       <div aria-live="polite">
         {!result && !startError && !endError && (
-          <small role="alert">选区已离开原时段，请用补录时段新增记录。</small>
+          <small role="alert">
+            {outsideOriginal
+              ? "请在原时段内选择要恢复常用的日期。"
+              : "选区已离开原时段，请用补录时段新增记录。"}
+          </small>
         )}
         {result && (
           <>
-            <strong>本次选区 · {describe(draft)}</strong>
-            <p>{contribution(observation, draft)}</p>
+            <strong>
+              本次选区 ·{" "}
+              {describe(draft, regular ? "按常用计" : modes[draft.mode])}
+            </strong>
+            {!regular && <p>{contribution(observation, draft)}</p>}
             {result.intersections.length > 0 && (
               <>
-                <strong>以下日期将改用所选档位，其他日期保留原进度</strong>
+                <strong>
+                  {regular
+                    ? "以下日期将恢复常用，其他日期保留原进度"
+                    : "以下日期将改用所选档位，其他日期保留原进度"}
+                </strong>
                 <ul>
                   {result.intersections.map((range) => (
                     <li key={range.id}>
