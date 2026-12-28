@@ -70,6 +70,18 @@ export type Snapshot = {
   settings: import("../domain/model").AppSettings;
 };
 function useLibrary(posted: (keys: string[]) => void) {
+  const revision = useRef(0);
+  function applyEdit(row: ItemRecord) {
+    // Only called after the outer write transaction has committed.
+    revision.current++;
+    set(
+      (current) =>
+        current && {
+          ...current,
+          items: current.items.map((item) => (item.id === row.id ? row : item)),
+        },
+    );
+  }
   const [data, set] = useState<Snapshot>(),
     [failed, fail] = useState(false),
     [attempt, retry] = useState(0);
@@ -90,6 +102,8 @@ function useLibrary(posted: (keys: string[]) => void) {
         walletBalances: await library.potBalances.toArray(),
         flows: await library.cashFlows.toArray(),
         items: await library.items.toArray(),
+        // Sample inside the read transaction, while item writes are excluded.
+        readRevision: revision.current,
         categories: await library.categories.orderBy("order").toArray(),
         settings: await library.preferences(),
       })),
@@ -110,8 +124,8 @@ function useLibrary(posted: (keys: string[]) => void) {
       .then(() => {
         if (alive)
           subscription = query.subscribe({
-            next: (value) => {
-              if (!alive) return;
+            next: ({ readRevision, ...value }) => {
+              if (!alive || readRevision !== revision.current) return;
 
               set(value);
               fail(false);
@@ -127,6 +141,7 @@ function useLibrary(posted: (keys: string[]) => void) {
   }, [attempt, posted]);
   return {
     data,
+    applyEdit,
     failed,
     reload: () => {
       fail(false);
@@ -191,7 +206,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   const posted = useCallback((added: string[]) => {
     if (added.length) setKeys((old) => [...new Set([...old, ...added])]);
   }, []);
-  const { data: stored, failed, reload } = useLibrary(posted);
+  const { data: stored, applyEdit, failed, reload } = useLibrary(posted);
   const [dayShanghai, setShanghai] = useState(() => shanghaiDate(Date.now()));
   useEffect(() => {
     let timer: number;
@@ -503,9 +518,9 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     (r: Receipt) => queue((old) => old.filter((t) => t !== r)),
     [],
   );
-  async function transact(
-    action: () => Promise<unknown>,
-    success: () => void,
+  async function transact<T>(
+    action: () => Promise<T>,
+    success: (result: T) => void,
     deleting = false,
     undoing = false,
   ) {
@@ -514,8 +529,8 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     setBusy(true);
     report("");
     try {
-      await action();
-      success();
+      const result = await action();
+      success(result);
       pulse(deleting ? "Warning" : "Success");
       return true;
     } catch (e) {
@@ -687,7 +702,8 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   function save(row: ItemRecord, rect: DOMRect) {
     return transact(
       () => commit(library, draft?.base, row),
-      () => {
+      (saved) => {
+        if (draft?.base && saved) applyEdit(saved);
         protect(rect);
         dismiss();
         notify({
@@ -726,24 +742,27 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
             after.currentPriceUpdatedAt,
           );
           if (result.status === "stale") throw new Conflict();
-        } else await commit(library, before, after);
+          return result.item;
+        }
+        return commit(library, before, after);
       },
-      () => {
+      (saved) => {
+        if (saved) applyEdit(saved);
         if (
-          after &&
-          after.purchasePrice > 0 &&
-          after.currentPrice !== undefined &&
-          after.currentPrice >= after.purchasePrice &&
+          saved &&
+          saved.purchasePrice > 0 &&
+          saved.currentPrice !== undefined &&
+          saved.currentPrice >= saved.purchasePrice &&
           (before.currentPrice === undefined ||
             before.currentPrice < before.purchasePrice)
         ) {
-          celebrate({ id: after.id, stamp: after.updatedAt });
-        } else if (after)
+          celebrate({ id: saved.id, stamp: saved.updatedAt });
+        } else if (saved)
           notify({
-            message: matches(after, filter)
+            message: matches(saved, filter)
               ? "已更新"
               : "状态已更新，不在当前筛选中",
-            view: after.id,
+            view: saved.id,
           });
         else {
           select(undefined);
