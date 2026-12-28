@@ -787,6 +787,41 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       },
     );
   }
+  function updateUsage(
+    before: ItemRecord,
+    periods: ItemRecord["infrequentPeriods"],
+    undoing = false,
+  ) {
+    return transact(
+      async () => {
+        try {
+          return await commit(library, before, {
+            ...before,
+            infrequentPeriods: periods,
+            updatedAt: Math.max(Date.now(), before.updatedAt + 1),
+          });
+        } catch (error) {
+          if (error instanceof Conflict) {
+            const latest = await library.items.get(before.id);
+            if (latest) applyEdit(latest);
+            else select(undefined);
+          }
+          throw error;
+        }
+      },
+      (saved) => {
+        if (!saved) return;
+        applyEdit(saved);
+        notify({
+          message: undoing ? "已撤销" : "已更新不常用时段",
+          view: saved.id,
+          change: undoing ? undefined : { before, after: saved, usage: true },
+        });
+      },
+      false,
+      undoing,
+    );
+  }
   function write(
     before: ItemRecord,
     after?: ItemRecord,
@@ -1002,6 +1037,12 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                     view={receipts[0].flow ? openFlow : open}
                     undoFlow={undoFlow}
                     undo={(row, change) => {
+                      if (change?.usage)
+                        return updateUsage(
+                          change.after,
+                          change.before?.infrequentPeriods,
+                          true,
+                        );
                       if (change)
                         return transact(
                           () => commit(library, change.after, change.before),
@@ -1419,6 +1460,12 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                       }}
                       openEditor={() => editor(item)}
                       write={write}
+                      updateUsage={updateUsage}
+                      usageUndo={
+                        receipts.find(
+                          (r) => r.change?.usage && sameItem(item, r.change.after),
+                        )?.change?.before
+                      }
                       busy={busy}
                       error={error}
                       hasDraft={

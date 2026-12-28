@@ -412,7 +412,7 @@ export function Preferences({
       <div inert={active || !!busy}>
         <header>
           <h1 tabIndex={-1}>设置</h1>
-          <small className="versionSeal">记物 · 1.6.0</small>
+          <small className="versionSeal">记物 · 1.7.0</small>
         </header>
         <div className="stack preferences">
           <PayLink />

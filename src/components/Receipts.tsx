@@ -22,7 +22,7 @@ export type Receipt = {
   draftKey?: string;
   flow?: CashFlowRecord;
   removed?: ItemRecord;
-  change?: { after: ItemRecord; before?: ItemRecord };
+  change?: { after: ItemRecord; before?: ItemRecord; usage?: boolean };
   view?: string;
 };
 type Props = {

@@ -1,3 +1,11 @@
+import {
+  InfrequentTimeline,
+  InfrequentPreview,
+} from "../components/InfrequentTimeline";
+import { sameItem } from "../domain/model";
+import { milestone } from "../domain/milestone";
+
+import type { InfrequentPeriod } from "../domain/infrequentWeight";
 import { useMaterial } from "../graphics/useMaterial";
 import { SessionFile } from "../components/PrivateSurface";
 import { useDraftQuotes } from "../components/Exchange";
@@ -7,6 +15,7 @@ import { Labels, Tags, Valuation } from "./Labels";
 import { parseAmount } from "../services/shareText";
 import { computeItemValuation } from "../domain/valuation";
 import {
+  currencyPrefix,
   formatCurrency,
   purchase,
   convert,
@@ -41,6 +50,7 @@ import { pulse } from "../services/haptics";
 import { chineseDate } from "../components/Parts";
 import { Layer } from "../components/Layer";
 import {
+  groupedAmount,
   Badge,
   Cover,
   Mark,
@@ -60,6 +70,12 @@ import {
 } from "./workflow";
 
 type Props = {
+  updateUsage: (
+    before: ItemRecord,
+    periods: ItemRecord["infrequentPeriods"],
+    undoing?: boolean,
+  ) => Promise<boolean>;
+  usageUndo?: ItemRecord;
   materialEnabled?: boolean;
   source?: string;
   items: ItemRecord[];
@@ -102,6 +118,8 @@ export function Detail({
   close,
   openEditor,
   write,
+  updateUsage,
+  usageUndo,
 }: Props) {
   const material = useMaterial(
     materialEnabled && isDurable(item) && !!item.imageDataUrl,
@@ -201,10 +219,16 @@ export function Detail({
   useLayoutEffect(() => {
     if (d) panel.current?.scrollIntoView({ block: "nearest" });
   }, [!!d, next?.preview]);
+  const [usageEdit, setUsageEdit] = useState<{
+    base: ItemRecord;
+    day: string;
+    draft: InfrequentPeriod;
+  }>();
   function back() {
     if (busy) return;
     if (more) menu(false);
     else if (quick) change(undefined);
+    else if (usageEdit) setUsageEdit(undefined);
     else if (d) set(undefined);
     else {
       stop();
@@ -309,6 +333,46 @@ export function Detail({
   }
 
   const date = endDate(item);
+  function targetFor(infrequentPeriods: ItemRecord["infrequentPeriods"]) {
+    const goal = milestone(
+      { ...item, infrequentPeriods },
+      today,
+      baseCurrency === "JPY" ? 0 : 2,
+    );
+    return goal && "nextTargetCents" in goal ? goal.nextTargetCents : undefined;
+  }
+  const target = targetFor(item.infrequentPeriods);
+  const usageContext = {
+    observation: {
+      purchaseDate: item.purchaseDate,
+      today,
+      endedOn: date,
+      netCents: c.net,
+      targetCents: target ?? 1,
+    },
+    hideGoal: target === undefined,
+    history: item.infrequentPeriods ?? [],
+    busy: busy || !!d || !!quick || hasDraft,
+    formatAmount: (n: number) => {
+      const prefix = currencyPrefix(baseCurrency, currencySymbol);
+      if (n > 0 && n < 1)
+        return "< " + prefix + formatCurrency(1, baseCurrency);
+      return (
+        (n < 0 ? "−" : "") +
+        prefix +
+        groupedAmount(Math.round(Math.abs(n)), baseCurrency)
+      );
+    },
+  };
+  function editUsage(draft: InfrequentPeriod) {
+    stop();
+    pulse();
+    setUsageEdit({ base: item, day: today, draft });
+  }
+  async function saveUsage(periods: InfrequentPeriod[]) {
+    if (await updateUsage(usageEdit?.base ?? item, periods))
+      setUsageEdit(undefined);
+  }
   const candidate = quick?.candidate;
   const value = candidate
     ? { ...quick.base, currentPrice: candidate.value }
@@ -472,6 +536,69 @@ export function Detail({
             marketRate={rates[item.currency]}
             baseCurrency={baseCurrency}
           />
+          {!!c.days &&
+            (!date || date <= today) &&
+            (usageEdit ? (
+              !sameItem(usageEdit.base, item) || usageEdit.day !== today ? (
+                <div role="alert">
+                  记录或日期已改变，请重新选择时段。
+                  <button
+                    className="soft"
+                    onClick={() => setUsageEdit(undefined)}
+                  >
+                    返回时段
+                  </button>
+                </div>
+              ) : (
+                <InfrequentPreview
+                  {...usageContext}
+                  targetFor={targetFor}
+                  draft={usageEdit.draft}
+                  onChange={(draft) => setUsageEdit({ ...usageEdit, draft })}
+                  onCancel={() => setUsageEdit(undefined)}
+                  onConfirm={saveUsage}
+                  onRemove={
+                    usageContext.history.some(
+                      (p) => p.id === usageEdit.draft.id,
+                    ) && !usageContext.history.some((p) => p.startDate > today)
+                      ? () =>
+                          saveUsage(
+                            usageContext.history.filter(
+                              (p) => p.id !== usageEdit.draft.id,
+                            ),
+                          )
+                      : undefined
+                  }
+                />
+              )
+            ) : (
+              <>
+                <InfrequentTimeline
+                  {...usageContext}
+                  onEdit={editUsage}
+                  onApply={saveUsage}
+                  onAdd={(id) =>
+                    editUsage({
+                      id,
+                      mode: "log",
+                      startDate: date ?? today,
+                      endDate: date ?? today,
+                    })
+                  }
+                />
+                {usageUndo && (
+                  <button
+                    className="soft"
+                    disabled={busy}
+                    onClick={() =>
+                      updateUsage(item, usageUndo.infrequentPeriods, true)
+                    }
+                  >
+                    撤销时段更改
+                  </button>
+                )}
+              </>
+            ))}
           <div className="reference" data-edit={!!quick}>
             <div className="valuePanel" ref={compare}>
               {isDurable(item) && (url || reading) && (
