@@ -1,10 +1,12 @@
+import { ZodError } from "zod";
+import { applyCardArt } from "../data/walletManage";
 import { createContext, useContext, useLayoutEffect, useState } from "react";
 import { liveQuery } from "dexie";
 import { ChevronRight, WalletCards } from "lucide-react";
 import { Wallet } from "../components/wallet/Wallet";
 import { WalletPanel, type Panel } from "../components/wallet/WalletPanel";
 import { library as db } from "../data/library";
-import { computeDailyPassiveInterest } from "../domain/accounts";
+import { computeDailyPassiveInterest, walletValue } from "../domain/accounts";
 import { encodeCardArt, type CardArt } from "../services/cardArt";
 import { useWorkspacePaused } from "../components/PrivateSurface";
 import { Display } from "../components/Parts";
@@ -28,21 +30,30 @@ function snapshot(base: Currency, rates: Rates) {
     const accounts = await db.accounts.orderBy("order").toArray(),
       pots = await db.pots.toArray(),
       balances = await db.potBalances.toArray();
-    const value = await db.walletTotals(rates, base);
+    // A legacy balance or a new exchange rate may exceed the display
+    // range. Keep raw currency rows accessible without inventing a total.
+    function summary(calculate: typeof walletValue) {
+      try {
+        return calculate(accounts, pots, balances, rates, base);
+      } catch (error) {
+        if (!(error instanceof ZodError)) throw error;
+        return {
+          known: null,
+          total: null,
+          accounts: new Map<string, never>(),
+          pots: new Map<string, never>(),
+          slots: new Map<string, never>(),
+        };
+      }
+    }
     return {
       accounts,
       pots,
       balances,
       base,
       rates,
-      value,
-      interest: computeDailyPassiveInterest(
-        accounts,
-        pots,
-        balances,
-        rates,
-        base,
-      ),
+      value: summary(walletValue),
+      interest: summary(computeDailyPassiveInterest),
     };
   });
 }
@@ -111,7 +122,7 @@ export function WalletPage({ close }: { close: () => void }) {
         close={close}
         selection={{ id: selection, select }}
         encodeCardArt={encodeCardArt}
-        setCardArt={(id, source) => db.setCardArt(id, source)}
+        setCardArt={(id, source, valid) => applyCardArt(db, id, source, valid)}
         onNew={() => open({ kind: "添加账户" })}
         onManage={() => open({ kind: "管理账户" })}
         onEdit={(id) =>

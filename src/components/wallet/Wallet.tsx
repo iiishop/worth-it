@@ -20,7 +20,13 @@ import {
   ArrowLeft,
 } from "lucide-react";
 import { cardExpandSpring as spring, useQuiet } from "../../theme/motion";
-import { motion, useMotionValue, animate } from "motion/react";
+import {
+  AnimatePresence,
+  motion,
+  useMotionValue,
+  animate,
+  useIsPresent,
+} from "motion/react";
 import {
   currencies,
   formatCurrency,
@@ -44,7 +50,7 @@ type Pot = Omit<PotRecord, "isPrimary" | "interestMode"> & {
   interestMode: string;
 };
 type Slot = Omit<PotBalanceRecord, "updatedAt">;
-type Sum = { known: number; total: number | null };
+type Sum = { known: number | null; total: number | null };
 type Summary = Sum & {
   accounts: ReadonlyMap<string, Sum>;
   pots: ReadonlyMap<string, Sum>;
@@ -60,7 +66,11 @@ type Props = {
   };
   art?: readonly { accountId: string; image: string }[];
   encodeCardArt?: (source: Blob) => Promise<string>;
-  setCardArt?: (accountId: string, source: Blob | null) => Promise<void>;
+  setCardArt?: (
+    accountId: string,
+    source: Blob | null,
+    valid: () => boolean,
+  ) => Promise<void>;
   material?: (accountId: string) => ReactNode;
   locked?: boolean;
   close?: () => void;
@@ -85,7 +95,7 @@ function money(n: number, c: Currency) {
   );
 }
 function amount(sum: Sum | undefined, base: Currency, positive = false) {
-  if (!sum) return "待核对";
+  if (!sum || sum.known === null) return "超出计算范围";
   if (sum.total === null) return "已知 " + money(sum.known, base) + " · 缺汇率";
   return (positive && sum.total > 0 ? "+" : "") + money(sum.total, base);
 }
@@ -95,6 +105,21 @@ function Mask() {
       <span aria-hidden="true">****</span>
       <span className="sr-only">金额已隐藏</span>
     </span>
+  );
+}
+function CurrencyRows({ children }: { children: ReactNode }) {
+  const present = useIsPresent();
+  return (
+    <motion.div
+      inert={!present}
+      style={{ overflow: "clip" }}
+      initial={{ height: 0, opacity: 0 }}
+      animate={{ height: "auto", opacity: 1 }}
+      exit={{ height: 0, opacity: 0 }}
+      transition={{ duration: present ? 0.15 : 0.12, ease: "easeOut" }}
+    >
+      {children}
+    </motion.div>
   );
 }
 function Pocket({
@@ -112,6 +137,59 @@ function Pocket({
 }) {
   const [open, setOpen] = useState(false);
   const multiple = rows.length > 1;
+  const quiet = useQuiet();
+  const lines = rows.map((row) => {
+    const daily = interest.slots.get(row.id);
+    const rate = row.apyBpsOverride ?? pot.defaultApyBps;
+    const content = (
+      <>
+        <span>
+          {multiple ? row.currency : pot.name}
+          <small>
+            {pot.interestMode === "none" ? (
+              "不计息"
+            ) : (
+              <>
+                年化 {formatCurrency(rate, "CNY")}%
+                <span className="sr-only">
+                  {row.apyBpsOverride === undefined ? "跟随口袋" : "单独设置"}
+                </span>
+              </>
+            )}
+          </small>
+        </span>
+        <span>
+          {hidden ? (
+            <Mask />
+          ) : (
+            <>
+              {money(row.balanceCents, row.currency)}
+              <small>
+                预计{" "}
+                {!daily
+                  ? "超出计算范围"
+                  : daily.converted === null
+                    ? "缺汇率"
+                    : daily.positive && !daily.converted
+                      ? "不足 " + money(1, base)
+                      : (daily.converted > 0 ? "+" : "") +
+                        money(daily.converted, base)}
+              </small>
+            </>
+          )}
+        </span>
+      </>
+    );
+    return onSlot && !hidden ? (
+      <button className="wi-line" key={row.id} onClick={() => onSlot(row.id)}>
+        {content}
+      </button>
+    ) : (
+      <div className="wi-line" key={row.id}>
+        {content}
+      </div>
+    );
+  });
   return (
     <section className="wi-pocket">
       {multiple && (
@@ -141,63 +219,13 @@ function Pocket({
           </span>
         </button>
       )}
-      {(!multiple || open) &&
-        rows.map((row) => {
-          const daily = interest.slots.get(row.id);
-          const rate = row.apyBpsOverride ?? pot.defaultApyBps;
-          const content = (
-            <>
-              <span>
-                {multiple ? row.currency : pot.name}
-                <small>
-                  {pot.interestMode === "none" ? (
-                    "不计息"
-                  ) : (
-                    <>
-                      年化 {formatCurrency(rate, "CNY")}%
-                      <span className="sr-only">
-                        {row.apyBpsOverride === undefined
-                          ? "跟随口袋"
-                          : "单独设置"}
-                      </span>
-                    </>
-                  )}
-                </small>
-              </span>
-              <span>
-                {hidden ? (
-                  <Mask />
-                ) : (
-                  <>
-                    {money(row.balanceCents, row.currency)}
-                    <small>
-                      预计{" "}
-                      {daily?.converted == null
-                        ? "缺汇率"
-                        : daily.positive && !daily.converted
-                          ? "不足 " + money(1, base)
-                          : (daily.converted > 0 ? "+" : "") +
-                            money(daily.converted, base)}
-                    </small>
-                  </>
-                )}
-              </span>
-            </>
-          );
-          return onSlot && !hidden ? (
-            <button
-              className="wi-line"
-              key={row.id}
-              onClick={() => onSlot(row.id)}
-            >
-              {content}
-            </button>
-          ) : (
-            <div className="wi-line" key={row.id}>
-              {content}
-            </div>
-          );
-        })}
+      {!multiple || quiet ? (
+        (!multiple || open) && lines
+      ) : (
+        <AnimatePresence initial={false} key={String(hidden)}>
+          {open && <CurrencyRows>{lines}</CurrencyRows>}
+        </AnimatePresence>
+      )}
     </section>
   );
 }
@@ -236,11 +264,27 @@ function CardAmount({
       return;
     }
     if (!old || old.active === active) return;
-    const limit = el.parentElement!.clientWidth - el.offsetWidth - 16;
-    x.set(Math.max(16, Math.min(limit, old.left + x.get())) - left);
-    y.set(old.top + y.get() - top);
-    animate(x, 0, spring);
-    animate(y, 0, spring);
+    // A layout offset is not a velocity. Carry only an in-flight velocity
+    // toward the new target, bounded by the distance left to travel.
+    const card = el.parentElement!;
+    function follow(
+      axis: typeof x,
+      origin: number,
+      target: number,
+      limit: number,
+    ) {
+      const offset =
+        Math.max(12, Math.min(limit, origin + axis.get())) - target;
+      const speed = axis.isAnimating() ? axis.getVelocity() : 0;
+      axis.jump(offset);
+      const velocity =
+        speed * offset < 0
+          ? Math.sign(speed) * Math.min(Math.abs(speed), Math.abs(offset) * 20)
+          : 0;
+      animate(axis, 0, { ...spring, velocity });
+    }
+    follow(x, old.left, left, card.clientWidth - el.offsetWidth - 12);
+    follow(y, old.top, top, card.clientHeight - el.offsetHeight - 12);
   });
   return (
     <motion.strong ref={ref} style={{ x, y }}>
@@ -353,6 +397,7 @@ export function Wallet(props: Props) {
   const [editing, edit] = useState(false);
   const hidden = (privacy?.workspacePaused ?? masked) || !!locked;
   const current = cards.find((c) => c.id === selected);
+  const CardIcon = current ? kinds[current.type][0] : undefined;
   const index = useRef(0);
   const top = useRef(0);
   const root = useRef<HTMLDivElement>(null);
@@ -577,12 +622,18 @@ export function Wallet(props: Props) {
           {current && editing && encodeCardArt && setCardArt && (
             <ArtEditor
               key={"art-" + current.id}
-              name={current.name}
+              name={
+                <>
+                  {CardIcon && <CardIcon size={18} aria-hidden />}
+                  {current.name}
+                  {current.last4 && " ·· " + current.last4}
+                </>
+              }
               amount={
                 hidden ? "****" : amount(value.accounts.get(current.id), base)
               }
               encode={encodeCardArt}
-              save={(blob) => setCardArt(current.id, blob)}
+              save={(blob, valid) => setCardArt(current.id, blob, valid)}
               close={() => edit(false)}
             />
           )}

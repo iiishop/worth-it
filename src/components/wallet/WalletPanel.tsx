@@ -8,6 +8,7 @@ import type {
 import { currencies, currency, formatCurrency } from "../../domain/currency";
 import { library as db } from "../../data/library";
 import {
+  checkedWalletWrite,
   changeCard,
   changePot,
   removePot,
@@ -184,16 +185,18 @@ export function WalletPanel({
           };
           if (card) return changeCard(db, card, fields);
           const id = crypto.randomUUID();
-          await db.createAccount(
-            {
-              ...fields,
-              id,
-              order: data.accounts.length,
-              isDefault: !active.length,
-              archived: false,
-            },
-            currency.parse(iso),
-            balance(),
+          await checkedWalletWrite(db, () =>
+            db.createAccount(
+              {
+                ...fields,
+                id,
+                order: data.accounts.length,
+                isDefault: !active.length,
+                archived: false,
+              },
+              currency.parse(iso),
+              balance(),
+            ),
           );
           if (live.current) created(id);
           return;
@@ -211,27 +214,32 @@ export function WalletPanel({
             return changePot(db, panel.pot, fields, f.has("primary"));
           const accountId =
             "accountId" in panel ? panel.accountId : panel.pot.accountId;
-          return db.createPot(
-            {
-              ...fields,
-              id: crypto.randomUUID(),
-              accountId,
-              order: data.pots.filter((p) => p.accountId === accountId).length,
-              isPrimary: false,
-            },
-            currency.parse(iso),
-            balance(),
+          return checkedWalletWrite(db, () =>
+            db.createPot(
+              {
+                ...fields,
+                id: crypto.randomUUID(),
+                accountId,
+                order: data.pots.filter((p) => p.accountId === accountId)
+                  .length,
+                isPrimary: false,
+              },
+              currency.parse(iso),
+              balance(),
+            ),
           );
         }
         case "删除口袋":
           return removePot(db, panel.pot);
         case "添加币种":
           if (!options.includes(iso)) throw Error("该币种已添加，请重新选择");
-          return db.addCurrency(
-            panel.pot.id,
-            currency.parse(iso),
-            balance(),
-            field("override") ? bps(field("override")) : undefined,
+          return checkedWalletWrite(db, () =>
+            db.addCurrency(
+              panel.pot.id,
+              currency.parse(iso),
+              balance(),
+              field("override") ? bps(field("override")) : undefined,
+            ),
           );
         case "独立年化":
           return setRate(

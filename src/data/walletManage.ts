@@ -1,3 +1,7 @@
+import { ZodError } from "zod";
+import { computeDailyPassiveInterest } from "../domain/accounts";
+import type { Rates } from "../domain/currency";
+import { encodeCardArt } from "../services/cardArt";
 import type { Library } from "./library";
 import {
   accountSchema,
@@ -100,7 +104,7 @@ export function changePot(
   patch: Pick<PotRecord, "name" | "defaultApyBps" | "interestMode">,
   primary: boolean,
 ) {
-  return db.transaction("rw", db.accounts, db.pots, async () => {
+  return checkedWalletWrite(db, async () => {
     const pot = current(await db.pots.get(expected.id), expected);
     await available(db, pot.accountId);
     if (primary)
@@ -166,7 +170,7 @@ export function setRate(
   expected: PotBalanceRecord,
   apyBpsOverride?: number,
 ) {
-  return db.transaction("rw", db.balanceTables, async () => {
+  return checkedWalletWrite(db, async () => {
     const slot = current(await db.potBalances.get(expected.id), expected);
     const pot = await db.pots.get(slot.potId);
     if (!pot) throw Error("口袋不存在");
@@ -178,5 +182,63 @@ export function setRate(
         updatedAt: Math.max(Date.now(), slot.updatedAt + 1),
       }),
     );
+  });
+}
+
+// Nested Library writes join this transaction. Read the saved preferences and
+// rates here too: another window may have changed either since the form opened.
+export function checkedWalletWrite<T>(db: Library, write: () => Promise<T>) {
+  return db.transaction(
+    "rw",
+    [...db.balanceTables, db.settings, db.fxCache],
+    async () => {
+      const result = await write();
+      const { baseCurrency } = await db.preferences();
+      const rates: Rates = {};
+      for (const row of await db.fxCache.toArray()) {
+        if (row.baseCurrency === baseCurrency)
+          rates[row.currency] = row.rateToBase;
+      }
+      const accounts = await db.accounts.toArray(),
+        pots = await db.pots.toArray(),
+        balances = await db.potBalances.toArray();
+      try {
+        await db.walletTotals(rates, baseCurrency);
+        computeDailyPassiveInterest(
+          accounts,
+          pots,
+          balances,
+          rates,
+          baseCurrency,
+        );
+      } catch (error) {
+        if (error instanceof ZodError)
+          throw Error("余额或预计利息超出计算范围，未保存，请调低金额或年化");
+        throw error;
+      }
+      return result;
+    },
+  );
+}
+
+// Native inspection can outlive the editor. Keep it outside IndexedDB and
+// check both the live editor and the persisted image just before replacing it.
+export async function applyCardArt(
+  db: Library,
+  accountId: string,
+  source: Blob | null,
+  valid: () => boolean,
+) {
+  const original = await db.cardArt.get(accountId);
+  if (!valid()) return;
+  const image = source && (await encodeCardArt(source));
+  await db.transaction("rw", db.accounts, db.cardArt, async () => {
+    await available(db, accountId);
+    const previous = await db.cardArt.get(accountId);
+    if (!valid()) return;
+    if (original?.image !== previous?.image)
+      throw Error("卡面已更新，请重新打开");
+    if (image) await db.cardArt.put({ accountId, image });
+    else await db.setCardArt(accountId, null);
   });
 }

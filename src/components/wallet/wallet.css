@@ -452,6 +452,9 @@
   max-width: 90%;
 }
 .wi-preview b {
+  display: flex;
+  gap: 6px;
+  align-items: center;
   top: 12px;
 }
 .wi-preview strong {
@@ -459,12 +462,22 @@
   font-size: 1.25rem;
 }
 .wi-strip {
-  height: 76px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 76px;
+  padding: 12px;
 }
+.wi-strip canvas {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.wi-strip b,
 .wi-strip strong {
-  left: auto;
-  right: 12px;
-  top: 12px;
-  bottom: auto;
-  font-size: 1rem;
+  position: relative;
+  inset: auto;
+  font-size: 0.9375rem;
 }

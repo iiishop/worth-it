@@ -2,6 +2,7 @@ import "fake-indexeddb/auto";
 import { it, expect, beforeEach, afterEach } from "vitest";
 import { Library } from "../src/data/library";
 import {
+  checkedWalletWrite,
   changeCard,
   changePot,
   setRate,
@@ -104,15 +105,81 @@ it.each([
       .table("items")
       .put({ ...item, status: "sold", resalePotId: pot.id });
   else
-    await db
-      .table(table)
-      .put({
-        id: "reference",
-        ...(table === "transfers"
-          ? { toId: slot.id }
-          : { potBalanceId: slot.id }),
-      });
+    await db.table(table).put({
+      id: "reference",
+      ...(table === "transfers"
+        ? { toId: slot.id }
+        : { potBalanceId: slot.id }),
+    });
   await expect(removePot(db, pot)).rejects.toThrow(/关联/);
   expect(await db.pots.get(pot.id)).toEqual(pot);
   expect(await db.potBalances.get(slot.id)).toEqual(slot);
+});
+
+it("rolls back creation, the default switch and foreign-currency conversions if sums overflow", async () => {
+  const max = Number.MAX_SAFE_INTEGER;
+  const remainder = max % 7;
+  await db.addCurrency(pot.id, "CNY", remainder + 1);
+  await expect(
+    checkedWalletWrite(db, () =>
+      db.createAccount({ ...card, id: "next" }, "CNY", max),
+    ),
+  ).rejects.toThrow(/超出计算范围/);
+  expect(await db.accounts.toArray()).toEqual([card]);
+  await expect(
+    checkedWalletWrite(db, () =>
+      db.createPot({ ...pot, id: "next" }, "CNY", max),
+    ),
+  ).rejects.toThrow(/超出计算范围/);
+  expect(await db.pots.count()).toBe(2);
+  await db.fxCache.put({
+    baseCurrency: "CNY",
+    currency: "USD",
+    date: "2026-01-02",
+    checkedOn: "2026-01-02",
+    rateToBase: "7",
+  });
+  await expect(
+    checkedWalletWrite(db, () =>
+      db.addCurrency(pot.id, "USD", Math.floor(max / 7)),
+    ),
+  ).rejects.toThrow(/超出计算范围/);
+  db.close();
+  await db.open();
+  expect(await db.potBalances.count()).toBe(3);
+  expect((await db.walletTotals({ USD: "7" }, "CNY")).known).toBe(
+    remainder + 1,
+  );
+});
+it("serializes two individually valid deposits across the safe total", async () => {
+  const amount = Math.floor(Number.MAX_SAFE_INTEGER / 2) + 1;
+  const result = await Promise.allSettled(
+    ["a", "b"].map((id) =>
+      checkedWalletWrite(db, () => db.createPot({ ...pot, id }, "CNY", amount)),
+    ),
+  );
+  expect(result.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+  expect((await db.walletTotals({}, "CNY")).total).toBe(amount);
+});
+it("rejects excessive daily interest for default, override and new slots", async () => {
+  const principal = 3650001,
+    rate = Number.MAX_SAFE_INTEGER;
+  const row = await db.addCurrency(pot.id, "CNY", principal);
+  await expect(setRate(db, row, rate)).rejects.toThrow(/超出计算范围/);
+  await expect(
+    changePot(
+      db,
+      pot,
+      { name: "新名称", interestMode: "monthly_simple", defaultApyBps: rate },
+      true,
+    ),
+  ).rejects.toThrow(/超出计算范围/);
+  await expect(
+    checkedWalletWrite(db, () =>
+      db.addCurrency(pot.id, "JPY", principal, rate),
+    ),
+  ).rejects.toThrow(/超出计算范围/);
+  expect(await db.pots.get(pot.id)).toEqual(pot);
+  expect(await db.potBalances.get(row.id)).toEqual(row);
+  expect(await db.potBalances.count()).toBe(3);
 });

@@ -139,7 +139,11 @@ try {
         ["USD", "2"],
         ["GBP", "3"],
       ]) {
-        await tap("＋添加币种");
+        await page
+          .locator(".wi-pocket", { hasText: "旅行" })
+          .locator("..")
+          .getByRole("button", { name: "＋添加币种" })
+          .tap();
         await page.locator(".wi-form select").selectOption(code);
         await fill("初始余额", "36500");
         await fill("独立年化", rate);
@@ -182,6 +186,57 @@ try {
       };
       await shot("stack");
       const face = page.locator(".wi-face").nth(1);
+      const frames = await face.evaluate(async (card) => {
+        const results = [];
+        const frame = () => new Promise((r) => requestAnimationFrame(r));
+        const amount = card.querySelector("strong");
+        const origin = card.getBoundingClientRect().top;
+        for (const phase of ["open", "close", "reverse"]) {
+          const start = performance.now();
+          let min = Infinity,
+            count = 0,
+            reversed = false;
+          const toggle = () =>
+            document.querySelector(".wi-wallet header button").click();
+          if (phase === "close") toggle();
+          else card.click();
+          do {
+            await frame();
+            const a = amount.getBoundingClientRect(),
+              b = card.getBoundingClientRect();
+            min = Math.min(
+              min,
+              a.left - b.left,
+              b.right - a.right,
+              a.top - b.top,
+              b.bottom - a.bottom,
+            );
+            count++;
+            if (
+              phase === "reverse" &&
+              !reversed &&
+              performance.now() - start > 65
+            ) {
+              toggle();
+              reversed = true;
+            }
+          } while (performance.now() - start < 650);
+          results.push({
+            phase,
+            min: Math.floor(min),
+            count,
+            restored:
+              phase === "open" ||
+              Math.abs(origin - card.getBoundingClientRect().top) < 1,
+          });
+        }
+        return results;
+      });
+      console.log(width, theme, JSON.stringify(frames));
+      assert.ok(
+        frames.every((f) => f.count > 2 && f.min >= 0 && f.restored),
+        "balance stays inside its card and returns to original slot",
+      );
       const lines = page.locator(".wi-line");
       const body = page.locator(".wi-wallet");
       const layout = async () =>
@@ -333,10 +388,36 @@ try {
       await page.touchscreen.tap(pos.x + 62, pos.y + 24);
       await photo.waitFor();
       await button("换卡面").tap();
+      // Hold the second same-name image during native validation. A new
+      // editor must be able to restore the default before that reply arrives.
+      await page.locator(".wi-editor input[type=file]").setInputFiles({
+        name: "sample.png",
+        mimeType: "image/png",
+        buffer: Buffer.from(png, "base64"),
+      });
+      await page.getByLabel("缩放").fill("2");
+      await page.evaluate(() => {
+        const original = window.Capacitor.nativePromise;
+        window.Capacitor.nativePromise = async (p, m, a) => {
+          if (m === "recognizeText") {
+            if (!window.releaseImage)
+              await new Promise((resolve) => (window.releaseImage = resolve));
+            else window.checkedCrop = true;
+          }
+          return original(p, m, a);
+        };
+      });
+      await button("应用卡面").tap();
+      await page.waitForFunction(() => !!window.releaseImage);
+      await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+      await button("显示金额").tap();
+      await button("换卡面").tap();
       await button("恢复默认").tap();
       await button("应用卡面").tap();
       await page.locator(".wi-editor").waitFor({ state: "detached" });
       await photo.waitFor({ state: "detached" });
+      await page.evaluate(() => window.releaseImage());
+      await page.waitForFunction(() => window.checkedCrop);
       assert.equal(await photo.count(), 0);
       await page.keyboard.press("Escape");
       assert.equal(

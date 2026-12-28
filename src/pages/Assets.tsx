@@ -192,7 +192,11 @@ export function Assets({
       label: now?.cashSource === "wallet" ? "卡包余额" : "累计现金结余",
       amount: now?.cashFlowNetCents,
       Icon: Wallet,
-      count: "",
+      count: wallet
+        ? now?.cashSource === "wallet"
+          ? "查看构成"
+          : "添加账户"
+        : "",
     },
     {
       label: "在役好物现价",
@@ -412,9 +416,7 @@ export function Assets({
           <button
             className="assetPart"
             key={label}
-            onClick={() =>
-              label === "卡包余额" && wallet ? wallet() : open(label)
-            }
+            onClick={() => (Icon === Wallet && wallet ? wallet() : open(label))}
           >
             <Icon size={18} />
             <span>

@@ -20,7 +20,10 @@ try {
   };
   const fill = (name, value) => page.getByLabel(name).last().fill(value);
   await page.goto(server.resolvedUrls.local[0]);
-  await open();
+  await reveal(page);
+  await click("统计");
+  await click("净资产视角");
+  await page.getByRole("button", { name: /累计现金结余.*添加账户/ }).tap();
   await click("创建第一张卡");
   await fill("账户名称", "合成钱包");
   await fill("初始余额", "0");

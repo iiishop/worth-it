@@ -1,6 +1,6 @@
 import { Sheet } from "../Exchange";
 import { SessionFile, useWorkspacePaused } from "../PrivateSurface";
-import { useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { pulse } from "../../services/haptics";
 
 const center = { zoom: 1, x: 0, y: 0 };
@@ -11,10 +11,10 @@ export function ArtEditor({
   save,
   close,
 }: {
-  name: string;
+  name: ReactNode;
   amount: string;
   encode: (source: Blob) => Promise<string>;
-  save: (source: Blob | null) => Promise<void>;
+  save: (source: Blob | null, valid: () => boolean) => Promise<void>;
   close: () => void;
 }) {
   const paused = useWorkspacePaused();
@@ -111,7 +111,7 @@ export function ArtEditor({
           )
         : null;
       if (token !== sequence.current) return;
-      await save(blob);
+      await save(blob, () => token === sequence.current);
       if (token === sequence.current) {
         pulse();
         close();
