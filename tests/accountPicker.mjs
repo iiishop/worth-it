@@ -3,7 +3,7 @@ import { chromium } from "playwright";
 import { preview } from "vite";
 import { reveal } from "./reveal.mjs";
 
-async function seed() {
+async function seed(cardName = "远山") {
   const db = await new Promise((resolve) => {
     const r = indexedDB.open("WorthIt");
     r.onsuccess = () => resolve(r.result);
@@ -14,7 +14,7 @@ async function seed() {
   );
   for (const [i, name, currency, balanceCents] of [
     [0, "星环", "GBP", 120000],
-    [1, "远山", "CNY", 600000],
+    [1, cardName, "CNY", 600000],
     [2, "晴川", "CNY", 10000],
   ]) {
     const id = "card" + i,
@@ -152,7 +152,8 @@ function bridge() {
 const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const browser = await chromium.launch();
 try {
-  for (const [width, height] of [
+  for (const [width, height, nickname] of [
+    [390, 844, "未使用"],
     [320, 480],
     [360, 780],
     [390, 844],
@@ -170,6 +171,25 @@ try {
         .getByRole("button", { name, exact: typeof name === "string" })
         .last();
     const tap = (name) => button(name).click();
+    async function checkDenied(scan, count, balances) {
+      await page.evaluate((value) => (sessionStorage.scan = value), scan);
+      await page.reload();
+      await reveal(page);
+      await button(/付款账户.*不关联.*未匹配/).waitFor();
+      await tap("保存");
+      await page.locator(".editorHeader").waitFor({ state: "detached" });
+      await page.evaluate(() => delete sessionStorage.scan);
+      await page.reload();
+      await reveal(page);
+      const after = await page.evaluate(read);
+      const receipt = after.items.filter((item) => item.name === "合成耳机");
+      assert.equal(receipt.length, count);
+      for (const item of receipt) {
+        assert.equal(item.purchasePrice, 2600);
+        assert.equal(item.potBalanceId, undefined);
+      }
+      assert.deepEqual(after.balances, balances);
+    }
     const twice = (name) =>
       button(name).evaluate((el) => {
         el.click();
@@ -195,7 +215,14 @@ try {
       await page.addInitScript(bridge);
       await page.goto(server.resolvedUrls.local[0]);
       await reveal(page);
-      await page.evaluate(seed);
+      await page.evaluate(seed, nickname);
+      if (nickname) {
+        // Isolate the nickname case before any other transactions.
+        await checkDenied("未使用银行卡尾号0312", 1, [120000, 600000, 10000]);
+        assert.deepEqual(errors, []);
+        console.log("390 cross-card nickname: unlinked, CNY 100 preserved");
+        continue;
+      }
       await page.reload();
       await reveal(page);
       for (let i = 1; i <= 2; i++) {
@@ -272,25 +299,7 @@ try {
       if (width === 390) {
         const denied = ["未能使用储蓄卡尾号0312", "未走银行卡尾号0312"];
         for (const [index, scan] of denied.entries()) {
-          await page.evaluate((value) => (sessionStorage.scan = value), scan);
-          await page.reload();
-          await reveal(page);
-          await button(/付款账户.*不关联.*未匹配/).waitFor();
-          await tap("保存");
-          await page.locator(".editorHeader").waitFor({ state: "detached" });
-          await page.evaluate(() => delete sessionStorage.scan);
-          await page.reload();
-          await reveal(page);
-          const after = await page.evaluate(read);
-          const receipt = after.items.filter(
-            (item) => item.name === "合成耳机",
-          );
-          assert.equal(receipt.length, index + 1);
-          for (const item of receipt) {
-            assert.equal(item.purchasePrice, 2600);
-            assert.equal(item.potBalanceId, undefined);
-          }
-          assert.deepEqual(after.balances, saved.balances);
+          await checkDenied(scan, index + 1, saved.balances);
         }
       }
       await page.evaluate(() => (sessionStorage.scan = "储蓄卡尾号0312"));

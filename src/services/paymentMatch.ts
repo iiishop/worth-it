@@ -51,18 +51,15 @@ function paymentRows(lines: readonly Pick<OcrLine, "text">[]) {
 
 const negative = /[未没不非无否]/;
 const grammaticalNegatives = new Set(
-  "没有 不是 并非 未能 并未 并不 从未 未曾 没用 不用 不能 不可 不要 不得 不必 不再 不会 无法 无须 无需 否认 否定".split(
+  "没有 不是 并非 未能 并未 并不 从未 未曾 没用 不用 不能 不可 不要 不得 不必 不再 不会 无法 无须 无需 否认 否定 无效".split(
     " ",
   ),
 );
 
-function negated(part: string, names: readonly string[]) {
+function negated(part: string) {
   if (!negative.test(part)) return false;
-  // Inspect the entire clause, including qualifiers after the card number.
-  // Leave a gap so removing a known name cannot join unrelated words.
-  let text = part.replace(/\s/g, "");
-  for (const name of names) text = text.replaceAll(name, " ");
-  if (!negative.test(text)) return false;
+  // Only receipt text can establish an issuer. Card nicknames are user notes.
+  const text = part.replace(/\s/g, "");
   if (typeof Intl.Segmenter !== "function") return true;
 
   const words = new Intl.Segmenter("zh", { granularity: "word" });
@@ -82,12 +79,12 @@ function negated(part: string, names: readonly string[]) {
 
 // Keep OCR word gaps until we can distinguish a new field from a split
 // instrument, number or qualifier. A trailing unknown qualifier stays attached.
-function* clauses(row: string, names: readonly string[]) {
+function* clauses(row: string) {
   // Collapse only gaps within a recognized number. Keep bank labels with
   // their number, even when OCR puts the label in a separate box.
   const normalized = row.replaceAll(new RegExp(tail, "g"), "尾号$1");
   for (const part of normalized.split(/[+,;|、/。!?]+/)) {
-    if (negated(part, names)) continue;
+    if (negated(part)) continue;
     const words = part.trim().split(/\s+/);
     const lastNumber = words.reduce(
       (last, word, i) => (tail.test(word) ? i : last),
@@ -147,10 +144,6 @@ export function matchPayment(
   { currency, accounts, pots, balances }: PaymentContext,
 ) {
   const { rows, explicit } = paymentRows(lines);
-  const names = accounts
-    .filter((a) => !a.archived && negative.test(a.name))
-    .map((a) => a.name.normalize("NFKC").replace(/\s/g, ""))
-    .filter((name) => name.length >= 2);
   const tails = new Set<string>(),
     sources = new Set<string>();
   let credit = false,
@@ -159,7 +152,7 @@ export function matchPayment(
   for (const row of rows) {
     const bare = /^(?:尾号[:为*•·\s]*\d{4}\s*)+$/.test(row);
     let numbered = false;
-    for (const phrase of clauses(row, names)) {
+    for (const phrase of clauses(row)) {
       const evidence = extract(phrase, explicit || bare || numbered, explicit);
       if (evidence?.source) sources.add(evidence.source);
       if (evidence?.unnumbered) unnumbered = true;
