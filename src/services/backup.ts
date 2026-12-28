@@ -11,16 +11,19 @@ export async function prepareBackup(
   ask: (message: string) => boolean,
 ) {
   const masked = await db.exportBackup();
-  if (
-    !JSON.parse(masked).engine.redacted ||
-    ask(
-      "导出脱敏备份？将排除薪资、奖金、相关流水和净资产快照，恢复后余额可能变化。取消可选择完整备份。",
-    )
-  )
+  const redacted = JSON.parse(masked).engine.redacted;
+  if (!redacted && !(await db.cardArt.count())) return masked;
+  const excluded = redacted
+    ? "薪资、奖金、相关流水、净资产快照、卡包及账户关联"
+    : "自定义卡面图片";
+  if (ask("导出脱敏备份？将排除" + excluded + "。取消可选择完整备份。"))
     return masked;
-  if (!ask("确认导出完整明文备份？文件包含薪资和财务数据，请妥善保管。"))
-    return null;
-  return db.exportBackup(true);
+  const plan = await db.prepareFullBackup();
+  const list = plan.images
+    .map(({ name, accountId }) => name + " (" + accountId + ")")
+    .join("\n");
+  if (!ask(plan.warning + "\n" + list)) return null;
+  return plan.export(true);
 }
 export async function saveFile() {
   const json = await prepareBackup(library, (message) =>
@@ -50,8 +53,15 @@ export function describeFile(name: string, json: string) {
     items,
     settings,
     version,
-  }: { items: ItemRecord[]; settings: AppSettings; version: number } =
-    JSON.parse(json);
+    accounts = [],
+    cardArt = [],
+  }: {
+    accounts?: unknown[];
+    cardArt?: unknown[];
+    items: ItemRecord[];
+    settings: AppSettings;
+    version: number;
+  } = JSON.parse(json);
   const match = /^WorthIt-(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z\.json$/.exec(
     name,
   );
@@ -74,6 +84,13 @@ export function describeFile(name: string, json: string) {
     version,
     settings,
     kinds:
+      (accounts.length
+        ? "将替换卡包 · 账户 " +
+          accounts.length +
+          " · 卡面 " +
+          cardArt.length +
+          " · "
+        : "恢复将清空本机卡包 · ") +
       (meta.containsSalary
         ? "含明文薪资 · "
         : meta.redacted
@@ -83,8 +100,13 @@ export function describeFile(name: string, json: string) {
       items.filter((i) => !i.itemKind || i.itemKind === "durable").length +
       " · 消耗 " +
       items.filter((i) => i.itemKind === "consumable").length +
-      " · 账本 " +
-      items.filter((i) => i.itemKind === "instant").length,
+      " · 即时消费 " +
+      items.filter((i) => i.itemKind === "instant").length +
+      " · 周期计划 " +
+      meta.chargeCount +
+      " · 流水 " +
+      meta.cashFlowCount +
+      (meta.holdingCount ? " · 持仓 " + meta.holdingCount : ""),
     photos: photoCount(items),
   };
 }

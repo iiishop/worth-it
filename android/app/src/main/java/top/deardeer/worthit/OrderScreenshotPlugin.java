@@ -200,13 +200,16 @@ public class OrderScreenshotPlugin extends Plugin {
                             // OCR remains useful even if the independent label model fails.
                         }
                         JSArray lines = new JSArray();
+                        boolean ocrComplete = false;
                         try (TextRecognizer engine = TextRecognition.getClient(
                                 new ChineseTextRecognizerOptions.Builder().build())) {
                             lines = lines(image, Tasks.await(engine.process(input)));
+                            ocrComplete = true;
                         } catch (java.util.concurrent.ExecutionException failure) {
                             if (labels.length() == 0) throw failure;
                         }
                         call.resolve(new JSObject().put("lines", lines).put("imageLabels", labels)
+                            .put("ocrComplete", ocrComplete)
                             .put("imageWidth", image.width).put("imageHeight", image.height));
                     } finally {
                         image.bitmap.recycle();

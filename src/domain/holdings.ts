@@ -74,6 +74,7 @@ export const snapshotSchema = z
     missingCloseCount: cents.optional(),
     missingRateCount: cents.optional(),
     cashFlowNetCents: z.int(),
+    cashSource: z.enum(["ledger", "wallet"]).optional(),
     durableMarketCents: cents,
     holdingsMarketCents: cents,
     totalNetWorthCents: z.int(),

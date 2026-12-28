@@ -270,8 +270,19 @@ it("round trips v5 and rejects orphan, duplicate, altered or absent sales atomic
   const linked = data.cashFlows.find(
     (f: { linkedItemId?: string }) => f.linkedItemId,
   );
-  const { engine, cashFlows, holdings, netWorthSnapshots, fxCache, ...old } =
-    data;
+  const {
+    accounts,
+    pots,
+    potBalances,
+    transfers,
+    adjustments,
+    engine,
+    cashFlows,
+    holdings,
+    netWorthSnapshots,
+    fxCache,
+    ...old
+  } = data;
   const { currency, baseCurrency, fxRateToBase, ...legacy } = sold;
   const { baseCurrency: base, investmentsEnabled, ...settings } = data.settings;
   await db.importBackup(
@@ -283,7 +294,15 @@ it("round trips v5 and rejects orphan, duplicate, altered or absent sales atomic
   expect(await db.holdings.count()).toBe(0);
   expect(await db.fxCache.count()).toBe(0);
   expect(await db.netWorthSnapshots.count()).toBe(0);
-  const { engine: ignored, ...v5 } = data;
+  const {
+    accounts: cards,
+    pots: groups,
+    potBalances: slots,
+    transfers: moves,
+    adjustments: corrections,
+    engine: ignored,
+    ...v5
+  } = data;
   await db.importBackup(JSON.stringify({ ...v5, version: 5 }));
   expect(JSON.parse(await db.exportBackup(true))).toEqual({
     ...data,
@@ -735,8 +754,19 @@ it("restores v4 atomically, rebuilding both affinity tables and one local resale
   await db.saveHolding(fund);
   await db.saveCashFlow(income);
   const saved = JSON.parse(await db.exportBackup());
-  const { engine, cashFlows, holdings, fxCache, netWorthSnapshots, ...legacy } =
-    saved;
+  const {
+    accounts,
+    pots,
+    potBalances,
+    transfers,
+    adjustments,
+    engine,
+    cashFlows,
+    holdings,
+    fxCache,
+    netWorthSnapshots,
+    ...legacy
+  } = saved;
   const { currency, baseCurrency, fxRateToBase, resaleCurrency, ...old } =
     yenSale;
   const v4 = JSON.stringify({
@@ -992,4 +1022,44 @@ it("blocks refresh while disabled and ignores an in-flight reply after disabling
     });
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(await db.holdings.get("f")).toEqual(fund);
+});
+
+it("counts each living flow once in the same spending breakdown as items", () => {
+  const rent = {
+    id: item.id,
+    ownerId: "self",
+    tags: ["合租"],
+    date,
+    categoryId: "rent",
+    amount: 30000,
+  };
+  const meal = { ...item, purchaseDate: date, purchasePrice: 1800 };
+  const payments = [
+    rent,
+    rent,
+    { ...rent, id: "prior", date: "2026-11-25" },
+    { ...rent, id: "future", date: "2026-12-26" },
+  ];
+  expect(spendingSummary([meal], date, { range: "month" }, payments)).toEqual({
+    totalCents: 31800,
+    categories: [
+      { categoryId: "rent", amount: 30000, basisPoints: 9434 },
+      { categoryId: item.categoryId, amount: 1800, basisPoints: 566 },
+    ],
+    days: [{ date, amount: 31800 }],
+    months: [{ month: "2026-12", amount: 31800 }],
+  });
+  expect(
+    spendingSummary([meal], date, { range: "30d", tag: "合租" }, payments)
+      .totalCents,
+  ).toBe(30000);
+  expect(
+    spendingSummary([meal], date, { ownerId: "partner" }, payments).totalCents,
+  ).toBe(0);
+  expect(
+    spendingSummary([meal], date, { range: "month" }, [
+      ...payments,
+      { ...rent, id: "reversal", amount: -30000 },
+    ]),
+  ).toMatchObject({ totalCents: 1800, days: [{ date, amount: 1800 }] });
 });

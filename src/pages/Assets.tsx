@@ -187,7 +187,7 @@ export function Assets({
   }
   const parts = [
     {
-      label: "累计现金结余",
+      label: now?.cashSource === "wallet" ? "卡包余额" : "累计现金结余",
       amount: now?.cashFlowNetCents,
       Icon: Wallet,
       count: "",
@@ -282,6 +282,12 @@ export function Assets({
         return (
           <p>
             按已记流水和估值计算，未记录的余额、负债和买卖资金不会自动补入。持仓不扣现金，浮盈不重复计入。收盘价取自腾讯或东方财富，查询仅发送市场与代码。缺价、缺汇率的持仓不计入，缺现价的好物不计入。
+          </p>
+        );
+      case "卡包余额":
+        return (
+          <p>
+            按当前汇率折算全部活动账户，含信用欠款。未关联的流水不改变余额。
           </p>
         );
       case "累计现金结余": {

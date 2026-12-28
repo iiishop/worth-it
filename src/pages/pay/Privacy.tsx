@@ -6,6 +6,7 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
+import { Capacitor, registerPlugin } from "@capacitor/core";
 import { motion } from "motion/react";
 import { Eye, EyeOff, ChevronRight } from "lucide-react";
 import type { PayrollProfile } from "../../domain/payroll";
@@ -15,6 +16,12 @@ import { clockTime } from "./plan";
 import "./pay.css";
 
 const key = "worthit:mask";
+const capture =
+  Capacitor.getPlatform() === "android"
+    ? registerPlugin<{ protect(): Promise<void>; masked(): Promise<void> }>(
+        "ScreenPrivacy",
+      )
+    : undefined;
 function visibleEntry() {
   for (const selector of ["main .payLink", "main .payEye"]) {
     const entry = Array.from(
@@ -26,6 +33,10 @@ function visibleEntry() {
 export function usePrivacyState(profile?: PayrollProfile) {
   // Revealing is a foreground capability. No persistent value can grant it.
   const [masked, setMasked] = useState(true);
+  const revealRequest = useRef(0);
+  useLayoutEffect(() => {
+    if (masked) void capture?.masked().catch(() => {});
+  }, [masked]);
   const [salary, show] = useState<"open" | "exiting" | "closed">("closed");
   const salaryActive = salary !== "closed";
   const workspacePaused = masked || salaryActive;
@@ -63,6 +74,7 @@ export function usePrivacyState(profile?: PayrollProfile) {
   const [pending, resume] = useState(false);
   const [generation, reset] = useState(0);
   function lock() {
+    revealRequest.current++;
     setMasked(true);
     // Each lock must reach other tabs, even after another tab revealed locally.
     try {
@@ -79,7 +91,15 @@ export function usePrivacyState(profile?: PayrollProfile) {
     lock();
   }
   useLayoutEffect(() => {
-    const hide = () => flushSync(() => setMasked(true));
+    const hide = () => {
+      revealRequest.current++;
+      flushSync(() => setMasked(true));
+    };
+    const shield = (event: Event) => {
+      hide();
+      // Acknowledge only after React has detached private surfaces.
+      event.preventDefault();
+    };
     const background = () => {
       if (document.hidden) hide();
     };
@@ -87,10 +107,13 @@ export function usePrivacyState(profile?: PayrollProfile) {
       if (e.key === key) hide();
     };
     document.addEventListener("visibilitychange", background);
+    window.addEventListener("worthit:shield", shield);
     window.addEventListener("pagehide", hide);
     window.addEventListener("storage", sync);
     return () => {
+      revealRequest.current++;
       document.removeEventListener("visibilitychange", background);
+      window.removeEventListener("worthit:shield", shield);
       window.removeEventListener("pagehide", hide);
       window.removeEventListener("storage", sync);
     };
@@ -115,10 +138,18 @@ export function usePrivacyState(profile?: PayrollProfile) {
       pulse("Medium");
       show("open");
     },
-    toggle: () => {
+    toggle: async () => {
       pulse();
       if (masked) {
-        if (!document.hidden) setMasked(false);
+        if (document.hidden) return;
+        const request = ++revealRequest.current;
+        try {
+          if (capture) await capture.protect();
+        } catch {
+          return;
+        }
+        if (request === revealRequest.current && !document.hidden)
+          setMasked(false);
       } else lock();
     },
   };
@@ -134,6 +165,7 @@ export function EyeButton() {
   const quiet = useQuiet();
   return (
     <button
+      type="button"
       className="payEye"
       onClick={toggle}
       aria-label={masked ? "显示薪资" : "隐藏薪资"}

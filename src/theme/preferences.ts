@@ -9,7 +9,7 @@ const native =
         apply(options: {
           mode: string;
           confirmed: boolean;
-        }): Promise<{ light: boolean }>;
+        }): Promise<{ light: boolean; gestureBottom?: number }>;
       }>("WindowTheme")
     : undefined;
 function paint(light: boolean) {
@@ -36,7 +36,13 @@ function useTheme(mode?: AppSettings["themeMode"], confirmed = false) {
       paint(mode === "system" ? query.matches : mode === "light");
       void native?.apply({ mode: mode!, confirmed }).then(
         (result) => {
-          if (id === version && result) paint(result.light);
+          if (id !== version || !result) return;
+          paint(result.light);
+          if (result.gestureBottom !== undefined)
+            document.documentElement.style.setProperty(
+              "--gesture-bottom",
+              result.gestureBottom + "px",
+            );
         },
         () => {},
       );

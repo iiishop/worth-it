@@ -67,6 +67,7 @@ try {
           "AppUpdater",
           "CapacitorHttp",
           "WindowTheme",
+          "ScreenPrivacy",
         ].map((name) => ({
           name,
           methods: [
@@ -84,6 +85,8 @@ try {
             "cancelDownload",
             "installApk",
             "apply",
+            "protect",
+            "masked",
           ].map((name) => ({
             name,
             rtype: name === "addListener" ? "callback" : "promise",
@@ -95,6 +98,7 @@ try {
           return "1";
         },
         async nativePromise(plugin, method, opts) {
+          if (plugin === "ScreenPrivacy") return;
           if (method === "getInstalledVersion")
             return { versionName: "1.1.0", versionCode: 2 };
           if (plugin === "CapacitorHttp" && method === "get") {

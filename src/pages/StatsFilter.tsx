@@ -26,7 +26,7 @@ export function StatsFilter({
   close,
 }: {
   initial: Filters;
-  items: ItemRecord[];
+  items: Pick<ItemRecord, "tags">[];
   goods: boolean;
   apply: (v: Filters) => void;
   close: () => void;

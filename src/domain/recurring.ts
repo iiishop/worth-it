@@ -12,6 +12,7 @@ const chargeFields = z
   .strictObject({
     id,
     name: id,
+    potBalanceId: z.string().trim().min(1).optional(),
     ownerId: id,
     categoryId: id.optional(),
     tags: z.array(id).optional(),
@@ -101,6 +102,7 @@ function renewalState(rule: RecurringChargeRecord, date: string, asOf: string) {
     : "due";
 }
 export const paySchema = z.strictObject({
+  potBalanceId: z.string().trim().min(1).optional(),
   id,
   date: day,
   net: money,
@@ -165,7 +167,12 @@ export function share(amount: number, bps: number) {
 const common = { periodKey: id, sourceId: id, date: day, amount: money };
 export const postingSchema = z
   .discriminatedUnion("kind", [
-    z.strictObject({ ...common, kind: z.enum(["salary", "fund"]) }),
+    z.strictObject({
+      ...common,
+      kind: z.literal("salary"),
+      manualFlowId: id.refine((value) => !value.startsWith("auto:")).optional(),
+    }),
+    z.strictObject({ ...common, kind: z.literal("fund") }),
     z.strictObject({
       ...common,
       kind: z.literal("charge"),
@@ -176,6 +183,7 @@ export const postingSchema = z
       shareBps: money.max(10000),
       fx: quote.optional(),
       refund: money.optional(),
+      reversed: z.literal(true).optional(),
     }),
   ])
   .refine((p) =>
@@ -184,7 +192,7 @@ export const postingSchema = z
         p.end > p.date &&
         (p.refund ?? 0) <= p.amount &&
         (p.skipped
-          ? p.amount === 0
+          ? !p.reversed && p.amount === 0
           : !!p.fx &&
             p.fx.date <= p.date &&
             p.amount ===
