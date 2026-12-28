@@ -654,12 +654,22 @@ export function applyScan(
   }
   if (!next.base) {
     if (!next.manual.has("kind") && next.status === "active" && !next.gift) {
-      next.kind =
+      const suggested =
         result.itemKind ??
         recommendItemKind({
           ...result,
           categoryId: result.suggestedCategoryId,
         });
+      // A merchandise card outranks name-only suggestions for expenses.
+      // Instant entries discard covers on save.
+      next.kind =
+        suggested === "instant" &&
+        !result.itemKind &&
+        result.candidates?.length &&
+        result.parserSource &&
+        result.parserSource !== "generic"
+          ? "durable"
+          : suggested;
     }
     if (!next.manual.has("time")) next.time = result.occurredTime ?? "";
     if (!next.manual.has("scene")) next.scene = result.quickPreset;

@@ -319,3 +319,133 @@ it("does not take a circular avatar aligned with a title as its image", () => {
     ),
   ).toBeNull();
 });
+
+it.each([
+  ["实付款 共减¥4.30 合计¥41.60"],
+  ["实付款", "共减¥4.30", "合计", "¥41.60"],
+  ["实付款", "共减¥4.30", "合计¥41.60"],
+  ["实付款", "共减¥4.30", "合计", "¥", "41.60"],
+])(
+  "binds a fragmented settlement to its final amount %j",
+  (...settlement: string[]) => {
+    expect(
+      read([
+        "京东秒送",
+        "京东超市",
+        "便携滤壶",
+        "到手 ¥42",
+        "原价 ¥45.90",
+        ...settlement,
+        "微信支付",
+      ]),
+    ).toMatchObject({
+      purchasePriceCents: 4160,
+      priceCurrency: "CNY",
+      reviewReason: null,
+    });
+  },
+);
+
+it("does not promote an unrelated amount across an interrupted total", () => {
+  const r = read([
+    "京东",
+    "锥形量杯",
+    "到手 ¥42",
+    "实付款",
+    "共减¥4.30",
+    "合计",
+    "付款时间",
+    "¥41.60",
+  ]);
+  expect(r.priceCurrency).toBeUndefined();
+});
+
+it("keeps a verified product and its variant below a masked delivery section", () => {
+  const lines: [string, number, number][] = [
+    ["交易成功", 20, 70],
+    ["无需取件", 20, 110],
+    ["合成专营店", 20, 150],
+    ["耐热隔垫", 150, 204],
+    ["￥28.90", 396, 206],
+    ["规格：六片装", 152, 240],
+    ["×1", 420, 244],
+    ["申请退款", 20, 334],
+    ["实付 ￥28.9（免运费）", 20, 380],
+    ["多多支付", 20, 430],
+    ["银行卡 ￥28.90", 20, 480],
+    ["下单时间 2026-06-13", 20, 520],
+    ["猜你喜欢", 20, 600],
+    ["推荐物品", 150, 640],
+  ];
+  const r = parseOrderScreenshot({
+    imageWidth: 500,
+    imageHeight: 1000,
+    lines: lines.map(([text, x, y]) => ({
+      text,
+      box: { x: x / 500, y: y / 1000, width: 0.16, height: 0.022 },
+    })),
+  });
+  expect(r).toMatchObject({
+    name: "耐热隔垫",
+    skuSpec: "六片装",
+    channel: "拼多多",
+    purchasePriceCents: 2890,
+  });
+  const { pixels, draw } = frame(1, 255);
+  draw(24, 194, 112);
+  draw(24, 630, 112);
+  expect(
+    detectProductImageBounds(500, 1000, pixels, r.thumbnailAnchor!),
+  ).toEqual({ x: 0.048, y: 0.194, width: 0.224, height: 0.112 });
+  expect(JSON.stringify(r)).not.toContain("取件");
+});
+
+it("detects a solid product tile with an enclosed background-coloured motif", () => {
+  const { pixels, draw } = frame(1, 255);
+  draw(45, 117, 100, true);
+  for (let y = 145; y < 190; y++)
+    for (let x = 70; x < 120; x++)
+      pixels.set([255, 255, 255, 255], (y * 500 + x) * 4);
+  const anchor = read([
+    "京东",
+    "耐热滤壶",
+    "规格:靛蓝",
+    "×1",
+    "实付 ¥38",
+  ]).thumbnailAnchor!;
+  expect(detectProductImageBounds(500, 1000, pixels, anchor)).toEqual({
+    x: 0.09,
+    y: 0.117,
+    width: 0.2,
+    height: 0.1,
+  });
+});
+
+it("keeps a monetary banner above a verified merchandise row out of item counts", () => {
+  const rows: [string, number, number][] = [
+    ["促销上限800元", 0.04, 0.08],
+    ["京东秒送", 0.04, 0.12],
+    ["京东超市", 0.04, 0.16],
+    ["磨砂滤壶", 0.3, 0.21],
+    ["￥45.90", 0.8, 0.211],
+    ["颜色:深蓝色", 0.3, 0.25],
+    ["×1", 0.85, 0.25],
+    ["到手价￥42", 0.04, 0.35],
+    ["实付款 共减￥4.30 合计￥41.60", 0.04, 0.4],
+    ["支付方式 微信支付", 0.04, 0.45],
+  ];
+  const r = parseOrderScreenshot({
+    imageWidth: 500,
+    imageHeight: 1000,
+    lines: rows.map(([text, x, y]) => ({
+      text,
+      box: { x, y, width: 0.15, height: 0.023 },
+    })),
+  });
+  expect(r).toMatchObject({
+    name: "磨砂滤壶",
+    purchasePriceCents: 4160,
+    priceCurrency: "CNY",
+    reviewReason: null,
+  });
+});

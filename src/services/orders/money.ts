@@ -135,7 +135,10 @@ function settlements(fields: PriceCell[], mode: Settlement) {
     ) {
       const join = mode.joins?.(a.text, note.text, b.text);
       const value = b.text.replace(/^合计[: ]*/, "");
-      if (join && priceParts(value).digits) {
+      // Keep the total's geometry when only its label survived in this
+      // box. assemblePrices can then attach adjacent currency and digits
+      // under its usual distance and interruption checks.
+      if (join && (priceParts(value).digits || /^合计[: ]*$/.test(b.text))) {
         result.push({ text: a.text + " " + value, sources: b.sources });
         i += 2;
         continue;

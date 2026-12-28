@@ -367,3 +367,29 @@ it("keeps payment time when a private label has no separate value", () => {
     validate(applyScan(startDraft(today), result), today).item.purchaseDate,
   ).toBe("2026-01-03");
 });
+
+it("preserves a marketplace product cover even when the name suggests an instant expense", () => {
+  const result = receipt([
+    "京东超市",
+    "手冲咖啡滤壶…",
+    "颜色：深蓝色",
+    "×1",
+    "到手价￥41.60",
+    "实付款 共减￥4.30 合计￥41.60",
+    "支付方式 微信支付",
+    "下单时间 2026-03-11",
+    "支付时间 2026-03-12",
+  ]);
+  const draft = applyScan(startDraft(today), result, "blue");
+  expect(result.reviewReason).toBeNull();
+  expect(validate(draft, today).item).toMatchObject({
+    purchasePrice: 4160,
+    itemKind: "durable",
+    imageDataUrl: "blue",
+    purchaseDate: "2026-03-12",
+  });
+  expect(
+    applyScan(edit(startDraft(today), { kind: "instant" }), result, "blue")
+      .kind,
+  ).toBe("instant");
+});

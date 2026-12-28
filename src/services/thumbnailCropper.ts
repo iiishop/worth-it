@@ -276,8 +276,6 @@ export function detectProductImageBounds(
       x1 = 0,
       y0 = h,
       y1 = 0;
-    let sum = 0,
-      squares = 0;
     function visit(i: number) {
       if (mask[i]) {
         mask[i] = 0;
@@ -293,10 +291,6 @@ export function detectProductImageBounds(
       x1 = Math.max(x1, x);
       y0 = Math.min(y0, y);
       y1 = Math.max(y1, y);
-      const intensity =
-        (pixels[4 * p] + pixels[4 * p + 1] + pixels[4 * p + 2]) / 3;
-      sum += intensity;
-      squares += intensity * intensity;
       if (x > 0) visit(p - 1);
       if (x < w - 1) visit(p + 1);
       visit(p - w);
@@ -307,8 +301,7 @@ export function detectProductImageBounds(
     if (
       Math.min(dx, dy) < min ||
       Math.max(dx, dy) > Math.min(dx, dy) * 1.5 ||
-      count < dx * dy * 0.32 ||
-      squares / count - (sum / count) ** 2 < 36
+      count < dx * dy * 0.32
     )
       continue;
     if (
@@ -348,6 +341,30 @@ export function detectProductImageBounds(
       }
       if (outside < count * 0.02) continue;
     }
+    // A white motif inside a solid tile may match the page background.
+    // Measure variation inside the component outline, including holes,
+    // without counting the outside margin of a rounded tile.
+    let sum = 0,
+      squares = 0,
+      samples = 0;
+    const spans = new Int32Array(dy * 2);
+    spans.fill(w, 0, dy);
+    for (let i = 0; i < count; i++) {
+      const x = queue[i] % w,
+        y = Math.floor(queue[i] / w) - y0;
+      spans[y] = Math.min(spans[y], x);
+      spans[y + dy] = Math.max(spans[y + dy], x);
+    }
+    for (let y = 0; y < dy; y++) {
+      for (let x = spans[y]; x <= spans[y + dy]; x++) {
+        const p = 4 * ((y + y0) * w + x);
+        const intensity = (pixels[p] + pixels[p + 1] + pixels[p + 2]) / 3;
+        sum += intensity;
+        squares += intensity * intensity;
+        samples++;
+      }
+    }
+    if (squares / samples - (sum / samples) ** 2 < 36) continue;
     const box = {
       x: (left + x0) / width,
       y: (top + y0) / height,

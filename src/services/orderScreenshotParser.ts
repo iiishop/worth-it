@@ -187,6 +187,7 @@ function merchandise(rows: OcrLine[], mask: Set<OcrLine>, input: OcrResult) {
   const market = rows.find((r) => /^\[企\].*集市$/.test(r.text));
   const anchors = new Set<OcrLine>();
   const poster = new Set<OcrLine>();
+  const details = new Set<OcrLine>();
   for (const title of clear) {
     const { x, y, height } = title.box;
     if (
@@ -223,6 +224,21 @@ function merchandise(rows: OcrLine[], mask: Set<OcrLine>, input: OcrResult) {
     )
       continue;
     anchors.add(title);
+    // The right-hand price can intervene between title and variant in
+    // reading order. Admit only unmasked detail cells in those columns,
+    // without reopening the surrounding delivery section.
+    details.add(price);
+    for (const line of clear) {
+      const b = line.box;
+      if (b.y <= y || b.y >= y + h) continue;
+      const aligned =
+        Math.abs(b.x - x) * input.imageWidth <= height * input.imageHeight;
+      if (
+        (aligned && skuPrefix.test(line.text) && b.y - y <= 3.5 * height) ||
+        (b.x >= price.box.x - height && /^[×xX*]\s*\d+$/.test(line.text))
+      )
+        details.add(line);
+    }
     // The first text baseline is inset from the image edge. Test box
     // overlap, including taller poster lines above that baseline.
     const top = Math.min(y, price.box.y) - Math.max(height, price.box.height);
@@ -246,7 +262,7 @@ function merchandise(rows: OcrLine[], mask: Set<OcrLine>, input: OcrResult) {
     [...anchors].find(
       (r) => r.box.y > market.box.y && r.box.y - market.box.y < 0.15,
     );
-  return { anchors, poster, marketTitle };
+  return { anchors, poster, marketTitle, details };
 }
 
 function pageRows(input: OcrResult) {
@@ -282,10 +298,15 @@ function pageRows(input: OcrResult) {
   const mask = privateRows(content);
   const maskValues = privateOrderFields(content);
   for (const row of maskValues) mask.add(row);
-  const { anchors, poster, marketTitle } = merchandise(content, mask, input);
+  const { anchors, poster, marketTitle, details } = merchandise(
+    content,
+    mask,
+    input,
+  );
   const rows = content.filter((r) => !poster.has(r));
   const blocked = new Set(mask);
   const cards = confirmedCards(rows, blocked, anchors);
+  for (const line of details) cards.add(line);
   if (marketTitle) cards.add(marketTitle);
   const slot = productSlot(rows, blocked);
   slot?.parts.forEach((row) => cards.add(row));

@@ -95,13 +95,21 @@ export function readCard(card: CardInput, policy: Policy) {
   const { rows, lines, mask, anchors, slot, factLines } = card;
   const { source, channel, skip, settlement } = policy;
   const purchaseDate = orderDate(factLines, channel);
+  const merchantIndex = lines.findIndex((r) => store.test(r.text));
+  const merchant = lines[merchantIndex];
+  // A banner above a confirmed store/card pair is not a second list
+  // price. Keep explicit settlement roles and all count evidence.
+  const priceLines =
+    merchant && lines.slice(merchantIndex + 1).some((r) => anchors.has(r))
+      ? factLines.filter(
+          (r) => r.box.y + r.box.height >= merchant.box.y || paid.test(r.text),
+        )
+      : factLines;
   const {
     purchasePriceCents: price,
     priceCurrency,
     payments,
-  } = money(factLines, channel, rows, settlement);
-  const merchantIndex = lines.findIndex((r) => store.test(r.text));
-  const merchant = lines[merchantIndex];
+  } = money(priceLines, channel, rows, settlement);
   const totalIndex = lines.findIndex((r) => paid.test(r.text));
   const candidates = lines.filter(
     ({ text }, i) =>
