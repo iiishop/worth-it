@@ -82,7 +82,8 @@ try {
     mode = "ok";
     await p.reload();
     await reveal(p);
-    await click("记一物");
+    await click("新增记录");
+    await click("记好物");
     await p.locator("[name=name]").fill("合成");
     await click("购入币种 CNY");
     await p.locator(".fxOption").filter({ hasText: "JPY" }).click();

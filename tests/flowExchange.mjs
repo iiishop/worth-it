@@ -102,7 +102,8 @@ async function roundTrip(quick, target) {
       await click("极速记一笔");
       await click("午餐");
     } else {
-      await click("记一物");
+      await click("新增记录");
+      await click("记好物");
       await click("即时消费");
       await page.locator("input[name=name]").fill("合成午餐");
     }

@@ -71,12 +71,14 @@ try {
     }
     await page.goto(server.resolvedUrls.local[0]);
     await reveal(page);
-    await click("记一物");
+    await click("新增记录");
+    await click("记好物");
     await field("name").fill("合成耳机");
     await field("paid").fill("20");
     await click("保存");
     await checkCosts();
-    await click("好物", "记一物");
+    await click("好物", "新增记录");
+    await click("记好物");
     await field("name").fill("未保存的物品");
     await field("current").fill("25");
     await click("入账");

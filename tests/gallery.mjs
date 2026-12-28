@@ -225,7 +225,8 @@ try {
         await tap("返回");
         await page.locator(".shareRow[aria-pressed=true]").tap();
         await tap("物品");
-        await tap("记一物");
+        await tap("新增记录");
+        await tap("记好物");
         await shot("add");
         const cover = await page.locator(".coverAction").evaluate((el) => {
           const box = el.getBoundingClientRect();
@@ -267,6 +268,7 @@ try {
         await tap("关闭");
         await page.locator(".editorHeader").waitFor({ state: "detached" });
         await tap("继续填写");
+        await tap("记好物 继续填写");
         await checkPaid("123456789.12", "draft");
         if (process.env.SCREENSHOTS && scale === 200) await shot("draft");
         await tap("放弃草稿");

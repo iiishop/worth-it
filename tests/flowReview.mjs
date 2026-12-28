@@ -70,7 +70,8 @@ async function reviewDraft(page, click) {
   const field = (name) =>
     page.locator(".sheet:not([inert]) input[name=" + name + "]");
   const warning = page.getByText(/保存流水将放弃/);
-  await click("记一物");
+  await click("新增记录");
+  await click("记好物");
   await field("paid").fill("6");
   await click("入账");
   assert.equal(await warning.count(), 0);
@@ -86,7 +87,8 @@ async function reviewDraft(page, click) {
   assert.equal(await field("refund").inputValue(), "356");
 }
 async function reviewForeign(page, click) {
-  await click("记一物");
+  await click("新增记录");
+  await click("记好物");
   await click("购入币种 CNY");
   await page.locator(".fxOption").filter({ hasText: "USD" }).click();
   await page.getByText(/1 USD = 7.25 CNY/).waitFor();

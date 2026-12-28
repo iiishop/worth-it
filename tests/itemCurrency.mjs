@@ -38,7 +38,8 @@ try {
   await fx.goto(s.resolvedUrls.local[0]);
   await reveal(fx);
   await fx.evaluate(() => (document.documentElement.style.fontSize = "200%"));
-  await tap("记一物");
+  await tap("新增记录");
+  await tap("记好物");
   const unit = fx.getByRole("button", { name: /^购入币种 / });
   async function choose(code) {
     await unit.click();
@@ -65,6 +66,7 @@ try {
   await tap("关闭");
   await fx.locator(".editorHeader").waitFor({ state: "detached" });
   await tap("继续填写");
+  await tap("记好物 继续填写");
   assert.equal(await unit.getAttribute("aria-label"), "购入币种 JPY");
   await fx.getByText(/1 JPY = 0.05 CNY/).waitFor();
   await fx.waitForTimeout(200);

@@ -26,7 +26,7 @@ async function scenario(
     await p.clock.setFixedTime(new Date(2026, 5, 10, 14));
     await p.goto(server.resolvedUrls.local[0]);
     await reveal(p);
-    await button("记一物").waitFor();
+    await button("新增记录").waitFor();
     await run(p, click, button);
     console.log(name, "passed");
   } catch (e) {
@@ -111,7 +111,8 @@ try {
   await scenario(
     "detail enters and exits once without hiding the card",
     async (p, click) => {
-      await click("记一物");
+      await click("新增记录");
+      await click("记好物");
       await p.locator("input[name=name]").fill("合成耳机");
       await p.locator("input[name=paid]").fill("68");
       await click("保存");
@@ -279,7 +280,8 @@ try {
         ["好物", "耳机", "2026-05-01", "400", "保存"],
         ["消耗", "洗手液", "2026-06-06", "10", "保存消耗品"],
       ]) {
-        await click(kind, "记一物");
+        await click(kind, "新增记录");
+        await click(kind === "消耗" ? "消耗品" : "记好物");
         for (const [key, value] of Object.entries({ name, date, paid: amount }))
           await p.locator("input[name=" + key + "]").fill(value);
         await click(save);

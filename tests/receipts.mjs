@@ -85,13 +85,14 @@ async function scenario(width, height, theme) {
   try {
     await p.goto(server.resolvedUrls.local[0]);
     await reveal(p);
-    await btn("记一物").waitFor();
+    await btn("新增记录").waitFor();
     await p.evaluate(
       (t) => (document.documentElement.dataset.theme = t),
       theme,
     );
     for (const name of four ? ["相机", "耳机", "键盘", "手表"] : [single]) {
-      await tap("记一物");
+      await tap("新增记录");
+      await tap("记好物");
       await p.locator(".sheet input[name=name]").fill(name);
       await p.locator(".sheet input[name=paid]").fill("129");
       await tap("保存");
