@@ -1,3 +1,4 @@
+import { checkSlot } from "./plan";
 import { library } from "../../data/library";
 import { trialDue } from "../../data/posting";
 import {
@@ -93,9 +94,17 @@ export function writePlan(
 ) {
   return library.transaction(
     "rw",
-    [library.charges, library.postings, library.categories, library.owners],
+    [
+      library.charges,
+      library.postings,
+      library.categories,
+      library.owners,
+      ...library.balanceTables,
+    ],
     async () => {
       await check(previous, rule.id, today);
+      if (rule.potBalanceId)
+        await checkSlot(library, rule.potBalanceId, rule.currency);
       if (
         !(await library.owners.get(rule.ownerId)) ||
         (rule.categoryId && !(await library.categories.get(rule.categoryId)))
@@ -131,6 +140,7 @@ export function recordOne(
   today: string,
   base: Rule["currency"],
   rate: string,
+  payment: Pick<Rule, "potBalanceId"> = rule,
 ) {
   return library.transaction(
     "rw",
@@ -156,7 +166,7 @@ export function recordOne(
         p.date,
         base,
         await library.fxCache.toArray(),
-        [{ ...rule, autoPost: true }],
+        [{ ...rule, potBalanceId: payment.potBalanceId, autoPost: true }],
         [],
         ledger,
         rate

@@ -1,0 +1,33 @@
+button.accountChip {
+  color: var(--accent);
+  background: var(--selected);
+  padding: 6px 14px;
+  max-width: 100%;
+  border-radius: 24px;
+  gap: 8px;
+  text-align: start;
+  justify-self: start;
+  align-self: flex-start;
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+.accountChip small,
+.accountList small {
+  display: block;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.accountList button {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  padding: 12px 4px;
+  text-align: start;
+  border-radius: 0;
+  border-bottom: 1px solid var(--hairline);
+  color: var(--ink);
+}
+.accountList button[aria-pressed="true"],
+.accountChip small {
+  color: var(--accent);
+}

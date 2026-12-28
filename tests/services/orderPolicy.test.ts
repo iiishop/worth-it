@@ -92,8 +92,10 @@ for (const phone of [
       storeName: null,
       skuSpec: null,
     });
-    if (r.thumbnailCropBox)
-      expect(r.thumbnailCropBox.y).toBeCloseTo(0.1 + 0.04 * (phone.length + 3));
+    if (r.thumbnailAnchor)
+      expect(r.thumbnailAnchor.textBox.y).toBeCloseTo(
+        0.1 + 0.04 * (phone.length + 3),
+      );
   });
 }
 
@@ -374,7 +376,7 @@ it("preserves the same purchase across independent changes to private metadata",
           suggestedCategoryId: "digital",
           modelHints: [],
         });
-        expect(r.thumbnailCropBox?.y).toBeCloseTo(
+        expect(r.thumbnailAnchor?.textBox.y).toBeCloseTo(
           0.1 + 0.04 * (phone.length + 3),
         );
       }

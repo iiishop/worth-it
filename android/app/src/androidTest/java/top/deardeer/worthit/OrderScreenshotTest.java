@@ -94,24 +94,98 @@ public class OrderScreenshotTest {
                       window.stage = "ack";
                       await plugin.acknowledgeScreenshot({id});
                       if ((await plugin.peekScreenshot()).id) return;
+                      window.stage = "decode failure";
+                      const failure = await plugin.recognizeText({dataUrl:"data:image/png;base64,AA=="})
+                        .then(() => "", e => e.code);
+                      if (failure !== "OCR_DECODE") return;
+                      window.stage = "cancel queued job";
+                      const first = plugin.recognizeText({dataUrl});
+                      const stale = plugin.recognizeText({dataUrl, requestId:"obsolete"})
+                        .then(() => "", e => e.code);
+                      await plugin.cancelRecognition({requestId:"obsolete"});
+                      if (await stale !== "OCR_CANCELLED") return;
                       window.stage = "recognize";
-                      const r = await plugin.recognizeText({dataUrl});
+                      const r = await first;
                       window.stage = ["result", r.lines.length, r.imageLabels?.length];
                       await plugin.addListener('screenshotAvailable', async e => {
                         const next = await plugin.peekScreenshot();
-                        const photo = await plugin.recognizeText({dataUrl: next.dataUrl});
+                        if (window.warm) {
+                          window.large = next.dataUrl?.startsWith("data:image/jpeg;base64,") &&
+                            next.dataUrl.length > 4 * 1024 * 1024;
+                          return;
+                        }
+                        await plugin.acknowledgeScreenshot({id:next.id});
+                        const photo = await plugin.recognizeText({dataUrl: next.dataUrl, includeLabels:true});
                         window.stage = ["photo", photo.imageLabels.length];
                         window.warm = next.id === e.id && e.id !== id &&
-                          photo.imageLabels.some(item => item.label && item.confidence > 0 &&
+                          photo.ocrComplete === true && photo.imageLabels.some(item => item.label && item.confidence > 0 &&
                             item.confidence <= 1);
                       });
                       window.cold = r.imageWidth === 900 && r.imageHeight === 600 &&
-                        Array.isArray(r.imageLabels) && r.imageLabels.length > 0 &&
+                        r.ocrComplete === true && Array.isArray(r.imageLabels) && r.imageLabels.length === 0 && r.diagnostics.code === "OK" &&
                         r.lines.some(l => l.text.replaceAll(' ', '').includes('商品') && l.box.x > 0 &&
                           l.box.width > 0 && l.box.x + l.box.width <= 1);
                     })().catch(() => { window.stage = ["failed",window.stage]; });
                   }
                   return window.cold;
+                })()
+                """);
+            // A short real label and an identifier must never become a
+            // no-text cover just because image labelling was requested.
+            await(view, """
+                (() => {
+                  if (!window.privacyStarted) {
+                    window.privacyStarted = true;
+                    window.stage = "short text protection";
+                    const canvas = document.createElement("canvas");
+                    canvas.width = 640; canvas.height = 480;
+                    const ctx = canvas.getContext("2d");
+                    ctx.fillStyle = "white"; ctx.fillRect(0,0,640,480);
+                    ctx.fillStyle = "#555"; ctx.font = "48px sans-serif";
+                    ctx.fillText("地址", 80, 120);
+                    ctx.fillText("13800000000", 80, 260);
+                    window.Capacitor.Plugins.OrderScreenshot.recognizeText({
+                      dataUrl: canvas.toDataURL(), includeLabels: true
+                    }).then(r => {
+                      window.privacyOK = r.ocrComplete === true && r.imageLabels.length === 0 &&
+                        r.lines.some(l => l.text === "地址") &&
+                        r.lines.some(l => l.text.replaceAll(" ","") === "13800000000");
+                    });
+                  }
+                  return window.privacyOK;
+                })()
+                """);
+            // Synthetic, individually positioned columns must stay separate.
+            await(view, """
+                (() => {
+                  if (!window.gridStarted) {
+                    window.gridStarted = true;
+                    window.stage = "table recognition";
+                    const canvas = document.createElement("canvas");
+                    canvas.width = 1440;
+                    canvas.height = 1050;
+                    const ctx = canvas.getContext("2d");
+                    ctx.fillStyle = "white";
+                    ctx.fillRect(0, 0, 1440, 1050);
+                    ctx.fillStyle = "black";
+                    ctx.font = "50px sans-serif";
+                    const columns = ["证券名称", "证券代码", "持仓数量", "成本价", "现价"];
+                    const row = ["星云科技", "600002", "100", "3.50", "4.50"];
+                    const x = [50, 380, 710, 980, 1220];
+                    columns.forEach((label,i) => {
+                      ctx.fillText(label, x[i], 200);
+                      ctx.fillText(row[i], x[i], 300);
+                    });
+                    window.Capacitor.Plugins.OrderScreenshot.recognizeText({dataUrl:canvas.toDataURL()})
+                      .then(({lines}) => {
+                        const exact = values => values.filter((value,i) => lines.some(l =>
+                          l.text.replaceAll(" ", "") === value &&
+                          l.box.x <= (x[i]+50)/1440 && l.box.x + l.box.width >= (x[i]+50)/1440)).length;
+                        window.stage = ["grid", exact(columns), exact(row)];
+                        window.gridOK = exact(columns) === columns.length && exact(row) === row.length;
+                      });
+                  }
+                  return window.gridOK;
                 })()
                 """);
             // Replace the same URI with a synthetic clock, without any text.
@@ -131,6 +205,20 @@ public class OrderScreenshotTest {
             }
             runner.getTargetContext().startActivity(new Intent(send));
             await(view, "window.warm");
+            // Noisy synthetic image exceeds the former 3 MiB share cutoff.
+            Bitmap noise = Bitmap.createBitmap(2048, 2048, Bitmap.Config.ARGB_8888);
+            java.util.Random random = new java.util.Random(1);
+            int[] row = new int[noise.getWidth()];
+            for (int y = 0; y < noise.getHeight(); y++) {
+                for (int x = 0; x < row.length; x++) row[x] = random.nextInt() | Color.BLACK;
+                noise.setPixels(row, 0, row.length, 0, y, row.length, 1);
+            }
+            try (OutputStream out = resolver.openOutputStream(uri, "wt")) {
+                assertTrue(noise.compress(Bitmap.CompressFormat.JPEG, 95, out));
+            }
+            noise.recycle();
+            runner.getTargetContext().startActivity(new Intent(send));
+            await(view, "window.large");
             // Switching colors must preserve the padding applied by Capacitor on older WebViews.
             runner.runOnMainSync(() -> {
                 android.view.View decor = activity.getWindow().getDecorView();

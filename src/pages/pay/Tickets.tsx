@@ -1,3 +1,4 @@
+import { AccountPicker } from "../../components/AccountPicker";
 import {
   useLayoutEffect,
   useState,
@@ -68,6 +69,10 @@ export function Tickets({
   const { rule: r, next: p, history = [] } = current ?? {};
   const needRate = r && p && r.currency !== data.settings.baseCurrency;
   const scope = JSON.stringify([r?.id, p?.date, data.settings.baseCurrency]);
+  const [payment, choose] = useState<{ scope: string; id?: string }>();
+  const paymentScope = JSON.stringify([scope, r?.currency, r?.potBalanceId]);
+  const potBalanceId =
+    payment?.scope === paymentScope ? payment.id : r?.potBalanceId;
   const rate = manual?.scope === scope ? manual.value : "";
   const setRate = (value: string) => setManual({ scope, value });
   const converted = r && p && quote(data, r, p, rate);
@@ -288,6 +293,14 @@ export function Tickets({
                               </small>
                               {p.date <= today && (
                                 <>
+                                  <AccountPicker
+                                    label="本期付款账户"
+                                    currency={r.currency}
+                                    value={potBalanceId}
+                                    select={(id) =>
+                                      choose({ scope: paymentScope, id })
+                                    }
+                                  />
                                   {needRate && (
                                     <label>
                                       手动汇率（1 {r.currency} 折{" "}
@@ -313,6 +326,7 @@ export function Tickets({
                                             today,
                                             data.settings.baseCurrency,
                                             rate,
+                                            { potBalanceId },
                                           ),
                                         ]);
                                       })

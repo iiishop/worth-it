@@ -25,6 +25,10 @@ export type OrderCategoryId =
   "digital" | "clothes" | "home" | "peripheral" | "daily" | "hobby" | "other";
 
 export interface OrderScreenshotParseResult {
+  thumbnailAnchor?: ThumbnailAnchor | null;
+  candidates?: OrderCandidate[];
+  selectedCandidateIndex?: number;
+  parserSource?: "jd" | "xianyu" | "taobao" | "pdd" | "generic";
   paymentCandidates?: string[];
   itemKind?: "instant";
   occurredTime?: string;
@@ -55,3 +59,20 @@ export interface OrderScreenshotParseResult {
 // parseOrderScreenshot(input: OcrResult) in orderScreenshotParser.ts
 // Reject sensitive text via isPrivateOrderText(text: string)
 // exported by orderScreenshotPrivacy.ts before returning any free text.
+
+export interface ThumbnailAnchor {
+  textBox: NormalizedBox;
+  upperBoundY: number;
+  lowerBoundY: number;
+  side: "left" | "right";
+  excludeBoxes: NormalizedBox[];
+}
+export interface OrderCandidate {
+  name: string;
+  titleTruncated: boolean;
+  skuSpec: string | null;
+  purchasePriceCents: number | null;
+  priceCurrency?: "CNY" | "JPY";
+  thumbnailAnchor: ThumbnailAnchor | null;
+  reviewCropBox?: NormalizedBox;
+}

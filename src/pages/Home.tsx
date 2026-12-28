@@ -1,4 +1,6 @@
 import { WalletPage, WalletRoute } from "./WalletPage";
+import { UnavailableBalance } from "../data/wallet";
+import { paymentSlots, type Slot } from "../components/AccountPicker";
 import { PrivateSurface } from "../components/PrivateSurface";
 import { Privacy, Masked, usePrivacyState } from "./pay/Privacy";
 import { Salary } from "./pay/Salary";
@@ -14,6 +16,7 @@ import { sameItem } from "../domain/model";
 import { currencyPrefix, formatCurrency } from "../domain/currency";
 import { cost } from "../domain/cost";
 
+import { scanFailure } from "../services/photo";
 import { recordPrice } from "../services/priceTracker";
 import { Updates } from "./Updates";
 import { SaveGuard, useSaveGuard } from "../components/SaveGuard";
@@ -59,6 +62,7 @@ import { Editor } from "./Editor";
 import { commit, Conflict, startDraft, type Draft } from "./workflow";
 
 export type Snapshot = {
+  slots?: Slot[];
   profile?: import("../domain/payroll").PayrollProfile;
   holdings: import("../domain/holdings").HoldingRecord[];
   cache: FxRecord[];
@@ -100,7 +104,11 @@ function useLibrary(posted: (keys: string[]) => void) {
         postings: await library.postings
           .filter((p) => p.kind === "charge")
           .toArray(),
-        walletBalances: await library.potBalances.toArray(),
+        slots: paymentSlots(
+          await library.accounts.toArray(),
+          await library.pots.toArray(),
+          await library.potBalances.toArray(),
+        ),
         flows: await library.cashFlows.toArray(),
         items: await library.items.toArray(),
         // Sample inside the read transaction, while item writes are excluded.
@@ -552,7 +560,9 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
           ? undoing
             ? "记录已更新，无法撤销，请查看"
             : "记录已改变，请放弃旧草稿并重新打开"
-          : "未保存，内容已保留，请重试",
+          : e instanceof UnavailableBalance
+            ? e.message + "，请重新选择账户"
+            : "未保存，内容已保留，请重试",
       );
       pulse("Warning");
       return false;
@@ -788,11 +798,11 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   }
   const [{ images, shareError }, enqueue] = useState<{
       images: SharedScreenshot[];
-      shareError: boolean;
+      shareError: boolean | string;
     }>({ images: [], shareError: false }),
     [initial, begin] = useState<SharedScreenshot>(),
     [deferred, defer] = useState(false);
-  function setShareError(shareError: boolean) {
+  function setShareError(shareError: boolean | string) {
     enqueue((q) => ({ ...q, shareError }));
   }
   useEffect(
@@ -804,7 +814,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
               ? { ...q, shareError: true }
               : { ...q, images: [...q.images, img] },
           ),
-        () => setShareError(true),
+        (code) => setShareError(code ? scanFailure({ code }) : true),
       ),
     [],
   );
@@ -998,7 +1008,10 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                 )}
                 {shareError && (
                   <div className="hint" role="alert">
-                    部分图片未接收，请处理待办后逐张重选
+                    部分图片未接收，
+                    {typeof shareError === "string"
+                      ? shareError
+                      : "请处理待办后逐张重选"}
                     <button
                       onClick={() => {
                         setShareError(false);

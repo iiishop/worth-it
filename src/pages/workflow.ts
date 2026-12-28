@@ -47,6 +47,9 @@ export function startDraft(
   const currency = base?.currency ?? baseCurrency;
   return {
     base,
+    potBalanceId: base?.isReceivedGift ? undefined : base?.potBalanceId,
+    resalePotId: base?.status === "sold" ? base.resalePotId : undefined,
+    paymentChoices: {} as Record<string, string | null>,
     baseCurrency,
     currency,
     manualRate: undefined as string | undefined,
@@ -78,9 +81,11 @@ export function startDraft(
       channel: "其他",
       paid: "",
       name: "",
+      skuSpec: "",
       image: "",
     },
     id: base?.id ?? crypto.randomUUID(),
+    skuSpec: base?.skuSpec ?? "",
     name: base?.name ?? "",
     category: base?.categoryId ?? category,
     channel: base?.channel ?? "其他",
@@ -120,6 +125,7 @@ export type Draft = ReturnType<typeof startDraft>;
 export function hasItemContent(d: Draft) {
   return Boolean(
     d.name ||
+    d.skuSpec ||
     d.share ||
     d.scan ||
     d.image ||
@@ -144,10 +150,15 @@ export function hasItemContent(d: Draft) {
   );
 }
 export function edit(d: Draft, patch: Partial<Draft>): Draft {
+  if (patch.gift)
+    patch = { ...patch, potBalanceId: undefined, paymentChoices: {} };
   if (patch.currency && patch.currency !== d.currency) {
     patch = {
       manualRate: undefined,
-      ...(!d.resaleCurrency ? { manualSale: undefined } : {}),
+      ...(!d.resaleCurrency
+        ? { manualSale: undefined, resalePotId: undefined }
+        : {}),
+      potBalanceId: undefined,
       ...patch,
     };
   }
@@ -155,7 +166,7 @@ export function edit(d: Draft, patch: Partial<Draft>): Draft {
     patch.resaleCurrency &&
     patch.resaleCurrency !== (d.resaleCurrency ?? d.currency)
   )
-    patch = { manualSale: undefined, ...patch };
+    patch = { manualSale: undefined, resalePotId: undefined, ...patch };
   if (patch.kind && patch.kind !== d.kind) {
     patch = {
       status: "active",
@@ -450,7 +461,7 @@ export function validate(
     priorRates: existing.purchase?.priorRates,
     baseCurrency: d.base?.baseCurrency ?? d.baseCurrency,
     itemKind: d.kind,
-    potBalanceId: durable && d.gift ? undefined : d.base?.potBalanceId,
+    potBalanceId: durable && d.gift ? undefined : d.potBalanceId,
     isReceivedGift: durable && d.gift,
     giftFrom: durable && d.gift ? d.from.trim() || undefined : undefined,
     quantity:
@@ -463,7 +474,7 @@ export function validate(
     tags: d.tags,
     objectClass: d.base ? d.base.objectClass : d.scan && objectClass(d.scan),
     storeName: d.base ? d.base.storeName : d.scan?.storeName,
-    skuSpec: d.base ? d.base.skuSpec : d.scan?.skuSpec,
+    skuSpec: d.skuSpec.trim() || undefined,
     name: d.name.trim(),
     categoryId: d.category,
     channel: d.channel,
@@ -487,8 +498,7 @@ export function validate(
           soldDate: d.end,
           resalePrice: d.unknown ? undefined : refund,
           resaleCurrency: d.resaleCurrency,
-          resalePotId:
-            d.base?.status === "sold" ? d.base.resalePotId : undefined,
+          resalePotId: d.unknown ? undefined : d.resalePotId,
           priorResaleRates: d.unknown
             ? undefined
             : existing.sale?.priorResaleRates,
@@ -578,7 +588,8 @@ export function commit(
     await db.removeItem(id);
   });
 }
-type ScanKey = "name" | "paid" | "date" | "category" | "channel" | "image";
+type ScanKey =
+  "skuSpec" | "name" | "paid" | "date" | "category" | "channel" | "image";
 type Scan = {
   paymentCandidates?: string[];
   orderTotalCents?: number;
@@ -615,6 +626,7 @@ export function applyScan(
   priceMinor = screenshotPrice(result, d.currency),
 ): Draft {
   const fields: Scan["fields"] = {};
+  if (result.skuSpec) fields.skuSpec = result.skuSpec;
   if (result.name) fields.name = result.name;
   const currency = d.currency;
   if (priceMinor !== null && result.priceCurrency === currency)
@@ -642,12 +654,22 @@ export function applyScan(
   }
   if (!next.base) {
     if (!next.manual.has("kind") && next.status === "active" && !next.gift) {
-      next.kind =
+      const suggested =
         result.itemKind ??
         recommendItemKind({
           ...result,
           categoryId: result.suggestedCategoryId,
         });
+      // A merchandise card outranks name-only suggestions for expenses.
+      // Instant entries discard covers on save.
+      next.kind =
+        suggested === "instant" &&
+        !result.itemKind &&
+        result.candidates?.length &&
+        result.parserSource &&
+        result.parserSource !== "generic"
+          ? "durable"
+          : suggested;
     }
     if (!next.manual.has("time")) next.time = result.occurredTime ?? "";
     if (!next.manual.has("scene")) next.scene = result.quickPreset;

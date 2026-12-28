@@ -13,11 +13,18 @@ import java.io.IOException;
 import java.io.InputStream;
 
 final class ScreenshotImage {
+    static final class TooLarge extends IOException {}
     private static final int MAX_BYTES = 12 * 1024 * 1024;
     final Bitmap bitmap;
+    private final byte[] source;
+    private final String mime;
+    private final int orientation;
     final int width, height;
 
-    private ScreenshotImage(Bitmap bitmap, int width, int height) {
+    private ScreenshotImage(Bitmap bitmap, int width, int height, byte[] source, String mime, int orientation) {
+        this.source = source;
+        this.mime = mime;
+        this.orientation = orientation;
         this.bitmap = bitmap;
         this.width = width;
         this.height = height;
@@ -46,7 +53,7 @@ final class ScreenshotImage {
         } else {
             int comma = dataUrl.indexOf(',');
             if (comma < 0 || comma > 40 || dataUrl.length() - comma - 1 > MAX_BYTES * 4 / 3 ||
-                !dataUrl.substring(0, comma).matches("data:image/(jpeg|png|webp);base64")) {
+                !dataUrl.substring(0, comma).matches("data:image/(jpeg|png|webp|gif|heif|heic|avif|bmp);base64")) {
                 throw new IOException();
             }
             bytes = Base64.decode(dataUrl.substring(comma + 1), Base64.DEFAULT);
@@ -61,7 +68,7 @@ final class ScreenshotImage {
         byte[] chunk = new byte[16384];
         int count;
         while ((count = input.read(chunk)) > 0) {
-            if (output.size() + count > MAX_BYTES) throw new IOException();
+            if (output.size() + count > MAX_BYTES) throw new TooLarge();
             output.write(chunk, 0, count);
         }
         return decode(output.toByteArray());
@@ -78,6 +85,13 @@ final class ScreenshotImage {
             .getAttributeInt(ExifInterface.TAG_ORIENTATION, 1);
         Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
         if (bitmap == null) throw new IOException();
+        bitmap = orient(bitmap, orientation);
+        return orientation >= 5 && orientation <= 8
+            ? new ScreenshotImage(bitmap, h, w, bytes, options.outMimeType, orientation) : new ScreenshotImage(bitmap, w, h, bytes, options.outMimeType, orientation);
+    }
+
+
+    private static Bitmap orient(Bitmap bitmap, int orientation) {
         Matrix matrix = new Matrix();
         switch (orientation) {
             case 2 -> matrix.setScale(-1, 1);
@@ -93,32 +107,45 @@ final class ScreenshotImage {
             if (rotated != bitmap) bitmap.recycle();
             bitmap = rotated;
         }
-        return orientation >= 5 && orientation <= 8
-            ? new ScreenshotImage(bitmap, h, w) : new ScreenshotImage(bitmap, w, h);
+        return bitmap;
     }
 
-    String cameraJpeg() throws IOException {
-        int w = bitmap.getWidth(), h = bitmap.getHeight();
-        float scale = 1440f / Math.max(w, h);
-        if (scale >= 1) return jpeg();
-        Bitmap small = Bitmap.createScaledBitmap(bitmap, Math.max(1, Math.round(w * scale)),
-            Math.max(1, Math.round(h * scale)), true);
+    String dataUrl() throws IOException {
+        if (mime == null || !mime.matches("image/(jpeg|png|webp|gif|heif|heic|avif|bmp)")) throw new IOException();
+        return "data:" + mime + ";base64," + Base64.encodeToString(source, Base64.NO_WRAP);
+    }
+
+    interface Visitor {
+        void accept(Bitmap part, OcrTiles.Strip strip) throws Exception;
+    }
+
+    void visit(Visitor visitor) throws Exception {
+        // Keep ordinary photos on the bounded full-frame path.
+        if (height <= width * 2 || width > 4096 || height == bitmap.getHeight()) {
+            visitor.accept(bitmap, new OcrTiles.Strip(0, height, 0, height));
+            return;
+        }
+        android.graphics.BitmapRegionDecoder decoder =
+            android.graphics.BitmapRegionDecoder.newInstance(source, 0, source.length, false);
+        if (decoder == null) throw new IOException();
         try {
-            return jpeg(small);
+            for (OcrTiles.Strip strip : OcrTiles.strips(width, height)) {
+                boolean reverse = orientation == 3 || orientation == 4 || orientation == 7 || orientation == 8;
+                int a = reverse ? height - strip.end() : strip.start();
+                int b = reverse ? height - strip.start() : strip.end();
+                android.graphics.Rect rect = orientation >= 5 && orientation <= 8
+                    ? new android.graphics.Rect(a, 0, b, width) : new android.graphics.Rect(0, a, width, b);
+                Bitmap tile = decoder.decodeRegion(rect, null);
+                if (tile == null) throw new IOException();
+                tile = orient(tile, orientation);
+                try {
+                    visitor.accept(tile, strip);
+                } finally {
+                    tile.recycle();
+                }
+            }
         } finally {
-            small.recycle();
+            decoder.recycle();
         }
-    }
-
-    String jpeg() throws IOException {
-        return jpeg(bitmap);
-    }
-
-    private static String jpeg(Bitmap bitmap) throws IOException {
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-        if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output) || output.size() > 3 * 1024 * 1024) {
-            throw new IOException();
-        }
-        return "data:image/jpeg;base64," + Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP);
     }
 }

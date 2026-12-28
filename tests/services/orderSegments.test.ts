@@ -87,7 +87,8 @@ for (const marker of ["收货信息", "联系方式", "联 系 方 式"]) {
       suggestedCategoryId: "digital",
       purchasePriceCents: 8800,
     });
-    if (r.thumbnailCropBox) expect(r.thumbnailCropBox.y).toBeCloseTo(0.26);
+    if (r.thumbnailAnchor)
+      expect(r.thumbnailAnchor.textBox.y).toBeCloseTo(0.26);
   });
 }
 for (const location of [

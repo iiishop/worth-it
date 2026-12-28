@@ -1,5 +1,8 @@
 import { WalletRoute } from "./WalletPage";
 import { useContext, useLayoutEffect, useState, useRef } from "react";
+import { AccountPortal } from "../components/AccountPicker";
+import { TransferSheet } from "../components/TransferSheet";
+import { BalanceCalibrationSheet } from "../components/BalanceCalibrationSheet";
 import { motion, AnimatePresence } from "motion/react";
 import {
   Plus,
@@ -65,6 +68,22 @@ export function Assets({
 }: AssetProps & { data: Snapshot; today: string }) {
   const quiet = useQuiet();
   const wallet = useContext(WalletRoute);
+  const slots = data.slots ?? [];
+  const [movement, move] = useState<{ from: string; to?: string }>();
+  const from = slots.find((s) => s.id === movement?.from),
+    to = slots.find((s) => s.id === movement?.to);
+  function rate(a: string, b: string) {
+    const r = data.cache.find(
+      (q) => q.currency === a && q.baseCurrency === b && q.date <= today,
+    );
+    return r && { rate: r.rateToBase, source: "本机缓存", date: r.date };
+  }
+  useLayoutEffect(() => {
+    if (movement && (!from || (movement.to && !to))) {
+      move(undefined);
+      tell("账户已变更，请重新选择");
+    }
+  }, [movement, from, to, tell]);
   const saving = useRef(false);
   const [panel, show] = useState<{ title: string; h?: Holding }>();
   const [busy, setBusy] = useState(false),
@@ -73,9 +92,9 @@ export function Assets({
   const [issues, mark] = useState<string[]>([]);
   const job = useRef<AbortController | null>(null);
   useLayoutEffect(() => {
-    layer(!!panel);
+    layer(!!panel || !!movement);
     return () => layer(false);
-  }, [!!panel, layer]);
+  }, [!!panel, !!movement, layer]);
   useLayoutEffect(
     () => () => {
       job.current?.abort();
@@ -426,6 +445,28 @@ export function Assets({
             <Money value={amount ?? (assets ? 0 : undefined)} />
           </button>
         ))}
+        {slots.length > 0 && (
+          <div className="between">
+            <button
+              disabled={slots.length < 2}
+              onClick={() => {
+                pulse();
+                move({ from: slots[0].id, to: slots[1].id });
+              }}
+            >
+              账户互转
+            </button>
+            <button
+              onClick={() => {
+                pulse();
+                move({ from: slots[0].id });
+              }}
+            >
+              校准余额
+            </button>
+          </div>
+        )}
+        {slots.length === 1 && <small>添加另一个口袋或币种后即可互转</small>}
       </section>
       {history?.length ? (
         <section className="paper worthChart">
@@ -512,6 +553,26 @@ export function Assets({
         );
       })}
       <AnimatePresence>
+        {movement && from && (
+          <AccountPortal key="movement">
+            {to ? (
+              <TransferSheet
+                from={from}
+                to={to}
+                reference={rate(from.currency, to.currency)}
+                reverseReference={rate(to.currency, from.currency)}
+                select={(side, id) => move({ ...movement, [side]: id })}
+                close={() => move(undefined)}
+              />
+            ) : (
+              <BalanceCalibrationSheet
+                slot={from}
+                select={(id) => move({ from: id })}
+                close={() => move(undefined)}
+              />
+            )}
+          </AccountPortal>
+        )}
         {panel && (
           <Sheet label={panel.title} close={close}>
             {body()}

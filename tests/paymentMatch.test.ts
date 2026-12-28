@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { parseOrderScreenshot } from "../src/services/orderScreenshotParser";
 import type { PaymentContext } from "../src/services/paymentMatch";
 
@@ -153,4 +153,147 @@ it("uses local digits and wallet providers regardless of the example number", ()
   ).toEqual([]);
   expect(candidates("支付宝（尾号92 07）", ctx)).toEqual([]);
   expect(candidates("付款方式：储蓄卡尾号**** + 支付宝余额", ctx)).toEqual([]);
+});
+it("scopes negation to its funding clause, including OCR word gaps", () => {
+  const ctx = context("credit", "ewallet", "debit");
+  for (const row of [
+    "未使用信用卡尾号0318",
+    "付款方式：没有 使用 微信支付 零钱",
+    "付款方式：并非 招行 信用卡尾号0318",
+  ])
+    expect(candidates(row, ctx)).toEqual([]);
+  expect(candidates("未使用信用卡尾号0318，储蓄卡尾号0318", ctx)).toEqual([
+    "slot2",
+  ]);
+});
+it("keeps a bank name intact when the first character is also a negator", () => {
+  expect(candidates("付款方式：未央银行储蓄卡尾号0318")).toEqual(["slot0"]);
+});
+
+it.each([
+  "未使用",
+  "未能使用",
+  "没用",
+  "从未使用",
+  "并 未 能 使 用",
+  "没有通过",
+])(
+  "rejects negated funding even across OCR word boundaries: %s",
+  (predicate) => {
+    for (const target of [
+      "储蓄卡尾号0318",
+      "未央银行储蓄卡尾号0318",
+      "微信支付（储蓄卡尾号0318）",
+      " 微信支付 零钱",
+    ])
+      expect(candidates("付款方式：" + predicate + target)).toEqual([]);
+  },
+);
+it("preserves the issuer and resolves only the independent affirmative clause", () => {
+  const ctx = context("debit", "credit");
+  ctx.accounts[1].last4 = "8926";
+  for (const sep of ["，", "；", "。"]) {
+    const denied = "从未使用信用卡尾号8926";
+    const paid = "使用未央银行储蓄卡尾号0318";
+    expect(candidates("付款方式：" + denied + sep + paid, ctx)).toEqual([
+      "slot0",
+    ]);
+    expect(candidates("付款方式：" + paid + sep + denied, ctx)).toEqual([
+      "slot0",
+    ]);
+  }
+});
+
+it.each([
+  "未走银行卡",
+  "未走储蓄卡",
+  "本次未走招商银行储蓄卡",
+  "未绑定银行卡",
+  "未通过银行卡",
+  "未使用银行卡",
+  "未选择银行卡",
+  "并非银行卡",
+  "未央银行卡",
+  "未能银行储蓄卡",
+  "无法银行借记卡",
+  "无效银行借记卡",
+  "否认银行借记卡",
+  "从未使用未央银行储蓄卡",
+  "无锡银行储蓄卡未启用",
+])("discards denied or ambiguous funding: %s", (value) => {
+  expect(candidates("付款方式：" + value + "尾号0318")).toEqual([]);
+});
+
+it.each(["招商银行储蓄卡", "无 锡 银 行 借记卡", "银行卡", "储蓄卡"])(
+  "retains affirmative funding: %s",
+  (value) => {
+    expect(candidates("付款方式：" + value + "尾号0318")).toEqual(["slot0"]);
+  },
+);
+
+it("keeps independent funding across receipt separators", () => {
+  const ctx = context("debit", "debit");
+  ctx.accounts[1].last4 = "7630";
+  for (const sep of "，,；;。、+/|!?") {
+    for (const denied of ["未走银行卡尾号0318", "储蓄卡尾号0318 未 使 用"]) {
+      expect(
+        candidates("付款方式：" + denied + sep + "实际使用储蓄卡尾号7630", ctx),
+      ).toEqual(["slot1"]);
+    }
+  }
+});
+
+it.each(["未使用", "未绑定"])(
+  "never treats a nickname as payment evidence: %s",
+  (name) => {
+    for (const index of [0, 1]) {
+      const ctx = context("debit", "debit");
+      ctx.accounts[1].last4 = "7640";
+      ctx.accounts[index].name = name;
+      for (const archived of [true, false]) {
+        ctx.accounts[index].archived = archived;
+        expect(candidates("付款方式：" + name + "银行卡尾号0318", ctx)).toEqual(
+          [],
+        );
+      }
+    }
+  },
+);
+
+it("keeps the issuer in either clause order despite a denied suffix", () => {
+  const ctx = context("debit", "debit");
+  ctx.accounts[1].last4 = "7640";
+  ctx.accounts[1].name = "无锡银行";
+  const paid = "无锡银行借记卡尾号7640";
+  const denied = "银行卡尾号0318（未使用）";
+  for (const sep of "，,；;。、+/|!?") {
+    for (const row of [denied + sep + paid, paid + sep + denied])
+      expect(candidates("付款方式：" + row, ctx)).toEqual(["slot1"]);
+  }
+});
+
+it("without segmentation rejects all negator characters even in matching names", () => {
+  const ctx = context("debit");
+  vi.stubGlobal(
+    "Intl",
+    Object.create(Intl, { Segmenter: { value: undefined } }),
+  );
+  try {
+    for (const name of ["未央银行", "无锡银行", "未使用", "合成银行"]) {
+      ctx.accounts[0].name = name;
+      for (const prefix of [
+        "未 央 银行",
+        "无锡银行",
+        "未使用",
+        "没用",
+        "不是",
+        "并非",
+        "否认",
+      ])
+        expect(candidates(prefix + "储蓄卡尾号0318", ctx)).toEqual([]);
+      expect(candidates("招商银行储蓄卡尾号0318", ctx)).toEqual(["slot0"]);
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

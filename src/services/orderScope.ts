@@ -175,7 +175,9 @@ export function reviewOrder(
   for (const [i, row] of rows.entries()) {
     const compact = row.text.replace(/\s/g, "");
     if (mergedPayment(rows, i)) return "products";
-    const label = paymentLabel.exec(compact);
+    const label = paymentLabel.exec(
+      compact.replace(/^(?:支付|付款)方式:?/, ""),
+    );
     if (label && !paymentMethod.test(label[1])) return "payment";
     for (const match of compact.matchAll(total))
       if (!single(match[1])) return "quantity";
