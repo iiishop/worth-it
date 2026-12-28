@@ -1,4 +1,4 @@
-import { recognizeText } from "../services/nativeScreenshot";
+import { coverLabels } from "../services/nativeScreenshot";
 import { recommendMaterial, summarizeImage } from "./portraitGuard";
 import type { CardFinishConfig } from "./cardMaterialPreset";
 import type { Pixels } from "./textureGenerator";
@@ -47,16 +47,7 @@ export async function suggestFinish(
   pixels?: Pixels,
 ): Promise<CardFinishConfig> {
   const imageLabels =
-    labels ??
-    (image.startsWith("data:")
-      ? (
-          await recognizeText({
-            dataUrl: image,
-            includeLabels: true,
-            requireLabels: true,
-          }).catch(() => null)
-        )?.imageLabels?.map((l) => l.label)
-      : undefined);
+    labels ?? (await coverLabels(image).catch(() => undefined));
   const sample = pixels ?? (await materialPixels(image).catch(() => undefined));
   const auto = recommendMaterial({
     ...(sample && summarizeImage(sample)),

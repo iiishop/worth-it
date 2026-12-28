@@ -33,9 +33,21 @@ const native =
   Capacitor.getPlatform() === "android"
     ? registerPlugin<
         ScreenshotEngine &
-          ScreenshotInbox & { capturePhoto(): Promise<{ dataUrl?: string }> }
+          ScreenshotInbox & {
+            imageLabels(input: {
+              dataUrl: string;
+            }): Promise<Pick<OcrResult, "imageLabels">>;
+            capturePhoto(): Promise<{ dataUrl?: string }>;
+          }
       >("OrderScreenshot")
     : undefined;
+
+// A cover needs local labels only. Never enqueue a second text scan on save.
+export async function coverLabels(dataUrl: string) {
+  if (!native || !dataUrl.startsWith("data:")) return;
+  const result = await native.imageLabels({ dataUrl });
+  return result.imageLabels?.map(({ label }) => label);
+}
 
 export async function capturePhoto() {
   if (!native) throw new Error("Camera unavailable");

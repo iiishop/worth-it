@@ -195,7 +195,16 @@ public class OrderScreenshotPlugin extends Plugin {
 
     @PluginMethod
     public void recognizeText(PluginCall call) {
-        Recognition job = new Recognition(call);
+        schedule(call, false);
+    }
+
+    @PluginMethod
+    public void imageLabels(PluginCall call) {
+        schedule(call, true);
+    }
+
+    private void schedule(PluginCall call, boolean labelsOnly) {
+        Recognition job = new Recognition(call, labelsOnly);
         if (jobs.putIfAbsent(job.id, job) != null) {
             call.reject("Duplicate request", "OCR_BUSY");
             return;
@@ -221,7 +230,10 @@ public class OrderScreenshotPlugin extends Plugin {
         final long started = android.os.SystemClock.elapsedRealtime();
         volatile boolean cancelled;
 
-        Recognition(PluginCall call) {
+        final boolean labelsOnly;
+
+        Recognition(PluginCall call, boolean labelsOnly) {
+            this.labelsOnly = labelsOnly;
             this.call = call;
             id = call.getString("requestId", UUID.randomUUID().toString());
         }
@@ -239,6 +251,15 @@ public class OrderScreenshotPlugin extends Plugin {
             if (cancelled) throw new java.util.concurrent.CancellationException();
         }
 
+        private void label(ScreenshotImage image, JSArray labels) throws Exception {
+            if (labeler == null) labeler = ImageLabeling.getClient(
+                new ImageLabelerOptions.Builder().setConfidenceThreshold(0.15f).build());
+            for (ImageLabel label : Tasks.await(labeler.process(InputImage.fromBitmap(image.bitmap, 0)))) {
+                labels.put(new JSObject().put("label", label.getText())
+                    .put("confidence", (double) label.getConfidence()));
+            }
+        }
+
         @Override public void run() {
             String code = "OCR_DECODE";
             ScreenshotImage image = null;
@@ -249,6 +270,13 @@ public class OrderScreenshotPlugin extends Plugin {
                     uri == null ? null : Uri.parse(uri), call.getString("dataUrl"));
                 check();
                 JSArray lines = new JSArray(), labels = new JSArray();
+                if (labelsOnly) {
+                    code = "OCR_LABELS";
+                    label(image, labels);
+                    check();
+                    call.resolve(new JSObject().put("imageLabels", labels));
+                    return;
+                }
                 code = "OCR_ENGINE";
                 boolean includeLabels = call.getBoolean("includeLabels", false);
                 boolean complete = false;
@@ -272,12 +300,7 @@ public class OrderScreenshotPlugin extends Plugin {
                 JSArray recognized = complete ? lines : new JSArray();
                 if (includeLabels && (recognized.length() == 0 || call.getBoolean("requireLabels", false))) {
                     code = "OCR_LABELS";
-                    if (labeler == null) labeler = ImageLabeling.getClient(
-                        new ImageLabelerOptions.Builder().setConfidenceThreshold(0.15f).build());
-                    for (ImageLabel label : Tasks.await(labeler.process(InputImage.fromBitmap(image.bitmap, 0)))) {
-                        labels.put(new JSObject().put("label", label.getText())
-                            .put("confidence", (double) label.getConfidence()));
-                    }
+                    label(image, labels);
                 }
                 check();
                 if (!complete && labels.length() == 0) {
