@@ -1,3 +1,4 @@
+import { detectProductImageBounds } from "../src/services/thumbnailCropper";
 import { expect, it } from "vitest";
 import { startDraft, edit, applyScan, validate } from "../src/pages/workflow";
 import { parseOrderScreenshot } from "../src/services/orderScreenshotParser";
@@ -99,7 +100,8 @@ it.each(["合成餐具3件套", "合成耳机", "餐具三件套", "地毯 2×3�
     const one = receipt(lines);
     expect(one).toMatchObject({ name, purchasePriceCents: 8800 });
     expect(one.reviewReason).toBeFalsy();
-    expect(one.thumbnailCropBox).not.toBeNull();
+    expect(one.thumbnailCropBox).toBeNull();
+    expect(one.thumbnailAnchor?.textBox.y).toBeCloseTo(0.155);
     expect(receipt([...lines, "猜你喜欢", "×2", "实付款 ¥999"])).toEqual(one);
   },
 );
@@ -201,23 +203,32 @@ it("anchors a two-line product under banners, a protected address and a short me
     purchasePriceCents: 188800,
     channel: "拼多多",
     suggestedCategoryId: "digital",
-    thumbnailCropBox: { x: 0.03, y: 0.28 },
+    thumbnailAnchor: { textBox: { x: 0.26, y: 0.28 } },
   });
-  expect(r.thumbnailCropBox?.width).toBeCloseTo(0.21);
-  expect(
-    parse([
-      { text: "微信支付", box: { x: 0.1, y: 0.6, width: 0.2, height: 0.02 } },
-    ]),
-  ).toMatchObject({
-    channel: "拼多多",
-    name: r.name,
-    thumbnailCropBox: r.thumbnailCropBox,
+  const pixels = new Uint8ClampedArray(1000 * 2000 * 4).fill(255);
+  for (let y = 556; y < 732; y++)
+    for (let x = 52; x < 228; x++)
+      pixels.set([40, 90, (x + y) % 220, 255], (y * 1000 + x) * 4);
+  const detect = (result: typeof r) =>
+    result.thumbnailAnchor &&
+    detectProductImageBounds(1000, 2000, pixels, result.thumbnailAnchor);
+  expect(detect(r)).toEqual({
+    x: 0.052,
+    y: 0.278,
+    width: 0.176,
+    height: 0.088,
   });
-  expect(r.thumbnailCropBox?.height).toBeCloseTo(0.105);
+  const withPayment = parse([
+    { text: "微信支付", box: { x: 0.1, y: 0.6, width: 0.2, height: 0.02 } },
+  ]);
+  expect(withPayment).toMatchObject({ channel: "拼多多", name: r.name });
+  expect(detect(withPayment)).toEqual(detect(r));
   expect(
-    parse([
-      { text: "联系人", box: { x: 0.06, y: 0.3, width: 0.1, height: 0.019 } },
-    ]).thumbnailCropBox,
+    detect(
+      parse([
+        { text: "联系人", box: { x: 0.06, y: 0.3, width: 0.1, height: 0.019 } },
+      ]),
+    ),
   ).toBeNull();
 });
 
@@ -315,3 +326,44 @@ it.each(["微信支付", "支付宝付款", "多多支付", "京东支付"])(
     });
   },
 );
+
+it("persists edited specs including a deliberate clear across rescans and edits", () => {
+  const first = applyScan(
+    startDraft(today),
+    { ...order, skuSpec: "小号" },
+    "first",
+  );
+  expect(first.skuSpec).toBe("小号");
+  const next = applyScan(edit(first, { skuSpec: "手填规格" }), {
+    ...order,
+    skuSpec: "大号",
+  });
+  expect(next.image).toBe("");
+  const { item } = validate(next, today);
+  expect(item.skuSpec).toBe("手填规格");
+  const reopened = startDraft(today, item);
+  expect(reopened.skuSpec).toBe("手填规格");
+  expect(
+    validate(
+      applyScan(edit(reopened, { skuSpec: "" }), {
+        ...order,
+        skuSpec: "新规格",
+      }),
+      today,
+    ).item.skuSpec,
+  ).toBeUndefined();
+});
+
+it("keeps payment time when a private label has no separate value", () => {
+  const result = receipt([
+    "京东",
+    "合成耳机",
+    "实付款 ¥88",
+    "银行卡尾号",
+    "付款时间 2026-01-03",
+    "下单时间 2026-01-01",
+  ]);
+  expect(
+    validate(applyScan(startDraft(today), result), today).item.purchaseDate,
+  ).toBe("2026-01-03");
+});

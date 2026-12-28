@@ -81,9 +81,11 @@ export function startDraft(
       channel: "其他",
       paid: "",
       name: "",
+      skuSpec: "",
       image: "",
     },
     id: base?.id ?? crypto.randomUUID(),
+    skuSpec: base?.skuSpec ?? "",
     name: base?.name ?? "",
     category: base?.categoryId ?? category,
     channel: base?.channel ?? "其他",
@@ -123,6 +125,7 @@ export type Draft = ReturnType<typeof startDraft>;
 export function hasItemContent(d: Draft) {
   return Boolean(
     d.name ||
+    d.skuSpec ||
     d.share ||
     d.scan ||
     d.image ||
@@ -471,7 +474,7 @@ export function validate(
     tags: d.tags,
     objectClass: d.base ? d.base.objectClass : d.scan && objectClass(d.scan),
     storeName: d.base ? d.base.storeName : d.scan?.storeName,
-    skuSpec: d.base ? d.base.skuSpec : d.scan?.skuSpec,
+    skuSpec: d.skuSpec.trim() || undefined,
     name: d.name.trim(),
     categoryId: d.category,
     channel: d.channel,
@@ -585,7 +588,8 @@ export function commit(
     await db.removeItem(id);
   });
 }
-type ScanKey = "name" | "paid" | "date" | "category" | "channel" | "image";
+type ScanKey =
+  "skuSpec" | "name" | "paid" | "date" | "category" | "channel" | "image";
 type Scan = {
   paymentCandidates?: string[];
   orderTotalCents?: number;
@@ -622,6 +626,7 @@ export function applyScan(
   priceMinor = screenshotPrice(result, d.currency),
 ): Draft {
   const fields: Scan["fields"] = {};
+  if (result.skuSpec) fields.skuSpec = result.skuSpec;
   if (result.name) fields.name = result.name;
   const currency = d.currency;
   if (priceMinor !== null && result.priceCurrency === currency)

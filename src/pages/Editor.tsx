@@ -203,6 +203,7 @@ export function Editor({
     [message, report] = useState(
       draft.share ? "已保留识别内容，可重新读取" : "",
     );
+  const [switching, setSwitching] = useState(false);
   const scanStop = useRef(() => {}),
     coverInput = useRef<HTMLInputElement>(null);
   const typing = useRef<number>(0);
@@ -703,6 +704,7 @@ export function Editor({
                   set={set}
                   inbox={inbox}
                   cancelRef={scanStop}
+                  setSwitching={setSwitching}
                   replace={() => coverInput.current?.click()}
                 />
                 {links && (
@@ -881,6 +883,18 @@ export function Editor({
                     <em>{errors.name}</em>
                   </label>
                 </div>
+                {(d.kind !== "instant" || d.skuSpec) && (
+                  <label>
+                    商品规格
+                    <input
+                      name="skuSpec"
+                      value={d.skuSpec}
+                      placeholder="颜色、尺码或型号（选填）"
+                      onCompositionStart={() => change({ skuSpec: d.skuSpec })}
+                      onChange={(e) => change({ skuSpec: e.target.value })}
+                    />
+                  </label>
+                )}
                 <SessionFile
                   hidden
                   ref={coverInput}
@@ -1228,7 +1242,9 @@ export function Editor({
               </div>
               <button
                 className="primary"
-                disabled={busy || pendingRate || photo === "正在压缩…"}
+                disabled={
+                  busy || switching || pendingRate || photo === "正在压缩…"
+                }
                 onClick={persist}
               >
                 {busy

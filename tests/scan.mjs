@@ -6,6 +6,12 @@ const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const browser = await chromium.launch();
 try {
   for (const [width, height, swap, refund] of [
+    ...["京东", "闲鱼", "淘宝", "拼多多", "切换"].map((channel) => [
+      390,
+      844,
+      "orders",
+      channel,
+    ]),
     ...["人民币", "日元", "USD"].map((unit) => [390, 844, "units", unit]),
     [320, 480, "debit"],
     [360, 780, "debit"],
@@ -37,7 +43,7 @@ try {
     page.setDefaultTimeout(3500);
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
-    await page.addInitScript(() => {
+    await page.addInitScript((orders) => {
       const canvas = document.createElement("canvas");
       canvas.width = 480;
       canvas.height = 800;
@@ -45,14 +51,36 @@ try {
       ctx.fillStyle = "white";
       ctx.fillRect(0, 0, 480, 800);
       ctx.fillStyle = "blue";
-      ctx.fillRect(22, 180, 100, 100);
+      ctx.fillRect(22, 176, 80, 80);
+      ctx.fillStyle = "cyan";
+      ctx.fillRect(38, 192, 48, 48);
+      if (orders) {
+        ctx.fillStyle = "white";
+        ctx.fillRect(0, 0, 480, 800);
+        for (const [x, y, color] of [
+          [36, 122, "blue"],
+          [58, 254, "red"],
+        ]) {
+          ctx.fillStyle = color;
+          ctx.fillRect(x, y, 76, 76);
+          ctx.fillStyle = "gold";
+          ctx.fillRect(x + 22, y + 22, 32, 32);
+        }
+      }
       const dataUrl = canvas.toDataURL();
+      if (orders) window.syntheticOrder = dataUrl;
       let wake,
         queue = sessionStorage.coldAcknowledged
           ? []
           : [{ id: "cold", dataUrl }];
       window.sendImage = (id) => {
-        queue.push({ id, dataUrl });
+        queue.push({
+          id,
+          dataUrl:
+            id === "swap2"
+              ? document.createElement("canvas").toDataURL()
+              : dataUrl,
+        });
         wake();
         wake();
       };
@@ -154,6 +182,7 @@ try {
             if (opts.id === "cold") sessionStorage.coldAcknowledged = "1";
             queue.shift();
           }
+          if (method === "recognizeText") window.ocrSource = opts.dataUrl;
           if (method === "recognizeText")
             return new Promise((resolve) =>
               // Match receiptSpacing.test.ts: a section break interrupts an otherwise regular column.
@@ -190,13 +219,149 @@ try {
           return {};
         },
       };
-    });
+    }, swap === "orders");
     await page.goto(server.resolvedUrls.local[0]);
     await reveal(page);
     const field = (n) =>
       page.locator(".layer:not([inert]) input[name=" + n + "]");
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).last().click();
+    if (swap === "orders") {
+      const multi = refund === "切换";
+      const channel = multi ? "京东" : refund;
+      const [marker, settlement, cents] = {
+        京东: [
+          "京东自营",
+          ["到手 ¥41.60", "实付款 共减¥4.30 合计¥41.60", "微信支付"],
+          4160,
+        ],
+        闲鱼: [
+          "联系卖家",
+          ["¥680", "成交价(已到达卖家账户) ¥679.80", "支付宝交易号 SYNTH"],
+          67980,
+        ],
+        淘宝: [
+          "淘宝",
+          ["商品总价 ¥260", "支付优惠 -¥0.40", "实付款 共减¥0.40 ¥259.60"],
+          25960,
+        ],
+        拼多多: [
+          "拼多多",
+          ["实付 ¥18.9(免运费)", "多多支付", "银行卡 ¥18.90"],
+          1890,
+        ],
+      }[channel];
+      const rows = [
+        marker,
+        "琉璃描笔",
+        "规格:长锋",
+        "×1",
+        ...(multi ? ["硫化砚台", "规格:小号", "×1", "实付款 ¥27"] : settlement),
+        "发货时间 2026-01-05",
+        "下单时间 2026-01-01",
+        channel === "拼多多" ? "拼单时间 2026-01-02" : "付款时间 2026-01-03",
+        "猜你喜欢",
+      ];
+      await page.waitForFunction(() => window.jobs.length === 1);
+      if (channel === "淘宝") {
+        await click("停止识别");
+        await click("导入链接或图片");
+        const url = await page.evaluate(() => window.syntheticOrder);
+        await page.locator(".actions input[type=file]").setInputFiles({
+          name: "synthetic.png",
+          mimeType: "image/png",
+          buffer: Buffer.from(url.split(",")[1], "base64"),
+        });
+        await page.waitForFunction(() => window.jobs.length === 2);
+        assert.ok(
+          await page.evaluate(() => window.syntheticOrder === window.ocrSource),
+        );
+      }
+      await page.evaluate(
+        (rows) => window.jobs.at(-1)(false, 1, rows, 0.055),
+        rows,
+      );
+      const cover = page.locator(".preview img");
+      await cover.waitFor();
+      const pixel = () =>
+        cover.evaluate(async (img) => {
+          await img.decode();
+          const ctx = document.createElement("canvas").getContext("2d");
+          ctx.drawImage(img, 0, 0);
+          const [r, , b] = ctx.getImageData(8, 8, 1, 1).data;
+          return [img.naturalWidth, img.naturalHeight, b > r ? "blue" : "red"];
+        });
+      assert.deepEqual(await pixel(), [76, 76, "blue"]);
+      assert.equal(await field("name").inputValue(), "琉璃描笔");
+      assert.equal(await field("skuSpec").inputValue(), "长锋");
+      assert.equal(
+        await field("paid").inputValue(),
+        multi ? "" : (cents / 100).toFixed(2),
+      );
+      const date = channel === "拼多多" ? "2026-01-01" : "2026-01-03";
+      assert.equal(await field("date").inputValue(), date);
+      if (multi) {
+        await click("2 · 硫化砚台");
+        await page.waitForFunction(
+          () => document.querySelector("input[name=skuSpec]").value === "小号",
+        );
+        assert.deepEqual(await pixel(), [76, 76, "red"]);
+        assert.equal(await field("paid").inputValue(), "");
+        await field("paid").fill("17");
+        await field("skuSpec").fill("手改");
+        await click("1 · 琉璃描笔");
+        await page.waitForFunction(
+          () => document.querySelector("input[name=name]").value === "琉璃描笔",
+        );
+        assert.deepEqual(await pixel(), [76, 76, "blue"]);
+        await click("2 · 硫化砚台");
+        await page.waitForFunction(
+          () => document.querySelector("input[name=name]").value === "硫化砚台",
+        );
+        assert.deepEqual(await pixel(), [76, 76, "red"]);
+      }
+      const image = await cover.getAttribute("src");
+      const spec = multi ? "手改" : "长锋";
+      assert.equal(await field("skuSpec").inputValue(), spec);
+      await page
+        .getByRole("button", { name: "保存", exact: true })
+        .evaluate((b) => {
+          b.click();
+          b.click();
+        });
+      await page.locator(".card img").waitFor();
+      await page.reload();
+      await reveal(page);
+      await page.locator(".card img").waitFor();
+      const stored = await page.evaluate(
+        () =>
+          new Promise((resolve, reject) => {
+            const open = indexedDB.open("WorthIt");
+            open.onerror = () => reject(open.error);
+            open.onsuccess = () => {
+              const db = open.result;
+              const all = db.transaction("items").objectStore("items").getAll();
+              all.onsuccess = () => resolve(all.result);
+              all.onerror = () => reject(all.error);
+              db.close();
+            };
+          }),
+      );
+      assert.equal(stored.length, 1);
+      const [row] = stored;
+      assert.equal(row.channel, channel);
+      assert.equal(row.purchaseDate, date);
+      assert.equal(row.name, multi ? "硫化砚台" : "琉璃描笔");
+      assert.equal(row.skuSpec, spec);
+      assert.equal(row.purchasePrice, multi ? 1700 : cents);
+      assert.ok(row.imageDataUrl === image);
+      await page.locator(".card").click();
+      await page.getByText(spec, { exact: true }).waitFor();
+      assert.deepEqual(errors, []);
+      console.log(refund, "crop, double submit and reload passed");
+      await page.close();
+      continue;
+    }
     if (swap === "units") {
       await page.waitForFunction(() => window.jobs.length === 1);
       await page.evaluate(
