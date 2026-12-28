@@ -1,5 +1,6 @@
 import { ZodError } from "zod";
-import { applyCardArt } from "../data/walletManage";
+import { useMaterial } from "../graphics/useMaterial";
+import { applyCardArt, changeCard } from "../data/walletManage";
 import { createContext, useContext, useLayoutEffect, useState } from "react";
 import { liveQuery } from "dexie";
 import { ChevronRight, WalletCards } from "lucide-react";
@@ -7,7 +8,7 @@ import { Wallet } from "../components/wallet/Wallet";
 import { WalletPanel, type Panel } from "../components/wallet/WalletPanel";
 import { library as db } from "../data/library";
 import { computeDailyPassiveInterest, walletValue } from "../domain/accounts";
-import { encodeCardArt, type CardArt } from "../services/cardArt";
+import { encodeCardArt, readableArt } from "../services/cardArt";
 import { useWorkspacePaused } from "../components/PrivateSurface";
 import { Display } from "../components/Parts";
 import { pulse } from "../services/haptics";
@@ -25,53 +26,77 @@ export function WalletLink({ settings = false }: { settings?: boolean }) {
   ) : null;
 }
 
-function snapshot(base: Currency, rates: Rates) {
-  return db.transaction("r", db.balanceTables, async () => {
-    const accounts = await db.accounts.orderBy("order").toArray(),
-      pots = await db.pots.toArray(),
-      balances = await db.potBalances.toArray();
-    // A legacy balance or a new exchange rate may exceed the display
-    // range. Keep raw currency rows accessible without inventing a total.
-    function summary(calculate: typeof walletValue) {
-      try {
-        return calculate(accounts, pots, balances, rates, base);
-      } catch (error) {
-        if (!(error instanceof ZodError)) throw error;
-        return {
-          known: null,
-          total: null,
-          accounts: new Map<string, never>(),
-          pots: new Map<string, never>(),
-          slots: new Map<string, never>(),
-        };
+async function snapshot(base: Currency, rates: Rates) {
+  const data = await db.transaction(
+    "r",
+    [...db.balanceTables, db.cardArt],
+    async () => {
+      const accounts = await db.accounts.orderBy("order").toArray(),
+        pots = await db.pots.toArray(),
+        balances = await db.potBalances.toArray();
+      // A legacy balance or a new exchange rate may exceed the display
+      // range. Keep raw currency rows accessible without inventing a total.
+      function summary(calculate: typeof walletValue) {
+        try {
+          return calculate(accounts, pots, balances, rates, base);
+        } catch (error) {
+          if (!(error instanceof ZodError)) throw error;
+          return {
+            known: null,
+            total: null,
+            accounts: new Map<string, never>(),
+            pots: new Map<string, never>(),
+            slots: new Map<string, never>(),
+          };
+        }
       }
-    }
-    return {
-      accounts,
-      pots,
-      balances,
-      base,
-      rates,
-      value: summary(walletValue),
-      interest: summary(computeDailyPassiveInterest),
-    };
-  });
+      return {
+        art: await db.cardArt.toArray(),
+        accounts,
+        pots,
+        balances,
+        base,
+        rates,
+        value: summary(walletValue),
+        interest: summary(computeDailyPassiveInterest),
+      };
+    },
+  );
+  const live = new Set(
+    data.accounts.filter((a) => !a.archived).map((a) => a.id),
+  );
+  const art = await Promise.all(
+    data.art
+      .filter((a) => live.has(a.accountId))
+      .map(async (a) => ((await readableArt(a.image)) ? [a] : [])),
+  );
+  return { ...data, art: art.flat() };
 }
 export type WalletData = Awaited<ReturnType<typeof snapshot>>;
 
-export function WalletPage({ close }: { close: () => void }) {
+export function WalletPage({
+  close,
+  adding = false,
+  materialEnabled = true,
+}: {
+  close: () => void;
+  adding?: boolean;
+  materialEnabled?: boolean;
+}) {
   const { baseCurrency, rates } = useContext(Display);
   const paused = useWorkspacePaused();
   const [data, update] = useState<WalletData>();
   const [failed, fail] = useState(false);
-  const [panel, show] = useState<Panel>();
+  const [panel, show] = useState<Panel | undefined>(
+    adding ? { kind: "添加账户" } : undefined,
+  );
   const [selection, select] = useState<string>();
   const [created, focus] = useState<string>();
-  const [art, paint] = useState<CardArt[]>([]);
+
   useLayoutEffect(() => {
     if (paused) {
       show(undefined);
-      paint([]);
+      update((old) => old && { ...old, art: [] });
       return;
     }
     const sub = liveQuery(() => snapshot(baseCurrency, rates ?? {})).subscribe({
@@ -84,25 +109,32 @@ export function WalletPage({ close }: { close: () => void }) {
     return () => sub.unsubscribe();
   }, [baseCurrency, rates, paused]);
   useLayoutEffect(() => {
-    if (paused) return;
-    const sub = liveQuery(async () => {
-      const cards = await db.accounts.filter((a) => !a.archived).toArray();
-      const faces = await Promise.all(
-        cards.map(async (a) => {
-          const face = await db.cardFace(a.id);
-          return face.image ? [{ accountId: a.id, image: face.image }] : [];
-        }),
-      );
-      return faces.flat();
-    }).subscribe({ next: paint, error: () => paint([]) });
-    return () => sub.unsubscribe();
-  }, [paused]);
-  useLayoutEffect(() => {
     if (created && data?.accounts.some((a) => a.id === created)) {
       select(created);
       focus(undefined);
     }
   }, [created, data]);
+  const card = data?.accounts.find((c) => !c.archived && c.id === selection);
+  const image = data?.art.find((a) => a.accountId === selection)?.image;
+  const material = useMaterial(
+    materialEnabled && !!card,
+    image,
+    card?.themeToken,
+    card?.cardFinish,
+    async (cardFinish) => {
+      if (!card) return false;
+      await db.transaction(
+        "rw",
+        [...db.balanceTables, db.cardArt, db.charges, db.profiles, db.payRuns],
+        async () => {
+          if ((await db.cardArt.get(card.id))?.image !== image)
+            throw Error("卡面已更新");
+          await changeCard(db, card, { cardFinish });
+        },
+      );
+      return true;
+    },
+  );
   if (failed || !data)
     return (
       <div className="wi-wallet">
@@ -118,7 +150,8 @@ export function WalletPage({ close }: { close: () => void }) {
     <>
       <Wallet
         {...data}
-        art={art}
+        material={() => material.canvas}
+        finishControls={material.controls}
         close={close}
         selection={{ id: selection, select }}
         encodeCardArt={encodeCardArt}

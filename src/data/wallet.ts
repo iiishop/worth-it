@@ -100,9 +100,15 @@ export class UnavailableBalance extends Error {}
 export class Wallet extends Dexie {
   declare cardArt: Table<CardArt, string>;
   async setCardArt(accountId: string, source: Blob | null) {
-    const image = source && (await encodeCardArt(source));
+    let cardFinish: AccountRecord["cardFinish"];
+    const image =
+      source &&
+      (await encodeCardArt(source, (value) => {
+        cardFinish = value;
+      }));
     await this.transaction("rw", this.accounts, this.cardArt, async () => {
       if (!(await this.accounts.get(accountId))) throw Error("账户不存在");
+      await this.accounts.update(accountId, { cardFinish });
       if (image) await this.cardArt.put({ accountId, image });
       else await this.cardArt.delete(accountId);
     });

@@ -1,3 +1,4 @@
+import { useMaterial } from "../graphics/useMaterial";
 import { SessionFile } from "../components/PrivateSurface";
 import { useDraftQuotes } from "../components/Exchange";
 import { JournalDetail, type BatchAction } from "./Journal";
@@ -59,6 +60,7 @@ import {
 } from "./workflow";
 
 type Props = {
+  materialEnabled?: boolean;
   source?: string;
   items: ItemRecord[];
   action: BatchAction;
@@ -87,6 +89,7 @@ function Comparison({ item, today }: { item: ItemRecord; today: string }) {
   );
 }
 export function Detail({
+  materialEnabled = true,
   source,
   items,
   action,
@@ -100,6 +103,18 @@ export function Detail({
   openEditor,
   write,
 }: Props) {
+  const material = useMaterial(
+    materialEnabled && isDurable(item) && !!item.imageDataUrl,
+    item.imageDataUrl,
+    undefined,
+    item.cardFinish,
+    (cardFinish) =>
+      write(item, {
+        ...item,
+        cardFinish,
+        updatedAt: Math.max(Date.now(), item.updatedAt + 1),
+      }),
+  );
   const [quick, change] = useState<{
     base: ItemRecord;
     tags?: string[];
@@ -372,7 +387,9 @@ export function Detail({
           anchor="photo"
           category={item.categoryId}
           image={item.imageDataUrl}
-        />
+        >
+          {material.canvas}
+        </Cover>
       )}
       <h1 data-anchor="title" tabIndex={-1}>
         <span>{item.name}</span>
@@ -393,6 +410,7 @@ export function Detail({
             <Mark id={item.categoryId} />
             {category} · {statuses[item.status]}
             <Badge {...c} />
+            {material.controls}
           </div>
           <div className="dailyPair">
             {" "}

@@ -66,6 +66,7 @@ const journal = "worthit-pending-preferences";
 const choices = settingsSchema
   .pick({
     themeMode: true,
+    cardMaterialEnabled: true,
     hapticsEnabled: true,
     investmentsEnabled: true,
     currencySymbol: true,

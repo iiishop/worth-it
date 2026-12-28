@@ -1,3 +1,5 @@
+import { suggestFinish } from "../graphics/materialImage";
+import type { CardFinishConfig } from "../graphics/cardMaterialPreset";
 import { recognizeText } from "./nativeScreenshot";
 import { isPrivateOrderText } from "./orderScreenshotPrivacy";
 
@@ -26,7 +28,11 @@ export async function readableArt(image: string) {
   }
 }
 async function check(dataUrl: string) {
-  const result = await recognizeText({ dataUrl });
+  const result = await recognizeText({
+    dataUrl,
+    includeLabels: true,
+    requireLabels: true,
+  });
   if (!result?.ocrComplete || !result.imageLabels?.length)
     throw Error("本机检测不可用，未保存图片");
   const text = result.lines
@@ -46,8 +52,12 @@ async function check(dataUrl: string) {
     )
   )
     throw Error("图片可能包含敏感信息，请换图");
+  return result.imageLabels.map((l) => l.label);
 }
-export async function encodeCardArt(source: Blob | string) {
+export async function encodeCardArt(
+  source: Blob | string,
+  onFinish?: (finish: CardFinishConfig) => void,
+) {
   const bitmap = await decode(
     typeof source === "string" ? jpeg(source) : source,
   );
@@ -66,11 +76,13 @@ export async function encodeCardArt(source: Blob | string) {
     }
     // Check outside the final crop as well. Never write the source or OCR output.
     const ratio = Math.min(1, 2048 / Math.max(bitmap.width, bitmap.height));
-    await check(
+    const labels = await check(
       render(Math.ceil(bitmap.width * ratio), Math.ceil(bitmap.height * ratio)),
     );
     const image = render(1140, 717);
-    await check(image);
+    const cropLabels = await check(image);
+    if (onFinish)
+      onFinish(await suggestFinish(image, [...labels, ...cropLabels]));
     return image;
   } finally {
     bitmap.close();

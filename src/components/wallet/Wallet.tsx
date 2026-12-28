@@ -71,6 +71,7 @@ type Props = {
     source: Blob | null,
     valid: () => boolean,
   ) => Promise<void>;
+  finishControls?: ReactNode;
   material?: (accountId: string) => ReactNode;
   locked?: boolean;
   close?: () => void;
@@ -572,6 +573,7 @@ export function Wallet(props: Props) {
             >
               <div className="between">
                 <h2>口袋</h2>
+                {!hidden && props.finishControls}
                 {props.onNewPot && (
                   <button onClick={() => props.onNewPot?.(current.id)}>
                     ＋口袋

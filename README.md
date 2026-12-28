@@ -17,6 +17,12 @@
 > 一副 ¥320 的耳机，陪你走过 400 天，最后卖了 ¥120。<br>
 > **这 400 天的音乐，每天花了 ¥0.50。**
 
+## v1.5.0 · 从一张卡看到每个口袋
+
+点底栏「＋」添加账户、房租、会员或持仓，长按仍可极速记账。把一张卡分成旅行、日常等口袋，分别记录不同币种的余额和年化利率。记账时选支付账户，互转时填实际转出与到账金额，手续费单列。对账有差额时可校准余额。
+
+抽出银行卡或打开带封面的好物，点「卡面工艺」切换五套预设，微调光泽、幻彩、浮雕与箔纹角度。图片在本机分析，识别人像后关闭浮雕。减弱动效或设备不支持 WebGL2 时显示静态效果，也可在设置里关闭工艺。
+
 ## v1.4.0 · 今天几点能赚回一天的开销？
 
 打开右上角眼睛，在「物品 → 账本」设置工资，再点「今日回本」。填税后到手，或按税前工资、五险一金与累计预扣试算，查看全年实发曲线。按上海日期与排班估算已赚金额，休息时停表。退到后台自动遮住金额。试算结果仅供参考。
@@ -56,13 +62,14 @@
 | 日常记录 | 看懂投入 | 留在自己手里 |
 | --- | --- | --- |
 | **贴链接** · 从淘宝、京东、拼多多等分享文案取线索，公开页面可用时补充标题、封面和参考价。遇到登录或验证即停，实付由你确认。 | **日均成本** · 按本地日历计天，最少一天。未来购买暂不计入。全库日均先按精确分数相加，再统一四舍五入到分。单品正日均不足一分显示「&lt; ¥0.01」。 | **离线物品库** · 无需账号。可自定义分类与配色，删除分类时物品迁往「其他」。 |
-| **KitesMotion + Haptics** · 卡片原位展开、滚轮数字、弹簧分段和可关闭的 Android 触觉反馈，支持减弱动效。 | **回血与趋势** · 购入减回血得到净成本。环图和趋势按购入额统计，按年、月追溯，比较最值与最贵 Top 5。 | **本地备份** · 导出 v6 JSON，兼读 v1–v5。替换前核对日期、数量和偏好。货币符号只改变显示。 |
+| **KitesMotion + Haptics** · 卡片原位展开、滚轮数字、弹簧分段和可关闭的 Android 触觉反馈，支持减弱动效。 | **回血与趋势** · 购入减回血得到净成本。环图和趋势按购入额统计，按年、月追溯，比较最值与最贵 Top 5。 | **本地备份** · 导出 v7 JSON，兼读 v1–v6。替换前核对日期、数量和偏好。货币符号只改变显示。 |
 
 ### 安装与备份
 
 在 [GitHub Releases](https://github.com/iiishop/worth-it/releases) 选择已发布版本，下载 APK 和同版 `SHA256SUMS`。核对 SHA-256 后在 Android 打开 APK，按系统提示安装。建议使用更新的 Android System WebView。换设备、卸载或更换签名证书前，先在「设置 → 本地备份」导出并妥善保存。
 
 - 本机数据库包含记录与本地照片。解析或刷新链接时会请求公开页面，显示网络封面时会联系图片来源。离线时外链可能不可用。
+- 普通导出不含卡面图片。有薪资记录时，脱敏导出还会省略账户及关联信息。迁移卡包和卡面请确认导出完整备份。
 - 备份为**明文**，含持仓、快照、现金流、备注、封面、归属、标签、本机推荐历史与设置，外链只保存地址。确认恢复会替换整个本机库，无法撤销。草稿与撤销仅当前会话有效。
 
 ## 本地构建
@@ -103,6 +110,12 @@ cd android
 
 **What did a year of daily use really cost?** WorthIt is a local-first Android inventory built with React, TypeScript, Motion and Capacitor. Track purchases, subtract resale proceeds, and compare daily costs. The library total sums exact daily fractions before rounding once. Tap a spending category or a month to see the actual items behind it.
 
+### New in v1.5.0
+
+Tap **+** to add accounts, rent, subscriptions or investments. Hold it for a quick entry. Split each account into pots with separate currency balances and annual rates. Choose a payment source, enter the amounts sent and received for transfers, record fees separately and reconcile balances.
+
+Open a wallet card or a durable item's cover to choose from five finishes. Tune gloss, iridescence, relief and foil angle. On-device portrait detection disables relief. Reduced motion and devices without WebGL2 get a static finish. Turn finishes off in Settings to show the original art.
+
 ### New in v1.4.0
 
 Reveal amounts with the eye button. In the ledger, enter take-home pay or estimate monthly net pay from gross salary, contributions and cumulative withholding. Today’s break-even view follows your shifts in Shanghai time and compares estimated earnings with daily costs. Amounts are hidden again when the app goes into the background.
@@ -121,7 +134,7 @@ Enter positions manually or review Android’s offline screenshot suggestions be
 
 Keep durable assets, consumable batches and daily expenses separate. Received gifts cost you zero and can still carry a market estimate. Check price history and daily milestones in item details. Finish a batch to freeze its cost, then record a repeat purchase with a fresh start date.
 
-The ledger combines active durable costs, overlapping batch costs and everyday spending per observed day. Select a segment to inspect its sources. Daily and monthly bars show actual outflows. Export v6 backups and restore v1–v6. A redacted export omits salary data, related flows and net worth snapshots. Keep full plain-text backups private.
+The ledger combines active durable costs, overlapping batch costs and everyday spending per observed day. Select a segment to inspect its sources. Daily and monthly bars show actual outflows. Export v7 backups and restore v1–v7. Only a confirmed full backup includes wallet artwork. With salary records present, redaction also excludes wallet accounts and their bindings. A redacted export omits salary data, related flows and net worth snapshots. Keep full plain-text backups private.
 
 ### Local recognition and themes
 

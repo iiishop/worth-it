@@ -9,6 +9,7 @@ export const cardFinishSchema = z.object({
     "satin_ice_prism",
     "champagne_foil_emboss",
   ]),
+  portraitProtected: z.boolean().optional(),
   gloss: unit,
   holoIntensity: unit,
   normalStrength: unit,
@@ -43,4 +44,15 @@ export const presets = {
 export function parseFinish(value: unknown): CardFinishConfig {
   const parsed = cardFinishSchema.safeParse(value);
   return parsed.success ? parsed.data : { ...presets.spot_uv_matte };
+}
+
+export function sameFinish(a?: CardFinishConfig, b?: CardFinishConfig) {
+  return (
+    a === b ||
+    (!!a &&
+      !!b &&
+      (Object.keys(cardFinishSchema.shape) as (keyof CardFinishConfig)[]).every(
+        (key) => a[key] === b[key],
+      ))
+  );
 }

@@ -1,3 +1,7 @@
+import {
+  sameFinish,
+  type CardFinishConfig,
+} from "../graphics/cardMaterialPreset";
 import { ZodError } from "zod";
 import { computeDailyPassiveInterest } from "../domain/accounts";
 import type { Rates } from "../domain/currency";
@@ -12,11 +16,19 @@ import {
   type PotBalanceRecord,
 } from "../domain/accountModel";
 
-function current<T extends object>(row: T | undefined, expected: T) {
+function current<T extends AccountRecord | PotRecord | PotBalanceRecord>(
+  row: T | undefined,
+  expected: T,
+) {
   if (
     !row ||
-    (Object.keys({ ...expected, ...row }) as (keyof T)[]).some(
-      (k) => row[k] !== expected[k],
+    (Object.keys({ ...expected, ...row }) as (keyof T)[]).some((k) =>
+      k === "cardFinish"
+        ? !sameFinish(
+            (row as AccountRecord).cardFinish,
+            (expected as AccountRecord).cardFinish,
+          )
+        : row[k] !== expected[k],
     )
   )
     throw Error("资料已更新，请关闭后重新打开");
@@ -37,7 +49,10 @@ async function planned(db: Library, ids: Set<string>) {
 }
 type CardChange =
   | Partial<
-      Pick<AccountRecord, "type" | "name" | "themeToken" | "last4" | "archived">
+      Pick<
+        AccountRecord,
+        "type" | "name" | "themeToken" | "last4" | "archived" | "cardFinish"
+      >
     >
   | "default"
   | "up"
@@ -232,15 +247,25 @@ export async function applyCardArt(
   // A reset can leave the same empty image. Keep its revision outside backups.
   const key = "cardArt:" + accountId;
   const snapshot = () =>
-    Promise.all([db.cardArt.get(accountId), db.marketChecks.get(key)]);
-  const [original, receipt] = await db.transaction(
+    Promise.all([
+      db.cardArt.get(accountId),
+      db.marketChecks.get(key),
+      db.accounts.get(accountId),
+    ]);
+  const [original, receipt, originalCard] = await db.transaction(
     "r",
+    db.accounts,
     db.cardArt,
     db.marketChecks,
     snapshot,
   );
   if (!valid()) return;
-  const image = source && (await encodeCardArt(source));
+  let cardFinish: CardFinishConfig | undefined;
+  const image =
+    source &&
+    (await encodeCardArt(source, (value) => {
+      cardFinish = value;
+    }));
   await db.transaction(
     "rw",
     db.accounts,
@@ -248,15 +273,17 @@ export async function applyCardArt(
     db.marketChecks,
     async () => {
       await available(db, accountId);
-      const [previous, currentReceipt] = await snapshot();
+      const [previous, currentReceipt, currentCard] = await snapshot();
       if (!valid()) return;
       if (
+        !sameFinish(originalCard?.cardFinish, currentCard?.cardFinish) ||
         original?.image !== previous?.image ||
         receipt?.token !== currentReceipt?.token
       )
         throw Error("卡面已更新，请重新打开");
+      await db.accounts.update(accountId, { cardFinish });
       if (image) await db.cardArt.put({ accountId, image });
-      else await db.setCardArt(accountId, null);
+      else await db.cardArt.delete(accountId);
       await db.marketChecks.put({
         key,
         token: crypto.randomUUID(),

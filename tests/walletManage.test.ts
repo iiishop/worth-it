@@ -1,3 +1,5 @@
+import { presets } from "../src/graphics/cardMaterialPreset";
+import { itemSchema, sameItem } from "../src/domain/model";
 import "fake-indexeddb/auto";
 import { it, expect, beforeEach, afterEach, vi } from "vitest";
 import { Library } from "../src/data/library";
@@ -249,4 +251,33 @@ it("excludes card art receipts from both v7 exports and clears them on restore",
   expect(JSON.parse(full).cardArt).toEqual([]);
   await db.importBackup(full);
   expect(await db.marketChecks.get(receipt!.key)).toBeUndefined();
+});
+
+it("round trips nested finishes, accepts identical clones and rejects stale changes", async () => {
+  const cardFinish = { ...presets.brushed_gilded };
+  await changeCard(db, card, { cardFinish });
+  const saved = { ...card, cardFinish };
+  await changeCard(db, structuredClone(saved), { name: "新卡" });
+  const row = itemSchema.parse({ ...item, cardFinish });
+  expect(sameItem(row, structuredClone(row))).toBe(true);
+  expect(
+    sameItem(row, { ...row, cardFinish: { ...cardFinish, gloss: 0 } }),
+  ).toBe(false);
+  expect(itemSchema.safeParse({ ...row, itemKind: "instant" }).success).toBe(
+    false,
+  );
+  await db.saveItem(row);
+  expect((await db.preferences()).cardMaterialEnabled).toBe(true);
+  await db.settings.update("app", { cardMaterialEnabled: false });
+  const full = await (await db.prepareFullBackup()).export(true);
+  await db.importBackup(full);
+  expect((await db.items.get(row.id))?.cardFinish).toEqual(cardFinish);
+  expect((await db.preferences()).cardMaterialEnabled).toBe(false);
+  const restored = (await db.accounts.get(card.id))!;
+  expect(restored.cardFinish).toEqual(cardFinish);
+  await changeCard(db, restored, { cardFinish: undefined });
+  await expect(changeCard(db, restored, { name: "过期" })).rejects.toThrow(
+    "资料已更新",
+  );
+  expect((await db.accounts.get(card.id))?.cardFinish).toBeUndefined();
 });

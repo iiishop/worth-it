@@ -572,6 +572,7 @@ it("upgrades the v4 IndexedDB schema and backfills only known sales once", async
       hapticsEnabled: false,
       baseCurrency: "CNY",
       investmentsEnabled: true,
+      cardMaterialEnabled: true,
     });
     expect(await upgraded.cashFlows.toArray()).toMatchObject([
       {
