@@ -371,46 +371,57 @@ it("allocates once in bucket order then down to individual sources", () => {
     at(0, JSON.parse(JSON.stringify({ ...fixed, items: items.reverse() }))),
   ).toEqual(result);
 });
-it("projects only events known at the observation date before calling the analyzer", () => {
+it("projects the formal pool at each date and leaves all refills on the last day unconsumed", () => {
+  const top = (n: number, sequence: number) => ({
+    id: n + "-" + sequence,
+    date: d(n),
+    sequence,
+    amount: 50000,
+    primaryAmountCents: 50000,
+    lockedRate: "1",
+    currency: "CNY" as const,
+  });
   const pool = {
     id: "x",
     ownerId: "self",
-    status: "active",
-    baseCurrency: "CNY",
+    name: "X",
+    categoryId: "c",
+    status: "active" as const,
+    currency: "CNY" as const,
+    baseCurrency: "CNY" as const,
     startDate: d(0),
-    topUps: [{ date: d(1) }, { date: d(8) }],
-    checkpoints: [{ date: d(9) }],
-  } as const;
-  const result = observePool(pool, d(7), (input) => {
-    expect(input.topUps).toHaveLength(1);
-    expect(input.checkpoints).toHaveLength(0);
-    return { overall: null, mode: "pending", needsReview: false };
+    topUps: [top(8, 1), top(1, 0), top(8, 0)],
+    checkpoints: [
+      {
+        id: "c",
+        date: d(9),
+        sequence: 0,
+        balance: 90000,
+        primaryAmountCents: 90000,
+      },
+    ],
+  };
+  expect(observePool(pool, d(0))).toMatchObject({
+    through: d(0),
+    mode: "pending",
   });
-  expect(result.through).toBe(d(1));
-  expect(pool.topUps).toHaveLength(2);
-  expect(
-    observePool(pool, d(10), () => ({
-      mode: "checkpoint",
-      overall: { primaryConsumed: 5, days: 9 },
-      needsReview: false,
-    })).through,
-  ).toBe(d(9));
-  expect(
-    observePool(pool, d(8), () => ({
-      mode: "closed",
-      overall: { primaryConsumed: 5, days: 7 },
-      needsReview: false,
-    })).startDate,
-  ).toBe(d(1));
-  expect(
-    observePool(pool, d(0), () => ({
-      mode: "pending",
-      overall: null,
-      needsReview: false,
-    })).through,
-  ).toBe(d(0));
+  expect(observePool(pool, d(7))).toMatchObject({
+    through: d(1),
+    mode: "pending",
+  });
+  expect(observePool(pool, d(8))).toMatchObject({
+    startDate: d(1),
+    through: d(8),
+    mode: "closed",
+    overall: { primaryConsumed: 50000, days: 7 },
+  });
+  expect(observePool(pool, d(10))).toMatchObject({
+    through: d(9),
+    mode: "checkpoint",
+    overall: { primaryConsumed: 60000, days: 9 },
+  });
+  expect(pool.topUps.map((r) => r.sequence)).toEqual([1, 0, 0]);
 });
-
 it("ages a single estimate out of each window and separates missing coverage from zero", () => {
   const items = [item("only", 0, 9000)];
   const daily = (n: number) => at(n, { items }).buckets.instant;
@@ -1086,4 +1097,58 @@ it("refuses to force-merge different brands, incompatible or missing specs, cros
     ],
     "pkgConflict",
   );
+});
+
+it("uses the original personal share for a partial service refund after a base change", () => {
+  const rebased = cashFlowSchema.parse({
+    ...cash,
+    baseCurrency: "USD",
+    fxRateToBase: "1",
+    priorRates: { CNY: "6" },
+  });
+  const result = startupSummary(
+    { asOfDate: d(1), ownerScope: "all", baseCurrency: "USD" },
+    {
+      ...fixed,
+      items: [],
+      flows: [rebased],
+      postings: [postingSchema.parse({ ...paid, refund: 15000 })],
+    },
+  );
+  expect(result.buckets.fixed.rawMinor).toBeCloseTo(2500 / 30);
+});
+
+it("rejects incompatible measured sizes and brand conflicts even across explicit reorders", () => {
+  const history = bottle("h", 0, {
+    status: "finished",
+    finishedDate: d(29),
+    skuSpec: "500 ml",
+    storeName: "甲旗舰店",
+  });
+  for (const patch of [
+    { skuSpec: "1 L" },
+    { skuSpec: "16 oz" },
+    { storeName: "乙旗舰店" },
+    { skuSpec: "500 ml 袋装", quantity: "1瓶" },
+  ]) {
+    const next = bottle("n", 30, {
+      skuSpec: "500 ml",
+      storeName: "甲旗舰店",
+      reorderedFrom: "h",
+      ...patch,
+    });
+    expect(
+      at(30, { items: [history, next] }).buckets.consumable.sources[0],
+    ).toMatchObject({ reason: "estimated_30d", sampleIds: [] });
+  }
+});
+it("isolates an unrepresentable lock without discarding other usable sources", () => {
+  const items = [
+    item("x", 0, 100, { currency: "USD", fxRateToBase: "9999999999999999" }),
+    item("valid", 0, 100),
+  ];
+  expect(at(0, { items }).buckets.instant).toMatchObject({
+    rawMinor: 100,
+    gaps: [{ id: "x", reason: "invalid_lock" }],
+  });
 });

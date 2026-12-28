@@ -1,3 +1,4 @@
+import { analyzePool, type BurnPool } from "./burnPool";
 import type { ItemRecord } from "./model";
 import { daysBetween, plusDays } from "./civil";
 import type { CostSource, CostGap, StartupQuery } from "./startupCost";
@@ -392,8 +393,24 @@ export function consumableUsage(
 
   return active.map(({ row, from, profile }): UsageSource => {
     const matched = new Map<string, Sample>();
-    for (const s of explicitGroups.get(find(row.item.id)) ?? [])
+    // A reorder can survive a renamed title, but not contradict concrete
+    // specifications. Check endpoints even when stock bridges the chain.
+    for (const s of explicitGroups.get(find(row.item.id)) ?? []) {
+      const prior = s.profile;
+      if (
+        profile.packagingConflict ||
+        prior.packagingConflict ||
+        !sameMeasures(profile.measures, prior.measures) ||
+        (profile.brandHint &&
+          prior.brandHint &&
+          profile.brandHint !== prior.brandHint) ||
+        (profile.packaging &&
+          prior.packaging &&
+          profile.packaging !== prior.packaging)
+      )
+        continue;
       matched.set(s.id, s);
+    }
 
     const gKey = groupKey(profile);
     const canMatchByIdentity =
@@ -497,44 +514,35 @@ export function poolUsage(
   return sources;
 }
 
-// Inject DEA-924's analyzePool until the storage branch lands. No event
-// aggregation here: only the analyzer decides which cycles are closed.
-type PoolHeader = Pick<
-  PoolObservation,
-  "id" | "ownerId" | "status" | "baseCurrency" | "startDate"
->;
-type PoolEvent = { date: string };
-export function observePool<
-  T extends PoolHeader & {
-    topUps: readonly PoolEvent[];
-    checkpoints: readonly PoolEvent[];
-  },
->(
-  pool: T,
-  asOfDate: string,
-  analyze: (
-    input: T,
-  ) => Pick<PoolObservation, "mode" | "overall" | "needsReview">,
-): PoolObservation {
-  const visible = (event: PoolEvent) => event.date <= asOfDate;
-  const topUps = pool.topUps.filter(visible),
-    checkpoints = pool.checkpoints.filter(visible);
-  const { mode, overall, needsReview } = analyze({
-    ...pool,
-    topUps,
-    checkpoints,
-  });
-  const dates = (mode === "checkpoint" ? checkpoints : topUps)
-    .map((r) => r.date)
-    .sort();
+// A refill closes previous days only. If the latest date contains several
+// refills, keep one boundary event so today's other funding cannot look
+// like consumption. Explicit checkpoints always retain the full sequence.
+export function observePool(pool: BurnPool, asOfDate: string): PoolObservation {
+  const checkpoints = pool.checkpoints.filter((r) => r.date <= asOfDate);
+  const topUps = pool.topUps
+    .filter((r) => r.date <= asOfDate)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.sequence - b.sequence);
+  const last = topUps.at(-1);
+  const through = checkpoints.length
+    ? checkpoints
+        .map((r) => r.date)
+        .sort()
+        .at(-1)!
+    : (last?.date ?? pool.startDate);
+  const firstOnLastDay = topUps.findIndex((r) => r.date === through);
+  const input =
+    checkpoints.length || firstOnLastDay <= 0
+      ? pool
+      : { ...pool, topUps: topUps.slice(0, firstOnLastDay + 1) };
+  const { mode, overall, needsReview } = analyzePool(input, asOfDate);
   return {
     id: pool.id,
     ownerId: pool.ownerId,
     status: pool.status,
     baseCurrency: pool.baseCurrency,
-    startDate: mode === "closed" ? dates[0] : pool.startDate,
+    startDate: mode === "closed" ? topUps[0].date : pool.startDate,
     asOfDate,
-    through: dates.at(-1) ?? pool.startDate,
+    through,
     mode,
     overall,
     needsReview,
