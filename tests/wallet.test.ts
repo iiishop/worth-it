@@ -23,9 +23,9 @@ beforeEach(async () => {
 afterEach(async () => {
   await db.delete();
 });
-it("exports v7 and restores old snapshots without replay", async () => {
+it("exports v8 and restores old snapshots without replay", async () => {
   const raw = JSON.parse(await db.exportBackup());
-  expect(raw.version).toBe(7);
+  expect(raw.version).toBe(8);
   const { items, categories, settings, owners, exportedAt } = raw;
   for (const version of [1, 2, 3]) {
     await db.createAccount(card, "CNY", 200);
@@ -490,7 +490,7 @@ it("books the implicit fee only once, keeps principal and adjustments out of the
   expect((await db.potBalances.get(a.id))?.balanceCents).toBe(500000);
 });
 it("upgrades a v6 engine and restores its linked ledger without replay", async () => {
-  const { accounts, pots, potBalances, transfers, adjustments, ...v6 } =
+  const { accounts, pots, potBalances, transfers, adjustments, pools, ...v6 } =
     JSON.parse(await db.exportBackup());
   v6.version = 6;
   v6.engine.containsSalary = true;
@@ -662,7 +662,7 @@ it.each([
 );
 
 it("keeps a v6 manual ID editable even when the matching transfer exists", async () => {
-  const { accounts, pots, potBalances, transfers, adjustments, ...v6 } =
+  const { accounts, pots, potBalances, transfers, adjustments, pools, ...v6 } =
     JSON.parse(await db.exportBackup());
   const id = "wallet-fee:legacy";
   v6.version = 6;

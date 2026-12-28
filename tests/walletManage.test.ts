@@ -238,13 +238,13 @@ it.each(["replace then reset", "repeat empty reset", "explicit retry"])(
   },
 );
 
-it("excludes card art receipts from both v7 exports and clears them on restore", async () => {
+it("excludes card art receipts from both v8 exports and clears them on restore", async () => {
   await apply(db, null);
   const receipt = await db.marketChecks.get("cardArt:" + card.id);
   expect(receipt?.token).toBeTruthy();
   const full = await (await db.prepareFullBackup()).export(true);
   for (const json of [await db.exportBackup(), full]) {
-    expect(JSON.parse(json)).toMatchObject({ version: 7 });
+    expect(JSON.parse(json)).toMatchObject({ version: 8 });
     expect(json).not.toContain("marketChecks");
     expect(json).not.toContain(receipt!.token);
   }

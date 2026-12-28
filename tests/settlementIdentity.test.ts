@@ -233,7 +233,7 @@ it("keeps v5 manual salaries and rejects a reserved ID even for a disabled rule"
   await db.initialize();
   const snapshot = JSON.parse(await db.exportBackup());
   const row = { ...manual("salary-note"), category: "salary" };
-  const { accounts, pots, potBalances, transfers, adjustments, ...old } =
+  const { accounts, pots, potBalances, transfers, adjustments, pools, ...old } =
     snapshot;
   const legacy = { ...old, version: 5, cashFlows: [row] };
   delete legacy.engine;

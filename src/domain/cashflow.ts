@@ -53,6 +53,7 @@ export const cashFlowSchema = z
       ...fields,
       direction: z.literal("non_living_outflow"),
       feeForTransferId: id.optional(),
+      poolId: id.optional(),
       category: z.enum([
         "investment_loss",
         "transfer_out",

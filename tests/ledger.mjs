@@ -202,39 +202,51 @@ try {
         potBalances,
         transfers,
         adjustments,
+        pools,
         engine,
         ...v5
       } = original;
       const { cashFlows, holdings, netWorthSnapshots, fxCache, ...old } = v5;
-      for (const version of [1, 2, 3, 4, 5, 6, 7]) {
+      for (const version of [1, 2, 3, 4, 5, 6, 7, 8]) {
         const snapshot =
           version === 5
             ? { ...v5, version }
-            : version === 7
+            : version === 8
               ? original
-              : version === 6
-                ? { ...v5, engine, version }
-                : version === 4
-                  ? {
-                      ...old,
-                      version,
-                      items: old.items.map(
-                        ({ currency, baseCurrency, fxRateToBase, ...row }) =>
-                          row,
-                      ),
-                    }
-                  : {
-                      version,
-                      settings,
-                      categories,
-                      exportedAt: version > 1 ? exportedAt : undefined,
-                      owners: version === 3 ? owners : undefined,
-                      items: [
-                        version === 3
-                          ? { ...legacy, ownerId: "partner", tags: ["纪念"] }
-                          : legacy,
-                      ],
-                    };
+              : version === 7
+                ? {
+                    ...v5,
+                    engine,
+                    accounts,
+                    pots,
+                    potBalances,
+                    transfers,
+                    adjustments,
+                    version,
+                  }
+                : version === 6
+                  ? { ...v5, engine, version }
+                  : version === 4
+                    ? {
+                        ...old,
+                        version,
+                        items: old.items.map(
+                          ({ currency, baseCurrency, fxRateToBase, ...row }) =>
+                            row,
+                        ),
+                      }
+                    : {
+                        version,
+                        settings,
+                        categories,
+                        exportedAt: version > 1 ? exportedAt : undefined,
+                        owners: version === 3 ? owners : undefined,
+                        items: [
+                          version === 3
+                            ? { ...legacy, ownerId: "partner", tags: ["纪念"] }
+                            : legacy,
+                        ],
+                      };
         await page.locator(".preferences input[type=file]").setInputFiles({
           name: "same.json",
           mimeType: "application/json",
@@ -244,7 +256,7 @@ try {
         await reveal(page);
         await page.locator(".sheet").waitFor({ state: "detached" });
         const restored = await backup();
-        assert.equal(restored.version, 7);
+        assert.equal(restored.version, 8);
         if (version >= 4) assert.deepEqual(restored.items, original.items);
         else {
           assert.equal(restored.items[0].itemKind, "durable");

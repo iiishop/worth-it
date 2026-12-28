@@ -1,3 +1,5 @@
+import { burnPoolSchema, type BurnPool } from "../domain/burnPool";
+import { checkPools, fundingLedger, poolFlow } from "./poolLedger";
 import { fallback } from "../services/fxRates";
 import {
   UnavailableBalance,
@@ -179,6 +181,18 @@ const backup = z
         .array(z.strictObject({ accountId: z.string(), image: z.string() }))
         .optional(),
     }),
+    z.strictObject({
+      ...modernFields,
+      ...financeFields,
+      ...walletFields,
+      version: z.literal(8),
+      pools: z.array(burnPoolSchema),
+      engine: engineSchema,
+      items: z.array(itemSchema),
+      cardArt: z
+        .array(z.strictObject({ accountId: z.string(), image: z.string() }))
+        .optional(),
+    }),
   ])
   .transform((snapshot) =>
     "owners" in snapshot ? snapshot : { ...snapshot, owners: defaultOwners },
@@ -251,15 +265,18 @@ function salaryMatches(cash: CashFlowRecord[], planned: CashFlowRecord[]) {
 }
 function checkedBackup(input: unknown, mode: "export" | "restore") {
   const data = backup.parse(input);
+  if (data.version === 8) checkPools(data);
+  else if (data.cashFlows.some(poolFlow))
+    throw Error("旧版备份不能包含额度池流水");
   const slots = new Map(
-    data.version === 7 ? data.potBalances.map((b) => [b.id, b.currency]) : [],
+    "accounts" in data ? data.potBalances.map((b) => [b.id, b.currency]) : [],
   );
   function verify(rows: { potBalanceId?: string; currency?: Currency }[]) {
     for (const r of rows)
       if (r.potBalanceId && slots.get(r.potBalanceId) !== (r.currency ?? "CNY"))
         throw Error("账户引用或币种无效");
   }
-  if (data.version === 7) {
+  if ("accounts" in data) {
     validateWallet(data, data.items);
     const fees = new Map<string, CashFlowRecord>();
     for (const f of data.cashFlows) {
@@ -361,6 +378,74 @@ export class Library extends Wallet {
   declare charges: Table<RecurringChargeRecord, string>;
   declare profiles: Table<PayrollProfile, string>;
   declare payRuns: Table<PayRun, string>;
+  declare pools: Table<BurnPool, string>;
+  savePool(input: BurnPool, expected?: BurnPool) {
+    return this.writePool(burnPoolSchema.parse(input), expected);
+  }
+  removePool(expected: BurnPool) {
+    return this.writePool(undefined, expected);
+  }
+  private writePool(next: BurnPool | undefined, expected?: BurnPool) {
+    return this.transaction(
+      "rw",
+      [
+        this.pools,
+        this.categories,
+        this.owners,
+        this.settings,
+        this.cashFlows,
+        ...this.balanceTables,
+      ],
+      async () => {
+        const id = next?.id ?? expected!.id;
+        const stored = await this.pools.get(id);
+        const old = stored && burnPoolSchema.parse(stored);
+        if (
+          next &&
+          (!(await this.categories.get(next.categoryId)) ||
+            !(await this.owners.get(next.ownerId)) ||
+            next.baseCurrency !== (await this.preferences()).baseCurrency)
+        )
+          throw Error("额度池引用或主币种无效");
+        const derive = fundingLedger(
+          await this.pots.toArray(),
+          await this.potBalances.toArray(),
+        );
+        const after = next ? derive(next) : [];
+        if (next) next = burnPoolSchema.parse(next);
+        if (JSON.stringify(old) === JSON.stringify(next)) return old;
+        if (
+          JSON.stringify(old) !==
+          JSON.stringify(expected && burnPoolSchema.parse(expected))
+        )
+          throw Error("额度池已变化，请重新核对");
+        const before = old ? derive(old) : [];
+        const previous = await this.cashFlows.bulkGet(before.map((f) => f.id));
+        const history = new Map<string, Rates | undefined>();
+        before.forEach((f, i) => {
+          const actual = previous[i];
+          if (
+            !actual ||
+            JSON.stringify({
+              ...cashFlowSchema.parse(actual),
+              priorRates: undefined,
+            }) !== JSON.stringify(f)
+          )
+            throw Error("充值流水已变化");
+          if (actual.currency === next?.currency)
+            history.set(f.id, actual.priorRates);
+        });
+        await this.applyFlows(before, after);
+        await this.cashFlows.bulkDelete(before.map((f) => f.id));
+        await this.cashFlows.bulkAdd(
+          after.map((f) => ({ ...f, priorRates: history.get(f.id) })),
+        );
+        if (next) await this.pools.put(next);
+        else await this.pools.delete(id);
+        return next;
+      },
+    );
+  }
   declare postings: Table<Posting, string>;
   declare owners: Table<OwnerRecord, string>;
   declare categoryAffinity: CategoryTable;
@@ -368,6 +453,7 @@ export class Library extends Wallet {
   get itemWriteTables() {
     return [
       this.items,
+      this.pools,
       this.owners,
       this.categories,
       ...this.balanceTables,
@@ -461,6 +547,7 @@ export class Library extends Wallet {
       transfers: "id,fromId,toId",
       adjustments: "id,potBalanceId",
     });
+    this.version(8).stores({ pools: "id,ownerId,categoryId" });
     this.on("populate", (tx) => tx.table("owners").bulkAdd(defaultOwners));
   }
   listOwners() {
@@ -490,10 +577,7 @@ export class Library extends Wallet {
   async moveToSelfAndRemoveOwner(id: string) {
     await this.transaction(
       "rw",
-      this.owners,
-      this.items,
-      this.cashFlows,
-      this.charges,
+      [this.owners, this.items, this.cashFlows, this.charges, this.pools],
       async () => {
         if (id === "self" || !(await this.owners.get("self")))
           throw Error("不可删除默认归属");
@@ -506,6 +590,10 @@ export class Library extends Wallet {
           .equals(id)
           .modify({ ownerId: "self" });
         await this.charges
+          .where("ownerId")
+          .equals(id)
+          .modify({ ownerId: "self" });
+        await this.pools
           .where("ownerId")
           .equals(id)
           .modify({ ownerId: "self" });
@@ -551,13 +639,20 @@ export class Library extends Wallet {
       "rw",
       Dexie.currentTransaction
         ? [this.settings]
-        : [this.settings, this.items, this.cashFlows, this.netWorthSnapshots],
+        : [
+            this.settings,
+            this.pools,
+            this.items,
+            this.cashFlows,
+            this.netWorthSnapshots,
+          ],
       async () => {
         const old = await this.preferences();
         const next = settingsSchema.parse({ ...old, ...value });
         if (
           next.baseCurrency !== old.baseCurrency &&
-          ((await this.items.count()) ||
+          ((await this.pools.count()) ||
+            (await this.items.count()) ||
             (await this.cashFlows.count()) ||
             (await this.netWorthSnapshots.count()))
         )
@@ -639,7 +734,12 @@ export class Library extends Wallet {
     return this.transaction("rw", this.flowTables, async () => {
       const old = await this.cashFlows.get(id);
       if (!old) return;
-      if (feeSource(old) || isAutomatic(old) || id.startsWith("resale:"))
+      if (
+        poolFlow(old) ||
+        feeSource(old) ||
+        isAutomatic(old) ||
+        id.startsWith("resale:")
+      )
         throw Error("请通过原记录撤销");
       await this.applyFlow(old);
       await this.cashFlows.delete(id);
@@ -707,9 +807,10 @@ export class Library extends Wallet {
       const row = cashFlowSchema.parse(withBase(value, baseCurrency));
       const old = await this.cashFlows.get(row.id);
       if (
+        poolFlow(row) ||
         feeSource(row) ||
         isAutomatic(row) ||
-        (old && (feeSource(old) || isAutomatic(old)))
+        (old && (poolFlow(old) || feeSource(old) || isAutomatic(old)))
       )
         throw Error("自动流水需通过对应计划修改");
       if (row.id.startsWith("resale:")) throw Error("请编辑卖出物品");
@@ -830,12 +931,17 @@ export class Library extends Wallet {
         );
         await updateCategories(this.categoryAffinity, before, []);
         await items.modify({ categoryId: "other" });
+        await this.pools
+          .where("categoryId")
+          .equals(id)
+          .modify({ categoryId: "other" });
         await this.charges
           .where("categoryId")
           .equals(id)
           .modify({ categoryId: "other" });
       } else if (
         (await items.first()) ||
+        (await this.pools.where("categoryId").equals(id).first()) ||
         (await this.charges.where("categoryId").equals(id).first())
       ) {
         throw new Error("分类仍有物品");
@@ -994,7 +1100,7 @@ export class Library extends Wallet {
   }
   async prepareFullBackup() {
     const data = await this.backupSnapshot(true, true);
-    if (data.version !== 7) throw Error("备份版本无效");
+    if (data.version !== 8) throw Error("备份版本无效");
     const names = new Map(data.accounts.map((a) => [a.id, a.name]));
     return {
       images: data.cardArt!.map(({ accountId }) => ({
@@ -1045,7 +1151,15 @@ export class Library extends Wallet {
             ? []
             : await this.netWorthSnapshots.toArray(),
           fxCache: await this.fxCache.toArray(),
-          version: 7,
+          version: 8,
+          pools: (await this.pools.toArray()).map((pool) => {
+            if (redact)
+              for (const row of pool.topUps) {
+                delete row.accountId;
+                delete row.potId;
+              }
+            return pool;
+          }),
           ...wallet,
           ...(includeArt && { cardArt: await this.cardArt.toArray() }),
           engine: {
@@ -1081,6 +1195,7 @@ export class Library extends Wallet {
       redacted: "engine" in snapshot && snapshot.engine.redacted,
       itemCount: snapshot.items.length,
       cashFlowCount: snapshot.cashFlows.length,
+      poolCount: snapshot.version === 8 ? snapshot.pools.length : 0,
       chargeCount: "engine" in snapshot ? snapshot.engine.charges.length : 0,
       holdingCount: snapshot.holdings.length,
       ownerCount: snapshot.owners.length,
@@ -1091,7 +1206,7 @@ export class Library extends Wallet {
   async importBackup(json: string) {
     const snapshot = parseBackup(json);
     const art: CardArt[] = [];
-    if (snapshot.version === 7)
+    if ("accounts" in snapshot)
       for (const { accountId, image } of snapshot.cardArt ?? []) {
         try {
           const card = snapshot.accounts.find((row) => row.id === accountId);
@@ -1113,7 +1228,9 @@ export class Library extends Wallet {
     // Let any write error escape the transaction so IndexedDB aborts all clears.
     await this.transaction("rw", this.tables, async () => {
       await this.categoryAffinity.clear();
-      await this.restoreWallet(snapshot.version === 7 ? snapshot : undefined);
+      await this.pools.clear();
+      if (snapshot.version === 8) await this.pools.bulkAdd(snapshot.pools);
+      await this.restoreWallet("accounts" in snapshot ? snapshot : undefined);
       await this.cardArt.clear();
       await this.cardArt.bulkAdd(art);
       await this.marketChecks.clear();

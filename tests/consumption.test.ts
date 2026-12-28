@@ -63,6 +63,7 @@ it("imports v3 and rejects corrupt v4 without changing stored rows", async () =>
     potBalances,
     transfers,
     adjustments,
+    pools,
     engine,
     cashFlows,
     holdings,
@@ -122,7 +123,7 @@ it("freezes once and serializes competing reorders across connections", async ()
     expect(await db.items.count()).toBe(2);
     await db.saveItem(meal);
     const json = await db.exportBackup();
-    expect(JSON.parse(json).version).toBe(7);
+    expect(JSON.parse(json).version).toBe(8);
     await db.removeItem(meal.id);
     await db.importBackup(json);
     expect(await db.items.get(meal.id)).toEqual(meal);
@@ -345,6 +346,7 @@ it("keeps received gifts distinct from legacy free purchases across edits and ba
     potBalances,
     transfers,
     adjustments,
+    pools,
     engine,
     cashFlows,
     holdings,
@@ -465,7 +467,7 @@ it("migrates a populated v3 custom category and rebuilds both caches on repeated
     .add({ key: "category:custom", tag: "摄影", count: 1 });
   old.close();
   await db.initialize();
-  expect(db.verno).toBe(7);
+  expect(db.verno).toBe(8);
   expect(await db.items.get(item.id)).toMatchObject({
     ...row,
     itemKind: "durable",
@@ -478,6 +480,7 @@ it("migrates a populated v3 custom category and rebuilds both caches on repeated
     potBalances,
     transfers,
     adjustments,
+    pools,
     engine,
     cashFlows,
     holdings,
