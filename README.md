@@ -17,6 +17,12 @@
 > 一副 ¥320 的耳机，陪你走过 400 天，最后卖了 ¥120。<br>
 > **这 400 天的音乐，每天花了 ¥0.50。**
 
+## v1.7.1 · 自选视觉服务
+
+已移除本地 OCR。在「设置 → 视觉服务」填写服务地址、模型和 API 密钥。点「发送并识别」后，整张图片会压缩并发送到所选服务，可能产生费用。请先遮挡敏感信息，保存前核对金额、日期和商品图。
+
+手动记账和换卡面仍可离线使用。卡面在本机裁切保存，无需 API，也不再自动检查敏感文字。
+
 ## v1.7.0 · 闲置的日子怎么算？
 
 在好物详情点「转不常用」，或选起始日、补录过去的时段。双曲对数让每天计入的时间逐渐减少，快速指数衰减更快，完全暂停则不计入。保存前可以比较有效天数、日均和目标，保存后可撤销。恢复常用当天就计满一天。
@@ -124,6 +130,12 @@ cd android
 
 **What did a year of daily use really cost?** WorthIt is a local-first Android inventory built with React, TypeScript, Motion and Capacitor. Track purchases, subtract resale proceeds, and compare daily costs. The library total sums exact daily fractions before rounding once. Tap a spending category or a month to see the actual items behind it.
 
+### New in v1.7.1
+
+On-device OCR has been removed. Enter your provider URL, model and API key under Settings → Vision service. Confirming recognition sends the entire compressed image to that provider. Fees may apply. Mask sensitive details first and check the amount, date and product crop before saving.
+
+Manual entry and card art changes still work offline. Card art is cropped and saved locally without an API call or automatic checks for sensitive text.
+
 ### New in v1.7.0
 
 Open a durable item and mark it as rarely used, starting today or on an earlier date. Choose logarithmic decay, faster exponential decay or a full pause. Preview the affected dates and daily cost, then save or undo. A pause from January 10 to 12 leaves January 13 on its original curve. Resuming regular use counts a full day immediately.
@@ -162,7 +174,7 @@ Keep durable assets, consumable batches and daily expenses separate. Received gi
 
 The ledger combines active durable costs, overlapping batch costs and everyday spending per observed day. Select a segment to inspect its sources. Daily and monthly bars show actual outflows. Export v8 backups and restore v1–v8. Only a confirmed full backup includes wallet artwork. With salary records present, redaction also excludes wallet accounts and their bindings. A redacted export omits salary data, related flows and net worth snapshots. Keep full plain-text backups private.
 
-### Local recognition and themes
+### Vision service and themes
 
 In Settings, enter the base URL (including the version path, e.g. `https://example.com/v1`), model and API key of an OpenAI-compatible vision service. The key is stored unencrypted on this device and excluded from backups. Use HTTPS. Android allows plain HTTP only for loopback and the emulator host at `10.0.2.2`. Web previews also require CORS.
 
