@@ -148,9 +148,7 @@ try {
     await tap("下一步", "保存工资方案");
     await page.getByText("工资方案已保存").waitFor();
     await page.locator(".payChart").click({ position: { x: 80, y: 60 } });
-    await page
-      .locator(".payPage .paySection")
-      .evaluate((el) => el.scrollIntoView());
+    await breakdown.evaluate((el) => el.scrollIntoView());
     await shot("curve");
     await page.getByText("年终奖怎么计税", { exact: true }).click();
     await page.getByText(/单计全年税额/).waitFor();

@@ -75,7 +75,7 @@ export function CardMaterialCanvas({
     function sync() {
       release?.();
       release = undefined;
-      if (media.matches) return;
+      if (media.matches || document.hidden) return;
       const canvas = document.createElement("canvas");
       canvas.style.cssText =
         "position:absolute;inset:0;width:100%;height:100%;visibility:hidden";
@@ -86,7 +86,8 @@ export function CardMaterialCanvas({
         stop = undefined;
         layer.style.visibility = draw ? "hidden" : "visible";
         canvas.style.visibility = draw ? "visible" : "hidden";
-        if (draw) stop = startTiltSensor(root, draw, media);
+        if (draw)
+          stop = startTiltSensor(root.closest("button") ?? root, draw, media);
       });
       release = () => {
         stop?.();
@@ -100,8 +101,10 @@ export function CardMaterialCanvas({
       if (active) {
         sync();
         media.addEventListener("change", sync);
+        document.addEventListener("visibilitychange", sync);
       } else {
         media.removeEventListener("change", sync);
+        document.removeEventListener("visibilitychange", sync);
         release?.();
         release = undefined;
       }

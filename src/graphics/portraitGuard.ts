@@ -150,7 +150,11 @@ export function protectFinish(
   portraitDetected: boolean,
 ) {
   const finish = parseFinish(value);
-  if (portraitDetected || finish.preset === "spot_uv_matte")
+  if (
+    portraitDetected ||
+    finish.portraitProtected ||
+    finish.preset === "spot_uv_matte"
+  )
     finish.normalStrength = 0;
   return finish;
 }

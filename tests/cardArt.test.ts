@@ -164,3 +164,23 @@ it("keeps payment values on their baseline and excludes unrelated tails", async 
     ),
   ).toEqual([slot.id]);
 });
+
+it("requires labels even on text-bearing images and preserves portrait protection across restore", async () => {
+  const scan = vi
+    .spyOn(native, "recognizeText")
+    .mockResolvedValue({
+      ...safe,
+      imageLabels: [{ label: "Portrait", confidence: 0.91 }],
+    });
+  await db.setCardArt(bank.id, file);
+  expect(scan).toHaveBeenCalledWith(
+    expect.objectContaining({ includeLabels: true, requireLabels: true }),
+  );
+  const full = await (await db.prepareFullBackup()).export(true);
+  expect(full).not.toContain("Portrait");
+  await db.importBackup(full);
+  expect((await db.accounts.get(bank.id))?.cardFinish).toMatchObject({
+    portraitProtected: true,
+    normalStrength: 0,
+  });
+});

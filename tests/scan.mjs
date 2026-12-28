@@ -104,6 +104,7 @@ try {
             "peekScreenshot",
             "acknowledgeScreenshot",
             "recognizeText",
+            "imageLabels",
             "capturePhoto",
             "impact",
             "notification",
@@ -182,6 +183,8 @@ try {
             if (opts.id === "cold") sessionStorage.coldAcknowledged = "1";
             queue.shift();
           }
+          if (method === "imageLabels")
+            return { imageLabels: [{ label: "Portrait", confidence: 0.96 }] };
           if (method === "recognizeText") window.ocrSource = opts.dataUrl;
           if (method === "recognizeText")
             return new Promise((resolve) =>
@@ -355,6 +358,9 @@ try {
       assert.equal(row.skuSpec, spec);
       assert.equal(row.purchasePrice, multi ? 1700 : cents);
       assert.ok(row.imageDataUrl === image);
+      assert.equal(row.cardFinish.portraitProtected, true);
+      assert.equal(row.cardFinish.normalStrength, 0);
+      assert(!JSON.stringify(row).includes("Portrait"));
       await page.locator(".card").click();
       await page.getByText(spec, { exact: true }).waitFor();
       assert.deepEqual(errors, []);

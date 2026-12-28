@@ -1,3 +1,4 @@
+import { cardFinishSchema } from "../graphics/cardMaterialPreset";
 import { z } from "zod";
 import { currency, decimal } from "./currency";
 export { currency, decimal, type Currency } from "./currency";
@@ -22,6 +23,7 @@ export const accountSchema = z.strictObject({
     .string()
     .regex(/^\d{1,4}$/)
     .optional(),
+  cardFinish: cardFinishSchema.optional(),
   themeToken: safe.min(1),
   isDefault: z.boolean(),
   archived: z.boolean(),

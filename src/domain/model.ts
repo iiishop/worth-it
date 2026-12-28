@@ -1,3 +1,4 @@
+import { cardFinishSchema, sameFinish } from "../graphics/cardMaterialPreset";
 import {
   resaleLock,
   decimal,
@@ -79,6 +80,7 @@ const common = {
   currentPriceUpdatedAt: z.int().nonnegative().optional(),
   priceHistory: z.array(pricePointSchema).max(123).optional(),
   lastPriceAutoCheckAt: z.iso.datetime({ offset: true }).optional(),
+  cardFinish: cardFinishSchema.optional(),
   imageDataUrl: z
     .union([
       url,
@@ -128,6 +130,7 @@ export const itemSchema = z
   ])
   .refine(
     (i) =>
+      (i.itemKind === "durable" || !i.cardFinish) &&
       validLock(i) &&
       (i.status !== "sold" ||
         (i.resalePrice === undefined
@@ -164,6 +167,7 @@ export const settingsSchema = z.strictObject({
   themeMode: z.enum(["dark", "light", "system"]).catch("dark").default("dark"),
   baseCurrency: currency.default("CNY"),
   investmentsEnabled: z.boolean().default(true),
+  cardMaterialEnabled: z.boolean().default(true),
   hapticsEnabled: z.boolean(),
   currencySymbol: text,
   downloadLanes: z.literal(downloadLanes).default(16),
@@ -197,11 +201,13 @@ export function sameItem(a?: ItemRecord, b?: ItemRecord) {
   )
     return false;
   return Object.keys({ ...a, ...b }).every((key) =>
-    key === "priceHistory"
-      ? true
-      : key === "tags" || key === "priorRates" || key === "priorResaleRates"
-        ? JSON.stringify(Reflect.get(a, key)) ===
-          JSON.stringify(Reflect.get(b, key))
-        : Reflect.get(a, key) === Reflect.get(b, key),
+    key === "cardFinish"
+      ? sameFinish(a.cardFinish, b.cardFinish)
+      : key === "priceHistory"
+        ? true
+        : key === "tags" || key === "priorRates" || key === "priorResaleRates"
+          ? JSON.stringify(Reflect.get(a, key)) ===
+            JSON.stringify(Reflect.get(b, key))
+          : Reflect.get(a, key) === Reflect.get(b, key),
   );
 }

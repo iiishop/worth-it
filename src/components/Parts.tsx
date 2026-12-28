@@ -70,6 +70,7 @@ export function Mark({ id, size = 16 }: { id: string; size?: number }) {
   return <Icon aria-hidden color={color} size={size} />;
 }
 export function Cover({
+  children,
   category,
   image,
   preview = false,
@@ -79,6 +80,7 @@ export function Cover({
   image?: string;
   preview?: boolean;
   anchor?: string;
+  children?: React.ReactNode;
 }) {
   const quiet = useQuiet();
   const [failed, setFailed] = useState("");
@@ -90,6 +92,7 @@ export function Cover({
       className="cover"
       data-anchor={anchor}
       style={{
+        position: children ? "relative" : undefined,
         background: has
           ? "var(--slot)"
           : "color-mix(in srgb, " + color + " 12%, var(--card))",
@@ -121,6 +124,7 @@ export function Cover({
       ) : (
         <Mark id={category} size={40} />
       )}
+      {has && children}
       {preview && image && !has && <small>图片不可用</small>}
     </motion.span>
   );

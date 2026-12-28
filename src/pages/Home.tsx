@@ -1,3 +1,4 @@
+import { suggestFinish } from "../graphics/materialImage";
 import { WalletPage, WalletRoute } from "./WalletPage";
 import { UnavailableBalance } from "../data/wallet";
 import { paymentSlots, type Slot } from "../components/AccountPicker";
@@ -34,7 +35,7 @@ import {
 } from "react";
 import { liveQuery } from "dexie";
 import { AnimatePresence, MotionConfig } from "motion/react";
-import { ChartPie, LayoutGrid, Settings } from "lucide-react";
+import { WalletCards, ChartPie, LayoutGrid, Settings } from "lucide-react";
 import { Finance, Today } from "./pay/Today";
 import { Tickets } from "./pay/Tickets";
 import { writePlan } from "./pay/tickets";
@@ -241,6 +242,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   }, []);
   const privacy = usePrivacyState(stored?.profile);
   const [wallet, openWallet] = useState(false);
+  const [addingAccount, setAddingAccount] = useState(false);
   const walletOrigin = useRef<HTMLElement | null>(null);
   function showWallet() {
     walletOrigin.current = document.activeElement as HTMLElement;
@@ -249,6 +251,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   }
   function closeWallet() {
     openWallet(false);
+    setAddingAccount(false);
     requestAnimationFrame(() => walletOrigin.current?.focus({ preventScroll: true }));
   }
   useBack(closeWallet, wallet && privacy.masked);
@@ -731,7 +734,18 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   }
   function save(row: ItemRecord, rect: DOMRect) {
     return transact(
-      () => commit(library, draft?.base, row),
+      async () => {
+        const image = row.imageDataUrl;
+        if (
+          row.itemKind === "durable" &&
+          image?.startsWith("data:") &&
+          image !== draft?.base?.imageDataUrl
+        ) {
+          const cardFinish = await suggestFinish(image);
+          return commit(library, draft?.base, { ...row, cardFinish });
+        }
+        return commit(library, draft?.base, row);
+      },
       (saved) => {
         if (draft?.base && saved) applyEdit(saved);
         protect(rect);
@@ -1242,7 +1256,11 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                   </div>
                 )}
                 <PrivateSurface key={"wallet-" + privacy.generation}>
-                  <WalletPage close={closeWallet} />
+                  <WalletPage
+                    close={closeWallet}
+                    adding={addingAccount}
+                    materialEnabled={data.settings.cardMaterialEnabled}
+                  />
                 </PrivateSurface>
               </>
             )}
@@ -1254,6 +1272,14 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                 <AnimatePresence>
                   {creating && (
                     <CreateMenu
+                      extra={{
+                        label: "添加账户",
+                        icon: WalletCards,
+                        open: () => {
+                          setAddingAccount(true);
+                          showWallet();
+                        },
+                      }}
                       key={session}
                       data={data}
                       today={dayShanghai}
@@ -1331,6 +1357,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                 <AnimatePresence>
                   {item && (
                     <Detail
+                      materialEnabled={!draft && data.settings.cardMaterialEnabled}
                       source={
                         tab !== "物品"
                           ? "stats"

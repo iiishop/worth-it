@@ -1094,7 +1094,18 @@ export class Library extends Wallet {
     if (snapshot.version === 7)
       for (const { accountId, image } of snapshot.cardArt ?? []) {
         try {
-          art.push({ accountId, image: await encodeCardArt(image) });
+          const card = snapshot.accounts.find((row) => row.id === accountId);
+          const crop = await encodeCardArt(image, (auto) => {
+            if (!card) return;
+            if (!card.cardFinish) card.cardFinish = auto;
+            else if (auto.portraitProtected)
+              card.cardFinish = {
+                ...card.cardFinish,
+                portraitProtected: true,
+                normalStrength: 0,
+              };
+          });
+          art.push({ accountId, image: crop });
         } catch {
           continue;
         }

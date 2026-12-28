@@ -414,7 +414,7 @@ export function Preferences({
         <header>
           <h1>设置</h1>
           <EyeButton />
-          <small className="versionSeal">记物 · 1.4.0</small>
+          <small className="versionSeal">记物 · 1.5.0</small>
         </header>
         <div className="stack preferences">
           <PayLink />
@@ -535,6 +535,28 @@ export function Preferences({
                 试震一下
               </button>
             </div>
+            <button
+              className="between feedbackToggle"
+              role="switch"
+              aria-label="卡面工艺"
+              aria-checked={settings.cardMaterialEnabled}
+              onClick={() =>
+                preference({
+                  cardMaterialEnabled: !settings.cardMaterialEnabled,
+                })
+              }
+            >
+              卡面工艺
+              <span className="toggle">
+                <motion.span
+                  transition={controlSpring}
+                  animate={{ x: settings.cardMaterialEnabled ? 22 : 0 }}
+                />
+              </span>
+            </button>
+            <small>
+              关闭后，卡包与好物详情使用原始封面，保留每张卡的设置。
+            </small>
             <b>货币符号</b>
             <small>
               仅自定义人民币 CNY 的显示符号 · {settings.currencySymbol}128.00

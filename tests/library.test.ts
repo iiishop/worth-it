@@ -26,6 +26,7 @@ it("seeds once, persists edits and protects category references across connectio
   expect(await db.preferences()).toEqual({
     baseCurrency: "CNY",
     investmentsEnabled: true,
+    cardMaterialEnabled: true,
     currencySymbol: "¥",
     hapticsEnabled: true,
     downloadLanes: 16,
@@ -291,6 +292,7 @@ it("upgrades legacy preferences and all three backup formats without losing upda
     ...legacy,
     baseCurrency: "CNY" as const,
     investmentsEnabled: true,
+    cardMaterialEnabled: true,
     downloadLanes: 16,
     themeMode: "dark",
   });
@@ -322,6 +324,7 @@ it("upgrades legacy preferences and all three backup formats without losing upda
     ...legacy,
     baseCurrency: "CNY" as const,
     investmentsEnabled: true,
+    cardMaterialEnabled: true,
     downloadLanes: 4 as const,
     themeMode: "system" as const,
     ignoredUpdateVersion: "1.2.0",
