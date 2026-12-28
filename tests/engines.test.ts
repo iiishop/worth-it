@@ -35,7 +35,7 @@ const fx = () => ({
   date: "2024-01-31",
   manual: false,
 });
-it("backfills once across connections, restart and v8 restore, preserving skipped and locked periods", async () => {
+it("backfills once across connections, restart and v9 restore, preserving skipped and locked periods", async () => {
   const a = new Library("posting"),
     b = new Library("posting");
   await a.initialize();
@@ -55,7 +55,7 @@ it("backfills once across connections, restart and v8 restore, preserving skippe
   const full = await a.exportBackup(true);
   const redacted = await a.exportBackup();
   expect(redacted).not.toContain("secret");
-  expect(JSON.parse(full).version).toBe(8);
+  expect(JSON.parse(full).version).toBe(9);
   await a.importBackup(redacted);
   expect(await a.postings.count()).toBe(3);
   await a.importBackup(full);

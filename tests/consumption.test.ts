@@ -123,7 +123,7 @@ it("freezes once and serializes competing reorders across connections", async ()
     expect(await db.items.count()).toBe(2);
     await db.saveItem(meal);
     const json = await db.exportBackup();
-    expect(JSON.parse(json).version).toBe(8);
+    expect(JSON.parse(json).version).toBe(9);
     await db.removeItem(meal.id);
     await db.importBackup(json);
     expect(await db.items.get(meal.id)).toEqual(meal);
@@ -467,7 +467,7 @@ it("migrates a populated v3 custom category and rebuilds both caches on repeated
     .add({ key: "category:custom", tag: "摄影", count: 1 });
   old.close();
   await db.initialize();
-  expect(db.verno).toBe(8);
+  expect(db.verno).toBe(9);
   expect(await db.items.get(item.id)).toMatchObject({
     ...row,
     itemKind: "durable",

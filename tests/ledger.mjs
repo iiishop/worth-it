@@ -207,12 +207,12 @@ try {
         ...v5
       } = original;
       const { cashFlows, holdings, netWorthSnapshots, fxCache, ...old } = v5;
-      for (const version of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      for (const version of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
         const snapshot =
           version === 5
             ? { ...v5, version }
-            : version === 8
-              ? original
+            : version >= 8
+              ? { ...original, version }
               : version === 7
                 ? {
                     ...v5,
@@ -256,7 +256,7 @@ try {
         await reveal(page);
         await page.locator(".sheet").waitFor({ state: "detached" });
         const restored = await backup();
-        assert.equal(restored.version, 8);
+        assert.equal(restored.version, 9);
         if (version >= 4) assert.deepEqual(restored.items, original.items);
         else {
           assert.equal(restored.items[0].itemKind, "durable");

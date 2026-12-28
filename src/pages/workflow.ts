@@ -481,6 +481,7 @@ export function validate(
     purchaseDate: d.date,
     purchasePrice: price ?? 0,
     sourceUrl: durable ? d.url || undefined : undefined,
+    infrequentPeriods: durable ? d.base?.infrequentPeriods : undefined,
     cardFinish:
       durable && d.image === d.base?.imageDataUrl
         ? d.base?.cardFinish

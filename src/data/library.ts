@@ -36,6 +36,7 @@ import {
   consistentEngine,
   salaryFlow,
 } from "./finance";
+import { boundedPeriods } from "../domain/infrequentWeight";
 import { localDay } from "../domain/cost";
 import {
   categoryAffinitySchema,
@@ -185,7 +186,7 @@ const backup = z
       ...modernFields,
       ...financeFields,
       ...walletFields,
-      version: z.literal(8),
+      version: z.literal([8, 9]),
       pools: z.array(burnPoolSchema),
       engine: engineSchema,
       items: z.array(itemSchema),
@@ -265,7 +266,12 @@ function salaryMatches(cash: CashFlowRecord[], planned: CashFlowRecord[]) {
 }
 function checkedBackup(input: unknown, mode: "export" | "restore") {
   const data = backup.parse(input);
-  if (data.version === 8) checkPools(data);
+  if (
+    data.version !== 9 &&
+    data.items.some((i) => i.infrequentPeriods !== undefined)
+  )
+    throw Error("旧版备份不能包含不常用时段");
+  if ("pools" in data) checkPools(data);
   else if (data.cashFlows.some(poolFlow))
     throw Error("旧版备份不能包含额度池流水");
   const slots = new Map(
@@ -548,6 +554,9 @@ export class Library extends Wallet {
       adjustments: "id,potBalanceId",
     });
     this.version(8).stores({ pools: "id,ownerId,categoryId" });
+    // Optional history lives on items. Keep legacy rows byte-for-byte intact
+    // and prevent older strict readers from opening an upgraded database.
+    this.version(9).stores({});
     this.on("populate", (tx) => tx.table("owners").bulkAdd(defaultOwners));
   }
   listOwners() {
@@ -969,6 +978,14 @@ export class Library extends Wallet {
     return this.transaction("rw", this.itemWriteTables, async () => {
       const { baseCurrency } = await this.preferences();
       const row = itemSchema.parse(withBase(value, baseCurrency));
+      if (row.status === "active" && row.infrequentPeriods) {
+        row.infrequentPeriods = boundedPeriods(
+          row.infrequentPeriods,
+          row.purchaseDate,
+          localDay(new Date()),
+          false,
+        );
+      }
       if (!(await this.categories.get(row.categoryId)))
         throw new Error("分类不存在");
       if (!(await this.owners.get(row.ownerId))) throw Error("归属不存在");
@@ -1100,7 +1117,7 @@ export class Library extends Wallet {
   }
   async prepareFullBackup() {
     const data = await this.backupSnapshot(true, true);
-    if (data.version !== 8) throw Error("备份版本无效");
+    if (data.version !== 9) throw Error("备份版本无效");
     const names = new Map(data.accounts.map((a) => [a.id, a.name]));
     return {
       images: data.cardArt!.map(({ accountId }) => ({
@@ -1151,7 +1168,7 @@ export class Library extends Wallet {
             ? []
             : await this.netWorthSnapshots.toArray(),
           fxCache: await this.fxCache.toArray(),
-          version: 8,
+          version: 9,
           pools: (await this.pools.toArray()).map((pool) => {
             if (redact)
               for (const row of pool.topUps) {
@@ -1195,7 +1212,7 @@ export class Library extends Wallet {
       redacted: "engine" in snapshot && snapshot.engine.redacted,
       itemCount: snapshot.items.length,
       cashFlowCount: snapshot.cashFlows.length,
-      poolCount: snapshot.version === 8 ? snapshot.pools.length : 0,
+      poolCount: "pools" in snapshot ? snapshot.pools.length : 0,
       chargeCount: "engine" in snapshot ? snapshot.engine.charges.length : 0,
       holdingCount: snapshot.holdings.length,
       ownerCount: snapshot.owners.length,
@@ -1229,7 +1246,7 @@ export class Library extends Wallet {
     await this.transaction("rw", this.tables, async () => {
       await this.categoryAffinity.clear();
       await this.pools.clear();
-      if (snapshot.version === 8) await this.pools.bulkAdd(snapshot.pools);
+      if ("pools" in snapshot) await this.pools.bulkAdd(snapshot.pools);
       await this.restoreWallet("accounts" in snapshot ? snapshot : undefined);
       await this.cardArt.clear();
       await this.cardArt.bulkAdd(art);

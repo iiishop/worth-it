@@ -21,6 +21,7 @@ export default defineConfig({
         "src/components/PriceTrendChart.tsx",
         "src/domain/accounts.ts",
         "src/domain/cost.ts",
+        "src/domain/infrequentWeight.ts",
         "src/domain/itemKind.ts",
         "src/services/payment.ts",
         "src/services/appUpdater.ts",

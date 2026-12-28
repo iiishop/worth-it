@@ -87,7 +87,7 @@ it("reverses a single period once, keeps service, and round-trips v6 on cold sta
   expect(cashFlowSummary([], rows, second, last).netCents).toBe(0);
   const json = await db.exportBackup();
   const bad = JSON.parse(json);
-  expect(bad.version).toBe(8);
+  expect(bad.version).toBe(9);
   const mirror = bad.cashFlows.find(
     (f: { reversalOf?: string }) => f.reversalOf === key(second),
   );

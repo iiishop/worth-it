@@ -1,3 +1,5 @@
+import { infrequentPeriods, boundedPeriods } from "./infrequentWeight";
+import { day } from "./civil";
 import { cardFinishSchema, sameFinish } from "../graphics/cardMaterialPreset";
 import {
   resaleLock,
@@ -13,7 +15,7 @@ const url = z.url({ protocol: /^https?$/ }).refine((value) => {
   const u = new URL(value);
   return !u.username && !u.password;
 });
-export const day = z.iso.date();
+export { day };
 export function normalizeTags(tags: readonly string[]) {
   const clean = tags.map((tag) => tag.replace(/^[\s#＃]+/u, "").trim());
   return [...new Set(clean.filter(Boolean))].slice(0, 10);
@@ -80,6 +82,7 @@ const common = {
   currentPriceUpdatedAt: z.int().nonnegative().optional(),
   priceHistory: z.array(pricePointSchema).max(123).optional(),
   lastPriceAutoCheckAt: z.iso.datetime({ offset: true }).optional(),
+  infrequentPeriods: infrequentPeriods.optional(),
   cardFinish: cardFinishSchema.optional(),
   imageDataUrl: z
     .union([
@@ -130,7 +133,7 @@ export const itemSchema = z
   ])
   .refine(
     (i) =>
-      (i.itemKind === "durable" || !i.cardFinish) &&
+      (i.itemKind === "durable" || (!i.cardFinish && !i.infrequentPeriods)) &&
       validLock(i) &&
       (i.status !== "sold" ||
         (i.resalePrice === undefined
@@ -151,7 +154,24 @@ export const itemSchema = z
       (i.currentPriceUpdatedAt === undefined || i.currentPrice !== undefined) &&
       (i.status !== "sold" || i.soldDate >= i.purchaseDate) &&
       (i.status !== "retired" || i.retiredDate >= i.purchaseDate),
-  );
+  )
+  .transform((i) => {
+    if (i.infrequentPeriods) {
+      const end =
+        i.status === "sold"
+          ? i.soldDate
+          : i.status === "retired"
+            ? i.retiredDate
+            : undefined;
+      i.infrequentPeriods = boundedPeriods(
+        i.infrequentPeriods,
+        i.purchaseDate,
+        end ?? "9999-12-31",
+        !!end,
+      );
+    }
+    return i;
+  });
 export const categorySchema = z.strictObject({
   id: text,
   name: text,
@@ -185,6 +205,23 @@ export function isDurable(item: ItemRecord & { itemKind?: string }) {
 
 export function sameItem(a?: ItemRecord, b?: ItemRecord) {
   if (!a || !b) return a === b;
+  // Preview fragments may have a different insertion order than Dexie rows.
+  const history = a.infrequentPeriods;
+  if (
+    history?.length !== b.infrequentPeriods?.length ||
+    history?.some((p, index) => {
+      const other = b.infrequentPeriods![index];
+      return (
+        p.id !== other.id ||
+        p.startDate !== other.startDate ||
+        p.endDate !== other.endDate ||
+        p.curveStartDate !== other.curveStartDate ||
+        p.mode !== other.mode ||
+        p.scaleDays !== other.scaleDays
+      );
+    })
+  )
+    return false;
   const left = a.priceHistory,
     right = b.priceHistory;
   if (
@@ -203,7 +240,7 @@ export function sameItem(a?: ItemRecord, b?: ItemRecord) {
   return Object.keys({ ...a, ...b }).every((key) =>
     key === "cardFinish"
       ? sameFinish(a.cardFinish, b.cardFinish)
-      : key === "priceHistory"
+      : key === "priceHistory" || key === "infrequentPeriods"
         ? true
         : key === "tags" || key === "priorRates" || key === "priorResaleRates"
           ? JSON.stringify(Reflect.get(a, key)) ===

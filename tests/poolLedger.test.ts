@@ -58,9 +58,11 @@ it("debits 100 once, consumes 7, and never replays the debit on restore", async 
   expect(await openingCost(db, date)).toBe(700);
   expect(await db.items.count()).toBe(0);
   const raw = JSON.parse(await db.exportBackup());
-  expect(raw.version).toBe(8);
+  expect(raw.version).toBe(9);
   expect(raw.cashFlows).toHaveLength(1);
   expect(raw.potBalances[0].balanceCents).toBe(10000);
+  await db.importBackup(JSON.stringify({ ...raw, version: 8 }));
+  expect(await db.pools.get(row.id)).toEqual(row);
   await db.importBackup(JSON.stringify(raw));
   db.close();
   await db.open();
@@ -215,7 +217,7 @@ it("respects owner, date and tag filters for the same dashboard snapshot", () =>
   expect(cost("other", "")).toBe(10);
   expect(cost("", "coffee")).toBe(10);
 });
-it("rejects inconsistent payment references and corrupted v8 pairs before clearing", async () => {
+it("rejects inconsistent payment references and corrupted v9 pairs before clearing", async () => {
   const slot = await db.createAccount(card, "CNY", 20000);
   await expect(
     db.savePool({

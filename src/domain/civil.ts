@@ -1,4 +1,5 @@
-import { day } from "./model";
+import { z } from "zod";
+export const day = z.iso.date();
 function shanghaiStamp(now: number) {
   return new Date(now + 28800000).toISOString();
 }
