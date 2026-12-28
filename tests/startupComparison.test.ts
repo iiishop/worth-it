@@ -143,7 +143,10 @@ it("distinguishes missing history, changed coverage, gaps and actual zero", () =
   const s = snapshot({ items: [zero, item("p", 1, { ownerId: "p" })] });
   expect(compare(s).rows).toEqual([]);
   expect(startupComparison({ ...query, ownerScope: "all" }, s)).toMatchObject({
-    state: "unavailable",
+    state: "ready",
+    scope: "partial",
+    displayMinor: 0,
+    rows: [],
     gaps: expect.arrayContaining([
       expect.objectContaining({ reason: "coverage_changed", ownerId: "p" }),
     ]),
@@ -232,21 +235,37 @@ it("separates 30 and 90 day exits from a recording break", () => {
     reasons: ["exit_90"],
     rawMinor: -1,
   });
-  expect(
-    startupComparison(
-      query,
-      snapshot({
-        items: items.filter(
+  const broken = startupComparison(
+    query,
+    snapshot({
+      items: [
+        item("pc", -365),
+        ...items.filter(
           (i) => i.purchaseDate <= day(0) || i.purchaseDate >= day(18),
         ),
+      ],
+    }),
+  );
+  if (broken.state !== "ready") throw Error("recording break hid the computer");
+  expect(broken.rows.find((r) => r.id === "purchase:pc")?.reasons).toEqual([
+    "decay",
+  ]);
+  // A gap cannot make an in-window purchase appear to age past day 90.
+  const retained = broken.after.buckets.instant.sources.some(
+    (s) => s.id === "0",
+  );
+  if (retained)
+    expect(broken.rows.find((r) => r.id === "0")?.reasons).toContain("exit_30");
+  else {
+    expect(broken.rows.some((r) => r.id === "0")).toBe(false);
+    expect(broken.gaps).toContainEqual(
+      expect.objectContaining({
+        id: "0",
+        reason: "coverage_changed",
+        date: day(30),
       }),
-    ),
-  ).toMatchObject({
-    state: "unavailable",
-    gaps: expect.arrayContaining([
-      expect.objectContaining({ reason: "coverage_changed" }),
-    ]),
-  });
+    );
+  }
 });
 it("keeps completed cycle samples separate from the active source", () => {
   const bottle = (id: string, n: number, end?: number) =>
@@ -310,7 +329,8 @@ it("requires dated pool projections and never replays a later archive as earlier
     pools: [{ ...current, status: "archived" }],
   });
   expect(startupComparison(query, s)).toMatchObject({
-    state: "unavailable",
+    state: "ready",
+    scope: "partial",
     gaps: expect.arrayContaining([
       expect.objectContaining({
         reason: "missing_pool_observation",
@@ -319,15 +339,33 @@ it("requires dated pool projections and never replays a later archive as earlier
     ]),
   });
 });
-it("does not compare a partial first week against a full window", () => {
+it("compares the actual first week and a first estimate alongside a missing source", () => {
   const items = Array.from({ length: 36 }, (_, n) =>
     item(String(n), n - 5, { itemKind: "instant" }),
   );
-  expect(startupComparison(query, snapshot({ items }))).toMatchObject({
-    state: "unavailable",
-    gaps: expect.arrayContaining([
-      expect.objectContaining({ reason: "coverage_changed" }),
+  const result = compare({ items });
+  expect(result.before.buckets.instant.sources[0].days30).toBe(6);
+  expect(result.rows.find((r) => r.id === "0")?.reasons).toEqual([
+    "exit_30",
+    "window_span",
+  ]);
+  const bottle = item("bottle", -5, { itemKind: "consumable" });
+  const refund = cashFlowSchema.parse({
+    ...lock,
+    id: "credit",
+    category: "refund",
+    direction: "income",
+    date: day(20),
+    amountCents: 3000,
+    linkedItemId: "bottle",
+  });
+  const estimate = compare({ items: [bottle], flows: [refund] });
+  expect(estimate).toMatchObject({
+    scope: "full",
+    estimates: expect.arrayContaining([
+      expect.objectContaining({ id: "bottle", reason: "no_cycle" }),
     ]),
+    rows: [{ id: "bottle", displayMinor: -100, reasons: ["refund"] }],
   });
 });
 it("reconciles the two displayed endpoints when rounding the change alone would lose a cent", () => {
@@ -362,4 +400,126 @@ it("rebuilds a backfilled computer's curve, full return and undo from dated fact
   expect(returned.rows[0].rawMinor).toBeCloseTo(-daily, 9);
   expect(returned.after.buckets.durable.state).toBe("known_zero");
   expect(compare({ items, flows: [] })).toEqual(original);
+});
+it("excludes both sides of an unmeasured pool, restoring scope on correction and undo", () => {
+  const items = [item("pc", -365), item("new", 20, { purchasePrice: 16000 })];
+  const baseline = compare({ items });
+  const pool = {
+    id: "wallet",
+    ownerId: "self",
+    status: "active",
+    baseCurrency: "CNY",
+    startDate: day(-60),
+    asOfDate: day(0),
+    through: day(0),
+    needsReview: false,
+    mode: "checkpoint",
+    overall: { primaryConsumed: 5030, days: 60 },
+  } as const;
+  const pending = {
+    ...pool,
+    asOfDate: day(30),
+    through: day(30),
+    mode: "pending",
+    overall: null,
+  } as const;
+  const current = {
+    ...pending,
+    mode: "checkpoint",
+    overall: { primaryConsumed: 12000, days: 90 },
+  } as const;
+  const partial = startupComparison(
+    query,
+    snapshot({ items, pools: [pending, pool] }),
+  );
+  expect(partial).toMatchObject({
+    state: "ready",
+    scope: "partial",
+    displayMinor: baseline.displayMinor,
+    rows: baseline.rows,
+    comparable: {
+      beforeMinor: baseline.before.displayMinor,
+      afterMinor: baseline.after.displayMinor,
+    },
+    gaps: expect.arrayContaining([
+      expect.objectContaining({
+        id: "wallet",
+        reason: "pending_pool",
+        date: day(30),
+      }),
+    ]),
+  });
+  if (partial.state !== "ready") throw Error("missing comparable rows");
+  expect(partial.rows).toEqual(baseline.rows);
+  expect(partial.increaseMinor + partial.decreaseMinor).toBe(
+    partial.displayMinor,
+  );
+  expect(
+    partial.rows.find((r) => r.before?.id === "purchase:pc"),
+  ).toMatchObject({
+    reasons: ["decay"],
+    before: { itemId: "pc" },
+    after: { itemId: "pc" },
+  });
+  const complete = compare({ items, pools: [pool, current] });
+  expect(complete).toMatchObject({ scope: "full", gaps: [] });
+  expect(complete.displayMinor).not.toBe(partial.displayMinor);
+  expect(complete.rows.find((r) => r.id === "pool:wallet")?.reasons).toEqual([
+    "pool_update",
+  ]);
+  expect(
+    startupComparison(query, snapshot({ items, pools: [pending, pool] })),
+  ).toEqual(partial);
+  for (const pools of [
+    [pending],
+    [pool],
+    [current],
+    [{ ...pending, asOfDate: day(0), through: day(0) }, current],
+  ]) {
+    const unknown = startupComparison(query, snapshot({ pools }));
+    expect(unknown.state).toBe("unavailable");
+    expect(unknown).not.toHaveProperty("displayMinor");
+  }
+  // A closed pool reports the cycle start. A pending earlier observation
+  // still cannot be treated as zero just because that cycle started later.
+  const earlier = { ...pending, asOfDate: day(0), through: day(0) };
+  const closed = { ...current, mode: "closed", startDate: day(5) } as const;
+  expect(
+    startupComparison(query, snapshot({ items, pools: [earlier, closed] })),
+  ).toMatchObject({
+    scope: "partial",
+    rows: baseline.rows,
+    displayMinor: baseline.displayMinor,
+  });
+  const first = { ...pending, startDate: day(5) };
+  expect(
+    startupComparison(query, snapshot({ items: [items[0]], pools: [first] })),
+  ).toMatchObject({
+    state: "ready",
+    scope: "partial",
+    rows: [{ id: "purchase:pc", reasons: ["decay"] }],
+    gaps: [{ id: "wallet", reason: "pending_pool" }],
+  });
+});
+it("does not count a first owner's records, a missing sale price or an unknown first window as zero", () => {
+  const items = [
+    item("pc", -365, { status: "sold", soldDate: day(10) }),
+    item("first", 1, { ownerId: "p" }),
+    item("lunch", 30, { itemKind: "instant" }),
+  ];
+  const result = startupComparison(
+    { ...query, ownerScope: "all" },
+    snapshot({ items }),
+  );
+  expect(result).toMatchObject({
+    state: "ready",
+    scope: "partial",
+    rows: [{ id: "purchase:pc", reasons: ["decay"] }],
+    gaps: expect.arrayContaining([
+      expect.objectContaining({ reason: "unknown_sale" }),
+      expect.objectContaining({ id: "first", ownerId: "p" }),
+      expect.objectContaining({ id: "lunch" }),
+    ]),
+  });
+  expect(startupComparison(query, snapshot({})).state).toBe("unavailable");
 });

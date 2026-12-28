@@ -2,6 +2,7 @@ import { daysBetween, plusDays } from "./civil";
 import {
   alignMinor,
   sumMinor,
+  roundMinor,
   type StartupKind,
   type StartupQuery,
 } from "./startupCost";
@@ -15,6 +16,7 @@ type Gap = {
   ownerId?: string;
   reason: string;
   id?: string;
+  source?: Source;
 };
 type Reason =
   | "purchase"
@@ -38,72 +40,60 @@ type Change = {
   reasons: Reason[];
   rawMinor: number;
 };
-const kinds = ["durable", "fixed", "instant", "consumable"] as const;
+const kinds = ["durable", "consumable", "fixed", "instant"] as const;
 
-function coverage(
-  before: Summary,
-  after: Summary,
-  s: StartupSnapshot,
-  gaps: Gap[],
-) {
+// Sources and warnings can coexist. Keep the summary's evidence intact for
+// navigation, but never use a bucket-wide availability flag to drop its peers.
+function evidence(before: Summary, after: Summary, missing: Gap[]) {
+  const gaps = [...missing],
+    estimates: Gap[] = [];
   for (const summary of [before, after]) {
     const date = summary.query.asOfDate;
     if (kinds.every((k) => summary.buckets[k].state === "no_records"))
       gaps.push({ date, reason: "no_records" });
     for (const kind of kinds) {
-      for (const gap of summary.buckets[kind].gaps)
-        gaps.push({ ...gap, kind, date });
-    }
-  }
-  if (gaps.length) return gaps;
-  const date = before.query.asOfDate;
-  for (const kind of kinds) {
-    const prior = before.buckets[kind],
-      current = after.buckets[kind];
-    if (prior.state === "no_records" && current.state !== "no_records") {
-      gaps.push({ kind, date, reason: "coverage_changed" });
-      continue;
-    }
-    // A new owner or a restarted recording segment changes what the totals cover.
-    const owners = new Set(prior.sources.map((s) => s.ownerId));
-    // Expired services and completed stock can establish known zero without active sources.
-    if (kind === "fixed") {
-      const rules = new Map(s.charges.map((c) => [c.id, c.ownerId]));
-      for (const p of s.postings)
-        if (p.kind === "charge" && p.date <= date) {
-          const owner = rules.get(p.sourceId);
-          if (owner) owners.add(owner);
-        }
-    }
-    if (kind === "consumable") {
-      const mirrors = new Set(s.mirrorItemIds);
-      for (const item of s.items)
-        if (
-          item.itemKind === kind &&
-          item.purchaseDate <= date &&
-          !mirrors.has(item.id)
-        )
-          owners.add(item.ownerId);
-    }
-    // Require a full short window at baseline; the longer window may still be growing.
-    if (kind === "instant")
-      for (const source of before.buckets.instant.sources)
-        if (source.days30 < 30) owners.delete(source.ownerId);
-    const checked = new Set<string>();
-    for (const source of current.sources) {
-      const { ownerId } = source;
-      if (checked.has(ownerId)) continue;
-      checked.add(ownerId);
-      if (
-        !owners.has(ownerId) ||
-        ("days90" in source && source.interval.from > date)
-      ) {
-        gaps.push({ kind, date, ownerId, reason: "coverage_changed" });
+      for (const gap of summary.buckets[kind].gaps) {
+        const warning =
+          gap.reason === "no_cycle" ||
+          gap.reason === "isolated" ||
+          gap.reason === "recording_gap";
+        (warning ? estimates : gaps).push({ ...gap, kind, date });
       }
     }
   }
-  return gaps;
+  return { gaps, estimates };
 }
+
+function isPool(source: Source) {
+  return "openingBasis" in source && source.openingBasis === "pool";
+}
+
+function history(before: Summary, s: StartupSnapshot) {
+  const date = before.query.asOfDate;
+  const owners = new Set<string>();
+  for (const kind of kinds)
+    for (const row of before.buckets[kind].sources) owners.add(row.ownerId);
+  // Completed stock and expired service periods can prove zero without
+  // contributing an active row.
+  const mirrors = new Set(s.mirrorItemIds);
+  for (const item of s.items)
+    if (
+      item.itemKind === "consumable" &&
+      item.purchaseDate <= date &&
+      item.baseCurrency === before.query.baseCurrency &&
+      !mirrors.has(item.id)
+    )
+      owners.add(item.ownerId);
+  const rules = new Map(s.charges.map((c) => [c.id, c.ownerId]));
+  const conflicts = new Set(before.buckets.fixed.gaps.map((g) => g.id));
+  for (const p of s.postings)
+    if (p.kind === "charge" && p.date <= date && !conflicts.has(p.periodKey)) {
+      const owner = rules.get(p.sourceId);
+      if (owner) owners.add(owner);
+    }
+  return owners;
+}
+
 function refundIds(s: Source) {
   return "refundIds" in s ? s.refundIds : s.refunds.map((r) => r.id);
 }
@@ -149,7 +139,47 @@ function explain(
   return reasons;
 }
 
-function changes(before: Summary, after: Summary, snapshot: StartupSnapshot) {
+// Excluded rows must not capture a rounding cent from a comparable row.
+// Reallocate on copies, leaving the two full card summaries untouched.
+function alignSubset(summary: Summary, selected: Set<Source>) {
+  const groups = kinds.map((kind) => {
+    const sources: Source[] = summary.buckets[kind].sources.filter((s) =>
+      selected.has(s),
+    );
+    return { sources, rawMinor: sumMinor(sources) };
+  });
+  const total = roundMinor(sumMinor(groups));
+  const aligned = new Map<Source, Source>();
+  for (const group of alignMinor(groups, total)) {
+    alignMinor(group.sources, group.displayMinor).forEach((s, i) =>
+      aligned.set(group.sources[i], s),
+    );
+  }
+  return { total, aligned };
+}
+
+function changes(
+  before: Summary,
+  after: Summary,
+  snapshot: StartupSnapshot,
+  gaps: Gap[],
+) {
+  const date = before.query.asOfDate;
+  const owners = history(before, snapshot);
+  const windows = new Set(before.buckets.instant.sources.map((r) => r.ownerId));
+  const selected = new Set<Source>();
+  const items = new Map(snapshot.items.map((i) => [i.id, i]));
+  const poolGaps = new Map(
+    gaps
+      .filter(
+        (g) =>
+          g.kind === "consumable" &&
+          ["pending_pool", "review_pool", "missing_pool_observation"].includes(
+            g.reason,
+          ),
+      )
+      .map((g) => [JSON.stringify([g.date, g.id]), g]),
+  );
   const received = new Set(
     snapshot.flows
       .filter(
@@ -160,30 +190,86 @@ function changes(before: Summary, after: Summary, snapshot: StartupSnapshot) {
       )
       .map((f) => f.id),
   );
+  const ended = new Set(
+    snapshot.adjustments
+      ?.filter(
+        (a) =>
+          a.serviceEnd &&
+          a.serviceEnd <= after.query.asOfDate &&
+          received.has(a.flowId),
+      )
+      .map((a) => a.periodKey),
+  );
+  // A one-sided contribution requires a dated start or exit. In particular
+  // an absent pool projection or a truncated window does not prove an exit.
+  function eligible(left: Source | undefined, right: Source | undefined) {
+    if (left && right) return true;
+    if (right) {
+      if (!owners.has(right.ownerId)) return false;
+      if ("purchaseDate" in right)
+        return windows.has(right.ownerId) && right.purchaseDate > date;
+      return right.interval.from > date;
+    }
+    if (!left || isPool(left)) return false;
+    if ("purchaseDate" in left)
+      return daysBetween(left.purchaseDate, after.query.asOfDate) >= 90;
+    if ("periodKey" in left)
+      return (
+        left.interval.to < after.query.asOfDate || ended.has(left.periodKey)
+      );
+    const item = items.get(left.id);
+    return (
+      item?.status === "finished" && item.finishedDate <= after.query.asOfDate
+    );
+  }
   const rows: Change[] = [];
   for (const kind of kinds) {
     const pairs = new Map<string, { before?: Source; after?: Source }>();
     for (const side of ["before", "after"] as const) {
       const summary = side === "before" ? before : after;
       for (const source of summary.buckets[kind].sources) {
-        const key = JSON.stringify([
-          source.ownerId,
-          source.id,
-          "openingBasis" in source && source.openingBasis === "pool",
-        ]);
+        const key = JSON.stringify([source.ownerId, source.id, isPool(source)]);
         const pair = pairs.get(key) ?? {};
         pair[side] = source;
         pairs.set(key, pair);
       }
     }
     for (const pair of pairs.values()) {
+      const source = pair.before ?? pair.after!;
+      const missingDate = pair.before ? after.query.asOfDate : date;
+      const id = isPool(source)
+        ? source.id.slice("pool:".length)
+        : "itemId" in source
+          ? source.itemId
+          : source.id;
+      // A cycle start cannot override an explicitly unmeasured pool.
+      if (isPool(source) && (!pair.before || !pair.after)) {
+        const existing = poolGaps.get(JSON.stringify([missingDate, id]));
+        if (existing) {
+          existing.source = source;
+          continue;
+        }
+      }
+      if (!eligible(pair.before, pair.after)) {
+        gaps.push({
+          kind,
+          id,
+          source,
+          date: missingDate,
+          ownerId: source.ownerId,
+          reason: "coverage_changed",
+        });
+        continue;
+      }
+      if (pair.before) selected.add(pair.before);
+      if (pair.after) selected.add(pair.after);
       const rawMinor =
         (pair.after?.rawMinor ?? 0) - (pair.before?.rawMinor ?? 0);
       if (!rawMinor) continue;
       rows.push({
         ...pair,
         kind,
-        id: (pair.before ?? pair.after!).id,
+        id: source.id,
         rawMinor,
         reasons: explain(
           kind,
@@ -195,7 +281,30 @@ function changes(before: Summary, after: Summary, snapshot: StartupSnapshot) {
       });
     }
   }
-  return rows;
+  // Include unchanged and known-zero rows in both rounding bases.
+  const knownZero = kinds.some(
+    (k) =>
+      before.buckets[k].state === "known_zero" &&
+      after.buckets[k].state === "known_zero" &&
+      !before.buckets[k].sources.length &&
+      !after.buckets[k].sources.length,
+  );
+  if (!selected.size && !knownZero) return;
+  const comparable = {
+    beforeMinor: before.displayMinor,
+    afterMinor: after.displayMinor,
+  };
+  if (gaps.length) {
+    const left = alignSubset(before, selected),
+      right = alignSubset(after, selected);
+    comparable.beforeMinor = left.total;
+    comparable.afterMinor = right.total;
+    for (const row of rows) {
+      if (row.before) row.before = left.aligned.get(row.before)!;
+      if (row.after) row.after = right.aligned.get(row.after)!;
+    }
+  }
+  return { rows, comparable };
 }
 
 // Round signed subtotals before allocating cents within each side. Subtracting
@@ -246,15 +355,21 @@ export function startupComparison(query: StartupQuery, s: StartupSnapshot) {
   };
   const before = replay(date),
     after = replay(query.asOfDate);
-  const gaps = coverage(before, after, s, missing);
-  if (gaps.length)
-    return { state: "unavailable" as const, before, after, gaps };
-  const displayMinor = after.displayMinor - before.displayMinor;
+  const { gaps, estimates } = evidence(before, after, missing);
+  const result = changes(before, after, s, gaps);
+  if (!result)
+    return { state: "unavailable" as const, before, after, gaps, estimates };
+  const { rows, comparable } = result;
+  const displayMinor = comparable.afterMinor - comparable.beforeMinor;
   return {
     state: "ready" as const,
+    scope: gaps.length ? ("partial" as const) : ("full" as const),
     before,
     after,
+    comparable,
+    gaps,
+    estimates,
     displayMinor,
-    ...reconcile(changes(before, after, s), displayMinor),
+    ...reconcile(rows, displayMinor),
   };
 }
