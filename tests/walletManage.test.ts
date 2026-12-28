@@ -1,7 +1,9 @@
 import "fake-indexeddb/auto";
-import { it, expect, beforeEach, afterEach } from "vitest";
+import { it, expect, beforeEach, afterEach, vi } from "vitest";
 import { Library } from "../src/data/library";
+import * as art from "../src/services/cardArt";
 import {
+  applyCardArt,
   checkedWalletWrite,
   changeCard,
   changePot,
@@ -182,4 +184,69 @@ it("rejects excessive daily interest for default, override and new slots", async
   expect(await db.pots.get(pot.id)).toEqual(pot);
   expect(await db.potBalances.get(row.id)).toEqual(row);
   expect(await db.potBalances.count()).toBe(3);
+});
+
+const apply = (session: Library, source: Blob | null) =>
+  applyCardArt(session, card.id, source, () => true);
+
+it.each(["replace then reset", "repeat empty reset", "explicit retry"])(
+  "rejects an upload overtaken in another session: %s",
+  async (scenario) => {
+    const peer = new Library(db.name);
+    let signal!: () => void;
+    const started = new Promise<void>((resolve) => {
+      signal = resolve;
+    });
+    let release!: (image: string) => void;
+    const delayed = new Promise<string>((resolve) => {
+      release = resolve;
+    });
+    const encode = vi
+      .spyOn(art, "encodeCardArt")
+      .mockImplementationOnce(() => {
+        signal();
+        return delayed;
+      })
+      .mockResolvedValueOnce("peer")
+      .mockResolvedValueOnce("retry");
+    try {
+      if (scenario === "repeat empty reset") await apply(peer, null);
+      const source = new Blob(["upload"]);
+      const pending = apply(db, source);
+      await started;
+      if (scenario !== "repeat empty reset")
+        await apply(peer, new Blob(["peer"]));
+      if (scenario !== "explicit retry") await apply(peer, null);
+      release("stale");
+      await expect(pending).rejects.toThrow("卡面已更新，请重新打开");
+      if (scenario === "explicit retry") {
+        expect((await peer.cardArt.get(card.id))?.image).toBe("peer");
+        await apply(db, source);
+        expect(await peer.cardArt.get(card.id)).toEqual({
+          accountId: card.id,
+          image: "retry",
+        });
+      } else {
+        expect(await peer.cardArt.count()).toBe(0);
+      }
+    } finally {
+      encode.mockRestore();
+      peer.close();
+    }
+  },
+);
+
+it("excludes card art receipts from both v7 exports and clears them on restore", async () => {
+  await apply(db, null);
+  const receipt = await db.marketChecks.get("cardArt:" + card.id);
+  expect(receipt?.token).toBeTruthy();
+  const full = await (await db.prepareFullBackup()).export(true);
+  for (const json of [await db.exportBackup(), full]) {
+    expect(JSON.parse(json)).toMatchObject({ version: 7 });
+    expect(json).not.toContain("marketChecks");
+    expect(json).not.toContain(receipt!.token);
+  }
+  expect(JSON.parse(full).cardArt).toEqual([]);
+  await db.importBackup(full);
+  expect(await db.marketChecks.get(receipt!.key)).toBeUndefined();
 });

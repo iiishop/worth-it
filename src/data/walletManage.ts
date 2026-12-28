@@ -229,16 +229,40 @@ export async function applyCardArt(
   source: Blob | null,
   valid: () => boolean,
 ) {
-  const original = await db.cardArt.get(accountId);
+  // A reset can leave the same empty image. Keep its revision outside backups.
+  const key = "cardArt:" + accountId;
+  const snapshot = () =>
+    Promise.all([db.cardArt.get(accountId), db.marketChecks.get(key)]);
+  const [original, receipt] = await db.transaction(
+    "r",
+    db.cardArt,
+    db.marketChecks,
+    snapshot,
+  );
   if (!valid()) return;
   const image = source && (await encodeCardArt(source));
-  await db.transaction("rw", db.accounts, db.cardArt, async () => {
-    await available(db, accountId);
-    const previous = await db.cardArt.get(accountId);
-    if (!valid()) return;
-    if (original?.image !== previous?.image)
-      throw Error("卡面已更新，请重新打开");
-    if (image) await db.cardArt.put({ accountId, image });
-    else await db.setCardArt(accountId, null);
-  });
+  await db.transaction(
+    "rw",
+    db.accounts,
+    db.cardArt,
+    db.marketChecks,
+    async () => {
+      await available(db, accountId);
+      const [previous, currentReceipt] = await snapshot();
+      if (!valid()) return;
+      if (
+        original?.image !== previous?.image ||
+        receipt?.token !== currentReceipt?.token
+      )
+        throw Error("卡面已更新，请重新打开");
+      if (image) await db.cardArt.put({ accountId, image });
+      else await db.setCardArt(accountId, null);
+      await db.marketChecks.put({
+        key,
+        token: crypto.randomUUID(),
+        day: "art",
+        startedAt: Date.now(),
+      });
+    },
+  );
 }
