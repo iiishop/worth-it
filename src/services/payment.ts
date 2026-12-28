@@ -1,13 +1,17 @@
+import {
+  principalClause,
+  status,
+  unsuccessful,
+  settlementContext,
+  reviewSources,
+} from "./ocr/settlement";
 import { businessValue, entities as extractEntities } from "./ocr/entities";
 import { annotate } from "./ocr/evidence";
 import { analyzeDocument, debit } from "./ocr/document";
 import {
   productLabel,
   receiptTitle,
-  obligation,
   completed,
-  unsettled,
-  failedSettlement,
   refundSubject,
   hypothetical,
   merchantLabel as merchant,
@@ -143,12 +147,8 @@ function receiptContext(
 
 // Refund fields are independent of the payment status and may follow the
 // total. Read masked rows here only for a veto, never for output values.
-const status =
-  /^(?:当前|交易|支付|付款|订单|结算|扣款|授权)?(?:状态|结果)|^(?:(?:transaction|payment|order|settlement|charge)\s*)?(?:status|result)/i;
 const refund =
   /^(?:商户|商家)?(?:(?:实际|累计|部分|全额|正在|已完成)?(?:退款|退回|退还)(?:金额|去向|状态|结果|成功|完成|中|至|到|已|申请|[:\p{Sc}\d]|$)|已退)/u;
-const stateContext =
-  /状态|结果|(?:交易|支付|付款|订单|结算)(?:处理中|中|成功|完成|已|未|失败|取消|关闭|撤销)|^(?:已|未|尚|待|等待|失败|取消|关闭|撤销|超时|不成功)/;
 const evidence = /(?:部分|全额|实际|累计)退款|原路退[回还]|原路返还|退款到账/;
 const request =
   /(?<!已)(?:如何|怎么|可|查看|申请|支持|点击|发起)(?:(?!退款).)*退款$/;
@@ -170,8 +170,7 @@ const refundSlot = /^(?:退款|退回|退还)(?:金额|去向|状态|结果)/;
 // a trailing control. A topic alone (e.g. a refund label in a guide) is not.
 function confirmed(text: string) {
   return (
-    failedSettlement.test(text) ||
-    (stateContext.test(text) && unsettled.test(text)) ||
+    unsuccessful(text) ||
     refundEvent.test(text) ||
     (refundSlot.test(text) && /[\p{Sc}\d]/u.test(text))
   );
@@ -196,7 +195,8 @@ function contentSlot({ key, value }: Field) {
   if (status.test(key) || refundSlot.test(text)) return false;
   return (
     quantity.test(text) ||
-    ((merchant.test(key) || dish.test(key)) && !refund.test(text))
+    ((merchant.test(key) || dish.test(key) || productLabel.test(key)) &&
+      !refund.test(text))
   );
 }
 
@@ -206,7 +206,7 @@ function statusValue(key: string, raw: string) {
   const value = compact(raw).replace(request, "");
   return (
     status.test(key) &&
-    (unsettled.test(value) ||
+    (unsuccessful(key + value) ||
       confirmed(value) ||
       evidence.test(value) ||
       refund.test(value))
@@ -233,6 +233,7 @@ function settlementRuns(fields: readonly Field[]) {
     // heading is not evidence of the veto.
     if (
       stop ||
+      unsuccessful(word) ||
       f.key ||
       (prior && !continuesValue(prior, f)) ||
       (reversal.test(word) && /\d/.test(word))
@@ -258,16 +259,15 @@ export interface PaymentVeto {
   sources: OcrLine[];
 }
 function vetoed(fields: Field[]): PaymentVeto | undefined {
+  const { failed, conditional } = settlementContext(fields, contentSlot);
   const runs = settlementRuns(fields);
   const facts = fields.filter((field, i) => {
     const { key, value } = field;
+    if (conditional.has(field)) return false;
     if (refundSlot.test(key) || statusValue(key, value)) return true;
     if (contentSlot(field)) return false;
-    let text = compact(key + value);
+    let text = principalClause(compact(key + value));
     if (hypothetical(text)) return false;
-    // A conditional support note after a successful event is not a second result.
-    if (completed.test(text))
-      text = text.replace(/[，,。；;](?:如|若|假如|if).*/i, "");
     if (refundEvent.test(text)) return true;
     if (field.guidance && !refundSlot.test(text)) return false;
     if (status.test(key)) text = text.replace(request, "");
@@ -280,7 +280,7 @@ function vetoed(fields: Field[]): PaymentVeto | undefined {
         evidence.test(run.replace(request, "")))
     )
       return true;
-    if (confirmed(text) || obligation.test(text)) return true;
+    if (confirmed(text) || failed.has(field)) return true;
     if (help.test(text)) return false;
     if (reversal.test(text) || evidence.test(text)) return true;
     if (/^(?:退款|原路退回)$/.test(text)) {
@@ -306,21 +306,25 @@ function vetoed(fields: Field[]): PaymentVeto | undefined {
   if (!facts.length) return;
   // Classify only the predicates that vetoed settlement. Help and item
   // names on this page must never change the reason. A masked predicate
-  // can veto but contributes neither text nor a source box.
+  // can veto without disclosing private qualifiers in a review.
   const predicates = facts.map((f) =>
     compact(
       f.key +
         (statusValue(f.key, f.value) ? f.value : (runs.get(f) ?? f.value)),
     ).replace(request, ""),
   );
-  const code = predicates.some((v) => /部分退/.test(v))
-    ? "partial_refund"
-    : predicates.some((v) => refundSubject.test(v) || /已退/.test(v))
-      ? "refunded"
-      : "unpaid";
+  const code = facts.some(
+    (f, i) => failed.has(f) || unsuccessful(predicates[i]),
+  )
+    ? "unpaid"
+    : predicates.some((v) => /部分退/.test(v))
+      ? "partial_refund"
+      : predicates.some((v) => refundSubject.test(v) || /已退/.test(v))
+        ? "refunded"
+        : "unpaid";
   return {
     code,
-    sources: facts.filter((f) => !f.masked).flatMap((f) => f.sources),
+    sources: facts.flatMap(reviewSources),
   };
 }
 
