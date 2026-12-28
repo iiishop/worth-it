@@ -92,8 +92,8 @@ export function annotate(
   const explicitNet = read("net");
   if (explicitNet && (!charge || !returned))
     evidence.netCents = explicitNet.cents;
-  if (veto && charge) evidence.originalPaidCents = charge.cents;
   if (veto && veto.code !== "unpaid") {
+    if (charge) evidence.originalPaidCents = charge.cents;
     if (
       returned &&
       charge &&

@@ -8,6 +8,7 @@ import type {
   NormalizedBox,
   OrderCandidate,
 } from "../services/orderScreenshotTypes";
+import { library } from "../data/library";
 import { SessionFile, usePrivatePortal } from "../components/PrivateSurface";
 import { Display } from "../components/Parts";
 import { Actions } from "../components/Actions";
@@ -212,11 +213,23 @@ export function Scanner({
       );
       if (id !== ticket.current) return;
       if (!inputResult) throw { code: "OCR_BRIDGE" };
+      if (inputResult.ocrComplete === false) throw { code: "OCR_ENGINE" };
       dataUrl = await uprightSource(dataUrl, inputResult);
       if (id !== ticket.current) return;
       const raw = normalizeOcr(inputResult);
       const privateBoxes = Array.from(privateRows(raw.lines), (r) => r.box);
-      const original = parseOrderScreenshot(raw);
+      // Wallet lookup is optional. A failed lookup must not discard a valid
+      // replacement scan or retain suggestions from the previous image.
+      const context = await library
+        .transaction("r", library.balanceTables, async () => ({
+          currency: d.currency,
+          accounts: await library.accounts.toArray(),
+          pots: await library.pots.toArray(),
+          balances: await library.potBalances.toArray(),
+        }))
+        .catch(() => undefined);
+      if (id !== ticket.current) return;
+      const original = parseOrderScreenshot(raw, context);
       if (original.nonTransaction) {
         stage((old) => old && { ...old, invalid: true });
         tell("帮助或示例页面，请换一张交易截图");

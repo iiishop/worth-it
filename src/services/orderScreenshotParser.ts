@@ -2,6 +2,7 @@ import { separateReceipts, reconcileColumn } from "./ocr/settlements";
 import { amount, priceParts } from "./priceLayout";
 import { isCurrencyMarker } from "./screenshotPrice";
 import { baselines, sameBaseline } from "./receiptLayout";
+import { matchPayment, type PaymentContext } from "./paymentMatch";
 import { recommendTags } from "./tagRecommender";
 import type { BuiltInTag } from "../domain/tagTaxonomy";
 import { readDocument, projectReceipt, safeLabel } from "./payment";
@@ -507,12 +508,20 @@ function summarizeLabels(input: OcrResult) {
 
 export function parseOrderScreenshot(
   input: OcrResult,
-  options?: { targetName?: string },
+  options?: Partial<PaymentContext> & { targetName?: string },
 ): OrderScreenshotParseResult {
-  return (
+  const result =
     separateReceipts(input, parseSingle) ??
-    parseSingle(input, options?.targetName)
-  );
+    parseSingle(input, options?.targetName);
+  const { currency, accounts, pots, balances } = options ?? {};
+  if (currency && accounts && pots && balances)
+    result.paymentCandidates = matchPayment(input.lines, {
+      currency,
+      accounts,
+      pots,
+      balances,
+    });
+  return result;
 }
 function parseSingle(
   input: OcrResult,

@@ -250,16 +250,27 @@ public class OrderScreenshotPlugin extends Plugin {
                 check();
                 JSArray lines = new JSArray(), labels = new JSArray();
                 code = "OCR_ENGINE";
-                if (engine == null) engine = new PaddleOcr(getContext().getAssets());
+                boolean includeLabels = call.getBoolean("includeLabels", false);
+                boolean complete = false;
                 int height = image.height;
                 int[] votes = {0};
-                image.visit((part, strip) -> {
+                try {
+                    if (engine == null) engine = new PaddleOcr(getContext().getAssets());
+                    image.visit((part, strip) -> {
+                        check();
+                        votes[0] += engine.scan(part, strip, height, lines, this::check);
+                    });
+                    complete = true;
+                } catch (Exception | LinkageError failure) {
                     check();
-                    votes[0] += engine.scan(part, strip, height, lines, this::check);
-                });
+                    if (!includeLabels || failure instanceof java.io.IOException) throw failure;
+                    if (engine != null) engine.close();
+                    engine = null;
+                }
                 check();
-                // Never let a label disguise a failed text recognition task.
-                if (call.getBoolean("includeLabels", false) && lines.length() == 0) {
+                // Partial strips cannot establish that an image is safe or text-free.
+                JSArray recognized = complete ? lines : new JSArray();
+                if (includeLabels && (recognized.length() == 0 || call.getBoolean("requireLabels", false))) {
                     code = "OCR_LABELS";
                     if (labeler == null) labeler = ImageLabeling.getClient(
                         new ImageLabelerOptions.Builder().setConfidenceThreshold(0.15f).build());
@@ -269,11 +280,16 @@ public class OrderScreenshotPlugin extends Plugin {
                     }
                 }
                 check();
+                if (!complete && labels.length() == 0) {
+                    call.reject("Recognition failed", "OCR_ENGINE");
+                    return;
+                }
                 JSObject diagnostics = new JSObject().put("stage", "recognition")
-                    .put("code", lines.length() == 0 ? "NO_TEXT" : "OK")
+                    .put("code", !complete ? "OCR_ENGINE" : recognized.length() == 0 ? "NO_TEXT" : "OK")
                     .put("elapsedMs", android.os.SystemClock.elapsedRealtime() - started);
-                call.resolve(new JSObject().put("lines", lines).put("imageLabels", labels)
-                    .put("rotation", Math.abs(votes[0]) * 2 > lines.length() ? Integer.signum(votes[0]) * 90 : 0)
+                call.resolve(new JSObject().put("lines", recognized).put("imageLabels", labels)
+                    .put("ocrComplete", complete)
+                    .put("rotation", complete && Math.abs(votes[0]) * 2 > recognized.length() ? Integer.signum(votes[0]) * 90 : 0)
                     .put("imageWidth", image.width).put("imageHeight", height).put("diagnostics", diagnostics));
             } catch (Exception | LinkageError failure) {
                 if (failure instanceof java.io.IOException && image != null && engine != null) code = "OCR_DECODE";

@@ -71,6 +71,10 @@ export const timestamp =
   /^(?:(?:order|paid|payment)\s+)?date\b[:\s]*|^(?:下单|拼单|付款|支付|交易|成交|消费|结算|创建|购买|账单|订单|结账|开单|记账|出票|收款)?(?:时间|日期)[:\s]*/iu;
 export const obligation =
   /货到付款|到付|[待未]收款|待付|等待.*收款|(?:unpaid|not\s*paid|awaiting\s*payment|payment\s*(?:pending|failed|due|declined|incomplete)|cash\s*on\s*delivery|pending\s*payment)\b|预订(?:单)?|待付尾款|(?:尚未|还未|未|待|等待|仍需|需)(?:付清|结清|缴清|支付|付款|结算|扣款|完成|全额)|(?:等待|待|还需|尚未|未|请|去).*(?:付款|支付|结算|扣款)|(?:扣款|扣费|支付|付款|交易)(?:已)?(?:失败|未成功|倒计时|剩余|超时|截止)|剩余.*(?:支付|付款).*时间/iu;
+// Evaluate a predicate only at the start of an event or status value.
+// OCR can fuse the actor, outcome and a trailing explanation.
+export const failedSettlement =
+  /^(?:(?:本次|该笔|该)?(?:交易|支付|付款|订单|结算|扣款|扣费|授权)(?:状态|结果)?[:：]?)?(?:已经?)?(?:(?:被|遭到?)(?:拒|撤销|取消|终止|中止)|拒付|拒绝|被?作废|无效|未通过|不通过|(?:被|遭到?)?驳回|撤销|撤单|冲正|中止|终止|失败|取消|关闭)|^(?:(?:transaction|payment|order|settlement|charge)(?:status|result)?[:：]?(?:was|is|hasbeen)?)?(?:declined|rejected|void(?:ed)?|invalid|failed|cancelled|canceled|revoked|reversed|aborted|terminated|notapproved)/iu;
 export const unsettled = new RegExp(
   obligation.source +
     "|处理中|(?:支付|付款|交易|结算)中|失败|关闭|取消|撤销|超时|未成功|不成功",

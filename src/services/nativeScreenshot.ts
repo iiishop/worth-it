@@ -7,7 +7,7 @@ import type { OcrResult } from "./orderScreenshotTypes";
 
 export type ScreenshotInput = (
   { dataUrl: string; uri?: never } | { uri: string; dataUrl?: never }
-) & { includeLabels?: boolean; requestId?: string };
+) & { includeLabels?: boolean; requireLabels?: boolean; requestId?: string };
 export interface ScreenshotEngine {
   recognizeText(input: ScreenshotInput): Promise<
     OcrResult & {

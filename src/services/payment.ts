@@ -7,6 +7,7 @@ import {
   obligation,
   completed,
   unsettled,
+  failedSettlement,
   refundSubject,
   hypothetical,
   merchantLabel as merchant,
@@ -142,7 +143,8 @@ function receiptContext(
 
 // Refund fields are independent of the payment status and may follow the
 // total. Read masked rows here only for a veto, never for output values.
-const status = /^(?:当前|交易|支付|付款|订单|结算)?(?:状态|结果)/;
+const status =
+  /^(?:当前|交易|支付|付款|订单|结算|扣款|授权)?(?:状态|结果)|^(?:(?:transaction|payment|order|settlement|charge)\s*)?(?:status|result)/i;
 const refund =
   /^(?:商户|商家)?(?:(?:实际|累计|部分|全额|正在|已完成)?(?:退款|退回|退还)(?:金额|去向|状态|结果|成功|完成|中|至|到|已|申请|[:\p{Sc}\d]|$)|已退)/u;
 const stateContext =
@@ -168,6 +170,7 @@ const refundSlot = /^(?:退款|退回|退还)(?:金额|去向|状态|结果)/;
 // a trailing control. A topic alone (e.g. a refund label in a guide) is not.
 function confirmed(text: string) {
   return (
+    failedSettlement.test(text) ||
     (stateContext.test(text) && unsettled.test(text)) ||
     refundEvent.test(text) ||
     (refundSlot.test(text) && /[\p{Sc}\d]/u.test(text))
@@ -262,6 +265,9 @@ function vetoed(fields: Field[]): PaymentVeto | undefined {
     if (contentSlot(field)) return false;
     let text = compact(key + value);
     if (hypothetical(text)) return false;
+    // A conditional support note after a successful event is not a second result.
+    if (completed.test(text))
+      text = text.replace(/[，,。；;](?:如|若|假如|if).*/i, "");
     if (refundEvent.test(text)) return true;
     if (field.guidance && !refundSlot.test(text)) return false;
     if (status.test(key)) text = text.replace(request, "");

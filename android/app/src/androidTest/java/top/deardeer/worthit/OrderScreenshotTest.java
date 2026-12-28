@@ -118,11 +118,11 @@ public class OrderScreenshotTest {
                         const photo = await plugin.recognizeText({dataUrl: next.dataUrl, includeLabels:true});
                         window.stage = ["photo", photo.imageLabels.length];
                         window.warm = next.id === e.id && e.id !== id &&
-                          photo.imageLabels.some(item => item.label && item.confidence > 0 &&
+                          photo.ocrComplete === true && photo.imageLabels.some(item => item.label && item.confidence > 0 &&
                             item.confidence <= 1);
                       });
                       window.cold = r.imageWidth === 900 && r.imageHeight === 600 &&
-                        Array.isArray(r.imageLabels) && r.imageLabels.length === 0 && r.diagnostics.code === "OK" &&
+                        r.ocrComplete === true && Array.isArray(r.imageLabels) && r.imageLabels.length === 0 && r.diagnostics.code === "OK" &&
                         r.lines.some(l => l.text.replaceAll(' ', '').includes('商品') && l.box.x > 0 &&
                           l.box.width > 0 && l.box.x + l.box.width <= 1);
                     })().catch(() => { window.stage = ["failed",window.stage]; });
@@ -147,7 +147,7 @@ public class OrderScreenshotTest {
                     window.Capacitor.Plugins.OrderScreenshot.recognizeText({
                       dataUrl: canvas.toDataURL(), includeLabels: true
                     }).then(r => {
-                      window.privacyOK = r.imageLabels.length === 0 &&
+                      window.privacyOK = r.ocrComplete === true && r.imageLabels.length === 0 &&
                         r.lines.some(l => l.text === "地址") &&
                         r.lines.some(l => l.text.replaceAll(" ","") === "13800000000");
                     });
