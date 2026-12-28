@@ -4,7 +4,7 @@ import { ChevronRight, ArrowLeft, Ticket, Sunrise } from "lucide-react";
 import { LiveEarningsHero } from "../../components/LiveEarningsHero";
 import { Layer } from "../../components/Layer";
 import { Money } from "../../components/Parts";
-import { withFixedCosts } from "../../data/posting";
+import { withFixedCosts, poolDaily } from "../../data/posting";
 import { computeDailyLivingCost } from "../../domain/cost";
 import { periodFor } from "../../domain/cnCalendar";
 import { plusDays, daysBetween } from "../../domain/civil";
@@ -119,15 +119,15 @@ function calculate(data: Snapshot, today: string) {
     Number(today.slice(-2)),
     today,
   );
+  const poolCost = poolDaily(data.pools, today);
   const total = withFixedCosts(
-    daily.totalDailyLivingCents,
+    daily.totalDailyLivingCents + poolCost,
     data.postings,
     data.flows,
     today,
     "",
     "",
     data.charges,
-    data.pools,
   );
   const base = data.settings.baseCurrency;
   const fx = data.cache.find(
@@ -147,7 +147,7 @@ function calculate(data: Snapshot, today: string) {
         )
       : null;
   }
-  return { daily, total, cost, fx };
+  return { daily, total, cost, fx, poolCost };
 }
 export function Today({
   close,
@@ -167,6 +167,7 @@ export function Today({
     }
   }, [data, today]);
   const daily = result?.daily;
+  const poolCost = result?.poolCost ?? 0;
   const total = result?.total;
   return (
     <Layer detail slide label="今日回本" close={close}>
@@ -227,9 +228,12 @@ export function Today({
                   ["在役好物", daily.durableDailyCents],
                   ["消耗品", daily.consumableDailyCents],
                   ["餐饮与日常", daily.instantDailyCents],
+                  ...(poolCost ? [["储值额度池", poolCost] as const] : []),
                   [
                     "固定扣费 · 今天",
-                    total == null ? null : total - daily.totalDailyLivingCents,
+                    total == null
+                      ? null
+                      : total - daily.totalDailyLivingCents - poolCost,
                   ],
                 ] as const
               ).map(([name, value]) => (

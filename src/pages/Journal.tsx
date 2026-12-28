@@ -1,3 +1,5 @@
+import { BurnPoolCard } from "../components/BurnPoolCard";
+import { analyzePool, type BurnPool } from "../domain/burnPool";
 import { chineseDate } from "../components/Parts";
 import { useContext, useState, useRef, useEffect } from "react";
 import { motion } from "motion/react";
@@ -209,13 +211,21 @@ export function Cycle({
   );
 }
 export function Batches({
+  pools,
+  openPool,
   items,
   today,
   open,
   action,
   all,
   busy,
-}: { action: BatchAction; all: ItemRecord[]; busy: boolean } & ListProps) {
+}: {
+  pools: BurnPool[];
+  openPool?: (id: string) => void;
+  action: BatchAction;
+  all: ItemRecord[];
+  busy: boolean;
+} & ListProps) {
   const quiet = useQuiet();
   const active = items.filter(
     (i) => i.status === "active" && i.purchaseDate <= today,
@@ -223,8 +233,18 @@ export function Batches({
   const totals = new Map<number, bigint>();
   for (const i of active)
     addDaily(totals, cost(i, today).days, BigInt(purchase(i)));
+  const current = pools.filter((p) => p.status === "active");
+  let pending = 0;
+  for (const pool of current) {
+    const { overall } = analyzePool(pool, today);
+    if (overall)
+      addDaily(totals, overall.days, BigInt(overall.primaryConsumed));
+    else pending++;
+  }
   const finishedOnly =
-    items.length > 0 && items.every((i) => i.status === "finished");
+    !pools.length &&
+    items.length > 0 &&
+    items.every((i) => i.status === "finished");
   return (
     <div className="cycles">
       {finishedOnly ? (
@@ -234,11 +254,21 @@ export function Batches({
         </small>
       ) : (
         <small>
-          在用 {active.length} 件 · 在用日均{" "}
+          在用 {active.length + current.length} 件 · 在用日均{" "}
           <Money value={roundedDaily(totals)} daily /> · 已用完{" "}
           {items.filter((i) => i.status === "finished").length} 件
+          {pending > 0 && " · " + pending + " 件待估算"}
         </small>
       )}
+      {openPool &&
+        pools.map((pool) => (
+          <BurnPoolCard
+            key={pool.id}
+            pool={pool}
+            today={today}
+            onOpen={() => openPool(pool.id)}
+          />
+        ))}
       {items.map((item) => (
         <motion.div
           key={item.id}

@@ -48,6 +48,8 @@ function totals(items: ItemRecord[], today: string) {
   }
 }
 type Props = {
+  pools?: import("../domain/burnPool").BurnPool[];
+  openPool?: (id: string) => void;
   flows?: CashFlowRecord[];
   openFlow?: (id: string) => void;
   kind?: Kind;
@@ -66,6 +68,8 @@ type Props = {
   open: (id: string) => void;
 };
 export function Grid({
+  pools = [],
+  openPool,
   temporary,
   items: allItems,
   flows,
@@ -172,7 +176,25 @@ export function Grid({
     menu === "filter"
       ? items.filter((i) => matches(i, { ...pending, category: "" }))
       : [];
+  const matchingPools = (filter: Filter) =>
+    kind !== "consumable" || filter.tag || filter.scene
+      ? []
+      : pools.filter(
+          (p) =>
+            p.startDate <= today &&
+            (!filter.owner || p.ownerId === filter.owner) &&
+            (!filter.status ||
+              (filter.status === "active") === (p.status === "active")),
+        );
+  const listed = matchingPools(f)
+    .filter(
+      (p) =>
+        (!f.category || p.categoryId === f.category) &&
+        p.name.toLowerCase().includes(keyword.trim().toLowerCase()),
+    )
+    .sort((a, b) => b.startDate.localeCompare(a.startDate));
   const count = (id: string) =>
+    matchingPools(pending).filter((p) => !id || p.categoryId === id).length +
     pendingRows.filter(
       (i) => i.purchaseDate <= today && (!id || id === i.categoryId),
     ).length;
@@ -518,6 +540,8 @@ export function Grid({
       )}
       {kind === "consumable" && action && (
         <Batches
+          pools={listed}
+          openPool={openPool}
           items={results}
           today={today}
           open={open}
@@ -526,7 +550,7 @@ export function Grid({
           action={action}
         />
       )}
-      {results.length || kind === "instant" ? (
+      {listed.length || results.length || kind === "instant" ? (
         kind !== "durable" ? null : (
           <Gallery
             items={results}
@@ -542,13 +566,16 @@ export function Grid({
             <PackageOpen size={32} />
           </div>
           <h2>
-            {items.length || temporary
+            {items.length ||
+            (kind === "consumable" && pools.length) ||
+            temporary
               ? "这个范围还没有物品"
               : kind === "consumable"
                 ? "记录一件正在用的日用品"
                 : "记下第一件好物"}
           </h2>
-          {temporary ? null : items.length ? (
+          {temporary ? null : items.length ||
+            (kind === "consumable" && pools.length) ? (
             <button
               className="soft"
               onClick={() => {

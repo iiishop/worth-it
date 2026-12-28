@@ -59,6 +59,8 @@ import {
 } from "./Gallery";
 import { Grid, matches } from "./Grid";
 import { Detail } from "./Detail";
+import { PoolLayer } from "./PoolLayer";
+import type { PoolDraft } from "./poolDraft";
 import { CreateMenu } from "./CreateMenu";
 import { editDraftKey, newDraftKey, type DraftKey } from "./createEntries";
 import { Editor } from "./Editor";
@@ -254,7 +256,9 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   function closeWallet() {
     openWallet(false);
     setAddingAccount(false);
-    requestAnimationFrame(() => walletOrigin.current?.focus({ preventScroll: true }));
+    requestAnimationFrame(() =>
+      walletOrigin.current?.focus({ preventScroll: true }),
+    );
   }
   useBack(closeWallet, wallet && privacy.masked);
   const [restoredCount, setRestoredCount] = useState<number>();
@@ -270,6 +274,13 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     });
   const [kind, choose] = useState<Kind>("durable");
   const filters = useRef(new Map<Kind, import("./Grid").Filter>());
+  const poolDrafts = useRef(new Map<string, PoolDraft>());
+  const [poolId, selectPool] = useState<string | null>();
+  function openPool(id: string | null = null) {
+    setCreating(false);
+    selectPool(id);
+    pulse("Medium");
+  }
   const [creating, setCreating] = useState(false);
   const [quick, showQuick] = useState(false),
     [savedQuick, remember] = useState<QuickDraft>();
@@ -421,10 +432,14 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     if (flowId && !flow) selectFlow(undefined);
   }, [flowId, flow]);
   function openFlow(id: string) {
+    const linked = data?.flows.find((row) => row.id === id);
+    if (linked?.direction === "non_living_outflow" && linked.poolId)
+      return openPool(linked.poolId);
     selectFlow(id);
     pulse("Medium");
   }
   const modal =
+    poolId !== undefined ||
     creating ||
     wall !== undefined ||
     earnings ||
@@ -967,7 +982,9 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
             <WalletRoute.Provider value={showWallet}>
             <main
               hidden={wallet}
-              inert={wallet || privacy.salaryActive || (!privacy.masked && modal)}
+                inert={
+                  wallet || privacy.salaryActive || (!privacy.masked && modal)
+                }
               data-rose={
                 data.owners.find((o) => o.id === filter.owner)?.colorToken ===
                 "rose"
@@ -989,7 +1006,10 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                     queue={receipts}
                     remove={remove}
                     paused={
-                      privacy.workspacePaused || modal || busy || tab === "设置"
+                        privacy.workspacePaused ||
+                        modal ||
+                        busy ||
+                        tab === "设置"
                     }
                     view={receipts[0].flow ? openFlow : open}
                     undoFlow={undoFlow}
@@ -1097,6 +1117,8 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                     <>
                       <Grid
                         key={kind}
+                          pools={data.pools}
+                          openPool={openPool}
                         flows={data.flows}
                         openFlow={openFlow}
                         kind={kind}
@@ -1122,9 +1144,13 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                       active={tab === "统计"}
                       assets={assets}
                       layer={setAssetLayer}
-                      tell={(message) => notify({ message, investment: true })}
+                        tell={(message) =>
+                          notify({ message, investment: true })
+                        }
                       owner={filter.owner}
-                      selectOwner={(owner) => update((f) => ({ ...f, owner }))}
+                        selectOwner={(owner) =>
+                          update((f) => ({ ...f, owner }))
+                        }
                       data={data}
                       today={today}
                       open={open}
@@ -1164,8 +1190,10 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                     }}
                     data={data}
                     manage={manage}
-                    drafts={drafts.current.size + Number(!!savedQuick)}
-                    undo={receipts.some((r) => r.flow || r.removed || r.change)}
+                    drafts={drafts.current.size + poolDrafts.current.size + Number(!!savedQuick)}
+                      undo={receipts.some(
+                        (r) => r.flow || r.removed || r.change,
+                      )}
                     removed={(id) => {
                       for (const [key, d] of drafts.current) {
                         const base =
@@ -1187,6 +1215,8 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                       openWall(undefined);
                       showEarnings(false);
                       broadcast();
+                        selectPool(undefined);
+                        poolDrafts.current.clear();
                       drafts.current.clear();
                       remember(undefined);
                       filters.current.clear();
@@ -1240,7 +1270,8 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                       short={() => {
                         pulse("Medium");
                         newSession((n) => n + 1);
-                        setCreating(true);
+                          if (kind === "consumable") selectPool(null);
+                          else setCreating(true);
                       }}
                       long={startQuick}
                     />
@@ -1269,11 +1300,34 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
             </WalletRoute.Provider>
             <Salary key={privacy.generation} />
             <PrivateSurface key={"layers-" + privacy.generation}>
+              <AnimatePresence>
+                {poolId !== undefined && (
+                  <PoolLayer
+                    key="pool"
+                    id={poolId}
+                    data={data}
+                    today={today}
+                    owner={filter.owner}
+                    category={kind === "consumable" ? filter.category : ""}
+                    drafts={poolDrafts.current}
+                    close={() => selectPool(undefined)}
+                    created={(id) => {
+                      changeKind("consumable");
+                      selectPool(id);
+                    }}
+                    ordinary={() => {
+                      selectPool(undefined);
+                      editor(undefined, "consumable");
+                    }}
+                  />
+                )}
+              </AnimatePresence>
               {/* Hand off directly to Editor without stacking two bottom sheets. */}
               {!draft && (
                 <AnimatePresence>
                   {creating && (
                     <CreateMenu
+                      openPool={openPool}
                       extra={{
                         label: "添加账户",
                         icon: WalletCards,
@@ -1359,7 +1413,9 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                 <AnimatePresence>
                   {item && (
                     <Detail
-                      materialEnabled={!draft && data.settings.cardMaterialEnabled}
+                      materialEnabled={
+                        !draft && data.settings.cardMaterialEnabled
+                      }
                       source={
                         tab !== "物品"
                           ? "stats"
@@ -1396,6 +1452,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
               <AnimatePresence>
                 {draft && (
                   <Editor
+                    openPool={openPool}
                     key={session}
                     inbox={{
                       initial,
@@ -1453,7 +1510,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                 show={updating}
                 open={() => updates(true)}
                 close={() => updates(false)}
-                drafts={!!drafts.current.size}
+                drafts={!!drafts.current.size || !!poolDrafts.current.size}
                 idle={
                   !modal &&
                   !savedQuick &&

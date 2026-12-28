@@ -25,6 +25,7 @@ export function CreateMenu({
   enable,
   close,
   edit,
+  openPool,
   hasDraft,
   extra,
 }: {
@@ -34,6 +35,7 @@ export function CreateMenu({
   posted: (keys: string[]) => void;
   enable: () => Promise<void>;
   close: (message?: string) => void;
+  openPool: () => void;
   edit: (kind: Kind) => void;
   hasDraft: (kind: Kind) => boolean;
   extra?: Extension;
@@ -70,6 +72,7 @@ export function CreateMenu({
     }
   }
   function choose(entry: Entry) {
+    if (entry.type === "pool") return openPool();
     if (entry.type === "item") return edit(entry.kind);
     pulse();
     if (entry.type === "extension") {

@@ -53,25 +53,26 @@ it("labels the last credit separately from opening funds and avoids same-day ext
     "待估算",
   );
 });
-it("uses closed cycles in event order and dates an older estimate", () => {
+it("uses closed cycles in event order at the local observation date", () => {
   expect(card(twice, middle)).toContain(
     "预计剩 ¥100.00，约 20 天，日均 ¥5.00/天",
   );
-  expect(card(twice)).toContain("2026-12-22");
-  expect(card(twice)).toContain("当时约 20 天");
+  expect(card(twice)).toContain("预计剩 ¥75.00，约 15 天");
+  expect(card(twice)).not.toContain("当时");
 });
 it("previews calibration without changing the source or carrying a previous draft forward", () => {
   const before = structuredClone(twice);
   const preview = (balance: number) =>
     render(
       <BurnPoolPreview
+        today={today}
         pool={twice}
         draft={{ ...checkpoint, balance, primaryAmountCents: balance }}
       />,
     );
   expect(preview(5000)).toContain("累计消耗 ¥150.00");
   expect(preview(5000)).toContain("日均 ¥6.00");
-  expect(preview(5000)).toContain("2027-01-05");
+  expect(preview(5000)).toContain("2027-01-04");
   expect(preview(0)).toContain("已见底");
   expect(preview(20000)).toContain("暂无消耗");
   expect(preview(20001)).toContain("待核对");
@@ -102,7 +103,7 @@ it("keeps USD overall daily on the card and uses the engine's recent forecast fo
       { ...checkpoint, primaryAmountCents: 36000 },
     ],
   };
-  expect(card(api)).toContain("剩余 $50.00，约 18 天，日均 $2.00/天");
+  expect(card(api)).toContain("剩余 $50.00，约 17 天，日均 $2.00/天");
   const draft = {
     ...top(today, 1),
     currency: "USD" as const,
@@ -110,19 +111,22 @@ it("keeps USD overall daily on the card and uses the engine's recent forecast fo
     lockedRate: "7.2",
     primaryAmountCents: 14400,
   };
-  const html = render(<BurnPoolPreview pool={api} draft={draft} />);
+  const html = render(
+    <BurnPoolPreview today={today} pool={api} draft={draft} />,
+  );
   for (const label of [
     "折合 ¥144.00",
     "余额 $70.00",
     "日均 $2.00",
     "按近期日均 $2.88 估算",
-    "约 25 天",
+    "约 24 天",
   ])
     expect(html).toContain(label);
   expect(api.topUps).toHaveLength(1);
   expect(
     render(
       <BurnPoolPreview
+        today={today}
         pool={api}
         draft={{ ...draft, primaryAmountCents: 2000 }}
       />,
@@ -142,9 +146,9 @@ it("distinguishes whole yen and rejects duplicate or zero top-ups", () => {
     top(start),
     { ...top(today), amount: 0, primaryAmountCents: 0 },
   ])
-    expect(render(<BurnPoolPreview pool={pool} draft={draft} />)).toContain(
-      "无法预览",
-    );
+    expect(
+      render(<BurnPoolPreview today={today} pool={pool} draft={draft} />),
+    ).toContain("无法预览");
 });
 
 it("opens from one button and replaces drafts without appending to the source", () => {
@@ -156,7 +160,7 @@ it("opens from one button and replaces drafts without appending to the source", 
       root.render(
         <>
           <BurnPoolCard pool={pool} today={today} onOpen={() => opens++} />
-          <BurnPoolPreview pool={pool} draft={draft} />
+          <BurnPoolPreview today={today} pool={pool} draft={draft} />
         </>,
       ),
     );
@@ -168,7 +172,7 @@ it("opens from one button and replaces drafts without appending to the source", 
     const output = () => host.querySelector("output")?.textContent;
     expect(output()).toContain("总体日均 ¥5.00");
     show(top(middle));
-    expect(output()).toContain("预计剩 ¥100.00");
+    expect(output()).toContain("预计剩 ¥75.00");
     show(checkpoint);
     expect(output()).toContain("累计消耗 ¥50.00");
     expect(output()).not.toContain("预计剩");
@@ -182,4 +186,14 @@ it("opens from one button and replaces drafts without appending to the source", 
   } finally {
     root.unmount();
   }
+});
+it("ignores future events and distinguishes a positive fraction of a day from depletion", () => {
+  const history = {
+    ...twice,
+    checkpoints: [{ ...checkpoint, balance: 1, primaryAmountCents: 1 }],
+  };
+  expect(card(history, middle)).toContain("预计剩 ¥100.00，约 20 天");
+  expect(card(history, today)).toContain("剩余 ¥0.01，不足 1 天");
+  expect(card(history, "2026-12-28")).toContain("预计剩 ¥0.00，已见底");
+  expect(card(twice, start)).toContain("上次充 ¥100.00");
 });
