@@ -160,17 +160,24 @@ function Card({
   const quiet = useQuiet(),
     visible = useInView(ref);
   const { days, net, daily, effectiveDays = days } = cost(item, today);
+  const infrequent =
+    item.status === "active" &&
+    item.infrequentPeriods?.some(
+      (p) => p.startDate <= today && (!p.endDate || p.endDate >= today),
+    );
   const gift = item.isReceivedGift;
   const badge =
     item.status === "sold"
       ? "已出"
       : item.status === "retired"
         ? "退役"
-        : gift
-          ? "受赠"
-          : item.ownerId === "self"
-            ? ""
-            : owner?.name;
+        : infrequent
+          ? "不常用"
+          : gift
+            ? "受赠"
+            : item.ownerId === "self"
+              ? ""
+              : owner?.name;
   const price =
     item.status === "sold"
       ? item.resalePrice
@@ -233,6 +240,7 @@ function Card({
         aria-label={[
           item.name,
           statuses[item.status],
+          infrequent ? "不常用" : "",
           gift ? "受赠" : "",
           owner?.name,
           sub,

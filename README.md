@@ -17,6 +17,12 @@
 > 一副 ¥320 的耳机，陪你走过 400 天，最后卖了 ¥120。<br>
 > **这 400 天的音乐，每天花了 ¥0.50。**
 
+## v1.7.0 · 闲置的日子怎么算？
+
+在好物详情点「转不常用」，或选起始日、补录过去的时段。双曲对数让每天计入的时间逐渐减少，快速指数衰减更快，完全暂停则不计入。保存前可以比较有效天数、日均和目标，保存后可撤销。恢复常用当天就计满一天。
+
+例如，1 月 1 日花 ¥290 买入的耳机，到 30 日仍按 29 天算，每天 ¥10。如果整月选了对数衰减，再把 10–12 日改为暂停，13 日会接着原来的进度算。有效天数为零时显示「待计算」。这些调整只影响好物日均和里程碑，开机成本与账本流水保持不变。
+
 ## v1.6.0 · 这次充值能用多久？
 
 在「物品 → 消耗」点「＋」建一个储值额度池。期初余额只记起点。之后每次充值可关联同币种账户和口袋，外币按本笔汇率锁定。点时间轴上的记录可以改期、改金额或撤销，关联的扣款一起调整。所有扣款只更新本地账本。
@@ -115,6 +121,12 @@ cd android
 ## WorthIt in English
 
 **What did a year of daily use really cost?** WorthIt is a local-first Android inventory built with React, TypeScript, Motion and Capacitor. Track purchases, subtract resale proceeds, and compare daily costs. The library total sums exact daily fractions before rounding once. Tap a spending category or a month to see the actual items behind it.
+
+### New in v1.7.0
+
+Open a durable item and mark it as rarely used, starting today or on an earlier date. Choose logarithmic decay, faster exponential decay or a full pause. Preview the affected dates and daily cost, then save or undo. A pause from January 10 to 12 leaves January 13 on its original curve. Resuming regular use counts a full day immediately.
+
+A ¥290 purchase on January 1 still costs ¥10 per day on January 30 without adjustments. Zero effective days show a pending amount. Usage changes affect the item's daily cost and milestones only. Your ledger and daily living cost stay unchanged.
 
 ### New in v1.6.0
 
