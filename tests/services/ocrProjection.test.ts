@@ -96,7 +96,7 @@ it.each([
 ])("obligation %s overrides nominal evidence", (s) =>
   expect(read("订单记录", s, "支付金额 69 元")).toMatchObject({
     purchasePriceCents: null,
-    evidence: { paymentStatus: "unpaid" },
+    evidence: { paymentStatus: s === "Payment pending" ? "unknown" : "unpaid" },
   }),
 );
 it.each([

@@ -100,7 +100,8 @@ it.each(["往来全称", "往来全称" + seller, "开票名称" + seller, "收�
   (text) => {
     const r = read("付款凭证", text, "付款金额 83 元");
     blank(r);
-    expect(r.purchasePriceCents).toBe(8300);
+    expect(r.purchasePriceCents).toBeNull();
+    expect(r.evidence?.paymentStatus).toBe("unknown");
   },
 );
 it.each([0, 1, 2])(
@@ -295,7 +296,8 @@ it.each([key, key + seller, "来款机构", "来款机构" + seller])(
   (field) => {
     const r = read("交易凭证", field, "支付金额 83 元");
     blank(r);
-    expect(r.purchasePriceCents).toBe(8300);
+    expect(r.purchasePriceCents).toBeNull();
+    expect(r.evidence?.paymentStatus).toBe("unknown");
   },
 );
 it.each([

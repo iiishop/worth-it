@@ -110,7 +110,8 @@ it("parses a transport bill and a wrapped amount", () => {
     ),
   ).toMatchObject({
     quickPreset: "transport",
-    purchasePriceCents: 1620,
+    purchasePriceCents: null,
+    evidence: { paymentStatus: "unknown" },
     occurredTime: "07:20",
   });
 });
@@ -284,7 +285,8 @@ it("keeps a wallet detail page with a transaction reference private", () => {
   expect(r).toMatchObject({
     itemKind: "instant",
     channel: "支付宝",
-    purchasePriceCents: 1300,
+    purchasePriceCents: null,
+    evidence: { paymentStatus: "unknown" },
   });
   expect(JSON.stringify(r)).not.toContain("TEST");
 });
@@ -333,7 +335,8 @@ it("keeps a cropped receipt private without borrowing a platform from a referenc
     itemKind: "instant",
     channel: null,
     storeName: "京东超市",
-    purchasePriceCents: 4200,
+    purchasePriceCents: null,
+    evidence: { paymentStatus: "unknown" },
     thumbnailCropBox: null,
     skuSpec: null,
   });

@@ -27,9 +27,12 @@ export const net =
 // consequence of a payment cannot certify that it has happened.
 export const refundSubject =
   /(?:\brefund(?:ed)?\b|(?:退货款|退差价|退费|返款|退款|退回|退还|返还))/iu;
+export const refundExtent = /(?:部分|全[部额]|实际|累计)/;
 const credited = /(?:已?(?:入账|到账|完成|成功)|已退|已获|已返还)/;
 export const refund = new RegExp(
-  "(?:(?:已(?:经)?(?:完成)?|部分|全额|实际|累计)\\s*)*" +
+  "(?:(?:已(?:经)?(?:完成)?|" +
+    refundExtent.source +
+    ")\\s*)*" +
     refundSubject.source +
     "(?:金额|额)?(?:[:\\s]*" +
     credited.source +
@@ -38,7 +41,7 @@ export const refund = new RegExp(
 );
 export const total = /\b(?:grand\s+)?total\b|(?:订单)?(?:合计|总计)/iu;
 const terminal =
-  /^(?:payment\s+(?:completed?|successful)|paid|settled)\b(?!\s+date)|^(?:(?:当前|交易|支付|付款|扣款|结算|订单)?(?:状态|结果)[:\s]*)?(?:(?:交易|支付|付款|扣款|结算|订单)(?:已)?(?:成功|完成)|已(?:支付|付款?|扣款|结算|完成|送达|结账|签收))/iu;
+  /^(?:(?:payment|transaction|settlement)\s+(?:completed?|successful|succeeded)|paid|settled)\b(?!\s+date)|^(?:(?:当前|交易|支付|付款|扣款|结算|订单)?(?:状态|结果)[:\s]*)?(?:(?:交易|支付|付款|扣款|结算)(?:已)?(?:成功|完成)|已(?:支付|付款?|扣款|结算|完成|成交|入账|结账|付清|结清))/iu;
 // Completion belongs to a terminal statement, never a substring inside
 // instructions. The rest of a status line is free text, not a whitelist.
 const guidance = /(?:帮助|教程|指南|说明|示例|规则|如何|[?？])/;
@@ -46,6 +49,7 @@ const future =
   /(?:即可|便可|方可|就能|才能|可)(?:领取|发货|生效|使用|下载|解锁|参与)/;
 export const completed = {
   test(text: string) {
+    text = principalClause(text);
     const state = text.match(terminal);
     if (
       !state ||
@@ -60,7 +64,9 @@ export const completed = {
   },
 };
 export const reversal = new RegExp(
-  "(?:已(?:经)?(?:(?!申请|如何|查看|规则)[^。！？,，])*?|全额|部分|实际|累计)" +
+  "(?:已(?:经)?(?:(?!申请|如何|查看|规则)[^。！？,，])*?|" +
+    refundExtent.source +
+    ")" +
     refundSubject.source +
     "|" +
     refundSubject.source +

@@ -84,8 +84,9 @@ it.each([
   "状态：已完成",
 ])("completed statement %s", (status) => {
   expect(read("订单详情", "编织袋", status, "应付 34 元")).toMatchObject({
-    purchasePriceCents: 3400,
-    evidence: { paidCents: 3400 },
+    purchasePriceCents: status === "已送达" ? null : 3400,
+    evidence:
+      status === "已送达" ? { paymentStatus: "unpaid" } : { paidCents: 3400 },
   });
 });
 it.each([
@@ -271,13 +272,12 @@ it("consumption bill with counted dishes", () => {
     ),
   ).toMatchObject({
     name: "锦城",
-    purchasePriceCents: 3500,
+    purchasePriceCents: null,
     evidence: {
-      paidCents: 3500,
+      paymentStatus: "unknown",
       shippingCents: 500,
       discountCents: 700,
       originalCents: 3700,
-      arithmeticVerified: true,
     },
   });
 });
@@ -634,8 +634,8 @@ it("recovers two product columns below an address", () => {
     purchasePriceCents: null,
     orderTotalCents: 10300,
     candidates: [
-      { name: "青玉碗", purchasePriceCents: 3200 },
-      { name: "白瓷盏", purchasePriceCents: 7100 },
+      { name: "青玉碗", purchasePriceCents: null },
+      { name: "白瓷盏", purchasePriceCents: null },
     ],
   });
 });
@@ -719,7 +719,7 @@ it("preserves the merchant before a counted dish without an app heading", () => 
     storeName: "云溪铺",
     name: "云溪铺",
     channel: null,
-    purchasePriceCents: 1200,
+    purchasePriceCents: null,
   });
 });
 it("keeps a full-width title's separate merchant with an option row", () => {

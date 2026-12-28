@@ -33,7 +33,7 @@ function check(rows: string[], expected: number | null) {
 }
 for (const channel of ["微信支付", "支付宝", "美团外卖"]) {
   for (const low of ["支付金额 ¥83", "付款金额 ¥83", "消费金额 ¥83"]) {
-    it(channel + " only " + low, () => check([channel, low], 8300));
+    it(channel + " only " + low, () => check([channel, low], null));
     for (const [scenario, fields, expected] of [
       ["joined", ["实付款 ¥27"], 2700],
       ["wrapped", ["实付款", "¥27"], 2700],

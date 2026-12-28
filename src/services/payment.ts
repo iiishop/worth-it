@@ -1,3 +1,4 @@
+import { outcome, requireProof, statusVeto } from "./ocr/outcome";
 import {
   principalClause,
   status,
@@ -13,6 +14,7 @@ import {
   receiptTitle,
   completed,
   refundSubject,
+  refundExtent,
   hypothetical,
   merchantLabel as merchant,
   timestamp,
@@ -147,9 +149,20 @@ function receiptContext(
 
 // Refund fields are independent of the payment status and may follow the
 // total. Read masked rows here only for a veto, never for output values.
-const refund =
-  /^(?:商户|商家)?(?:(?:实际|累计|部分|全额|正在|已完成)?(?:退款|退回|退还)(?:金额|去向|状态|结果|成功|完成|中|至|到|已|申请|[:\p{Sc}\d]|$)|已退)/u;
-const evidence = /(?:部分|全额|实际|累计)退款|原路退[回还]|原路返还|退款到账/;
+const refund = new RegExp(
+  "^(?:商户|商家)?(?:(?:" +
+    refundExtent.source +
+    "|正在|已完成)?" +
+    refundSubject.source +
+    "(?:金额|去向|状态|结果|成功|完成|中|至|到|已|申请|[:\\p{Sc}\\d]|$)|已退)",
+  "iu",
+);
+const evidence = new RegExp(
+  refundExtent.source +
+    refundSubject.source +
+    "|原路退[回还]|原路返还|退款到账",
+  "iu",
+);
 const request =
   /(?<!已)(?:如何|怎么|可|查看|申请|支持|点击|发起)(?:(?!退款).)*退款$/;
 const help = new RegExp(
@@ -157,7 +170,7 @@ const help = new RegExp(
     request.source,
 );
 const refundEvent =
-  /已(?:申请|部分|全额)?退|退款(?:申请)?(?:成功|处理中|中|完成|已)/;
+  /已(?:申请|部分|全[额部])?退|退款(?:申请)?(?:成功|处理中|中|完成|已)/;
 const quantity = /(?<![×xX*])[×xX*]\s*\d+(?:$|\s|\p{Sc})/u;
 const unit = /\s*(?:[×xX*]\s*\d+|\p{Sc}\s*[\d.]+).*$/u;
 function compact(text: string) {
@@ -255,12 +268,15 @@ function settlementRuns(fields: readonly Field[]) {
 }
 
 export interface PaymentVeto {
-  code: "partial_refund" | "refunded" | "unpaid";
+  code: "unknown" | "partial_refund" | "refunded" | "unpaid";
   sources: OcrLine[];
 }
-function vetoed(fields: Field[]): PaymentVeto | undefined {
+function vetoed(
+  fields: Field[],
+  runs: Map<Field, string>,
+): PaymentVeto | undefined {
   const { failed, conditional } = settlementContext(fields, contentSlot);
-  const runs = settlementRuns(fields);
+
   const facts = fields.filter((field, i) => {
     const { key, value } = field;
     if (conditional.has(field)) return false;
@@ -313,15 +329,17 @@ function vetoed(fields: Field[]): PaymentVeto | undefined {
         (statusValue(f.key, f.value) ? f.value : (runs.get(f) ?? f.value)),
     ).replace(request, ""),
   );
-  const code = facts.some(
-    (f, i) => failed.has(f) || unsuccessful(predicates[i]),
+  const code = predicates.some((v) =>
+    /已申请退款|退款申请|申请退款处理中|退款(?:审核|处理)中/.test(v),
   )
-    ? "unpaid"
-    : predicates.some((v) => /部分退/.test(v))
-      ? "partial_refund"
-      : predicates.some((v) => refundSubject.test(v) || /已退/.test(v))
-        ? "refunded"
-        : "unpaid";
+    ? "unknown"
+    : facts.some((f, i) => failed.has(f) || unsuccessful(predicates[i]))
+      ? "unpaid"
+      : predicates.some((v) => /部分退/.test(v))
+        ? "partial_refund"
+        : predicates.some((v) => refundSubject.test(v) || /已退/.test(v))
+          ? "refunded"
+          : "unpaid";
   return {
     code,
     sources: facts.flatMap(reviewSources),
@@ -418,7 +436,9 @@ export function readDocument(
       fields.splice(i + 1, 1);
     }
   }
-  const veto = vetoed(fields);
+  const runs = settlementRuns(fields);
+  const state = outcome(fields, runs);
+  const veto = statusVeto(state, vetoed(fields, runs));
   const clean = fields.map((f) =>
     f.masked ||
     (f.zone === "footer" &&
@@ -433,6 +453,7 @@ export function readDocument(
     fields,
     blocked,
     veto,
+    state.paid,
   );
   for (const f of fields) {
     if (
@@ -466,6 +487,7 @@ export function readDocument(
     },
   );
   const merchantName = layout.merchant?.value;
+  document.rejected = requireProof(document, merchantName, state);
   return {
     document,
     clean,

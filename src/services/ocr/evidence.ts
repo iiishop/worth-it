@@ -92,7 +92,7 @@ export function annotate(
   const explicitNet = read("net");
   if (explicitNet && (!charge || !returned))
     evidence.netCents = explicitNet.cents;
-  if (veto && veto.code !== "unpaid") {
+  if (veto && (veto.code === "refunded" || veto.code === "partial_refund")) {
     if (charge) evidence.originalPaidCents = charge.cents;
     if (
       returned &&
@@ -131,10 +131,14 @@ export function annotate(
     reject(
       evidence.paymentStatus === "partial_refund"
         ? "partial_refund"
-        : veto.code,
-      paymentStatus === "unpaid"
-        ? "付款尚未确认"
-        : "有退款记录，请核对实际支出",
+        : veto.code === "unknown"
+          ? "conflict"
+          : veto.code,
+      paymentStatus === "unknown"
+        ? "付款状态待核对"
+        : paymentStatus === "unpaid"
+          ? "付款尚未确认"
+          : "有退款记录，请核对实际支出",
       states,
     );
   } else if (document.adjustmentConflict) {

@@ -6,7 +6,7 @@ const subject =
   /交易|支付|付款|扣款|扣费|订单|结算|授权|transaction|payment|charge|debit|order|settlement|authori[sz]ation/i;
 const slot = /状态|结果|status|result/i;
 export const status = new RegExp(
-  `^(?:当前|${subject.source})?\\s*(?:${slot.source})`,
+  `^(?:当前|收款|${subject.source})?\\s*(?:${slot.source})`,
   "iu",
 );
 const negative = /尚未|还未|没有|没能|未|不|无/;
@@ -22,7 +22,7 @@ const denied = new RegExp(
   "iu",
 );
 const failure =
-  /被拒|遭拒|拒付|拒绝|作废|无效|驳回|撤销|撤单|冲正|中止|终止|失败|取消|关闭|超时|处理中|倒计时|剩余|截止|declined|rejected|void(?:ed)?|invalid|failed|cancelled|canceled|revoked|reversed|aborted|terminated|pending|incomplete|due/i;
+  /被拒|遭拒|拒付|拒绝|作废|无效|驳回|撤销|撤回|余额不足|撤单|冲正|中止|终止|失败|取消|关闭|超时|倒计时|剩余|截止|declined|rejected|void(?:ed)?|invalid|failed|cancelled|canceled|revoked|reversed|aborted|terminated|incomplete|due/i;
 const pending = new RegExp(
   `货到付款|到付|待收款|待付|(?:等待|待|仍需|还需|需|请|去|剩余)${actor.source}(?:付款|支付|结算|扣款|收款|付清|结清|缴清|完成|全额)|预订|awaitingpayment|cashondelivery|pendingpayment`,
   "iu",
@@ -36,7 +36,6 @@ const standalone = new RegExp(
   `^(?:已经?)?(?:${denied.source}|${failure.source})`,
   "iu",
 );
-const inProgress = new RegExp("^(?:" + subject.source + ")中", "i");
 const support =
   /^(?:如|若|假如|一旦|预计|请问|如何|怎么|查看|指南|帮助|if|when|howto)|怎么办|如何处理|(?:教程|(?<!售后)指南|(?<!退款)帮助|常见问题|示例|规则|[？?])$/iu;
 
@@ -45,18 +44,23 @@ const condition =
 export function principalClause(raw: string) {
   return raw.split(condition, 1)[0];
 }
+export function clauses(raw: string) {
+  const notes: string[] = [];
+  const body = raw.replace(/[（(]([^（）()]*)[）)]/gu, (_, note) => {
+    notes.push(note.trim());
+    return "";
+  });
+  return [body.trim(), ...notes];
+}
 export function unsuccessful(raw: string) {
   const text = principalClause(raw.replace(/[\s\p{Cf}]/gu, ""));
   if (/^(?:如|若|假如|一旦|if|when)/i.test(text)) return false;
-  return text
-    .split(/[，,。；;（(]/)
+  return clauses(text)
+    .flatMap((s) => s.split(/[，,。；;]/))
     .some(
       (part) =>
         !support.test(part) &&
-        (event.test(part) ||
-          standalone.test(part) ||
-          pending.test(part) ||
-          inProgress.test(part)),
+        (event.test(part) || standalone.test(part) || pending.test(part)),
     );
 }
 
@@ -70,7 +74,7 @@ export function settlementContext(
     conditional = new Set<Field>();
   let band: Field[] = [];
   for (const f of fields) {
-    if (content(f) || f.masked || f.guidance) {
+    if (content(f) || f.guidance) {
       band = [];
       continue;
     }

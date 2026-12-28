@@ -1,4 +1,6 @@
 import type { OcrLine } from "../orderScreenshotTypes";
+import { principalClause } from "./settlement";
+import { fulfillment } from "./outcome";
 import { day } from "../../domain/model";
 import { itemRows } from "../productSlot";
 import { baselines, linked, sameBaseline, type Field } from "../receiptLayout";
@@ -151,6 +153,10 @@ function dates(rows: OcrLine[], visible: Set<OcrLine>) {
       return [
         {
           rank,
+          paymentDate:
+            /^(?:(?:付款|支付)(?:时间|日期)|(?:paid|payment)\s+date)[:：\s]*$/i.test(
+              label,
+            ),
           purchaseDate: iso,
           occurredTime: time
             ? time[1].padStart(2, "0") + ":" + time[2]
@@ -162,7 +168,12 @@ function dates(rows: OcrLine[], visible: Set<OcrLine>) {
   const best = options[0];
   if (!best || (best.rank === 1 && options.length > 1))
     return { purchaseDate: null };
-  return { purchaseDate: best.purchaseDate, occurredTime: best.occurredTime };
+  return {
+    paymentDate:
+      best.paymentDate && options.filter((x) => x.paymentDate).length === 1,
+    purchaseDate: best.purchaseDate,
+    occurredTime: best.occurredTime,
+  };
 }
 const tier: Record<Role, number> = {
   unlabelled: 1,
@@ -249,6 +260,7 @@ export function analyzeDocument(
   fields: Field[],
   masked: ReadonlySet<OcrLine>,
   veto?: PaymentVeto,
+  paidFields: Field[] = [],
 ) {
   const blocked = new Set(rows.filter((r) => !visible.has(r)));
   const { unit, unitConflict } = documentUnit(rows, blocked);
@@ -296,7 +308,16 @@ export function analyzeDocument(
       !f.sources.some((r) => conditional.has(r)) &&
       completed.test(f.key + f.value),
   );
-  const settled = completion.length > 0;
+  const settled =
+    completion.length > 0 ||
+    paidFields.some((f) =>
+      f.sources.every(
+        (s) =>
+          !conditional.has(s) ||
+          principalClause(s.text) !== s.text ||
+          /[（(]/.test(s.text),
+      ),
+    );
   // Occupancy is a property of the source boxes, not of the chosen
   // price. Losing bids and incomplete fields cannot become titles.
   const consumed = new Set([
@@ -313,6 +334,7 @@ export function analyzeDocument(
       /^\d{1,2}:\d{2}/.test(t) ||
       declaration.test(t) ||
       isCurrencyMarker(t) ||
+      fulfillment.test(t) ||
       completed.test(t) ||
       obligation.test(t)
     )

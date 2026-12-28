@@ -1,3 +1,4 @@
+import { fulfillment } from "./outcome";
 import type { OcrLine } from "../orderScreenshotTypes";
 import { date, datePrefix, type DocumentFacts } from "./document";
 import {
@@ -14,6 +15,9 @@ import { identityKey, isPrivateOrderText } from "../orderScreenshotPrivacy";
 import { priceParts } from "../priceLayout";
 import { columnPeer } from "./spatial";
 
+function layoutState(text: string) {
+  return fulfillment.test(text) || completed.test(text);
+}
 const detail = /^(?:商品|购物|购买)?(?:明细|品名|商品名称)[:：]?$/;
 const documentLabel =
   /(?:回执|凭证|凭单|确认单|回单|清单|收据|单据|小票|(?:交易|消费|购物|购货|购买|电子|结算|收款|付款|支付)单)$/;
@@ -113,20 +117,20 @@ export function entities(
         readable(r) &&
         (documentLabel.test(r.text) ||
           timestamp.test(r.text) ||
-          completed.test(r.text) ||
+          layoutState(r.text) ||
           settlementLabel.test(r.text)),
     ),
   );
   const shortKey = (s: string) =>
     /^\p{L}{2,6}[:：]?$/u.test(s) &&
     !keyPattern.test(s) &&
-    !completed.test(s) &&
+    !layoutState(s) &&
     !timestamp.test(s) &&
     !documentLabel.test(s) &&
     !detail.test(s) &&
     !productLabel.test(s);
   const amountKey = (cell: OcrLine) =>
-    !completed.test(cell.text) && !cell.text.replace(settlementLabel, "");
+    !layoutState(cell.text) && !cell.text.replace(settlementLabel, "");
   const unpairedAmount = (cell: OcrLine) =>
     amountKey(cell) && !payment.some((o) => o.sources.includes(cell));
   // An isolated text field between the receipt heading and a nominal
@@ -174,7 +178,7 @@ export function entities(
         !consumed.has(left) &&
         !keyPattern.test(pair[1]) &&
         !documentLabel.test(pair[1]) &&
-        !completed.test(pair[1]) &&
+        !layoutState(pair[1]) &&
         !date.test(pair[1]) &&
         !priceParts(pair[1]).digits
       )
@@ -210,7 +214,7 @@ export function entities(
         !timestamp.test(next[0].text) &&
         !date.test(next[0].text) &&
         !keyPattern.test(next[0].text) &&
-        !completed.test(next[0].text) &&
+        !layoutState(next[0].text) &&
         columnPeer(left, next) &&
         next[0].box.y - left.box.y <=
           3 * Math.max(next[0].box.height, left.box.height)
@@ -315,7 +319,7 @@ export function entities(
       }
       if (
         band.length === 2 &&
-        (completed.test(text) || documentLabel.test(text)) &&
+        (layoutState(text) || documentLabel.test(text)) &&
         payment.length
       ) {
         const sibling = band[1 - j];

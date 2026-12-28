@@ -2,10 +2,11 @@ import { expect, it } from "vitest";
 import { parseOrderScreenshot } from "../../src/services/orderScreenshotParser";
 import { screenshotPrice } from "../../src/services/screenshotPrice";
 
-function receipt(state: string[], reverse = false) {
+function receipt(state: string[], reverse = false, settled = false) {
   const lines = [
     ["付款凭证"],
     state,
+    ...(settled ? [["交易成功"]] : []),
     ["商户名称 野桥文具"],
     ["支付金额 49.30 元"],
     ["交易时间 2026-10-03 12:45"],
@@ -99,7 +100,7 @@ it.each([
   "商品名称 作废文件袋",
   "商户名称 Void Studio",
 ])("keeps successful payment distinct from %s", (text) => {
-  const r = receipt([text]);
+  const r = receipt([text], false, true);
   expect(screenshotPrice(r, "CNY")).toBe(4930);
 });
 
@@ -185,7 +186,7 @@ it.each([
   ["如何处理交易不成功"],
   ["付款未成功处理指南"],
 ])("ignores content and support %s", (...row) => {
-  expect(receipt(row).purchasePriceCents).toBe(4930);
+  expect(receipt(row, false, true).purchasePriceCents).toBe(4930);
 });
 it.each([
   "交易失败，若支付异常请联系客服",
@@ -218,7 +219,7 @@ it.each([
   "商品名称 不成功日记",
   "交易成功，支付金额未到账前请勿重复付款",
 ])("does not turn guidance or names into a veto %s", (state) => {
-  expect(receipt([state]).purchasePriceCents).toBe(4930);
+  expect(receipt([state], false, true).purchasePriceCents).toBe(4930);
 });
 it.each([
   "交易未成功，若已退款请查收",

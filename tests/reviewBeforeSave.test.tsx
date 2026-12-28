@@ -56,7 +56,7 @@ it.each(["name", "purchasePriceCents"] as const)(
   async (field) => {
     const r =
       field === "name"
-        ? parse("付款凭证", "结算全称", "支付金额 53 元", "持有人 合成甲")
+        ? parse("付款凭证", "结算全称", "实际支付 53 元", "持有人 合成甲")
         : parse("订单详情", "青瓷台灯", "原价 72 元", "优惠 19 元");
     const missing = r.fieldReviews?.find((v) => v.field === field);
     expect(missing?.code).toBe("missing");

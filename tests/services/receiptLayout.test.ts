@@ -647,7 +647,10 @@ it.each(["支付失败", "未结算"])(
       [line(topic + "原因说明", 0.1, 0.89)],
       [line(topic, 0.1, 0.89, 0.17), line("原因说明", 0.28, 0.89)],
     ]) {
-      expect(scan(...prefix, ...guide)).toMatchObject(settled);
+      expect(scan(...prefix, ...guide)).toMatchObject({
+        ...review,
+        evidence: { paymentStatus: "unknown" },
+      });
     }
   },
 );
@@ -672,7 +675,11 @@ it("does not reinterpret an action as the value of an empty or successful status
   for (const prefix of ["交易状态：", "交易状态：支付成功"]) {
     expect(
       scan(...roleBill, line(prefix + "如何申请部分退款", 0.08, 0.5)),
-    ).toMatchObject(settled);
+    ).toMatchObject(
+      prefix.endsWith("：")
+        ? { ...review, evidence: { paymentStatus: "unknown" } }
+        : settled,
+    );
   }
 });
 it("preserves a completed refund in a masked low control", () => {
