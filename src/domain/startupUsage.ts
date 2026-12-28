@@ -98,6 +98,7 @@ type ConsumableProfile = {
   ownerId: string;
   categoryId: string;
   identity: string;
+  residualSpec: string;
   measures: readonly string[];
   packaging: string | null;
   packagingConflict: boolean;
@@ -285,9 +286,12 @@ function extractBrandHint(storeName: string | undefined, identity: string) {
 function profileOf(item: ItemRecord): ConsumableProfile {
   const measures = new Set<string>();
   const packagings = new Set<string>();
+  // Reorders may rename the item. Keep unconverted SKU information
+  // independent of the title, even when the combined text is unchanged.
+  const residualSpec = parseField(item.skuSpec, "spec", measures, packagings);
   const parts = [
     parseField(item.name, "name", measures, packagings),
-    parseField(item.skuSpec, "spec", measures, packagings),
+    residualSpec,
     parseField(item.quantity, "quantity", measures, packagings),
   ].filter(Boolean);
   const identity = cleanIdentity(parts.join(" "));
@@ -300,6 +304,7 @@ function profileOf(item: ItemRecord): ConsumableProfile {
     ownerId: item.ownerId,
     categoryId: item.categoryId,
     identity,
+    residualSpec,
     measures: sortedMeasures,
     packaging: packagings.size === 1 ? [...packagings][0] : null,
     packagingConflict: packagings.size > 1,
@@ -313,7 +318,13 @@ function profileOf(item: ItemRecord): ConsumableProfile {
   };
 }
 function groupKey(p: ConsumableProfile) {
-  return JSON.stringify([p.ownerId, p.categoryId, p.identity, p.brandHint]);
+  return JSON.stringify([
+    p.ownerId,
+    p.categoryId,
+    p.identity,
+    p.residualSpec,
+    p.brandHint,
+  ]);
 }
 function sameMeasures(a: readonly string[], b: readonly string[]) {
   return a.length === b.length && a.every((v, i) => v === b[i]);
@@ -400,6 +411,7 @@ export function consumableUsage(
       if (
         profile.packagingConflict ||
         prior.packagingConflict ||
+        profile.residualSpec !== prior.residualSpec ||
         !sameMeasures(profile.measures, prior.measures) ||
         (profile.brandHint &&
           prior.brandHint &&

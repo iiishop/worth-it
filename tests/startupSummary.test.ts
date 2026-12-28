@@ -1152,3 +1152,39 @@ it("isolates an unrepresentable lock without discarding other usable sources", (
     gaps: [{ id: "x", reason: "invalid_lock" }],
   });
 });
+
+it("checks residual specifications at both ends of a reorder chain through unopened stock", () => {
+  const history = bottle("old", 0, {
+    name: "A",
+    skuSpec: "500 mL Alpha",
+    quantity: "1瓶",
+    status: "finished",
+    finishedDate: d(9),
+    purchasePrice: 3000,
+  });
+  const stock = bottle("stock", 10, { reorderedFrom: "old" });
+  function replay(name: string, skuSpec: string) {
+    const next = bottle("next", 11, {
+      name,
+      skuSpec,
+      quantity: "2瓶",
+      reorderedFrom: "stock",
+      purchasePrice: 6000,
+    });
+    return at(11, { items: [next, stock, history], opened: { stock: null } })
+      .buckets.consumable;
+  }
+  expect(replay("Renamed", "０.５ Ｌ  ＡＬＰＨＡ")).toMatchObject({
+    rawMinor: 300,
+    sources: [{ sampleIds: ["old"] }],
+  });
+  expect(replay("Renamed", "0.5 L Beta")).toMatchObject({
+    rawMinor: 200,
+    sources: [{ sampleIds: [] }],
+  });
+  // A title edit can recreate the combined text without restoring the SKU.
+  expect(replay("A Alpha", "0.5 L")).toMatchObject({
+    rawMinor: 200,
+    sources: [{ sampleIds: [] }],
+  });
+});
