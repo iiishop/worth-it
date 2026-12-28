@@ -23,12 +23,11 @@ type UsageSource = CostSource & {
   refundIds: string[];
 };
 
-// Sparse dates cannot prove continuous recording. Keep the latest segment,
-// including quiet days up to a week. After a break require two observations
-// spanning at least a week before retiring the warning.
+// Keep the existing policy fields for callers. Distance is the maximum
+// age in the inclusive 90-day window, never a gap between transactions.
 export const instantPolicy = {
-  maxDistanceDays: 7,
-  recoverySpanDays: 7,
+  maxDistanceDays: 89,
+  recoverySpanDays: 0,
 } as const;
 export type InstantGap = CostGap & {
   ownerId: string;
@@ -50,43 +49,24 @@ export function instantUsage(
   const sources: InstantSource[] = [];
   for (const list of owners.values()) {
     list.sort((a, b) => a.item.purchaseDate.localeCompare(b.item.purchaseDate));
-    let from = to,
-      index = list.length;
-    while (index > 0) {
-      const date = list[index - 1].item.purchaseDate;
-      if (daysBetween(date, from) > instantPolicy.maxDistanceDays) break;
-      from = date;
-      index--;
-    }
     const latest = list.at(-1)!.item;
-    const span = daysBetween(from, to) + 1;
-    if (
-      index === list.length ||
-      from === latest.purchaseDate ||
-      (index &&
-        daysBetween(from, latest.purchaseDate) + 1 <
-          instantPolicy.recoverySpanDays)
-    )
+    if (daysBetween(latest.purchaseDate, to) > instantPolicy.maxDistanceDays) {
       gaps.push({
         id: latest.id,
         ownerId: latest.ownerId,
         lastRecorded: latest.purchaseDate,
-        previousRecord:
-          index && index < list.length
-            ? list[index - 1].item.purchaseDate
-            : undefined,
-        reason:
-          index === list.length
-            ? "stale"
-            : index
-              ? "recording_gap"
-              : "isolated",
+        reason: "stale",
       });
+      continue;
+    }
+    // The first purchase bounds the estimated span. Quiet days neither
+    // prove a lapse nor restart the denominator. Report both divisors.
+    const span = daysBetween(list[0].item.purchaseDate, to) + 1;
     const days30 = Math.min(30, span),
-      days90 = Math.min(90, span);
-    for (const { item, minor, refundIds } of list.slice(index)) {
+      days90 = Math.min(instantPolicy.maxDistanceDays + 1, span);
+    for (const { item, minor, refundIds } of list) {
       const age = daysBetween(item.purchaseDate, to);
-      if (age >= 90) continue;
+      if (age > instantPolicy.maxDistanceDays) continue;
       sources.push({
         id: item.id,
         ownerId: item.ownerId,

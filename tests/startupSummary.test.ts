@@ -63,17 +63,29 @@ it("clips both windows per owner and keeps ordinary empty days", () => {
   });
   expect(at(4, { items }).buckets.instant.rawMinor).toBe(3100);
   expect(at(4, {}).buckets.instant.state).toBe("no_records");
-  expect(at(15, { items: [a] }).buckets.instant).toMatchObject({
-    state: "insufficient_history",
-    interval: null,
-  });
-  expect(
-    at(4, { items: [a, b, item("isolated", -35)] }).buckets.instant,
-  ).toMatchObject({ rawMinor: 3000, state: "insufficient_history" });
-  expect(
-    at(7, { items: [a, b, item("isolated", -35), item("c", 7)] }).buckets
-      .instant.state,
-  ).toBe("ready");
+  const backfill = item("backfill", -35);
+  const revised = at(4, { items: [a, b, backfill] }).buckets.instant;
+  expect(revised.rawMinor).toBeCloseTo((15000 * 0.7) / 30 + (22500 * 0.3) / 40);
+  expect(revised.sources.map((s) => s.id)).toEqual(["backfill", "a", "b"]);
+  expect(revised.gaps).toEqual([]);
+});
+it("keeps Jan 1 and Jan 10 spending through Jan 18 without waiting for recovery", () => {
+  const jan1 = -45; // d(0) is Feb 15
+  const items = [item("first", jan1, 5000), item("next", jan1 + 9, 5000)];
+  for (const days of [10, 18]) {
+    const bucket = at(jan1 + days - 1, { items }).buckets.instant;
+    expect(bucket.interval).toEqual({
+      from: "2024-01-01",
+      to: days === 10 ? "2024-01-10" : "2024-01-18",
+    });
+    expect(bucket.state).toBe("ready");
+    expect(bucket.gaps).toEqual([]);
+    expect(bucket.rawMinor).toBeCloseTo(10000 / days);
+    expect(bucket.displayMinor).toBe(days === 10 ? 1000 : 556);
+    expect(bucket.sources).toMatchObject(
+      ["first", "next"].map((id) => ({ id, days30: days, days90: days })),
+    );
+  }
 });
 it("uses inclusive 30/90 weighted sums and reconciles cents", () => {
   const items = Array.from({ length: 91 }, (_, n) =>
@@ -334,7 +346,9 @@ it("nets linked refunds once and rejects excess or impossible opening dates", ()
   };
   expect(at(1, s).buckets.instant).toMatchObject({
     rawMinor: 100,
-    gaps: [{ reason: "invalid_refund" }, { reason: "isolated" }],
+    state: "insufficient_history",
+    sources: [{ id: "a", days30: 2, days90: 2 }],
+    gaps: [{ reason: "invalid_refund" }],
   });
   expect(at(1, s).buckets.consumable.gaps[0].reason).toBe("invalid_opening");
 });
@@ -397,19 +411,29 @@ it("projects only events known at the observation date before calling the analyz
   ).toBe(d(0));
 });
 
-it("reports the last observed fact across a break without filling the gap", () => {
-  const items = [item("old", -40), item("today", 0)];
-  expect(at(0, { items }).buckets.instant.gaps).toMatchObject([
-    {
-      reason: "recording_gap",
-      ownerId: "self",
-      lastRecorded: d(0),
-      previousRecord: d(-40),
-    },
-  ]);
-  expect(at(10, { items }).buckets.instant.gaps).toMatchObject([
-    { reason: "stale", lastRecorded: d(0) },
-  ]);
+it("ages a single estimate out of each window and separates missing coverage from zero", () => {
+  const items = [item("only", 0, 9000)];
+  const daily = (n: number) => at(n, { items }).buckets.instant;
+  expect(daily(29)).toMatchObject({ state: "ready", rawMinor: 300 });
+  expect(daily(30).rawMinor).toBeCloseTo((9000 * 0.3) / 31);
+  expect(daily(89)).toMatchObject({
+    rawMinor: 30,
+    sources: [{ days30: 30, days90: 90 }],
+  });
+  expect(daily(90)).toMatchObject({
+    state: "insufficient_history",
+    interval: null,
+    sources: [],
+    gaps: [{ reason: "stale", lastRecorded: d(0) }],
+  });
+  expect(at(0, { items: [item("zero", 0, 0)] }).buckets.instant).toMatchObject({
+    state: "known_zero",
+    sources: [{ id: "zero" }],
+  });
+  expect(at(-1, { items }).buckets.instant).toMatchObject({
+    state: "no_records",
+    sources: [],
+  });
 });
 it("recomputes the denominator after correcting and undoing a finish", () => {
   const next = bottle("new", 10);
