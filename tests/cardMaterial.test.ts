@@ -186,3 +186,55 @@ it("routes five independent inputs and clamps even manual face finishes", () => 
   photo.data.fill(0);
   expect(summarizeImage(photo)).toEqual({});
 });
+
+it("counts only left and upper neighbors, including at column zero", () => {
+  expect(summarizeImage(pixels(8, 128, () => 128)).edgeDensity).toBe(0);
+  for (const step of [
+    pixels(8, 8, (x) => (x < 4 ? 0 : 255)),
+    pixels(8, 8, (_, y) => (y < 4 ? 0 : 255)),
+  ])
+    expect(summarizeImage(step).edgeDensity).toBe(1 / 8);
+});
+
+it.each([false, true])(
+  "protects gradual diagonal shading with no face label (vertical flip %s)",
+  (flip) => {
+    // Each axial step is below the edge threshold, but a diagonal step can exceed it.
+    const image = pixels(128, 128, (x, y) => {
+      const row = flip ? 127 - y : y;
+      return 105 + 20 * Math.abs(((x + row) % 8) - 4);
+    });
+    for (let y = 0; y < 128; y++)
+      for (let x = 0; x < 128; x++) {
+        const row = flip ? 127 - y : y;
+        if ((x - 64) ** 2 + (row - 64) ** 2 >= 29 ** 2) continue;
+        const i = 4 * (y * 128 + x);
+        image.data[i] += 40;
+        image.data[i + 1] -= 10;
+        image.data[i + 2] -= 25;
+      }
+    const summary = summarizeImage(image);
+    expect(summary.edgeDensity).toBe(0);
+    expect(summary.centerSkinRatio).toBeCloseTo(0.5148, 4);
+    const auto = recommendMaterial(summary);
+    expect(auto).toMatchObject({
+      portraitDetected: true,
+      recommendedPreset: "spot_uv_matte",
+      defaultFinish: { normalStrength: 0 },
+    });
+    const tagged = recommendMaterial({ ...summary, imageLabels: ["Badge"] });
+    expect(
+      protectFinish(presets.champagne_foil_emboss, tagged.portraitDetected)
+        .normalStrength,
+    ).toBe(0);
+  },
+);
+
+it("retains relief for contrasting non-portrait lines", () => {
+  const art = pixels(128, 128, (x) => (x % 2 ? 220 : 85));
+  const summary = summarizeImage(art);
+  expect(summary.edgeDensity).toBe(127 / 128);
+  const auto = recommendMaterial(summary);
+  expect(auto.portraitDetected).toBe(false);
+  expect(auto.defaultFinish.normalStrength).toBeGreaterThan(0);
+});

@@ -52,7 +52,7 @@ export function summarizeImage({ width, height, data }: Pixels): ImageSummary {
         (y && Math.abs(previous[x] - l) > 0.12)
       )
         edges += a;
-      previous[x] = left;
+      previous[x] = l;
       left = l;
       if (
         Math.abs((x + 0.5) / width - 0.5) < 0.24 &&
