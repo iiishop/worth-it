@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { parseOrderScreenshot } from "../src/services/orderScreenshotParser";
 import type { PaymentContext } from "../src/services/paymentMatch";
 
@@ -201,5 +201,65 @@ it("preserves the issuer and resolves only the independent affirmative clause", 
     expect(candidates("付款方式：" + paid + sep + denied, ctx)).toEqual([
       "slot0",
     ]);
+  }
+});
+
+it.each([
+  "未走银行卡",
+  "未走储蓄卡",
+  "本次未走招商银行储蓄卡",
+  "未绑定银行卡",
+  "未通过银行卡",
+  "未使用银行卡",
+  "未选择银行卡",
+  "并非银行卡",
+  "未央银行卡",
+  "未能银行储蓄卡",
+  "无法银行借记卡",
+  "否认银行借记卡",
+  "从未使用未央银行储蓄卡",
+  "无锡银行储蓄卡未启用",
+])("discards denied or ambiguous funding: %s", (value) => {
+  expect(candidates("付款方式：" + value + "尾号0318")).toEqual([]);
+});
+
+it.each(["招商银行储蓄卡", "无 锡 银 行 借记卡", "银行卡", "储蓄卡"])(
+  "retains affirmative funding: %s",
+  (value) => {
+    expect(candidates("付款方式：" + value + "尾号0318")).toEqual(["slot0"]);
+  },
+);
+
+it("keeps independent funding across receipt separators", () => {
+  const ctx = context("debit", "debit");
+  ctx.accounts[1].last4 = "7630";
+  for (const sep of "，,；;。、+/|!?") {
+    for (const denied of ["未走银行卡尾号0318", "储蓄卡尾号0318 未 使 用"]) {
+      expect(
+        candidates("付款方式：" + denied + sep + "实际使用储蓄卡尾号7630", ctx),
+      ).toEqual(["slot1"]);
+    }
+  }
+});
+
+it("without segmentation exempts only full active names, never adjacent negatives", () => {
+  const ctx = context("debit", "debit");
+  ctx.accounts[1].archived = true;
+  ctx.accounts[1].name = "未央银行";
+  const row = "未 央 银行储蓄卡尾号0318";
+  vi.stubGlobal(
+    "Intl",
+    Object.create(Intl, { Segmenter: { value: undefined } }),
+  );
+  try {
+    expect(candidates(row, ctx)).toEqual([]);
+    ctx.accounts[0].name = "未";
+    expect(candidates(row, ctx)).toEqual([]);
+    ctx.accounts[0].name = "未央银行";
+    expect(candidates(row, ctx)).toEqual(["slot0"]);
+    expect(candidates("从未使用" + row, ctx)).toEqual([]);
+    expect(candidates(row + "未使用", ctx)).toEqual([]);
+  } finally {
+    vi.unstubAllGlobals();
   }
 });

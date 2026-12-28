@@ -270,23 +270,28 @@ try {
       assert(saved.transfers[0].reversedAt);
       assert.equal(saved.flows.length, 0);
       if (width === 390) {
-        await page.evaluate(
-          () => (sessionStorage.scan = "未能使用储蓄卡尾号0312"),
-        );
-        await page.reload();
-        await reveal(page);
-        await button(/付款账户.*不关联.*未匹配/).waitFor();
-        await tap("保存");
-        await page.locator(".editorHeader").waitFor({ state: "detached" });
-        await page.evaluate(() => delete sessionStorage.scan);
-        await page.reload();
-        await reveal(page);
-        const after = await page.evaluate(read);
-        const receipt = after.items.filter((item) => item.name === "合成耳机");
-        assert.equal(receipt.length, 1);
-        assert.equal(receipt[0].purchasePrice, 2600);
-        assert.equal(receipt[0].potBalanceId, undefined);
-        assert.deepEqual(after.balances, saved.balances);
+        const denied = ["未能使用储蓄卡尾号0312", "未走银行卡尾号0312"];
+        for (const [index, scan] of denied.entries()) {
+          await page.evaluate((value) => (sessionStorage.scan = value), scan);
+          await page.reload();
+          await reveal(page);
+          await button(/付款账户.*不关联.*未匹配/).waitFor();
+          await tap("保存");
+          await page.locator(".editorHeader").waitFor({ state: "detached" });
+          await page.evaluate(() => delete sessionStorage.scan);
+          await page.reload();
+          await reveal(page);
+          const after = await page.evaluate(read);
+          const receipt = after.items.filter(
+            (item) => item.name === "合成耳机",
+          );
+          assert.equal(receipt.length, index + 1);
+          for (const item of receipt) {
+            assert.equal(item.purchasePrice, 2600);
+            assert.equal(item.potBalanceId, undefined);
+          }
+          assert.deepEqual(after.balances, saved.balances);
+        }
       }
       await page.evaluate(() => (sessionStorage.scan = "储蓄卡尾号0312"));
       await page.reload();

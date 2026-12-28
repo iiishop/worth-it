@@ -49,31 +49,45 @@ function paymentRows(lines: readonly Pick<OcrLine, "text">[]) {
   };
 }
 
-// Negation governs the payment predicate, regardless of how OCR or a
-// tokenizer groups modifiers with it. A name ending in 银行 is a noun:
-// only a negated action before that name disqualifies the issuer.
-const negative = /[未没不非]/;
-const fundingAction = /用|通过|由|从|选|刷|付|扣|是|非/;
-function negated(part: string) {
-  const prefix = part.split("尾号", 1)[0].replace(/\s/g, "");
-  const issuer = prefix.indexOf("银行");
-  if (issuer < 0) return negative.test(prefix);
-  const lead = prefix.slice(0, issuer);
-  const start = lead.search(negative);
-  return (
-    negative.test(prefix.slice(issuer + 2)) ||
-    (start >= 0 && fundingAction.test(lead.slice(start)))
-  );
+const negative = /[未没不非无否]/;
+const grammaticalNegatives = new Set(
+  "没有 不是 并非 未能 并未 并不 从未 未曾 没用 不用 不能 不可 不要 不得 不必 不再 不会 无法 无须 无需 否认 否定".split(
+    " ",
+  ),
+);
+
+function negated(part: string, names: readonly string[]) {
+  if (!negative.test(part)) return false;
+  // Inspect the entire clause, including qualifiers after the card number.
+  // Leave a gap so removing a known name cannot join unrelated words.
+  let text = part.replace(/\s/g, "");
+  for (const name of names) text = text.replaceAll(name, " ");
+  if (!negative.test(text)) return false;
+  if (typeof Intl.Segmenter !== "function") return true;
+
+  const words = new Intl.Segmenter("zh", { granularity: "word" });
+  for (const { segment, index, isWordLike } of words.segment(text)) {
+    if (!negative.test(segment)) continue;
+    // 银行 can qualify an issuer name, but 银行卡 is a generic instrument.
+    if (
+      !isWordLike ||
+      segment.length < 2 ||
+      grammaticalNegatives.has(segment) ||
+      !/^银行(?!卡)/.test(text.slice(index + segment.length))
+    )
+      return true;
+  }
+  return false;
 }
 
 // Keep OCR word gaps until we can distinguish a new field from a split
 // instrument, number or qualifier. A trailing unknown qualifier stays attached.
-function* clauses(row: string) {
+function* clauses(row: string, names: readonly string[]) {
   // Collapse only gaps within a recognized number. Keep bank labels with
   // their number, even when OCR puts the label in a separate box.
   const normalized = row.replaceAll(new RegExp(tail, "g"), "尾号$1");
   for (const part of normalized.split(/[+,;|、/。!?]+/)) {
-    if (negated(part)) continue;
+    if (negated(part, names)) continue;
     const words = part.trim().split(/\s+/);
     const lastNumber = words.reduce(
       (last, word, i) => (tail.test(word) ? i : last),
@@ -133,6 +147,10 @@ export function matchPayment(
   { currency, accounts, pots, balances }: PaymentContext,
 ) {
   const { rows, explicit } = paymentRows(lines);
+  const names = accounts
+    .filter((a) => !a.archived && negative.test(a.name))
+    .map((a) => a.name.normalize("NFKC").replace(/\s/g, ""))
+    .filter((name) => name.length >= 2);
   const tails = new Set<string>(),
     sources = new Set<string>();
   let credit = false,
@@ -141,7 +159,7 @@ export function matchPayment(
   for (const row of rows) {
     const bare = /^(?:尾号[:为*•·\s]*\d{4}\s*)+$/.test(row);
     let numbered = false;
-    for (const phrase of clauses(row)) {
+    for (const phrase of clauses(row, names)) {
       const evidence = extract(phrase, explicit || bare || numbered, explicit);
       if (evidence?.source) sources.add(evidence.source);
       if (evidence?.unnumbered) unnumbered = true;
