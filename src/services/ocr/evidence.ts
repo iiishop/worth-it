@@ -137,13 +137,27 @@ export function annotate(
         : "有退款记录，请核对实际支出",
       states,
     );
+  } else if (document.adjustmentConflict) {
+    reject(
+      "conflict",
+      "金额明细与实付未能核对，请查看原图",
+      obs.flatMap((o) => o.sources),
+    );
   } else if (!charge && installments.length) {
     reject(
       "ambiguous_unit",
       "分期、按期或起售金额，请核对单件价格",
       installments,
     );
-  } else if (result.reviewReason) {
+  } else if (
+    result.reviewReason &&
+    !(
+      result.reviewReason === "payment" &&
+      !document.charge &&
+      obs.length &&
+      !obs.some((o) => o.rank)
+    )
+  ) {
     const multi = !offers && result.reviewReason !== "payment";
     reviews.push({
       field: "purchasePriceCents",
@@ -218,6 +232,53 @@ export function annotate(
         visible.filter((r) => r.text.includes(result.name!)),
       ),
     });
+  // A missing field still has evidence. Show only visible cells, never
+  // a bounding rectangle spanning the intervening private rows.
+  if (
+    result.recognitionMode === "order_screenshot" &&
+    !offers &&
+    result.reviewReason !== "products" &&
+    result.reviewReason !== "quantity"
+  ) {
+    const amounts = obs.filter(
+      (o) => !["current", "offer", "other", "item"].includes(o.role),
+    );
+    const chargeSources = [
+      ...document.incomplete,
+      ...amounts.flatMap((o) => o.sources),
+    ].filter((r) => visible.includes(r));
+    const nameSources = [...document.nameSources];
+    if (
+      !result.name &&
+      (chargeSources.length || nameSources.length || document.settled) &&
+      !reviews.some((r) => r.field === "name")
+    ) {
+      const boxes = sources(
+        nameSources.length
+          ? nameSources
+          : visible.filter((r) => !chargeSources.includes(r)).slice(0, 2),
+      );
+      reviews.push({
+        field: "name",
+        code: "missing",
+        reason: result.itemKind
+          ? "未识别消费名称，请对照原图补充"
+          : "未识别商品名称，请对照原图补充",
+        sourceBoxes: boxes.length ? boxes : sources(chargeSources),
+      });
+    }
+    if (
+      result.purchasePriceCents === null &&
+      chargeSources.length &&
+      !reviews.some((r) => r.field === "purchasePriceCents")
+    )
+      reviews.push({
+        field: "purchasePriceCents",
+        code: "missing",
+        reason: "未确认实付金额，请对照原图补充",
+        sourceBoxes: sources(chargeSources),
+      });
+  }
   if (reviews.length) result.fieldReviews = reviews;
   if (obs.length || veto || document.settled) result.evidence = evidence;
   return result;

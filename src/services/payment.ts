@@ -3,6 +3,7 @@ import { annotate } from "./ocr/evidence";
 import { analyzeDocument, debit } from "./ocr/document";
 import {
   productLabel,
+  receiptTitle,
   obligation,
   completed,
   unsettled,
@@ -30,7 +31,7 @@ import type {
   OrderScreenshotParseResult,
 } from "./orderScreenshotTypes";
 
-const delivery = /外卖|餐饮|配送费|餐盒费|^(?:主菜|菜品|餐品|餐厅)/;
+const delivery = /外卖|餐饮|餐盒费|^(?:主菜|菜品|餐品|餐厅)/;
 const methodName = /^(?:\p{L}+支付|支付\p{L}+|\p{L}+钱包)$/u;
 const receiptHeader =
   /^receipt\b|^(?:电子小票|付款回单|消费明细|消费凭证|交易凭证|账单详情|(?:支付|付款)凭证|支付成功|付款成功|交易(?:成功|完成|详情))/i;
@@ -450,7 +451,8 @@ export function readDocument(
     explicitStore,
     {
       order: clean.some((t) => orderHeader.test(t)),
-      receipt: clean.some((t) => receiptHeader.test(t)),
+      receipt: clean.some((t) => receiptHeader.test(t) || receiptTitle.test(t)),
+      dining: clean.some((t) => delivery.test(t)),
     },
   );
   const merchantName = layout.merchant?.value;
@@ -473,9 +475,10 @@ export function projectReceipt(
   const { rejected, purchaseDate, occurredTime, priceCurrency } = document;
   const layout = context.layout;
   if (layout.product) return;
-  const page = document.receiptTable
-    ? { channel: null, takeout: false }
-    : receiptContext(clean, !!rejected, entities);
+  const page =
+    document.receiptTable || layout.receiptBlock
+      ? { channel: null, takeout: false }
+      : receiptContext(clean, !!rejected, entities);
   if (!page) return;
   const blockedLabels = new Set(rejected?.sources);
   const { channel, takeout } = page;

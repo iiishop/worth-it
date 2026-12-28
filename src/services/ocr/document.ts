@@ -5,6 +5,7 @@ import { baselines, linked, sameBaseline, type Field } from "../receiptLayout";
 import { amount, priceParts } from "../priceLayout";
 import {
   isCurrencyMarker,
+  comparableAmounts,
   orderCurrency,
   explicitUnit,
 } from "../screenshotPrice";
@@ -19,6 +20,7 @@ import {
   obligation,
   merchantLabel,
   productPayment,
+  receiptTitle,
   documentUnit,
   keyPattern,
   monetaryRows,
@@ -362,6 +364,65 @@ export function analyzeDocument(
       fields.some(
         (f) => !f.masked && /^(?:付款|支付)(?:时间|日期)/.test(f.key),
       ));
+  // A positive, unnamed amount in the breakdown is an observation,
+  // never a payment. Keep both cells until the equation can be checked.
+  const basisIndex = classified.findIndex(
+    (c) => c.role === "original" || c.role === "total",
+  );
+  const chargeIndex = classified.findIndex(
+    (c, i) =>
+      i > basisIndex && ["actual", "basket", "nominal"].includes(c.role),
+  );
+  function breakdown(index: number) {
+    if (
+      basisIndex < 0 ||
+      index <= basisIndex ||
+      (chargeIndex >= 0 && index >= chargeIndex)
+    )
+      return;
+    const cell = classified[index];
+    if (cell.role !== "unlabelled" || detached.has(cell.sources[0])) return;
+    const previous = classified[index - 1];
+    const above = previous.sources[0].box,
+      below = cell.sources[0].box;
+    const stacked =
+      below.y > above.y &&
+      below.y - above.y <= 3 * Math.max(above.height, below.height) &&
+      Math.min(above.x + above.width, below.x + below.width) >
+        Math.max(above.x, below.x);
+    const split =
+      previous.role === "unlabelled" &&
+      (sameBaseline(previous.sources[0], cell.sources[0]) || stacked) &&
+      visible.has(previous.sources[0]) &&
+      /^\p{L}+[:：]?$/u.test(previous.text);
+    const inline = cell.text.match(
+      /^(\p{L}+?)[:：\s]*(?=(?:[A-Z]{2}\p{Sc}|[A-Z]{3}\s*|\p{Sc})?\d)(.+)$/u,
+    );
+    const label = split ? previous.text : inline?.[1];
+    const scalar = split ? cell.text : inline?.[2];
+    if (
+      !label ||
+      !scalar ||
+      isCurrencyMarker(label) ||
+      completed.test(label) ||
+      /(?:编号|序号|单号|数量|件数|笔数|积分|余额|时间|日期|比例|税率|页码)$/.test(
+        label,
+      ) ||
+      obligation.test(label) ||
+      refundSubject.test(label) ||
+      merchantLabel.test(label) ||
+      timestamp.test(label) ||
+      actual.test(label) ||
+      due.test(label) ||
+      /[+−-]/.test(scalar) ||
+      !priceParts(scalar).digits
+    )
+      return;
+    return {
+      scalar,
+      sources: split ? [...previous.sources, ...cell.sources] : cell.sources,
+    };
+  }
   const entries = classified.flatMap((cell, index) => {
     const { text, key } = cell;
     let { role, sources } = cell;
@@ -403,6 +464,11 @@ export function analyzeDocument(
         if (pair) sources = [...pair.sources, ...sources];
       }
     }
+    const adjustment = breakdown(index);
+    if (adjustment) {
+      value = adjustment.scalar;
+      sources = adjustment.sources;
+    }
     const match = value.match(amount);
     const parts = fieldAmount(value, role, !!unit, match);
     const raw =
@@ -426,6 +492,7 @@ export function analyzeDocument(
       return [];
     if (role === "unlabelled") {
       if (
+        adjustment ||
         detached.has(sources[0]) ||
         (signed && protectedTail.has(sources[0])) ||
         (!signed && (free || itemNeighbour(sources)))
@@ -457,6 +524,7 @@ export function analyzeDocument(
       {
         key,
         role,
+        possibleSaving: !!adjustment,
         sources,
         rank,
         cents,
@@ -477,11 +545,66 @@ export function analyzeDocument(
       },
     ];
   });
+  // Only one unassigned row can complete an independently observed
+  // settlement. Never solve for a missing charge, amount or currency.
+  const unknown = entries.filter((e) => e.possibleSaving);
+  const bases = entries.filter(
+    (e) => e.role === "original" || e.role === "total",
+  );
+  const charges = entries.filter(
+    (e) =>
+      e.role === "actual" ||
+      e.role === "basket" ||
+      e.role === "nominal" ||
+      e.signed,
+  );
+  const components = entries.filter(
+    (e) => e.role === "shipping" || e.role === "benefit",
+  );
+  let adjustmentConflict = false;
+  if (
+    unknown.length &&
+    bases.length === 1 &&
+    charges.length === 1 &&
+    !entries.some(
+      (e) => e.role === "due" || e.role === "refund" || e.role === "net",
+    )
+  ) {
+    const [base] = bases,
+      [paid] = charges,
+      [candidate] = unknown;
+    const terms = [base, paid, ...components, ...unknown];
+    if (
+      paid.cents !== undefined &&
+      base.cents !== undefined &&
+      !paid.signed &&
+      !paid.multiple &&
+      (paid.role === "actual" || paid.role === "basket")
+    ) {
+      const expected = components.reduce(
+        (n, e) => n + (e.role === "shipping" ? 1 : -1) * (e.cents ?? 0),
+        base.cents,
+      );
+      const valid =
+        unknown.length === 1 &&
+        candidate.cents &&
+        !unitConflict &&
+        paid.unit &&
+        comparableAmounts(...terms, { markers: [paid.unit] }) &&
+        expected - candidate.cents === paid.cents;
+      if (valid) {
+        candidate.role = "benefit";
+        base.role = "original";
+        base.rank = 0;
+      } else adjustmentConflict = true;
+    }
+  }
   // A subtotal in an itemized receipt precedes deductions and a
   // separate collected amount. A bare total is never proof of payment.
   const subtotal = entries.filter((e) => e.role === "total");
+  const receipt = [...visible].some((r) => receiptTitle.test(r.text));
   const collected = entries.find(
-    (e) => e.role === "actual" && e.key.startsWith("实收"),
+    (e) => e.role === "actual" && (receipt || e.key.startsWith("实收")),
   );
   const receiptTable = !!collected && table.size > 0;
   if (
@@ -506,11 +629,14 @@ export function analyzeDocument(
       e.rank > 0 &&
       (e.signed || ["actual", "nominal", "basket", "success"].includes(e.role)),
   );
+  // Once a breakdown continues below a total, a later status without
+  // its own charge cannot promote that subtotal to the amount paid.
   const adjustmentOnly =
     !charge &&
-    observations.some((o) => o.role === "benefit") &&
-    !observations.some((o) => o.role === "total") &&
-    !entries.some((e) => e.rank && e.cents === undefined);
+    !entries.some((e) => e.rank && e.cents === undefined) &&
+    (unknown.length > 0 ||
+      (observations.some((o) => o.role === "benefit") &&
+        !observations.some((o) => o.role === "total")));
   const paymentProof =
     (settled && !adjustmentOnly) ||
     observations.some(
@@ -561,8 +687,9 @@ export function analyzeDocument(
   const best = Math.max(0, ...eligible.map((e) => e.rank));
   const winners = eligible.filter((e) => e.rank === best || e.signed);
   const first = winners[0];
-  const conflict = winners.some((e) => e.cents !== first.cents);
-  const unprovenTotal = !settled && first?.role === "total";
+  const conflict =
+    adjustmentConflict || winners.some((e) => e.cents !== first.cents);
+  const unprovenTotal = (!settled || adjustmentOnly) && first?.role === "total";
   const purchasePriceCents =
     conflict || unprovenTotal ? null : (first?.cents ?? null);
   const priceCurrency =
@@ -593,6 +720,8 @@ export function analyzeDocument(
     .filter((e) => e.cents === undefined)
     .flatMap((e) => e.sources);
   return {
+    adjustmentConflict,
+    nameSources: new Set<OcrLine>(),
     completionSources,
     incomplete,
     ...dates(rows, visible),

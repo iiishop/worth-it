@@ -78,10 +78,12 @@ export function startDraft(
       channel: "其他",
       paid: "",
       name: "",
+      storeName: "",
       image: "",
     },
     id: base?.id ?? crypto.randomUUID(),
     name: base?.name ?? "",
+    storeName: base?.storeName ?? "",
     category: base?.categoryId ?? category,
     channel: base?.channel ?? "其他",
     paid: amount(base?.purchasePrice, currency),
@@ -120,6 +122,7 @@ export type Draft = ReturnType<typeof startDraft>;
 export function hasItemContent(d: Draft) {
   return Boolean(
     d.name ||
+    d.storeName ||
     d.share ||
     d.scan ||
     d.image ||
@@ -173,6 +176,9 @@ export function edit(d: Draft, patch: Partial<Draft>): Draft {
     ...(patch.current !== undefined ? { stamp: undefined } : {}),
     ...(patch.url !== undefined ? { share: "", hints: undefined } : {}),
     ...patch,
+    ...(d.scan && patch.storeName !== undefined
+      ? { scan: { ...d.scan, storeName: patch.storeName.trim() || undefined } }
+      : {}),
     manual: new Set([...d.manual, ...Object.keys(patch)]),
   };
 }
@@ -461,7 +467,7 @@ export function validate(
     ownerId: d.ownerId,
     tags: d.tags,
     objectClass: d.base ? d.base.objectClass : d.scan && objectClass(d.scan),
-    storeName: d.base ? d.base.storeName : d.scan?.storeName,
+    storeName: d.storeName.trim() || undefined,
     skuSpec: d.base ? d.base.skuSpec : d.scan?.skuSpec,
     name: d.name.trim(),
     categoryId: d.category,
@@ -575,7 +581,8 @@ export function commit(
     else await db.removeItem(id);
   });
 }
-type ScanKey = "name" | "paid" | "date" | "category" | "channel" | "image";
+type ScanKey =
+  "storeName" | "name" | "paid" | "date" | "category" | "channel" | "image";
 type Scan = {
   orderTotalCents?: number;
   payment?: boolean;
@@ -612,6 +619,7 @@ export function applyScan(
 ): Draft {
   const fields: Scan["fields"] = {};
   if (result.name) fields.name = result.name;
+  if (result.storeName) fields.storeName = result.storeName;
   const currency = d.currency;
   if (priceMinor !== null && result.priceCurrency === currency)
     fields.paid = amount(priceMinor, currency);
@@ -657,7 +665,7 @@ export function applyScan(
     suggestedTags: result.suggestedTags,
     fields,
     applied,
-    storeName: result.storeName ?? undefined,
+    storeName: next.storeName.trim() || undefined,
     skuSpec: result.skuSpec ?? undefined,
     imageLabels: result.imageLabels,
     modelHints: result.modelHints,

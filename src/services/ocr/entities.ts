@@ -15,7 +15,8 @@ import { priceParts } from "../priceLayout";
 import { columnPeer } from "./spatial";
 
 const detail = /^(?:商品|购物|购买)?(?:明细|品名|商品名称)[:：]?$/;
-const documentLabel = /(?:回执|凭证|凭单|确认单|回单|清单|收据|单据|小票)$/;
+const documentLabel =
+  /(?:回执|凭证|凭单|确认单|回单|清单|收据|单据|小票|(?:交易|消费|购物|购货|购买|电子|结算|收款|付款|支付)单)$/;
 // Within a single item block a subordinate line can be a
 // material, size or colour without a unit suffix. Never join columns.
 function modifier(title: OcrLine, next: OcrLine) {
@@ -52,7 +53,7 @@ export function entities(
   mask: ReadonlySet<OcrLine>,
   safe: (text: string) => boolean,
   explicit: Identity | undefined,
-  context: { order: boolean; receipt: boolean },
+  context: { order: boolean; receipt: boolean; dining: boolean },
 ) {
   const { bands, observations, consumed } = document;
   let reservedMerchant = false;
@@ -88,7 +89,31 @@ export function entities(
   // Reserve both ends of the merchant slot, including unreadable cells.
   // Otherwise a rejected key or its neighbour can re-enter as a free
   // title or be joined by the receipt's heading fallback.
-  const receipt = context.receipt && !context.order && !document.receiptTable;
+  const freight = observations.some((o) => o.role === "shipping");
+  const nominal = payment.some((o) => o.role === "nominal");
+  const paymentBody =
+    nominal ||
+    (sales &&
+      document.visible.some(
+        (r) =>
+          timestamp.test(r.text) &&
+          /^(?:支付|付款|交易|结账|结算|收款)/.test(r.text),
+      ));
+  const receipt =
+    !context.order &&
+    !document.receiptTable &&
+    (context.receipt || paymentBody);
+  let receiptBlock = false;
+  const bodyStart = bands.findIndex((row) =>
+    row.some(
+      (r) =>
+        readable(r) &&
+        (documentLabel.test(r.text) ||
+          timestamp.test(r.text) ||
+          completed.test(r.text) ||
+          settlementLabel.test(r.text)),
+    ),
+  );
   const shortKey = (s: string) =>
     /^\p{L}{2,6}[:：]?$/u.test(s) &&
     !keyPattern.test(s) &&
@@ -118,16 +143,30 @@ export function entities(
       !consumed.has(value) &&
       !action.test(key.text);
     reservedMerchant = true;
+    if (receipt && !freight) receiptBlock = true;
+    for (const line of [key, value])
+      if (line && readable(line) && document.visible.includes(line))
+        document.nameSources.add(line);
     consumed.add(key);
     if (value) consumed.add(value);
     if (valid) bind(value, body);
   }
   for (const [i, band] of bands.entries()) {
-    if (!merchant && receipt && payment.length && band.length <= 2) {
+    // Do not interpret two words in a heading as a damaged key/value
+    // pair. The receipt body starts after the first transaction marker.
+    if (
+      !merchant &&
+      receipt &&
+      payment.length &&
+      band.length <= 2 &&
+      i > bodyStart &&
+      bodyStart >= 0
+    ) {
       const [left, right] = band;
       const pair = right ? [left.text, right.text] : left.text.split(/\s{2,}/);
       if (
         pair.length === 2 &&
+        !bands[i + 1]?.some((r) => detail.test(r.text)) &&
         shortKey(pair[0]) &&
         !consumed.has(left) &&
         !keyPattern.test(pair[1]) &&
@@ -150,6 +189,30 @@ export function entities(
         !consumed.has(left)
       )
         reserve(left);
+      // Require a single aligned value bounded by other fields. Never
+      // continue across a masked row, another key or a price column.
+      const next = bands[i + 1];
+      if (
+        !right &&
+        shortKey(left.text) &&
+        !consumed.has(left) &&
+        !freight &&
+        next?.length === 1 &&
+        bands[i + 2]?.some(
+          (r) => settlementLabel.test(r.text) || timestamp.test(r.text),
+        ) &&
+        (paymentBody ||
+          bands[bodyStart].some((r) => documentLabel.test(r.text))) &&
+        !priceParts(next[0].text).digits &&
+        !timestamp.test(next[0].text) &&
+        !date.test(next[0].text) &&
+        !keyPattern.test(next[0].text) &&
+        !completed.test(next[0].text) &&
+        columnPeer(left, next) &&
+        next[0].box.y - left.box.y <=
+          3 * Math.max(next[0].box.height, left.box.height)
+      )
+        reserve(left, next[0]);
       // A name field without a visible boundary is not itself a name.
       if (
         !right &&
@@ -210,28 +273,37 @@ export function entities(
       // the other column, never the monetary column or a nearby panel.
       const known =
         merchantLabel.test(text) && !text.replace(merchantLabel, "");
-      if (band.length === 2 && (known || (receipt && shortKey(text)))) {
-        const anchor = band[1 - j];
-        const edge = payment.find(
-          (o) => o.sources[0] === anchor && o.sources.length > 1,
-        );
+      if (band.length >= 2 && (known || (!context.order && shortKey(text)))) {
+        const anchors = band.filter((r) => r !== cell && amountKey(r));
+        const anchor = anchors.length === 1 ? anchors[0] : undefined;
+        const edge =
+          anchor &&
+          payment.find((o) => o.sources[0] === anchor && o.sources.length > 1);
         const other =
           edge &&
           [bands[i - 1], bands[i + 1]].find((row) =>
             row?.some((r) => edge.sources.includes(r)),
           );
-        if (edge && other && other.length === 2) {
+        if (anchor && edge && other && other.length >= 2) {
           const value = columnPeer(cell, other);
           const price = columnPeer(anchor, other);
+          // Ignore counters and other numeric columns. With several
+          // text columns only an explicit merchant key may select one.
+          const unique = other.filter(
+            (r) => r !== price && !priceParts(r.text).digits,
+          );
           const valid =
             value &&
             price &&
             value !== price &&
+            columnPeer(value, band) === cell &&
+            (known || (unique.length === 1 && unique[0] === value)) &&
             edge.sources.includes(price) &&
             !other.some((r) => mask.has(r)) &&
             !bands[bands.indexOf(other) - 1]?.some((r) => identityKey(r.text));
+          receiptBlock = true;
           reserve(cell, valid ? value : undefined);
-        } else if (receipt && amountKey(anchor)) reserve(cell);
+        } else if (receipt && anchor) reserve(cell);
       }
       const right = band[j + 1];
       if (detail.test(text) && right && available(right) && band.length === 2) {
@@ -244,7 +316,11 @@ export function entities(
         payment.length
       ) {
         const sibling = band[1 - j];
-        if (available(sibling)) bind(sibling);
+        if (
+          available(sibling) ||
+          (documentLabel.test(text) && document.visible.includes(sibling))
+        )
+          bind(sibling);
       }
       const prefix = datePrefix(text);
       if (prefix && itemized) bind(cell, prefix);
@@ -266,23 +342,28 @@ export function entities(
       }
     }
   }
-  // An unlabelled seller needs an independent, aligned item and
-  // option underneath it. A shipping charge alone never establishes
+  // An unlabelled seller needs an independent, aligned item, optionally
+  // followed by a variant. A shipping charge alone never establishes
   // a meal or a business identity.
   if (
-    context.order &&
+    !context.dining &&
+    !document.table.size &&
     !merchant &&
     !product &&
     sales &&
-    observations.some((o) => o.role === "shipping")
+    freight
   ) {
     const titles = bands.flat().filter((r) => available(r) && beforePayment(r));
     const [store, item, option] = titles;
     if (
-      titles.length === 3 &&
-      store.box.y < item.box.y &&
+      (titles.length === 2 || titles.length === 3) &&
+      bands.some(
+        (row, i) =>
+          row.length === 1 && row[0] === store && bands[i + 1]?.[0] === item,
+      ) &&
       columnPeer(store, [item]) &&
-      modifier(item, option)
+      !productLabel.test(store.text) &&
+      (!option || modifier(item, option))
     ) {
       bind(store);
       product = item;
@@ -332,5 +413,12 @@ export function entities(
           : undefined;
     }
   }
-  return { merchant, product, productText, variant, reservedMerchant };
+  return {
+    merchant,
+    product,
+    productText,
+    variant,
+    reservedMerchant,
+    receiptBlock,
+  };
 }

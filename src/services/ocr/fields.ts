@@ -155,6 +155,8 @@ export function perUnit(text: string) {
 
 // A single field stream for order ranking, review evidence and receipt
 // amounts. Barriers are represented by empty cells, never filtered out.
+export const receiptTitle =
+  /^(?:电子)?(?:消费|交易|收款|付款|结算|支付)(?:单|回单|凭证|凭单|收据|小票)$/;
 export const productPayment = /(?:单品|单件|商品)(?:已付|实付|已支付)(?:金额)?/;
 export const summary = /(?:合计|总计)(?:已付|实付|已支付)(?:金额)?/;
 const roles = {
