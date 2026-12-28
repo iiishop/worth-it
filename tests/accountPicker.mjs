@@ -139,7 +139,7 @@ function bridge() {
             "京东",
             "合成耳机",
             "实付款 ¥26",
-            "付款方式：储蓄卡尾号0312",
+            "付款方式：" + sessionStorage.scan,
           ].map((text, i) => ({
             text,
             box: { x: 0.2, y: 0.1 + i * 0.12, width: 0.6, height: 0.04 },
@@ -269,7 +269,26 @@ try {
       assert.equal(saved.adjustments[0].delta, -2000);
       assert(saved.transfers[0].reversedAt);
       assert.equal(saved.flows.length, 0);
-      await page.evaluate(() => (sessionStorage.scan = "yes"));
+      if (width === 390) {
+        await page.evaluate(
+          () => (sessionStorage.scan = "未能使用储蓄卡尾号0312"),
+        );
+        await page.reload();
+        await reveal(page);
+        await button(/付款账户.*不关联.*未匹配/).waitFor();
+        await tap("保存");
+        await page.locator(".editorHeader").waitFor({ state: "detached" });
+        await page.evaluate(() => delete sessionStorage.scan);
+        await page.reload();
+        await reveal(page);
+        const after = await page.evaluate(read);
+        const receipt = after.items.filter((item) => item.name === "合成耳机");
+        assert.equal(receipt.length, 1);
+        assert.equal(receipt[0].purchasePrice, 2600);
+        assert.equal(receipt[0].potBalanceId, undefined);
+        assert.deepEqual(after.balances, saved.balances);
+      }
+      await page.evaluate(() => (sessionStorage.scan = "储蓄卡尾号0312"));
       await page.reload();
       await reveal(page);
       const chip = button(/付款账户.*截图建议/);

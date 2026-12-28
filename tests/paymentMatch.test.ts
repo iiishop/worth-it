@@ -169,3 +169,37 @@ it("scopes negation to its funding clause, including OCR word gaps", () => {
 it("keeps a bank name intact when the first character is also a negator", () => {
   expect(candidates("付款方式：未央银行储蓄卡尾号0318")).toEqual(["slot0"]);
 });
+
+it.each([
+  "未使用",
+  "未能使用",
+  "没用",
+  "从未使用",
+  "并 未 能 使 用",
+  "没有通过",
+])(
+  "rejects negated funding even across OCR word boundaries: %s",
+  (predicate) => {
+    for (const target of [
+      "储蓄卡尾号0318",
+      "未央银行储蓄卡尾号0318",
+      "微信支付（储蓄卡尾号0318）",
+      " 微信支付 零钱",
+    ])
+      expect(candidates("付款方式：" + predicate + target)).toEqual([]);
+  },
+);
+it("preserves the issuer and resolves only the independent affirmative clause", () => {
+  const ctx = context("debit", "credit");
+  ctx.accounts[1].last4 = "8926";
+  for (const sep of ["，", "；", "。"]) {
+    const denied = "从未使用信用卡尾号8926";
+    const paid = "使用未央银行储蓄卡尾号0318";
+    expect(candidates("付款方式：" + denied + sep + paid, ctx)).toEqual([
+      "slot0",
+    ]);
+    expect(candidates("付款方式：" + paid + sep + denied, ctx)).toEqual([
+      "slot0",
+    ]);
+  }
+});
