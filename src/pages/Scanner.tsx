@@ -131,6 +131,7 @@ export function Scanner({
       for (const key of [
         "image",
         "name",
+        "storeName",
         "paid",
         "date",
         "category",
@@ -647,7 +648,7 @@ export function Scanner({
                       key={k}
                       onClick={() => set((old) => edit(old, { [k]: v }))}
                     >
-                      采用识图值 ·{" "}
+                      {k === "storeName" ? "采用识图商户" : "采用识图值"} ·{" "}
                       {k === "image"
                         ? "封面"
                         : k === "category"
@@ -913,15 +914,17 @@ export function ScanReview({
           label={"核对第 " + (index + 1) + " 项来源"}
         />
       )}
-      {!chosen && confirmed && !!result.fieldReviews?.length && (
-        <SourceFields
-          url={url}
-          boxes={
-            result.evidence?.sourceBoxes ??
-            result.fieldReviews?.[0]?.sourceBoxes
-          }
-        />
-      )}
+      {!chosen &&
+        confirmed &&
+        result.fieldReviews?.some((r) => r.code === "ambiguous_currency") && (
+          <SourceFields
+            url={url}
+            boxes={
+              result.evidence?.sourceBoxes ??
+              result.fieldReviews?.[0]?.sourceBoxes
+            }
+          />
+        )}
       {!choosing && e && (
         <small>
           {(

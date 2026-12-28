@@ -108,7 +108,13 @@ export function Detail({
   openEditor,
   write,
 }: Props) {
+  const activeItem = useRef(item.id);
+  const scanToken = useRef(0);
+  function currentScan(token: number) {
+    return activeItem.current === item.id && scanToken.current === token;
+  }
   const [review, reviewing] = useState<{
+    token: number;
     url: string;
     result: Parsed;
     base: Parsed;
@@ -128,10 +134,17 @@ export function Detail({
   async function update() {
     if (!quick) return;
     const { base, price, tags, candidate } = quick;
+    const valid = () =>
+      base.id === activeItem.current &&
+      (candidate?.source !== "screenshot_ocr" ||
+        (review &&
+          currentScan(review.token) &&
+          screenshotPrice(review.result, item.currency) === candidate.value));
+    if (!valid()) return;
     if (price && manualPrice === undefined) return;
     const now = Math.max(Date.now(), base.updatedAt + 1);
     if (
-      await write(
+      (await write(
         base,
         {
           ...base,
@@ -154,7 +167,8 @@ export function Detail({
                 }),
         },
         candidate?.source ?? (price ? "manual" : undefined),
-      )
+      )) &&
+      valid()
     ) {
       reviewing(undefined);
       change(undefined);
@@ -182,6 +196,7 @@ export function Detail({
   const panel = useRef<HTMLDivElement>(null);
   const autoPending = useRef(!hasDraft);
   function stop() {
+    scanToken.current++;
     reviewing(undefined);
     autoPending.current = false;
     request.current?.abort();
@@ -189,8 +204,15 @@ export function Detail({
     change(undefined);
     loading(false);
   }
+  useLayoutEffect(() => {
+    if (activeItem.current !== item.id) {
+      activeItem.current = item.id;
+      stop();
+    }
+  }, [item.id]);
   useLayoutEffect(
     () => () => {
+      scanToken.current++;
       request.current?.abort();
       copies.current++;
       clearTimeout(timer.current);
@@ -267,11 +289,13 @@ export function Detail({
     }
   }
   function previewScan(
+    token: number,
     url: string,
     result: Parsed,
     index?: number,
     base = result,
   ) {
+    if (!currentScan(token)) return;
     if (result.nonTransaction) {
       change(undefined);
       reviewing(undefined);
@@ -279,7 +303,9 @@ export function Detail({
       return;
     }
     const value = screenshotPrice(result, item.currency);
+    if (value !== null) index ??= result.selectedCandidateIndex;
     reviewing({
+      token,
       url,
       result,
       index,
@@ -306,22 +332,27 @@ export function Detail({
   }
   async function scan(file: File) {
     stop();
+    const token = scanToken.current;
     const task = new AbortController();
     request.current = task;
     loading(true);
     try {
       const dataUrl = await ocrInput(file, task.signal);
-      if (task.signal.aborted) return;
+      if (!currentScan(token)) return;
       const result = await recognizeText({ dataUrl }, undefined, task.signal);
-      if (task.signal.aborted) return;
+      if (!currentScan(token)) return;
       if (!result) throw { code: "OCR_BRIDGE" };
       const url = await uprightSource(dataUrl, result);
-      if (!task.signal.aborted)
-        previewScan(url, parseOrderScreenshot(normalizeOcr(result)));
+      if (!currentScan(token)) return;
+      previewScan(
+        token,
+        url,
+        parseOrderScreenshot(normalizeOcr(result), { targetName: item.name }),
+      );
     } catch (error) {
-      if (!task.signal.aborted) report(scanFailure(error));
+      if (currentScan(token)) report(scanFailure(error));
     } finally {
-      if (!task.signal.aborted) loading(false);
+      if (currentScan(token)) loading(false);
     }
   }
   async function copyLink() {
@@ -586,6 +617,7 @@ export function Detail({
                     select={(c, i) => {
                       pulse();
                       previewScan(
+                        review.token,
                         review.url,
                         scanChoice(review.base, c),
                         i,
@@ -650,7 +682,11 @@ export function Detail({
                   {candidate ? (
                     <div className="pricePreview">
                       {candidate.source === "screenshot_ocr" && (
-                        <small>截图识别 · 请核对价格</small>
+                        <small>
+                          {review?.index === undefined
+                            ? "截图识别 · 请核对价格"
+                            : `${review.result.name} · 现价 ${item.currency} ${formatCurrency(candidate.value, item.currency)}`}
+                        </small>
                       )}
                       <div>
                         原现价{" "}

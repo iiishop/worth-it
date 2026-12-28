@@ -109,7 +109,7 @@ it("stops at the PDD recommendation feed", () => {
     name: "纯棉短袖",
     skuSpec: "白色 XL",
     purchasePriceCents: 990,
-    purchaseDate: "2026-04-26",
+    purchaseDate: "2026-05-06",
     suggestedCategoryId: "clothes",
   });
 });
@@ -183,20 +183,27 @@ it("never invents missing data", () => {
   });
 });
 
-it("rejects ambiguous geometry, bare quantities and unrelated dates", () => {
+it("keeps a unique date despite ambiguous geometry and a bare quantity", () => {
   expect(
     parse("天猫", ["星云纪念品", 0.24], "×1", "到手 ¥18", "2026-10-02"),
   ).toMatchObject({
     name: "星云纪念品",
     skuSpec: null,
-    purchaseDate: null,
+    purchaseDate: "2026-10-02",
     thumbnailCropBox: null,
     suggestedCategoryId: "other",
     purchasePriceCents: 1800,
   });
   expect(
     parse("秒送", "台灯", "合计 ¥40", "下单时间 2026-09-01"),
-  ).toMatchObject({ suggestedCategoryId: "home", purchasePriceCents: 4000 });
+  ).toMatchObject({
+    suggestedCategoryId: "home",
+    purchasePriceCents: null,
+    evidence: { orderTotalCents: 4000 },
+  });
+  expect(
+    parse("台灯", "交易完成", "合计 40 元", "下单时间 2026-09-01"),
+  ).toMatchObject({ purchasePriceCents: 4000 });
 });
 
 it("sorts a shared row, ignores integer IDs, and accepts receipt decimals", () => {

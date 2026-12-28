@@ -831,6 +831,23 @@ export function Editor({
                     <em>{errors.name}</em>
                   </label>
                 </div>
+                {(d.scan ||
+                  d.base?.storeName ||
+                  d.storeName ||
+                  d.manual.has("storeName")) && (
+                  <label>
+                    商户/店铺
+                    <input
+                      name="storeName"
+                      value={d.storeName}
+                      placeholder="选填，可修改或清空"
+                      onCompositionStart={() =>
+                        change({ storeName: d.storeName })
+                      }
+                      onChange={(e) => change({ storeName: e.target.value })}
+                    />
+                  </label>
+                )}
                 <SessionFile
                   hidden
                   ref={coverInput}

@@ -1,33 +1,13 @@
-import { sameBaseline } from "../receiptLayout";
-import type { PaymentVeto } from "../payment";
+import type { DocumentFacts } from "./document";
 import type {
   FieldReview,
   OcrLine,
   OrderEvidence,
   OrderScreenshotParseResult,
 } from "../orderScreenshotTypes";
-import { priceParts } from "../priceLayout";
-import { comparableAmounts, orderCurrency } from "../screenshotPrice";
-import { toFen } from "../shareText";
+import { comparableAmounts } from "../screenshotPrice";
 import { fromHundredths } from "../../domain/currency";
 
-import {
-  actual,
-  original,
-  benefit,
-  shipping,
-  refund,
-  net,
-  due,
-  current,
-  offer,
-  total,
-  completed,
-  documentUnit,
-  perUnit,
-  monetaryRows,
-  keyPattern,
-} from "./fields";
 export function sources(rows: OcrLine[]) {
   return [...new Set(rows.map((r) => r.box))].map(
     ({ x, y, width, height }) => ({
@@ -38,91 +18,82 @@ export function sources(rows: OcrLine[]) {
     }),
   );
 }
-function observations(rows: OcrLine[], blocked: ReadonlySet<OcrLine>) {
-  return monetaryRows(rows, (row) => !blocked.has(row)).flatMap(
-    ({ text, sources }) => {
-      const key = text.match(keyPattern)?.[0];
-      const parts = priceParts(text.slice(key?.length ?? 0));
-      const cents = toFen(parts.digits);
-      if (cents === undefined) return [];
-      return [
-        {
-          key: key ?? "",
-          cents,
-          unit: orderCurrency(parts),
-          markers: parts.markers,
-          sources,
-        },
-      ];
-    },
-  );
-}
-
 export function annotate(
   result: OrderScreenshotParseResult,
-  rows: OcrLine[],
-  blocked: ReadonlySet<OcrLine>,
-  veto?: PaymentVeto,
+  document: DocumentFacts,
+  offers = false,
 ) {
   const reviews: FieldReview[] = [];
-  const visible = rows.filter((r) => !blocked.has(r));
-  const obs = observations(rows, blocked);
-  // Only a labelled document unit may disambiguate an otherwise unqualified
-  // price. Do not import a unit from discounts, another item or a channel.
-  const unit = documentUnit(rows, blocked);
-  const read = (role: RegExp) => {
-    const fields = obs.filter((o) => role.test(o.key) && !net.test(o.key));
+  const {
+    visible,
+    observations: obs,
+    rejected: veto,
+    limits: installments,
+  } = document;
+  type Entry = (typeof obs)[number];
+  function read(...roles: Entry["role"][]) {
+    const fields = obs.filter((o) => roles.includes(o.role));
     if (fields.length === 1) return fields[0];
-  };
-  const charge = read(actual),
-    requested = read(due);
+    if (!fields.length || !comparableAmounts(...fields)) return;
+    if (!["benefit", "shipping", "refund"].includes(roles[0])) {
+      return fields.every((o) => o.cents === fields[0].cents)
+        ? fields[0]
+        : undefined;
+    }
+    const summary = fields.find((o) => /合计|累计/.test(o.key));
+    if (summary) return summary;
+    return {
+      ...fields[0],
+      cents: fields.reduce((n, o) => n + o.cents, 0),
+      markers: fields.flatMap((o) => o.markers),
+      sources: fields.flatMap((o) => o.sources),
+    };
+  }
+  const debit = obs.find((o) => o.rank && o.signed);
+  const charge =
+      read("actual", "basket", "success") ??
+      read("nominal") ??
+      debit ??
+      (document.settled ? read("total") : undefined),
+    requested = read("due");
   const paid = result.purchasePriceCents ?? result.orderTotalCents;
   const selected = obs.filter((o) => o.cents === paid);
   const target = veto
-    ? (charge ?? requested)
-    : (selected.find(
-        (o) => actual.test(o.key) || current.test(o.key) || offer.test(o.key),
-      ) ?? (selected.length === 1 ? selected[0] : undefined));
-  if (target && !result.priceCurrency) {
-    if (veto) result.priceCurrency = target.unit;
-    if (unit && !target.unit)
-      result.priceCurrency = orderCurrency({
-        digits: "1",
-        markerOnly: false,
-        markers: [...target.markers, unit],
-      });
-  }
+    ? (charge ?? requested ?? read("total") ?? read("refund"))
+    : selected.filter((o) => o.rank).sort((a, b) => b.rank - a.rank)[0];
+  if (veto && !result.priceCurrency) result.priceCurrency = target?.unit;
   const prices = selected.flatMap((o) => o.sources);
-  const installments = visible.filter((r) => perUnit(r.text));
-  const definiteCurrent = selected.some(
-    (o) =>
-      current.test(o.key) &&
-      o.sources.every(
-        (r) => !installments.some((s) => s === r || sameBaseline(s, r)),
-      ),
-  );
   const states = veto?.sources ?? [];
   const paymentStatus = veto
     ? veto.code
-    : paid != null &&
-        visible.some((r) => actual.test(r.text) || completed.test(r.text))
+    : document.settled || (paid != null && document.charge)
       ? "paid"
       : "unknown";
   const evidence: OrderEvidence = {
     paymentStatus,
-    sourceBoxes: sources([...obs.flatMap((o) => o.sources), ...states]),
+    sourceBoxes: sources([
+      ...obs.flatMap((o) => o.sources),
+      ...states,
+      ...document.incomplete,
+      ...document.completionSources,
+    ]),
   };
-  const gross = read(original),
-    saving = read(benefit),
-    fee = read(shipping),
-    returned = read(refund);
+  const gross = read("original"),
+    saving = read("benefit"),
+    fee = read("shipping"),
+    returned = read("refund");
   if (gross) evidence.originalCents = gross.cents;
   if (fee) evidence.shippingCents = fee.cents;
   if (saving) evidence.discountCents = saving.cents;
   if (requested) evidence.dueCents = requested.cents;
+  const total = read("total", "basket");
+  if (total) evidence.orderTotalCents = total.cents;
+  if (returned) evidence.refundCents = returned.cents;
+  const explicitNet = read("net");
+  if (explicitNet && (!charge || !returned))
+    evidence.netCents = explicitNet.cents;
+  if (veto && charge) evidence.originalPaidCents = charge.cents;
   if (veto && veto.code !== "unpaid") {
-    if (returned) evidence.refundCents = returned.cents;
-    if (charge) evidence.originalPaidCents = charge.cents;
     if (
       returned &&
       charge &&
@@ -130,7 +101,7 @@ export function annotate(
       comparableAmounts(returned, charge)
     ) {
       const difference = charge.cents - returned.cents;
-      const reported = obs.filter((o) => net.test(o.key));
+      const reported = obs.filter((o) => o.role === "net");
       if (
         reported.every(
           (o) =>
@@ -141,7 +112,7 @@ export function annotate(
       if (difference > 0) evidence.paymentStatus = "partial_refund";
     }
   }
-  if (paymentStatus === "paid") evidence.paidCents = paid;
+  if (paymentStatus === "paid" && paid != null) evidence.paidCents = paid;
   function reject(code: FieldReview["code"], reason: string, lines: OcrLine[]) {
     reviews.push({
       field: "purchasePriceCents",
@@ -166,18 +137,36 @@ export function annotate(
         : "有退款记录，请核对实际支出",
       states,
     );
-  } else if (!charge && !definiteCurrent && installments.length) {
+  } else if (document.adjustmentConflict) {
+    reject(
+      "conflict",
+      "金额明细与实付未能核对，请查看原图",
+      obs.flatMap((o) => o.sources),
+    );
+  } else if (!charge && installments.length) {
     reject(
       "ambiguous_unit",
       "分期、按期或起售金额，请核对单件价格",
       installments,
     );
-  } else if (result.reviewReason) {
-    const multi = result.reviewReason !== "payment";
+  } else if (
+    result.reviewReason &&
+    !(
+      result.reviewReason === "payment" &&
+      !document.charge &&
+      obs.length &&
+      !obs.some((o) => o.rank)
+    )
+  ) {
+    const multi = !offers && result.reviewReason !== "payment";
     reviews.push({
       field: "purchasePriceCents",
       code: multi ? "unallocated" : "conflict",
-      reason: multi ? "整单金额不能直接分配给单件" : "付款金额缺失或有冲突",
+      reason: offers
+        ? "有多个商品报价，请选择对应商品"
+        : multi
+          ? "整单金额不能直接分配给单件"
+          : "付款金额缺失或有冲突",
       sourceBoxes: evidence.sourceBoxes,
     });
   }
@@ -196,7 +185,12 @@ export function annotate(
       evidence.arithmeticVerified =
         gross.cents + (fee?.cents ?? 0) - (saving?.cents ?? 0) === paid;
       if (!evidence.arithmeticVerified) {
-        if (saving && saving.cents > gross.cents + (fee?.cents ?? 0)) {
+        if (
+          paid !== gross.cents &&
+          saving &&
+          !saving.sources.some((r) => /[-−]/.test(r.text)) &&
+          saving.cents > gross.cents + (fee?.cents ?? 0)
+        ) {
           delete evidence.discountCents;
           reviews.push({
             field: "discountCents",
@@ -238,7 +232,54 @@ export function annotate(
         visible.filter((r) => r.text.includes(result.name!)),
       ),
     });
+  // A missing field still has evidence. Show only visible cells, never
+  // a bounding rectangle spanning the intervening private rows.
+  if (
+    result.recognitionMode === "order_screenshot" &&
+    !offers &&
+    result.reviewReason !== "products" &&
+    result.reviewReason !== "quantity"
+  ) {
+    const amounts = obs.filter(
+      (o) => !["current", "offer", "other", "item"].includes(o.role),
+    );
+    const chargeSources = [
+      ...document.incomplete,
+      ...amounts.flatMap((o) => o.sources),
+    ].filter((r) => visible.includes(r));
+    const nameSources = [...document.nameSources];
+    if (
+      !result.name &&
+      (chargeSources.length || nameSources.length || document.settled) &&
+      !reviews.some((r) => r.field === "name")
+    ) {
+      const boxes = sources(
+        nameSources.length
+          ? nameSources
+          : visible.filter((r) => !chargeSources.includes(r)).slice(0, 2),
+      );
+      reviews.push({
+        field: "name",
+        code: "missing",
+        reason: result.itemKind
+          ? "未识别消费名称，请对照原图补充"
+          : "未识别商品名称，请对照原图补充",
+        sourceBoxes: boxes.length ? boxes : sources(chargeSources),
+      });
+    }
+    if (
+      result.purchasePriceCents === null &&
+      chargeSources.length &&
+      !reviews.some((r) => r.field === "purchasePriceCents")
+    )
+      reviews.push({
+        field: "purchasePriceCents",
+        code: "missing",
+        reason: "未确认实付金额，请对照原图补充",
+        sourceBoxes: sources(chargeSources),
+      });
+  }
   if (reviews.length) result.fieldReviews = reviews;
-  if (obs.length || veto) result.evidence = evidence;
+  if (obs.length || veto || document.settled) result.evidence = evidence;
   return result;
 }

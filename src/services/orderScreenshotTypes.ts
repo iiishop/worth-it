@@ -20,6 +20,7 @@ export interface FieldReview {
   sourceBoxes: NormalizedBox[];
 }
 export interface OrderEvidence {
+  orderTotalCents?: number;
   originalCents?: number;
   discountCents?: number;
   shippingCents?: number;
@@ -85,6 +86,8 @@ export interface OrderScreenshotParseResult {
   /** Unit of the selected order amount in hundredths, when established. */
   priceCurrency?: Currency;
   candidates?: OrderCandidate[];
+  /** Zero-based preview of a unique target among parallel offers. */
+  selectedCandidateIndex?: number;
   fieldReviews?: FieldReview[];
   evidence?: OrderEvidence;
   purchaseDate: string | null;

@@ -191,9 +191,8 @@ export function receiptLayout(
       top.height > 0 &&
       detail &&
       !aligned &&
-      (fields.at(-1)?.zone === "footer" ||
-        (!!previous &&
-          top.y - previous.box.y > 2 * Math.max(pitch, top.height)));
+      !!previous &&
+      top.y - previous.box.y > 2 * Math.max(pitch, top.height);
     for (const { cells, text } of segments(
       baseline,
       grammar,

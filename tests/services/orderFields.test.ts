@@ -149,9 +149,10 @@ it.each([
   expect(order("淘宝", "合成相机", line).purchasePriceCents).toBe(8800);
 });
 it("does not use a discount as the value of an empty payment label", () => {
-  expect(
-    order("淘宝", "合成相机", "合计 ¥100 实付 优惠 ¥12").purchasePriceCents,
-  ).toBe(10000);
+  expect(order("淘宝", "合成相机", "合计 ¥100 实付 优惠 ¥12")).toMatchObject({
+    purchasePriceCents: null,
+    evidence: { orderTotalCents: 10000, discountCents: 1200 },
+  });
   expect(
     order("淘宝", "合成相机", "实付 优惠 ¥12").purchasePriceCents,
   ).toBeNull();
@@ -184,7 +185,8 @@ it("does not assign a prior total's rank to a later bare amount", () => {
   expect(
     order("淘宝", "测试相机", "合计 ¥100 实付", "¥88").purchasePriceCents,
   ).toBe(8800);
-  expect(
-    order("淘宝", "测试相机", "合计 ¥100 实付 -¥5", "¥55").purchasePriceCents,
-  ).toBe(10000);
+  expect(order("淘宝", "测试相机", "合计 ¥100 实付 -¥5", "¥55")).toMatchObject({
+    purchasePriceCents: null,
+    evidence: { orderTotalCents: 10000 },
+  });
 });
