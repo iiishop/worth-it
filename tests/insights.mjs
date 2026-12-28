@@ -91,6 +91,7 @@ export async function insights(browser, url, width = 390, height = 844) {
   assert.deepEqual(snap.settings, {
     baseCurrency: "CNY",
     investmentsEnabled: true,
+    cardMaterialEnabled: true,
     hapticsEnabled: false,
     downloadLanes: 16,
     themeMode: "dark",
