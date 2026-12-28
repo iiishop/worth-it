@@ -41,7 +41,7 @@ it("validates a unique identity, civil dates, interval direction and scale", () 
   expect(infrequentPeriods.parse([open])[0].mode).toBe("log");
 });
 
-it("previews the whole connected union with the incoming mode and preserves adjacent history", () => {
+it("applies only intersections across multiple rows and leaves adjacent history alone", () => {
   const b = { id: "b", startDate: date(6), endDate: date(9) };
   const c = { id: "c", startDate: date(10), endDate: null };
   const a = { ...open, endDate: date(3) };
@@ -53,15 +53,21 @@ it("previews the whole connected union with the incoming mode and preserves adja
   };
   const result = previewPeriod([c, b, a], draft);
   expect(result.affected.map((p) => p.id)).toEqual(["a", "b"]);
+  expect(result.intersections).toEqual([
+    { id: "a", startDate: date(3), endDate: date(3) },
+    { id: "b", startDate: date(6), endDate: date(6) },
+  ]);
   expect(result.periods).toEqual([
-    { ...draft, startDate: start, endDate: date(9) },
+    { ...a, endDate: date(2), mode: "log" },
+    draft,
+    { ...b, startDate: date(7), curveStartDate: date(6), mode: "log" },
     { ...c, mode: "log" },
   ]);
   expect(weightedUsage(window, result.periods)).toEqual(
     weightedUsage(window, [c, b, a, draft]),
   );
   expect(
-    previewPeriod([c, b, a], { ...b, endDate: date(12) }).periods[1].endDate,
+    previewPeriod([c, b, a], { ...b, endDate: date(12) }).periods[2].endDate,
   ).toBeNull();
   expect(
     previewPeriod([c, b, a], { ...b, endDate: date(7) }).periods[1].endDate,
@@ -70,7 +76,7 @@ it("previews the whole connected union with the incoming mode and preserves adja
 });
 
 it.each([30, 90, 365])("integrates log over %i civil days", (n) => {
-  const r = weightedUsage({ ...window, today: date(n) }, [open]);
+  const r = weightedUsage({ ...window, today: date(n + 1) }, [open]);
   expect(r.effectiveDays).toBeCloseTo(30 * Math.log(1 + n / 30), 10);
   expect(r.currentWeight).toBeCloseTo(30 / (30 + n), 12);
   expect(r.dailyCents).toBeCloseTo(30000 / r.effectiveDays, 10);
@@ -83,8 +89,8 @@ it("clips both ends, freezes disposal, and resets the curve for separate segment
     { ...open, id: "future", startDate: date(10) },
   ];
   const r = weightedUsage({ ...window, endedOn: date(6) }, periods);
-  expect(r.naturalDays).toBe(6);
-  expect(r.effectiveDays).toBeCloseTo(2 + 4 * Math.LN2, 12);
+  expect(r.naturalDays).toBe(5);
+  expect(r.effectiveDays).toBeCloseTo(2 + 2 * Math.log(1.5) + 2 * Math.LN2, 12);
   expect(r.currentWeight).toBe(0.5);
   expect(r.periods.map((p) => [p.startDate, p.endDate])).toEqual([
     [start, date(2)],
@@ -115,8 +121,9 @@ it("restores full weight on the recovery date including same-day cancellation", 
 });
 
 it("distinguishes the exponential ceiling from reachable targets and checks the first crossing", () => {
+  const month = { ...window, today: date(31) };
   const decay = { ...open, mode: "decay" as const };
-  const r = weightedUsage(window, [decay]);
+  const r = weightedUsage(month, [decay]);
   expect(r.currentWeight).toBe(0.5);
   expect(r.effectiveDays).toBeCloseTo(15 / Math.LN2, 12);
   expect(r.milestone).toEqual({
@@ -124,20 +131,20 @@ it("distinguishes the exponential ceiling from reachable targets and checks the 
     daysAfterResume: 39,
   });
   for (const mode of ["log", "decay"] as const) {
-    const opts = { ...window, netCents: 15000 };
+    const opts = { ...month, netCents: 15000 };
     const periods = [{ ...open, mode }];
     const m = weightedUsage(opts, periods).milestone;
     if (m?.status !== "tracking") throw Error("reachable");
     const daily = (d: number) =>
-      weightedUsage({ ...opts, today: date(30 + d) }, periods).dailyCents!;
+      weightedUsage({ ...opts, today: date(31 + d) }, periods).dailyCents!;
     expect(daily(m.daysRemaining - 1)).toBeGreaterThan(500);
     expect(daily(m.daysRemaining)).toBeLessThanOrEqual(500);
   }
-  expect(weightedUsage({ ...window, netCents: 15000 }, []).milestone).toEqual({
+  expect(weightedUsage({ ...month, netCents: 15000 }, []).milestone).toEqual({
     status: "reached",
   });
   expect(
-    weightedUsage(window, [{ ...decay, endDate: date(30) }]).milestone,
+    weightedUsage(month, [{ ...decay, endDate: date(31) }]).milestone,
   ).toEqual({ status: "tracking", daysRemaining: 39 });
 });
 
@@ -189,14 +196,23 @@ it("keeps both edges when a new mode covers only the middle", () => {
     mode: "pause" as const,
   };
   const preview = previewPeriod([outer], inner);
-  expect(preview.periods).toEqual([{ ...outer, id: "b", mode: "pause" }]);
-  expect(weightedUsage(window, [outer, inner]).periods[0].endDate).toBe(
+  expect(preview.periods).toMatchObject([
+    { ...outer, endDate: date(2), mode: "log" },
+    inner,
+    {
+      startDate: date(5),
+      endDate: date(40),
+      mode: "log",
+      curveStartDate: start,
+    },
+  ]);
+  expect(weightedUsage(window, [outer, inner]).periods[2].endDate).toBe(
     window.today,
   );
   expect(
     weightedUsage(window, [{ ...outer, endDate: date(0), startDate: date(-4) }])
       .normalDays,
-  ).toBe(30);
+  ).toBe(29);
 });
 
 it("rejects invalid windows and distinguishes overflow from an unreachable ceiling", () => {
@@ -212,4 +228,157 @@ it("does not award an undefined zero-over-zero milestone", () => {
   expect(
     weightedUsage({ ...window, netCents: 0 }, [{ ...open, mode: "pause" }]),
   ).toMatchObject({ dailyCents: null, milestone: null });
+});
+
+it("matches legacy durable cost on purchase, next day and January 30", () => {
+  const opts = {
+    ...window,
+    purchaseDate: "2026-01-01",
+    today: "2026-01-30",
+    netCents: 29000,
+  };
+  expect(weightedUsage(opts, [])).toMatchObject({
+    naturalDays: 29,
+    effectiveDays: 29,
+    dailyCents: 1000,
+  });
+  for (const today of ["2026-01-01", "2026-01-02"]) {
+    expect(weightedUsage({ ...opts, today }, [])).toMatchObject({
+      naturalDays: 1,
+      milestone: {
+        status: "tracking",
+        daysRemaining: today === opts.purchaseDate ? 58 : 57,
+      },
+    });
+  }
+});
+
+it.each(["log", "decay"] as const)(
+  "preserves every unselected %s day, including the open tail after serialization",
+  (mode) => {
+    const original = { ...open, mode, scaleDays: 11 };
+    const draft = {
+      id: "new",
+      startDate: date(10),
+      endDate: date(12),
+      mode: "pause" as const,
+    };
+    const preview = previewPeriod([original], draft);
+    const saved = infrequentPeriods.parse(
+      JSON.parse(JSON.stringify(preview.periods)),
+    );
+    const at = (d: number, periods: typeof saved) =>
+      weightedUsage({ ...window, today: date(d) }, periods);
+    const before = [original];
+    for (let i = 1; i <= 31; i++) {
+      const selected = i >= 10 && i <= 12;
+      expect(at(i, saved).currentWeight).toBe(
+        selected ? 0 : at(i, before).currentWeight,
+      );
+      if (i > 1)
+        expect(
+          at(i, saved).effectiveDays - at(i - 1, saved).effectiveDays,
+        ).toBeCloseTo(
+          selected
+            ? 0
+            : at(i, before).effectiveDays - at(i - 1, before).effectiveDays,
+          11,
+        );
+    }
+    expect(saved[2]).toMatchObject({
+      mode,
+      scaleDays: 11,
+      startDate: date(13),
+      endDate: null,
+      curveStartDate: start,
+    });
+    expect(at(31, resumeUsage(saved, date(31))).currentWeight).toBe(1);
+    expect(at(31, saved)).toEqual(
+      at(31, previewPeriod([original], draft).periods),
+    );
+    expect(original).toEqual({ ...open, mode, scaleDays: 11 });
+  },
+);
+
+it("preserves the clock across repeated scale edits, ID collisions and a same-ID patch", () => {
+  const original = { ...open, scaleDays: 7 };
+  const collision = {
+    id: "a@" + date(13),
+    startDate: date(0),
+    endDate: date(0),
+  };
+  const edit = {
+    id: "a",
+    startDate: date(10),
+    endDate: date(12),
+    scaleDays: 2,
+  };
+  const result = previewPeriod([collision, original], edit);
+  expect(result.periods[3].id).toBe(collision.id + "#");
+  expect(previewPeriod(result.periods, edit).periods).toEqual(result.periods);
+  const second = previewPeriod(result.periods, {
+    ...edit,
+    id: "x",
+    startDate: date(18),
+    endDate: date(20),
+  });
+  expect(weightedUsage(window, second.periods).currentWeight).toBe(
+    weightedUsage(window, [original]).currentWeight,
+  );
+  expect(
+    weightedUsage({ ...window, today: date(12) }, second.periods).currentWeight,
+  ).toBe(2 / 5);
+  expect(() =>
+    previewPeriod([collision], { ...edit, id: collision.id }),
+  ).toThrow();
+  expect(() =>
+    infrequentPeriods.parse([{ ...open, curveStartDate: date(2) }]),
+  ).toThrow();
+});
+
+it("counts the purchase day provisionally and includes the disposal or recovery day exactly once", () => {
+  const pause = { ...open, mode: "pause" as const };
+  const first = { ...window, today: start };
+  expect(weightedUsage(first, [pause])).toMatchObject({
+    effectiveDays: 0,
+    milestone: { status: "resume_required", daysAfterResume: 60 },
+  });
+  expect(
+    weightedUsage(first, [{ ...pause, endDate: start }]).milestone,
+  ).toEqual({ status: "tracking", daysRemaining: 60 });
+  expect(
+    weightedUsage({ ...window, today: date(2) }, [{ ...pause, endDate: start }])
+      .effectiveDays,
+  ).toBe(1);
+  const track = weightedUsage({ ...first, netCents: 1000 }, [open]).milestone;
+  expect(track).toEqual({ status: "tracking", daysRemaining: 3 });
+  expect(weightedUsage({ ...first, netCents: 1 }, [open]).milestone).toEqual({
+    status: "reached",
+  });
+  for (const netCents of [30000, 15000, -1000]) {
+    const terminal = { ...window, endedOn: date(20), netCents };
+    const last = { ...pause, startDate: date(20) };
+    expect(weightedUsage(terminal, [last])).toMatchObject({
+      naturalDays: 19,
+      effectiveDays: 18,
+      currentWeight: 0,
+      dailyCents: netCents / 18,
+      milestone: null,
+    });
+    expect(
+      weightedUsage(terminal, resumeUsage([pause], date(20))).effectiveDays,
+    ).toBe(1);
+  }
+});
+
+it("retains a small positive exponential tail when the prefix is paused", () => {
+  const periods = previewPeriod([{ ...open, mode: "decay", scaleDays: 1 }], {
+    id: "pause",
+    mode: "pause",
+    startDate: start,
+    endDate: date(61),
+  }).periods;
+  const r = weightedUsage({ ...window, today: date(62) }, periods);
+  expect(r.currentWeight).toBeCloseTo(2 ** -61, 30);
+  expect(r.effectiveDays).toBeCloseTo(2 ** -61 / Math.LN2, 30);
 });
