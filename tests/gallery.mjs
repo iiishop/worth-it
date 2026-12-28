@@ -25,6 +25,7 @@ async function measure() {
     );
     return {
       dock,
+      width: boxes[0].width,
       heights: boxes.map((b) => b.height),
       bottom: boxes.at(-1).bottom,
       visible: boxes.filter((b) => b.bottom <= dock).length,
@@ -167,8 +168,9 @@ try {
           .evaluate((img) => img.decode());
         await shot("home");
         assert.equal(box.cols, scale === 200 ? 1 : 2);
-        assert.deepEqual(box.heights, Array(6).fill(scale === 200 ? 162 : 190));
-        if (scale === 100) assert.equal(box.visible, width === 412 ? 6 : 4);
+        const cardHeight = scale === 200 ? 162 : box.width / 1.7 + 54;
+        assert.ok(box.heights.every((h) => Math.abs(h - cardHeight) < 1));
+        if (scale === 100) assert.equal(box.visible, width >= 390 ? 6 : 4);
         assert.ok(
           await card.evaluateAll((cards) =>
             cards.every((c) => {
@@ -180,10 +182,15 @@ try {
                 m.bottom <= b.bottom &&
                 m.left >= b.left &&
                 m.right <= b.right &&
-                m.top >= rect(".cardSub").bottom - 1 &&
+                (c.closest("[data-single]")
+                  ? m.top >= rect(".cardSub").bottom - 1
+                  : m.right <= rect(".cardSub").left &&
+                    m.bottom > rect(".cardSub").top &&
+                    m.top < rect(".cardSub").bottom) &&
                 c.querySelectorAll(".corner").length <= 1 &&
-                Math.abs(p.width / p.height - (b.height === 190 ? 5 / 3 : 1)) <
-                  0.01
+                Math.abs(
+                  p.width / p.height - (c.closest("[data-single]") ? 1 : 1.7),
+                ) < 0.01
               );
             }),
           ),
@@ -351,6 +358,8 @@ try {
   await tap("物品");
   await verifyAnchor("hidden zoom", origin);
   await zoom(100);
+  await measure();
+  await page.setViewportSize({ width: 500, height: 915 });
   await measure();
   const deep = await position(-180);
   await zoom(200);

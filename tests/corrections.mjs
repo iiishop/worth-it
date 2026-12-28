@@ -282,6 +282,8 @@ try {
       ]) {
         await click(kind, "新增记录");
         await click(kind === "消耗" ? "消耗品" : "记好物");
+        if (kind === "消耗")
+          await p.locator('.sheet[aria-label="新建储值额度池"]').waitFor({ state: "detached" });
         for (const [key, value] of Object.entries({ name, date, paid: amount }))
           await p.locator("input[name=" + key + "]").fill(value);
         await click(save);

@@ -119,7 +119,7 @@ try {
   await page.goto(url);
   await reveal(page);
   const goods = () =>
-    page.locator(".overview .money .sr-only").first().textContent();
+    page.locator(".overview > .money .sr-only").first().textContent();
   const baseline = await goods();
   await tap("消耗", "新增记录");
   await open("地铁卡");

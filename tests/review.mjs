@@ -213,7 +213,7 @@ async function detailTransition(browser, url, theme) {
     await button("关闭").click();
     if (width === 390) await right.click();
     const money = find(
-      width === 390 ? ".detail .display .money" : ".overview .money",
+      width === 390 ? ".detail .display .money" : ".overview > .money",
     ).first();
     await money.waitFor();
     await page.waitForTimeout(520);

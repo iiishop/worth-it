@@ -10,19 +10,27 @@ import { useContext, useState, useMemo } from "react";
 import {
   ArrowUp,
   ArrowDown,
+  ListFilter,
   Search,
   SlidersHorizontal,
   Archive,
   ChevronDown,
   PackageOpen,
 } from "lucide-react";
-import { cost, summary } from "../domain/cost";
+import { GoodsOverview } from "./GoodsOverview";
+import {
+  cost,
+  summary,
+  additionsToday,
+  contributesToday,
+} from "../domain/cost";
 import type { CategoryRecord, ItemRecord } from "../domain/model";
 import { pulse } from "../services/haptics";
 
 import { Display, Choice, Count, Mark, Money } from "../components/Parts";
 
 export type Filter = {
+  added?: boolean;
   scene?: string;
   owner: string;
   tag: string;
@@ -30,8 +38,9 @@ export type Filter = {
   status: string;
   sort: string;
 };
-export function matches(i: ItemRecord, f: Filter) {
+export function matches(i: ItemRecord, f: Filter, today: string) {
   return (
+    (!f.added || contributesToday(i, today)) &&
     (!f.scene || (i.quickPreset ?? "other") === f.scene) &&
     (!f.owner || i.ownerId === f.owner) &&
     (!f.tag || i.tags.includes(f.tag)) &&
@@ -89,6 +98,8 @@ export function Grid({
     () => allItems.filter((i) => (i.itemKind ?? "durable") === kind),
     [allItems, kind],
   );
+  const home = kind === "durable" && !temporary;
+  const [masked, mask] = useState(false);
   const [menu, setMenu] = useState(""),
     [keyword, find] = useState("");
   const { owners } = useContext(Display);
@@ -107,25 +118,24 @@ export function Grid({
       if (
         kind === "instant"
           ? !pending.owner || i.ownerId === pending.owner
-          : "itemKind" in i && matches(i, { ...pending, tag: "" })
+          : "itemKind" in i && matches(i, { ...pending, tag: "" }, today)
       )
         for (const tag of i.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
     return [...counts.keys()].sort((a, b) => counts.get(b)! - counts.get(a)!);
-  }, [items, pending, kind, allItems, flows]);
-  const all = useMemo(
-    () =>
-      totals(
-        items.filter((i) => !f.owner || i.ownerId === f.owner),
-        today,
-      ),
-    [items, today, f.owner],
-  );
+  }, [items, pending, kind, allItems, flows, today]);
+  const { all, added } = useMemo(() => {
+    const owned = items.filter((i) => !f.owner || i.ownerId === f.owner);
+    return {
+      all: totals(owned, today),
+      added: home ? additionsToday(owned, today) : undefined,
+    };
+  }, [items, today, f.owner, home]);
   const scope = useMemo(
-    () => items.filter((i) => matches(i, { ...f, category: "" })),
-    [items, f.status, f.owner, f.tag, f.scene],
+    () => items.filter((i) => matches(i, { ...f, category: "" }, today)),
+    [items, f.status, f.owner, f.tag, f.scene, f.added, today],
   );
   const { rows, visible: total } = useMemo(() => {
-    const rows = scope.filter((i) => matches(i, f)),
+    const rows = scope.filter((i) => matches(i, f, today)),
       visible = totals(rows, today);
     const metrics = new Map(rows.map((i) => [i.id, cost(i, today)]));
     const order =
@@ -162,6 +172,9 @@ export function Grid({
           );
         case "days":
           return right.days - left.days || tie;
+        case "new":
+          if (home) return b.createdAt - a.createdAt || tie;
+          return b.purchaseDate.localeCompare(a.purchaseDate) || tie;
         default:
           return b.purchaseDate.localeCompare(a.purchaseDate) || tie;
       }
@@ -170,10 +183,10 @@ export function Grid({
       rows,
       visible,
     };
-  }, [scope, f, today, kind]);
+  }, [scope, f, today, kind, home]);
   const pendingRows =
     menu === "filter"
-      ? items.filter((i) => matches(i, { ...pending, category: "" }))
+      ? items.filter((i) => matches(i, { ...pending, category: "" }, today))
       : [];
   const matchingPools = (filter: Filter) =>
     kind !== "consumable" || filter.tag || filter.scene
@@ -207,7 +220,20 @@ export function Grid({
   const visible = keyword.trim() ? totals(results, today) : total;
   const future = results.filter((i) => i.purchaseDate > today).length;
   const clear = { category: "", owner: "", tag: "", status: "", sort: "new" };
-  const summaryText = [
+  const sortLabels: Record<string, string> = {
+    new: "最近添加",
+    purchase: "购买最新",
+    daily: "日均最低",
+    price: "总价最高",
+    days: "陪伴最久",
+  };
+  function showFilter() {
+    stage(f);
+    search("");
+    openPanel("filter");
+  }
+  const filterText = [
+    f.added && "今天新添",
     keyword,
     owner?.name,
     categories.find((c) => c.id === f.category)?.name,
@@ -221,20 +247,30 @@ export function Grid({
         : f.status === "active"
           ? "服役中"
           : "已退役与出闲置"),
-    (
-      { daily: "日均最低", price: "总价最高", days: "陪伴最久" } as Record<
-        string,
-        string
-      >
-    )[f.sort],
   ]
     .filter(Boolean)
     .join(" · ");
-  const filtered = keyword.trim() || f.category || f.status || f.tag || f.owner;
+  const summaryText = [filterText, f.sort !== "new" && sortLabels[f.sort]]
+    .filter(Boolean)
+    .join(" · ");
+  const filtered =
+    f.added || keyword.trim() || f.category || f.status || f.tag || f.owner;
   return (
     <>
       <header className="pageHead">
-        <h1 tabIndex={-1}>记物</h1>
+        <h1 className={temporary ? undefined : "sr-only"} tabIndex={-1}>
+          {temporary ? "记物" : kinds[kind]}
+        </h1>
+        {!temporary && (
+          <Choice
+            style="textAxis"
+            label="形态"
+            options={Object.entries(kinds)}
+            value={kind}
+            select={(v) => changeKind?.(v as Kind)}
+          />
+        )}
+
         {!temporary && (
           <div className="row">
             <button
@@ -248,26 +284,13 @@ export function Grid({
               aria-label="筛选与排序"
               aria-expanded={menu === "filter"}
               data-active={!!summaryText}
-              onClick={() => {
-                stage(f);
-                search("");
-                openPanel("filter");
-              }}
+              onClick={showFilter}
             >
               <SlidersHorizontal size={19} />
             </button>
           </div>
         )}
       </header>
-      {!temporary && (
-        <Choice
-          style="textAxis"
-          label="形态"
-          options={Object.entries(kinds)}
-          value={kind}
-          select={(v) => changeKind?.(v as Kind)}
-        />
-      )}
       {menu && (
         <Actions
           title={menu === "filter" ? "筛选与排序" : "搜索物品"}
@@ -301,6 +324,14 @@ export function Grid({
 
           {menu === "filter" && (
             <div className="filterMenu stack">
+              {pending.added && (
+                <button
+                  className="tag"
+                  onClick={() => stage({ ...pending, added: false })}
+                >
+                  今天新添 ×
+                </button>
+              )}
               <OwnerChoice
                 all
                 value={pending.owner}
@@ -378,11 +409,23 @@ export function Grid({
                       [
                         "new",
                         <>
-                          最新
+                          {home ? "添加" : "最新"}
                           <ArrowDown size={13} />
                         </>,
-                        "购买最新",
+                        home ? "最近添加" : "购买最新",
                       ],
+                      ...(home
+                        ? [
+                            [
+                              "purchase",
+                              <>
+                                购买
+                                <ArrowDown size={13} />
+                              </>,
+                              "购买最新",
+                            ] as [string, React.ReactNode, string],
+                          ]
+                        : []),
                       [
                         "daily",
                         <>
@@ -497,15 +540,56 @@ export function Grid({
           </button>
         </div>
       )}
-      {kind === "durable" && (
+      {home && added && (
+        <>
+          <GoodsOverview
+            daily={all?.daily}
+            investment={visible?.investment}
+            count={results.length - future}
+            future={future}
+            filtered={!!filtered}
+            owner={owner?.name}
+            added={added}
+            masked={masked}
+            toggle={() => {
+              mask((value) => !value);
+              pulse();
+            }}
+            showAdded={() => {
+              find("");
+              update({ ...clear, owner: f.owner, sort: f.sort, added: true });
+              pulse();
+            }}
+          />
+          <div className="goodsTools between">
+            <button onClick={showFilter}>
+              <span>{filterText || "全部好物"}</span>
+              <ChevronDown size={17} />
+            </button>
+            <label>
+              <ListFilter size={17} />
+              {sortLabels[f.sort]}
+              <select
+                aria-label="好物排序"
+                value={f.sort}
+                onChange={(e) => {
+                  update({ ...f, sort: e.target.value });
+                  pulse();
+                }}
+              >
+                {Object.entries(sortLabels).map(([id, name]) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </>
+      )}
+      {kind === "durable" && temporary && (
         <section className="overview" aria-live="polite">
-          <small>
-            {temporary
-              ? "范围日均"
-              : f.owner
-                ? owner?.name + " · 归属日均"
-                : "今日好物日均"}
-          </small>
+          <small>范围日均</small>
           <Money value={all?.daily} daily />
           <small>
             {results.length - future} 件 · {filtered ? "筛选投入" : "好物投入"}{" "}
@@ -554,6 +638,7 @@ export function Grid({
             items={results}
             today={today}
             open={open}
+            masked={home && masked}
             source={temporary ? "slice" : "home"}
           />
         )
@@ -580,6 +665,7 @@ export function Grid({
                 find("");
                 update({
                   ...f,
+                  added: false,
                   scene: "",
                   status: "",
                   category: "",
