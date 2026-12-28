@@ -14,12 +14,19 @@ export interface PaymentContext {
   balances: PotBalanceRecord[];
 }
 
-// Only IDs leave this step. The picker may preselect a singleton, never the first of several.
-export function matchPayment(
-  lines: readonly Pick<OcrLine, "text">[],
-  { currency, accounts, pots, balances }: PaymentContext,
-) {
-  // Payment information is a row, not the concatenation of the whole page.
+const method =
+  /^(?:支付|付款|扣款)\s*(?:方式|账户|渠道|银行卡|卡)\s*(?::|\s|$)/;
+const channel =
+  /^(微信支付|支付宝|云闪付|拼多多支付|多多支付|美团支付|京东支付|抖音支付|华为支付|小米支付|快捷支付|银行卡支付|Apple Pay|微信)/i;
+const instrument =
+  /(?:银行卡|信用卡|贷记卡|储蓄卡|借记卡|银行|农信|农商行|邮储|招行|工行|建行|农行|中行|交行|广发|浦发|民生|兴业|平安|中信|光大|华夏|浙商|恒丰|渤海|微众|网商)$/;
+const nonPayment =
+  /手机|电话|收货|收件|联系|订单|单号|物流|运单|快递|取件|会员|礼品卡|购物卡|储值卡|身份证|证件|账号|设备|车牌|券码/;
+const cardSuffix = /^(?:的)?(?:银行卡|信用卡|贷记卡|储蓄卡|借记卡)$/;
+const tail = /尾号[:为*•·\s]*(\d{4})(?!\d)/;
+const wallet = /^(?:零钱|余额)(?:支付)?$/;
+
+function paymentRows(lines: readonly Pick<OcrLine, "text">[]) {
   const positioned = lines.filter((l): l is OcrLine => "box" in l && !!l.box);
   const rows =
     positioned.length === lines.length
@@ -28,36 +35,114 @@ export function matchPayment(
   const fields = rows.map((row) =>
     row
       .map((l) => l.text)
-      .join("")
+      .join(" ")
       .normalize("NFKC")
-      .replace(/\s/g, ""),
+      .trim(),
   );
-  const methods = fields.filter((f) => /^(?:支付|付款)方式/.test(f));
-  // Outside a dedicated method row, only a standalone tail field or a
-  // payment instrument can introduce card digits.
-  const instruments = (methods.length ? methods : fields)
-    .map((row) => row.replace(/^(?:支付|付款)方式:?/, ""))
-    .filter(
-      (row) =>
-        !row.includes("尾号") ||
-        /^(?:[^:()]*?(?:银行|银行卡|信用卡|储蓄卡|借记卡|支付|支付宝)[:(·-]?)?尾号/.test(
-          row,
-        ),
+  const methods = fields
+    .filter((row) => method.test(row))
+    .map((row) => row.replace(method, "").trim())
+    .filter(Boolean);
+  return {
+    rows: methods.length ? methods : fields,
+    explicit: methods.length > 0,
+  };
+}
+
+// Keep OCR word gaps until we can distinguish a new field from a split
+// instrument, number or qualifier. A trailing unknown qualifier stays attached.
+function* clauses(row: string) {
+  // Collapse only gaps within a recognized number. Keep bank labels with
+  // their number, even when OCR puts the label in a separate box.
+  const normalized = row.replaceAll(new RegExp(tail, "g"), "尾号$1");
+  for (const part of normalized.split(/[+,;|、/]+/)) {
+    const words = part.trim().split(/\s+/);
+    const lastNumber = words.reduce(
+      (last, word, i) => (tail.test(word) ? i : last),
+      -1,
     );
-  const text = instruments.join("\n");
-  const tails = new Set(
-    Array.from(text.matchAll(/尾号[:为*]*(\d{4})(?!\d)/g), (m) => m[1]),
-  );
-  const credit = /信用卡/.test(text),
-    debit = /储蓄卡|借记卡/.test(text);
-  const balance =
-    /^(?:支付方式|付款方式)?[:：]?(.+?)(?:支付)?[:(·-]?(?:零钱|余额)(?:支付)?[)]?$/;
-  const sources = new Set(
-    text.split("\n").flatMap((row) => row.match(balance)?.[1] ?? []),
-  );
-  const walletBalance = sources.size > 0;
-  if (tails.size && walletBalance) return [];
-  if (tails.size > 1 || (credit && debit)) return [];
+    let current = "";
+    for (const [index, word] of words.entries()) {
+      const complete = tail.test(current);
+      const nextSubject =
+        tail.test(word) ||
+        (!word.startsWith("的") &&
+          (instrument.test(word) || nonPayment.test(word)));
+      const newField =
+        channel.test(word) || (complete && index <= lastNumber && nextSubject);
+      if (current && (newField || /(?:零钱|余额)(?:支付)?\)*$/.test(current))) {
+        yield current;
+        current = "";
+      }
+      current = current ? current + " " + word : word;
+    }
+    if (current) yield current;
+  }
+}
+
+function extract(phrase: string, allowBare: boolean, explicit: boolean) {
+  const provider = phrase.match(channel)?.[1];
+  // Parentheses may be nested or unmatched. Only discard punctuation inside
+  // this clause, so a channel never grants ownership to a neighbouring field.
+  const body = phrase.replace(channel, "").replace(/[()]/g, "").trim();
+  if (provider && wallet.test(body.replace(/^[:·-]\s*/, "")))
+    return { source: provider.replace(/支付$/, "") };
+  const hit = body.match(tail);
+  if (!hit)
+    return {
+      unnumbered:
+        explicit &&
+        !nonPayment.test(body) &&
+        (instrument.test(body) ||
+          /银行卡|信用卡|贷记卡|储蓄卡|借记卡/.test(body)),
+    };
+  const before = body.slice(0, hit.index).replace(/[\s:·-]/g, "");
+  const after = body.slice(hit.index! + hit[0].length).replace(/\s/g, "");
+  if (nonPayment.test(before + after) || (after && !cardSuffix.test(after)))
+    return;
+  if (before ? !instrument.test(before) : !(after || provider || allowBare))
+    return;
+  return {
+    digits: hit[1],
+    credit: /信用卡|贷记卡/.test(body),
+    debit: /储蓄卡|借记卡/.test(body),
+  };
+}
+
+// Only IDs leave this step. The picker may preselect a singleton, never the first of several.
+export function matchPayment(
+  lines: readonly Pick<OcrLine, "text">[],
+  { currency, accounts, pots, balances }: PaymentContext,
+) {
+  const { rows, explicit } = paymentRows(lines);
+  const tails = new Set<string>(),
+    sources = new Set<string>();
+  let credit = false,
+    debit = false,
+    unnumbered = false;
+  for (const row of rows) {
+    const bare = /^(?:尾号[:为*•·\s]*\d{4}\s*)+$/.test(row);
+    let numbered = false;
+    for (const phrase of clauses(row)) {
+      const evidence = extract(phrase, explicit || bare || numbered, explicit);
+      if (evidence?.source) sources.add(evidence.source);
+      if (evidence?.unnumbered) unnumbered = true;
+      if (evidence?.digits) {
+        numbered = true;
+        tails.add(evidence.digits);
+        credit ||= evidence.credit;
+        debit ||= evidence.debit;
+      }
+    }
+  }
+  if (
+    tails.size > 1 ||
+    sources.size > 1 ||
+    (credit && debit) ||
+    (sources.size && (tails.size || unnumbered))
+  )
+    return [];
+  const [source] = sources;
   const cards = accounts.filter((a) => {
     if (a.archived) return false;
     if (tails.size)
@@ -69,14 +154,7 @@ export function matchPayment(
         (!credit || a.type === "credit") &&
         (!debit || a.type === "debit")
       );
-    return (
-      !/尾号|银行卡|信用卡|储蓄卡|借记卡/.test(text) &&
-      sources.size === 1 &&
-      a.type === "ewallet" &&
-      Array.from(sources).some(
-        (provider) => provider.length >= 2 && a.name.includes(provider),
-      )
-    );
+    return !!source && a.type === "ewallet" && a.name.includes(source);
   });
   const ids = new Set(cards.map((c) => c.id));
   const groups = new Set(
