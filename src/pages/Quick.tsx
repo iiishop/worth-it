@@ -1,3 +1,4 @@
+import { AccountPicker, usePayment } from "../components/AccountPicker";
 import { Rate, Unit, useQuote } from "../components/Exchange";
 import { converted } from "./workflow";
 import { FlowChoice } from "./FlowChoice";
@@ -224,6 +225,7 @@ export function quickDraft(
   );
   return {
     order,
+    paymentChoices: {} as Record<string, string | null>,
     selection: defaultSelection,
     baseCurrency,
     currency: baseCurrency,
@@ -272,6 +274,9 @@ export function Quick({
   const living = direction === "living";
   const label = actionLabel(d.selection);
   const { currency } = d;
+  const side = direction === "income" ? "收款账户" : "付款账户";
+  const keyForSlot = side + currency;
+  const potBalanceId = usePayment(currency, d.paymentChoices[keyForSlot]);
   const amount = calculate(d.expression, currency);
   const reference = useQuote(currency, baseCurrency, d.date);
   const rate =
@@ -375,6 +380,7 @@ export function Quick({
         d.expression ||
         d.scene ||
         d.note ||
+        Object.keys(d.paymentChoices).length > 0 ||
         d.ownerId !== "self"
         ? d
         : undefined,
@@ -402,10 +408,11 @@ export function Quick({
     let saved = false;
     try {
       saved = !living
-        ? await saveFlow(makeFlow(d, amount, lock), rect)
+        ? await saveFlow(makeFlow({ ...d, potBalanceId }, amount, lock), rect)
         : await save(
             itemSchema.parse({
               ...lock,
+              potBalanceId,
               id: d.id,
               itemKind: "instant",
               name: presets[d.scene!],
@@ -499,6 +506,20 @@ export function Quick({
             reference={reference}
             manual={d.manualRate}
             apply={(manualRate) => set({ ...d, manualRate })}
+          />
+          <AccountPicker
+            currency={currency}
+            label={side}
+            value={potBalanceId}
+            select={(id) =>
+              set({
+                ...d,
+                paymentChoices: {
+                  ...d.paymentChoices,
+                  [keyForSlot]: id ?? null,
+                },
+              })
+            }
           />
           <div className="quickOwner">
             <OwnerChoice

@@ -1,3 +1,5 @@
+import { UnavailableBalance } from "../data/wallet";
+import { paymentSlots, type Slot } from "../components/AccountPicker";
 import { PrivateSurface } from "../components/PrivateSurface";
 import { Privacy, Masked, usePrivacyState } from "./pay/Privacy";
 import { Salary } from "./pay/Salary";
@@ -58,6 +60,7 @@ import { Editor } from "./Editor";
 import { commit, Conflict, startDraft, type Draft } from "./workflow";
 
 export type Snapshot = {
+  slots?: Slot[];
   profile?: import("../domain/payroll").PayrollProfile;
   holdings: import("../domain/holdings").HoldingRecord[];
   cache: FxRecord[];
@@ -99,7 +102,11 @@ function useLibrary(posted: (keys: string[]) => void) {
         postings: await library.postings
           .filter((p) => p.kind === "charge")
           .toArray(),
-        walletBalances: await library.potBalances.toArray(),
+        slots: paymentSlots(
+          await library.accounts.toArray(),
+          await library.pots.toArray(),
+          await library.potBalances.toArray(),
+        ),
         flows: await library.cashFlows.toArray(),
         items: await library.items.toArray(),
         // Sample inside the read transaction, while item writes are excluded.
@@ -539,7 +546,9 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
           ? undoing
             ? "记录已更新，无法撤销，请查看"
             : "记录已改变，请放弃旧草稿并重新打开"
-          : "未保存，内容已保留，请重试",
+          : e instanceof UnavailableBalance
+            ? e.message + "，请重新选择账户"
+            : "未保存，内容已保留，请重试",
       );
       pulse("Warning");
       return false;
