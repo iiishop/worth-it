@@ -117,13 +117,33 @@ export function previewPeriod(history: readonly Input[], draft: Input) {
   return overlay(rows, next, ids);
 }
 
+// A closed override through today splits the original open curve. Its
+// continuation starts tomorrow, but its clock is already running today.
+function continuesAfter(p: InfrequentPeriod, on: string) {
+  return (
+    p.endDate === null &&
+    p.curveStartDate !== undefined &&
+    p.curveStartDate <= on &&
+    daysBetween(on, p.startDate) === 1
+  );
+}
+
 export function resumeUsage(history: readonly Input[], on: string) {
   day.parse(on);
-  return normalize(infrequentPeriods.parse(history)).flatMap((p) => {
-    if (p.endDate !== null) return [p];
-    if (on < p.startDate) throw RangeError("恢复日期早于开始日期");
-    return on === p.startDate ? [] : [{ ...p, endDate: plusDays(on, -1) }];
-  });
+  const rows = normalize(infrequentPeriods.parse(history));
+  const tail = rows.at(-1);
+  if (!tail || tail.endDate !== null) return rows;
+  rows.pop();
+  if (continuesAfter(tail, on) && rows.at(-1)?.endDate === on) {
+    // Explicit recovery also ends today's override, leaving yesterday intact.
+    const override = rows.pop()!;
+    if (override.startDate < on)
+      rows.push({ ...override, endDate: plusDays(on, -1) });
+    return rows;
+  }
+  if (on < tail.startDate) throw RangeError("恢复日期早于开始日期");
+  if (on > tail.startDate) rows.push({ ...tail, endDate: plusDays(on, -1) });
+  return rows;
 }
 
 // Integrate [offset, n] directly. Subtracting cumulative areas loses small
@@ -211,12 +231,15 @@ export function usageProjection(
     const from = origin < first ? first : origin;
     const visible = p.startDate < first ? first : p.startDate;
     const duration = daysBetween(from, last) + 1;
+    // The open clock drives tomorrow's forecast even when today's
+    // contribution belongs entirely to a different, closed period.
+    if (p.endDate === null) active = { period: p, duration };
+    if (visible > last) continue;
     const offset = daysBetween(from, visible);
     const { days, weight } = curve(p, duration, offset);
     normalDays -= duration - offset;
     weightedDays += days;
     if (last === end) currentWeight = weight;
-    if (p.endDate === null) active = { period: p, duration };
   }
   const effectiveDays = normalDays + weightedDays;
   // Tomorrow replaces the provisional purchase day. A closed purchase-only
@@ -224,12 +247,13 @@ export function usageProjection(
   function milestone(targetCents: number) {
     if (endedOn || netCents === 0) return null;
     const required = netCents / targetCents;
-    const result = forecast(required, effectiveDays, active);
-    if (!sameDay || result.status === "reached") return result;
-    if (!active) return forecast(required, 0);
-    if (result.status === "tracking")
-      return { ...result, daysRemaining: result.daysRemaining + 1 };
-    return { ...result, daysAfterResume: Math.ceil(required) };
+    if (sameDay && required > effectiveDays)
+      return forecast(
+        required,
+        0,
+        active && { period: active.period, duration: 0 },
+      );
+    return forecast(required, effectiveDays, active);
   }
   return {
     periods,
@@ -249,9 +273,14 @@ export function boundedPeriods(
   terminal: boolean,
 ) {
   const clipped: InfrequentPeriod[] = [];
-  for (const p of infrequentPeriods.parse(history)) {
-    if (p.startDate > end || (p.endDate !== null && p.endDate < purchaseDate))
+  const rows = infrequentPeriods.parse(history);
+  const closedToday = rows.some((p) => p.endDate === end);
+  for (const p of rows) {
+    if (p.startDate > end) {
+      if (!terminal && closedToday && continuesAfter(p, end)) clipped.push(p);
       continue;
+    }
+    if (p.endDate !== null && p.endDate < purchaseDate) continue;
     const startDate = p.startDate < purchaseDate ? purchaseDate : p.startDate;
     const endDate =
       p.endDate === null && !terminal
