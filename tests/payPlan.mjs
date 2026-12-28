@@ -1,4 +1,4 @@
-import { reveal } from "./reveal.mjs";
+import { reveal, background } from "./reveal.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { preview } from "vite";
@@ -56,7 +56,6 @@ try {
     };
     await page.clock.setFixedTime(new Date("2026-04-08T02:00:00Z"));
     await page.goto(server.resolvedUrls.local[0]);
-    await page.getByText("金额已隐藏").waitFor();
     await reveal(page);
     if (width === 412) await tap("设置", "浅色", "物品");
     await tap("账本");
@@ -127,9 +126,7 @@ try {
       () => document.querySelector(".payPage").parentElement.scrollTop > 100,
     );
     const y = await scroll();
-    await tap("隐藏薪资");
-    assert.equal(await page.locator(".payPage input").count(), 0);
-    await tap("显示薪资");
+    await background(page);
     assert.equal(await field("租房").inputValue(), "1300");
     assert.equal(
       await page.evaluate(() => document.activeElement.dataset.field),
@@ -183,65 +180,25 @@ try {
           }),
       ),
     );
-    const eye = page.locator(".payPage .payEye");
-    assert((await eye.boundingBox()).x > width / 2);
-    await tap("隐藏薪资");
+    await background(page);
     await page.evaluate(() => (document.documentElement.style.fontSize = ""));
-    const safe = async () => {
-      assert.equal(
-        await page.locator(".payChart,.payPage input,.payRail").count(),
-        0,
-      );
-      assert.doesNotMatch(
-        await page.locator("body").ariaSnapshot(),
-        /¥|12345|20000|36000/,
-      );
-      assert.doesNotMatch(
-        await page.locator("#root").innerHTML(),
-        /¥|12345\.67|20000\.00|36000\.00/,
-      );
-    };
-    await safe();
+    assert.equal(await field("税前月薪").inputValue(), "200000");
     await tap("返回", "统计");
-    await safe();
-    await shot("masked");
-    await page.addInitScript(() => {
-      window.leaked = false;
-      new MutationObserver(() => {
-        if (
-          /¥|12345\.67|20000\.00/.test(
-            document.getElementById("root")?.innerHTML,
-          )
-        )
-          window.leaked = true;
-      }).observe(document, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        characterData: true,
-      });
-    });
+    await page.evaluate(() =>
+      localStorage.setItem("worthit:mask", crypto.randomUUID()),
+    );
     await page.reload();
-    await button("显示薪资").waitFor();
-    await safe();
-    assert.equal(await page.evaluate(() => window.leaked), false);
-    assert.match(await page.locator("main").innerText(), /09:30.*18:30/);
-    await tap("显示薪资", "设置");
+    await reveal(page);
+    await tap("设置");
     await page.locator(".payLink:visible").click();
     await tap("调整工资", "时间与入账");
     assert.equal(await field("上班时间").inputValue(), "09:30");
-    await page.evaluate(() => {
-      Object.defineProperty(document, "hidden", {
-        value: true,
-        configurable: true,
-      });
-      document.dispatchEvent(new Event("visibilitychange"));
-    });
-    await safe();
+    await background(page);
+    assert.equal(await field("上班时间").inputValue(), "09:30");
     await page.close();
-    console.log(width, "salary, schedule, chart and privacy passed");
+    console.log(width, "salary, schedule, chart and resume passed");
   }
-  await nonSalaryPrivacy();
+  await nonSalaryResume();
   await fundReview();
   await verifyAuthorization();
   await concurrentEdits();
@@ -312,15 +269,16 @@ async function concurrentEdits() {
       }),
   );
   assert.deepEqual(revision, [1]);
-  await a.click("隐藏薪资");
-  await b.p.getByText("薪资已隐藏", { exact: true }).waitFor();
-  assert(!/11111|22222/.test(await b.p.locator("body").ariaSnapshot()));
+  await a.p.evaluate(() =>
+    localStorage.setItem("worthit:mask", crypto.randomUUID()),
+  );
+  await b.p.getByText("¥11111.11", { exact: true }).waitFor();
   console.log(
-    "quota failure, retry, double tap, two-window stale rejection, peer relock passed",
+    "quota failure, retry, double tap, two-window stale rejection, legacy key ignored passed",
   );
   await ctx.close();
 }
-async function nonSalaryPrivacy() {
+async function nonSalaryResume() {
   const page = await browser.newPage({
     viewport: { width: 360, height: 780 },
     reducedMotion: "reduce",
@@ -338,32 +296,18 @@ async function nonSalaryPrivacy() {
   await page.locator(".card").first().waitFor();
   await page.reload();
   await tap("账本");
-  const locked = async () => {
-    await page.getByText("金额已隐藏").waitFor();
-    assert.doesNotMatch(await page.locator("body").ariaSnapshot(), /5,?432|¥/);
-    assert.doesNotMatch(
-      await page.locator("#root").innerHTML(),
-      /5,?432\.10|¥/,
-    );
-  };
-  await locked();
   await reveal(page);
   await page
     .locator(".balance .sr-only")
     .filter({ hasText: /5,432\.10/ })
     .waitFor();
-  await page.evaluate(() => {
-    Object.defineProperty(document, "hidden", {
-      value: true,
-      configurable: true,
-    });
-    document.dispatchEvent(new Event("visibilitychange"));
-    delete document.hidden;
-    document.dispatchEvent(new Event("visibilitychange"));
-  });
-  await locked();
+  await background(page);
+  assert.match(
+    await page.locator(".balance .sr-only").textContent(),
+    /5,432\.10/,
+  );
   await page.close();
-  console.log("non-payroll cold start and background lock passed");
+  console.log("non-payroll cold start and background resume passed");
 }
 
 async function fundReview() {
@@ -422,7 +366,6 @@ async function verifyAuthorization() {
     page.getByRole("button", { name, exact: true }).last().click();
   await page.clock.setFixedTime(new Date("2026-04-16T03:00:00Z"));
   await page.goto(server.resolvedUrls.local[0]);
-  await click("显示薪资");
   await click("设置");
   await page.locator(".payLink:visible").click();
   await page.getByLabel("税后到手").fill("8100");
@@ -447,7 +390,6 @@ async function verifyAuthorization() {
     db.close();
   });
   await page.reload();
-  await click("显示薪资");
   await click("账本");
   assert.equal(await page.locator(".balance .sr-only").textContent(), "¥0.00");
   await page.locator(".payLink:visible").click();
@@ -461,7 +403,6 @@ async function verifyAuthorization() {
     "¥8,100.00",
   );
   await page.reload();
-  await click("显示薪资");
   await click("账本");
   await page.locator(".entry").waitFor();
   assert.equal(await page.locator(".entry").count(), 1);
@@ -474,29 +415,18 @@ async function verifyAuthorization() {
 async function exits(page, width) {
   const button = (name) =>
     page.getByRole("button", { name, exact: true }).last();
+  await button("账本").click();
   await page.locator("main .payLink:visible").click();
-  await button("显示薪资").click();
   await button("返回").click();
   await page.locator(".payPage").waitFor({ state: "detached" });
   assert(
     await page
-      .locator("main .payEye:visible")
+      .locator("main .payLink:visible")
       .evaluate((el) => el === document.activeElement),
   );
-  await button("隐藏薪资").click();
-  for (const mode of ["locked", "relocked", "plain", "during"]) {
-    if (mode === "plain") {
-      await button("显示薪资").click();
-      await button("账本").click();
-    }
+  for (const mode of ["plain", "during"]) {
     await page.locator("main .payLink:visible").click();
-    if (mode === "relocked") {
-      await button("显示薪资").click();
-      await button("隐藏薪资").click();
-    }
-    if (mode === "plain" || mode === "during") {
-      await page.getByLabel("税后到手", { exact: true }).fill("5432.10");
-    }
+    await page.getByLabel("税后到手", { exact: true }).fill("5432.10");
     await page.waitForFunction(
       () => getComputedStyle(document.querySelector(".detail")).opacity === "1",
     );
@@ -524,10 +454,7 @@ async function exits(page, width) {
       frame.retained && frame.inert,
       JSON.stringify({ width, mode, frame }),
     );
-    if (mode !== "plain") {
-      assert.equal(frame.inputs, 0);
-      assert(!frame.hasAmount);
-    }
+    assert(frame.inputs > 0);
     await page.locator(".payPage").waitFor({ state: "detached" });
     assert(
       await page

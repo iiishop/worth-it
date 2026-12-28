@@ -1,3 +1,4 @@
+import { onBackground } from "../components/onBackground";
 import { AccountPicker, usePayment } from "../components/AccountPicker";
 import { Rate, Unit, useQuote } from "../components/Exchange";
 import { converted } from "./workflow";
@@ -359,13 +360,16 @@ export function Quick({
   }
   useLayoutEffect(() => {
     if (paused) return;
-    window.addEventListener("blur", stop);
-    document.addEventListener("visibilitychange", stop);
-    return () => {
+    function interrupt() {
       if (repeat.current) erased.current = true;
       stop();
-      window.removeEventListener("blur", stop);
-      document.removeEventListener("visibilitychange", stop);
+    }
+    window.addEventListener("blur", interrupt);
+    const remove = onBackground(interrupt);
+    return () => {
+      interrupt();
+      window.removeEventListener("blur", interrupt);
+      remove();
     };
   }, [paused]);
   function back() {

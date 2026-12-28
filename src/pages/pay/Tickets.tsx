@@ -24,7 +24,6 @@ import { daysBetween, plusDays } from "../../domain/civil";
 import { library } from "../../data/library";
 import { cancelChargeShare, reverseCharge } from "../../data/posting";
 import { Finance } from "./Today";
-import { EyeButton } from "./Privacy";
 import { PlanForm } from "./PlanForm";
 import {
   plans,
@@ -201,7 +200,6 @@ export function Tickets({
               <ArrowLeft />
             </button>
             <h2>周期扣费</h2>
-            <EyeButton />
             <button className="soft" onClick={() => add("")} disabled={busy}>
               <Plus size={16} />
               新增

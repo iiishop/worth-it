@@ -96,13 +96,6 @@ try {
     );
     assert.equal(await status.textContent(), "");
     await shot("recalc");
-    await show(42000, true);
-    assert.doesNotMatch(await hero.textContent(), /按新成本重算|已覆盖/);
-    assert.doesNotMatch(await hero.ariaSnapshot(), /¥|14:42|400\.00/);
-    assert.equal(
-      await page.locator(".earnings-land,.earnings-digit").count(),
-      0,
-    );
     await set("04-07T14:42:00");
     await show(42000);
     assert.equal(await page.locator(".earnings-flash").count(), 0);
@@ -130,8 +123,10 @@ try {
     await set("10-10T10:00:01");
     await visibility(true);
     await page.clock.runFor(1000);
-    assert.doesNotMatch(await hero.ariaSnapshot(), /¥/);
+    assert.match(await hero.ariaSnapshot(), /¥/);
+    const frozen = await hero.textContent();
     await set("10-10T16:00:00");
+    assert.equal(await hero.textContent(), frozen);
     await visibility(false);
     await page.clock.runFor(200);
     assert.match(await hero.textContent(), /已覆盖/);
@@ -165,7 +160,7 @@ try {
     assert.match(await hero.textContent(), /待补全/);
     await show(0);
     assert.match(await hero.textContent(), /无需回本/);
-    await show(null, true, true);
+    await show(null, true);
     await page.getByRole("button", { name: "开始设置" }).click();
     await page.evaluate(
       () => (document.documentElement.dataset.theme = "light"),
@@ -180,7 +175,7 @@ try {
           },
           [theme, size],
         );
-        await show(9876543210, false, false, 1234567890123);
+        await show(9876543210, false, 1234567890123);
         assert.equal(
           await page.evaluate(() => document.documentElement.scrollWidth),
           width,

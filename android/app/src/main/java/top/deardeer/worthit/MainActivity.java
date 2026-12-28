@@ -7,7 +7,6 @@ import android.view.View;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import android.view.ViewGroup;
-import android.webkit.WebView;
 import com.getcapacitor.BridgeActivity;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -35,7 +34,6 @@ public class MainActivity extends BridgeActivity {
         // BridgeActivity creates the WebView in super.onCreate. Never repair a live database.
         if (firstLaunch.compareAndSet(true, false)) storageReady = IndexedDbWalRepair.repairBeforeWebView(this);
         registerPlugin(WindowTheme.class);
-        registerPlugin(ScreenPrivacy.class);
         registerPlugin(BackupFile.class);
         registerPlugin(AppUpdaterPlugin.class);
         registerPlugin(OrderScreenshotPlugin.class);
@@ -46,17 +44,14 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(state);
         getWindow().setBackgroundDrawable(backdrop);
         if (bridge == null) return;
-        shield = new View(this);
-        shield.setElevation(1000f);
-        shield.setClickable(true);
-        shield.setVisibility(View.INVISIBLE);
+        View insetObserver = new View(this);
+        insetObserver.setVisibility(View.INVISIBLE);
         // Observe our own view without replacing Capacitor's inset handling.
-        ViewCompat.setOnApplyWindowInsetsListener(shield, (view, insets) -> {
+        ViewCompat.setOnApplyWindowInsetsListener(insetObserver, (view, insets) -> {
             updateGestureInset(insets);
             return insets;
         });
-        addContentView(shield, new ViewGroup.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        addContentView(insetObserver, new ViewGroup.LayoutParams(1, 1));
         appearance(getPreferences(0).getString("appearance", "dark"));
         if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false);
     }
@@ -64,7 +59,7 @@ public class MainActivity extends BridgeActivity {
     private int gestureBottom = -1;
 
     int refreshGestureInset() {
-        if (shield != null) updateGestureInset(ViewCompat.getRootWindowInsets(getWindow().getDecorView()));
+        updateGestureInset(ViewCompat.getRootWindowInsets(getWindow().getDecorView()));
         return gestureBottom < 0 ? 48 : gestureBottom;
     }
 
@@ -87,133 +82,14 @@ public class MainActivity extends BridgeActivity {
             "document.documentElement?.style.setProperty('--gesture-bottom','" + next + "px')", null);
     }
 
-    private final TaskPrivacy privacy = new TaskPrivacy(android.os.Build.VERSION.SDK_INT >= 29);
-    private long captureGeneration;
-    private boolean canChangeCapture() {
-        return privacy.canChangeCapture() && !isDestroyed() && shield != null
-            && shield.getVisibility() != View.VISIBLE;
-    }
-
-    boolean protectCapture() {
-        if (!canChangeCapture()) return false;
-        captureGeneration++;
-        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
-        return true;
-    }
-
-    void masked() {
-        if (bridge == null || !canChangeCapture()) return;
-        bridge.getWebView().postVisualStateCallback(++captureGeneration,
-            new WebView.VisualStateCallback() {
-                @Override public void onComplete(long id) {
-                    if (id == captureGeneration && canChangeCapture())
-                        getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
-                }
-            });
-    }
-
-    // The shield and WebView must share a window buffer: separately faded
-    // compositor layers can expose the previous frame during a Home transition.
-    private View shield;
-    private static final String LOCK =
-        "!window.dispatchEvent(new Event('worthit:shield',{cancelable:true}))";
-
-    private void cover() {
-        if (shield == null || !privacy.cover()) return;
-        captureGeneration++;
-        long id = privacy.transition();
-        WebView web = bridge.getWebView();
-        shield.setVisibility(View.VISIBLE);
-        web.setVisibility(View.INVISIBLE);
-        web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-
-        // Keep Chromium and React off the first solid frame's critical path.
-        // A stopped window may never commit. Both paths consume the same lock.
-        Runnable lock = () -> {
-            if (!isDestroyed() && privacy.takeLock(id)) web.evaluateJavascript(LOCK, null);
-        };
-        if (android.os.Build.VERSION.SDK_INT >= 29 && shield.isHardwareAccelerated())
-            shield.getViewTreeObserver().registerFrameCommitCallback(lock);
-        shield.postDelayed(lock, 80);
-        shield.invalidate();
-    }
-
-    private boolean returning(long id) {
-        return privacy.returning(id) && !isDestroyed()
-            && shield != null && shield.getVisibility() == View.VISIBLE;
-    }
-
-    private void revealMaskedFrame(long id) {
-        if (isDestroyed() || shield == null || !privacy.beginReturn(id)) return;
-        WebView web = bridge.getWebView();
-        web.setVisibility(View.VISIBLE);
-        requestMaskedFrame(id, web);
-    }
-
-    private void requestMaskedFrame(long id, WebView web) {
-        if (!returning(id)) return;
-        web.evaluateJavascript(LOCK, acknowledged -> {
-            if (!returning(id)) return;
-            if (!"true".equals(acknowledged)) {
-                // The activity can lose focus before React has mounted.
-                web.postDelayed(() -> requestMaskedFrame(id, web), 100);
-                return;
-            }
-            web.postVisualStateCallback(id, new WebView.VisualStateCallback() {
-                @Override public void onComplete(long requestId) {
-                    if (!returning(requestId)) return;
-                    if (android.os.Build.VERSION.SDK_INT >= 29 && web.isHardwareAccelerated()) {
-                        // Keep the shield until the redacted frame is submitted.
-                        web.getViewTreeObserver().registerFrameCommitCallback(
-                            () -> finishReturn(requestId, web));
-                        web.invalidate();
-                    } else finishReturn(requestId, web);
-                }
-            });
-        });
-    }
-
-    private void finishReturn(long requestId, WebView web) {
-        if (!returning(requestId) || !privacy.finish(requestId)) return;
-        web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
-        shield.setVisibility(View.INVISIBLE);
-        masked();
-    }
-
-    // Live Recents takes top-resumed ownership before focus changes. In-app
-    // dialogs take window focus only and must keep the underlying form alive.
-    @Override
-    @android.annotation.TargetApi(29)
-    public void onTopResumedActivityChanged(boolean isTopResumed) {
-        super.onTopResumedActivityChanged(isTopResumed);
-        privacy.top(isTopResumed);
-        if (!isTopResumed) {
-            cover();
-        } else if (bridge != null) {
-            appearance(mode);
-            refreshGestureInset();
-            revealMaskedFrame(privacy.transition());
-        }
-    }
-
-    @Override
-    protected void onUserLeaveHint() {
-        cover();
-        super.onUserLeaveHint();
-    }
-
     @Override
     public void onResume() {
         super.onResume();
         refreshGestureInset();
-        privacy.resume();
-        revealMaskedFrame(privacy.transition());
     }
 
     @Override
     public void onPause() {
-        privacy.pause();
-        cover();
         super.onPause();
         IndexedDbWalRepair.syncLogsAsync(this);
     }
@@ -235,7 +111,6 @@ public class MainActivity extends BridgeActivity {
         int canvas = light ? 0xfff3f6fb : 0xff111318;
         android.view.Window window = getWindow();
         bridge.getWebView().setBackgroundColor(canvas);
-        if (shield != null) shield.setBackgroundColor(canvas);
         backdrop.setColor(canvas);
         androidx.core.view.WindowInsetsControllerCompat bars =
             androidx.core.view.WindowCompat.getInsetsController(window, window.getDecorView());
@@ -250,12 +125,10 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onWindowFocusChanged(boolean focused) {
-        privacy.focus(focused);
         super.onWindowFocusChanged(focused);
         if (focused && bridge != null) {
             appearance(mode);
             refreshGestureInset();
-            revealMaskedFrame(privacy.transition());
         }
     }
 

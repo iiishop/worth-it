@@ -285,10 +285,6 @@
 .earnings-days {
   display: inline-block;
 }
-.earnings-mask {
-  margin-block: 22px;
-  color: var(--muted);
-}
 .earnings-empty {
   background: radial-gradient(
     ellipse at top left,

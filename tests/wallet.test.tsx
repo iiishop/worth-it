@@ -76,15 +76,13 @@ it("keeps selection by ID, restores adjacent focus and never resurrects an archi
   expect(node.querySelector(".wi-pocket")).toBeNull();
   dispose();
 });
-it("masks by default, respects explicit zero, yen precision and forced re-lock", () => {
+it("shows balances immediately with explicit zero and yen precision", () => {
   const { node, click, render, dispose } = mount();
   click(".wi-face");
-  expect(node.textContent).not.toMatch(/0777|1,234|¥/);
-  click('[aria-label="显示金额"]');
+  expect(node.textContent).toContain("0777");
   expect(node.textContent).toContain("−JPY 1,234");
   expect(node.textContent).toContain("年化 0.00%");
-  render({ locked: true });
   render();
-  expect(node.textContent).not.toMatch(/0777|1,234|¥/);
+  expect(node.textContent).toContain("−JPY 1,234");
   dispose();
 });

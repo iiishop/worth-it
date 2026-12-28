@@ -49,7 +49,7 @@ try {
   await gpu.waitFor({ state: "detached" });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await gpu.waitFor({ state: "visible" });
-  await tap("隐藏金额");
+  await tap("收回卡片");
   await gpu.waitFor({ state: "detached" });
   await page.reload();
   await reveal(page);

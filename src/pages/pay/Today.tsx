@@ -13,7 +13,7 @@ import { product } from "../../domain/currency";
 import { chargeSchema, reminders } from "../../domain/recurring";
 import type { Snapshot } from "../Home";
 import { forecast } from "./plan";
-import { EyeButton, PayLink, usePayroll } from "./Privacy";
+import { PayLink, usePayroll } from "./Privacy";
 import { pulse } from "../../services/haptics";
 import "./tickets.css";
 
@@ -157,7 +157,7 @@ export function Today({
   active: boolean;
 }) {
   const { data, today } = useContext(Finance)!;
-  const { masked, openConfig } = usePayroll();
+  const { openConfig } = usePayroll();
   const [detail, show] = useState(false);
   const result = useMemo(() => {
     try {
@@ -177,14 +177,12 @@ export function Today({
             <ArrowLeft />
           </button>
           <h2>今日回本</h2>
-          <EyeButton />
         </header>
         <small>{today} · 上海时间 · 人民币</small>
         {result ? (
           <LiveEarningsHero
             schedule={result.schedule}
             cost={result.cost}
-            masked={masked}
             active={active && !detail}
             onConfigure={openConfig}
             onPeriod={openConfig}

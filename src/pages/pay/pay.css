@@ -25,10 +25,6 @@
   color: var(--accent);
   font-size: 0.875rem;
 }
-.payEye {
-  margin-inline-start: auto;
-  padding: 0;
-}
 /* The destination can include a body-level currency sheet at z-index 100. */
 .layer:has(> .detail > .payPage) {
   z-index: 101;
@@ -53,9 +49,6 @@
   top: 0;
   z-index: 2;
   background: var(--canvas);
-}
-.payPage header .payEye {
-  margin: 0;
 }
 .payPage h2 {
   font: 600 1.5rem/1.33 serif;
