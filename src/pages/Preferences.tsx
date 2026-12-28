@@ -1,3 +1,4 @@
+import { WalletLink } from "./WalletPage";
 import { ChargeLink } from "./pay/Today";
 import { SessionFile, useWorkspacePaused } from "../components/PrivateSurface";
 import { PayLink } from "./pay/Privacy";
@@ -418,6 +419,7 @@ export function Preferences({
         <div className="stack preferences">
           <PayLink />
           <ChargeLink />
+          <WalletLink settings />
           <ExchangeSettings
             key={settings.baseCurrency}
             base={settings.baseCurrency}

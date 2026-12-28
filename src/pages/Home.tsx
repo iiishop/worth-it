@@ -1,3 +1,4 @@
+import { WalletPage, WalletRoute } from "./WalletPage";
 import { PrivateSurface } from "../components/PrivateSurface";
 import { Privacy, Masked, usePrivacyState } from "./pay/Privacy";
 import { Salary } from "./pay/Salary";
@@ -229,6 +230,18 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     };
   }, []);
   const privacy = usePrivacyState(stored?.profile);
+  const [wallet, openWallet] = useState(false);
+  const walletOrigin = useRef<HTMLElement | null>(null);
+  function showWallet() {
+    walletOrigin.current = document.activeElement as HTMLElement;
+    pulse();
+    openWallet(true);
+  }
+  function closeWallet() {
+    openWallet(false);
+    requestAnimationFrame(() => walletOrigin.current?.focus({ preventScroll: true }));
+  }
+  useBack(closeWallet, wallet && privacy.masked);
   const [restoredCount, setRestoredCount] = useState<number>();
   const prefs = usePreferences(stored?.settings);
   const data = stored && { ...stored, settings: prefs.settings! };
@@ -915,8 +928,10 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
           }}
         >
           <MotionConfig reducedMotion={quiet ? "always" : "never"}>
+            <WalletRoute.Provider value={showWallet}>
             <main
-              inert={privacy.salaryActive || (!privacy.masked && modal)}
+              hidden={wallet}
+              inert={wallet || privacy.salaryActive || (!privacy.masked && modal)}
               data-rose={
                 data.owners.find((o) => o.id === filter.owner)?.colorToken ===
                 "rose"
@@ -1186,6 +1201,21 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                 </AnimatePresence>
               </div>
             </main>
+            {wallet && (
+              <>
+                {privacy.masked && (
+                  <div className="wi-locked">
+                    <button onClick={closeWallet}>返回</button>
+                    <span>金额已隐藏</span>
+                    <button onClick={privacy.toggle}>显示金额</button>
+                  </div>
+                )}
+                <PrivateSurface key={"wallet-" + privacy.generation}>
+                  <WalletPage close={closeWallet} />
+                </PrivateSurface>
+              </>
+            )}
+            </WalletRoute.Provider>
             <Salary key={privacy.generation} />
             <PrivateSurface key={"layers-" + privacy.generation}>
               {earnings && (

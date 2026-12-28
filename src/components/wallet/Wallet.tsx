@@ -1,3 +1,11 @@
+import { useBack } from "../Layer";
+import { useContext } from "react";
+import { Privacy } from "../../pages/pay/Privacy";
+import type {
+  AccountRecord,
+  PotRecord,
+  PotBalanceRecord,
+} from "../../domain/accountModel";
 import { flushSync } from "react-dom";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
@@ -13,12 +21,16 @@ import {
 } from "lucide-react";
 import { cardExpandSpring as spring, useQuiet } from "../../theme/motion";
 import { motion, useMotionValue, animate } from "motion/react";
-import { formatCurrency, type Currency } from "../../domain/currency";
+import {
+  currencies,
+  formatCurrency,
+  type Currency,
+} from "../../domain/currency";
 import { pulse } from "../../services/haptics";
 import { ArtEditor } from "./ArtEditor";
 import "./wallet.css";
 
-const kinds = {
+export const kinds = {
   debit: [Landmark, "储蓄卡"],
   credit: [CreditCard, "信用卡"],
   digital_bank: [Smartphone, "数字银行"],
@@ -27,30 +39,11 @@ const kinds = {
 } as const;
 
 // Read-only projections of DEA-899 records and aggregate results. No local ledger.
-type Card = {
-  id: string;
-  name: string;
-  type: keyof typeof kinds;
-  last4?: string;
-  themeToken: string;
-  archived: boolean;
-  order: number;
-};
-type Pot = {
-  id: string;
-  accountId: string;
-  name: string;
-  order: number;
-  defaultApyBps: number;
+type Card = Omit<AccountRecord, "isDefault">;
+type Pot = Omit<PotRecord, "isPrimary" | "interestMode"> & {
   interestMode: string;
 };
-type Slot = {
-  id: string;
-  potId: string;
-  currency: Currency;
-  balanceCents: number;
-  apyBpsOverride?: number;
-};
+type Slot = Omit<PotBalanceRecord, "updatedAt">;
 type Sum = { known: number; total: number | null };
 type Summary = Sum & {
   accounts: ReadonlyMap<string, Sum>;
@@ -70,6 +63,16 @@ type Props = {
   setCardArt?: (accountId: string, source: Blob | null) => Promise<void>;
   material?: (accountId: string) => ReactNode;
   locked?: boolean;
+  close?: () => void;
+  selection?: { id?: string; select: (id?: string) => void };
+  onNew?: () => void;
+  onManage?: () => void;
+  onEdit?: (id: string) => void;
+  onNewPot?: (id: string) => void;
+  onPot?: (id: string) => void;
+  onCurrency?: (id: string) => void;
+  transfer?: (id?: string) => void;
+  calibrate?: (id?: string) => void;
   onSlot?: (id: string) => void;
 };
 function money(n: number, c: Currency) {
@@ -342,10 +345,13 @@ export function Wallet(props: Props) {
   const cards = accounts
     .filter((c) => !c.archived)
     .sort((a, b) => a.order - b.order);
-  const [selected, select] = useState<string>();
+  const [local, choose] = useState<string>();
+  const selected = props.selection ? props.selection.id : local;
+  const select = props.selection?.select ?? choose;
+  const privacy = useContext(Privacy);
   const [masked, mask] = useState(true);
   const [editing, edit] = useState(false);
-  const hidden = masked || !!locked;
+  const hidden = (privacy?.workspacePaused ?? masked) || !!locked;
   const current = cards.find((c) => c.id === selected);
   const index = useRef(0);
   const top = useRef(0);
@@ -360,6 +366,7 @@ export function Wallet(props: Props) {
     select(current ? undefined : id);
   }
   useLayoutEffect(() => {
+    if (privacy) return;
     function lock() {
       mask(true);
       edit(false);
@@ -398,6 +405,10 @@ export function Wallet(props: Props) {
     }
     previous.current = activeId;
   }, [activeId, selected]);
+  useBack(() => {
+    if (current) toggle(current.id);
+    else props.close?.();
+  }, !!props.close && !editing);
   const total = current ? interest.accounts.get(current.id) : interest;
   return (
     <motion.div
@@ -405,7 +416,7 @@ export function Wallet(props: Props) {
       layoutScroll
       className="wi-wallet"
       onKeyDown={(e) => {
-        if (e.key === "Escape" && !editing && current) {
+        if (!props.close && e.key === "Escape" && !editing && current) {
           e.stopPropagation();
           toggle(current.id);
         }
@@ -418,7 +429,23 @@ export function Wallet(props: Props) {
             收回卡片
           </button>
         ) : (
-          <h1>卡包</h1>
+          <>
+            {props.close && (
+              <button aria-label="返回" onClick={props.close}>
+                <ArrowLeft />
+              </button>
+            )}
+            <h1>卡包</h1>
+            {props.onManage && <button onClick={props.onManage}>管理</button>}
+            {props.onNew && (
+              <button aria-label="添加账户" onClick={props.onNew}>
+                ＋
+              </button>
+            )}
+          </>
+        )}
+        {current && props.onEdit && (
+          <button onClick={() => props.onEdit?.(current.id)}>编辑</button>
         )}
         {current && !hidden && encodeCardArt && setCardArt && (
           <button onClick={() => edit(true)}>换卡面</button>
@@ -428,7 +455,8 @@ export function Wallet(props: Props) {
           aria-label={hidden ? "显示金额" : "隐藏金额"}
           onClick={() => {
             pulse();
-            mask(!masked);
+            if (privacy) void privacy.toggle();
+            else mask(!masked);
             edit(false);
           }}
         >
@@ -436,7 +464,16 @@ export function Wallet(props: Props) {
         </button>
       </header>
       {!cards.length ? (
-        <p>还没有账户</p>
+        <div className="wi-empty">
+          <WalletCards size={44} />
+          <h2>还没有账户</h2>
+          {props.onNew && (
+            <button className="primary" onClick={props.onNew}>
+              创建第一张卡
+            </button>
+          )}
+          {props.close && <button onClick={props.close}>继续记账</button>}
+        </div>
       ) : (
         <>
           {!current && (
@@ -468,6 +505,16 @@ export function Wallet(props: Props) {
               </div>
             ))}
           </div>
+          {props.transfer && (
+            <button onClick={() => props.transfer?.(current?.id)}>
+              账户互转
+            </button>
+          )}
+          {props.calibrate && (
+            <button onClick={() => props.calibrate?.(current?.id)}>
+              校准余额
+            </button>
+          )}
           {current && (
             <motion.section
               key={current.id}
@@ -478,31 +525,62 @@ export function Wallet(props: Props) {
                 delay: quiet ? 0 : 0.08,
               }}
             >
-              <h2>口袋</h2>
+              <div className="between">
+                <h2>口袋</h2>
+                {props.onNewPot && (
+                  <button onClick={() => props.onNewPot?.(current.id)}>
+                    ＋口袋
+                  </button>
+                )}
+              </div>
               <p>
-                今日预计利息 · {base}　
+                今日预计利息 · {base}
+                {"　"}
                 {hidden ? <Mask /> : amount(total, base, true)}
               </p>
               {pots
                 .filter((p) => p.accountId === current.id)
                 .sort((a, b) => a.order - b.order)
                 .map((p) => (
-                  <Pocket
-                    key={p.id}
-                    pot={p}
-                    rows={balances.filter((s) => s.potId === p.id)}
-                    base={base}
-                    value={value}
-                    interest={interest}
-                    hidden={hidden}
-                    onSlot={props.onSlot}
-                  />
+                  <div key={p.id}>
+                    <Pocket
+                      pot={p}
+                      rows={balances
+                        .filter((s) => s.potId === p.id)
+                        .sort(
+                          (a, b) =>
+                            currencies.indexOf(a.currency) -
+                            currencies.indexOf(b.currency),
+                        )}
+                      base={base}
+                      value={value}
+                      interest={interest}
+                      hidden={hidden}
+                      onSlot={props.onSlot}
+                    />
+                    {props.onPot && (
+                      <div className="wi-tools">
+                        <button onClick={() => props.onPot?.(p.id)}>
+                          管理口袋
+                        </button>
+                        {props.onCurrency && (
+                          <button onClick={() => props.onCurrency?.(p.id)}>
+                            ＋添加币种
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 ))}
             </motion.section>
           )}
-          {current && editing && !hidden && encodeCardArt && setCardArt && (
+          {current && editing && encodeCardArt && setCardArt && (
             <ArtEditor
               key={"art-" + current.id}
+              name={current.name}
+              amount={
+                hidden ? "****" : amount(value.accounts.get(current.id), base)
+              }
               encode={encodeCardArt}
               save={(blob) => setCardArt(current.id, blob)}
               close={() => edit(false)}

@@ -1,3 +1,4 @@
+import { WalletLink } from "./WalletPage";
 import { Finance, TodayLink, Reminder } from "./pay/Today";
 import { PayLink } from "./pay/Privacy";
 import { useContext, useState, useMemo } from "react";
@@ -231,7 +232,10 @@ export function Ledger({
         </small>
       </div>
       <Reminder />
-      <TodayLink />
+      <div className="wi-entry">
+        <TodayLink />
+        <WalletLink />
+      </div>
       <PayLink />
       <div className="between wrap">
         <small>仅筛明细</small>

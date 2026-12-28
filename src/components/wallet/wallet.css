@@ -1,4 +1,6 @@
 .wi-wallet {
+  position: fixed;
+  inset: 0;
   height: 100dvh;
   overflow: auto;
   overflow-anchor: none;
@@ -269,18 +271,6 @@
 .wi-line[aria-expanded="true"] svg {
   transform: rotate(180deg);
 }
-.wi-editor {
-  margin: auto auto 0;
-  width: min(100%, 480px);
-  max-height: 92dvh;
-  padding: 20px 20px calc(16px + var(--bottom));
-  background: var(--raised);
-  color: var(--ink);
-  border-radius: 24px 24px 0 0;
-}
-.wi-editor::backdrop {
-  background: var(--scrim);
-}
 .wi-editor canvas {
   width: 100%;
   border-radius: 22px;
@@ -358,4 +348,123 @@
     background: var(--tone);
     border-radius: 6px;
   }
+}
+.wi-wallet,
+.wi-locked {
+  max-width: 560px;
+  margin: auto;
+  overscroll-behavior: contain;
+}
+.wi-wallet header > button:first-child {
+  margin: 0;
+}
+.wi-wallet header > h1,
+.wi-wallet header > button:first-child:has(svg) + button {
+  margin-right: auto;
+}
+.wi-wallet header button {
+  padding-inline: 6px;
+}
+.wi-locked,
+.wi-entry,
+.wi-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.wi-locked {
+  padding: var(--top) var(--right) 0 var(--left);
+}
+.wi-entry > .financeLink {
+  flex: 1 0 190px;
+}
+.wi-entry > .wi-link {
+  width: auto;
+  min-height: 48px;
+}
+.wi-link svg:last-child {
+  margin-left: auto;
+}
+@media (max-width: 340px) {
+  .wi-entry > .wi-link {
+    width: 100%;
+  }
+}
+.wi-empty {
+  display: grid;
+  justify-items: center;
+  gap: 20px;
+  padding: 18vh 0;
+}
+.wi-empty svg {
+  color: var(--accent);
+}
+.wi-management section {
+  padding-block: 12px;
+}
+.wi-management small {
+  display: block;
+}
+.wi-tools button {
+  padding: 0 4px;
+}
+.wi-form label {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.wi-form label:has([type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+}
+.wi-form select {
+  background: var(--slot);
+  color: var(--ink);
+  border-radius: 14px;
+  padding-inline: 12px;
+}
+.wi-editor {
+  display: grid;
+  gap: 8px;
+}
+.wi-preview {
+  position: relative;
+  border-radius: 20px;
+  overflow: hidden;
+  background: var(--metal);
+}
+.wi-preview canvas {
+  touch-action: none;
+  display: block;
+}
+.wi-preview b,
+.wi-preview strong {
+  position: absolute;
+  background: var(--metal);
+  color: var(--ink);
+  padding: 4px 6px;
+  left: 12px;
+  border-radius: 8px;
+  pointer-events: none;
+  max-width: 90%;
+}
+.wi-preview b {
+  top: 12px;
+}
+.wi-preview strong {
+  bottom: 12px;
+  font-size: 1.25rem;
+}
+.wi-strip {
+  height: 76px;
+}
+.wi-strip strong {
+  left: auto;
+  right: 12px;
+  top: 12px;
+  bottom: auto;
+  font-size: 1rem;
 }
