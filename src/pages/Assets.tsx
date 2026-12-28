@@ -1,7 +1,8 @@
+import { WalletRoute } from "./WalletPage";
+import { useContext, useLayoutEffect, useState, useRef } from "react";
 import { AccountPortal } from "../components/AccountPicker";
 import { TransferSheet } from "../components/TransferSheet";
 import { BalanceCalibrationSheet } from "../components/BalanceCalibrationSheet";
-import { useLayoutEffect, useState, useRef } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import {
   Plus,
@@ -66,6 +67,7 @@ export function Assets({
   layer,
 }: AssetProps & { data: Snapshot; today: string }) {
   const quiet = useQuiet();
+  const wallet = useContext(WalletRoute);
   const slots = data.slots ?? [];
   const [movement, move] = useState<{ from: string; to?: string }>();
   const from = slots.find((s) => s.id === movement?.from),
@@ -209,7 +211,11 @@ export function Assets({
       label: now?.cashSource === "wallet" ? "卡包余额" : "累计现金结余",
       amount: now?.cashFlowNetCents,
       Icon: Wallet,
-      count: "",
+      count: wallet
+        ? now?.cashSource === "wallet"
+          ? "查看构成"
+          : "添加账户"
+        : "",
     },
     {
       label: "在役好物现价",
@@ -349,7 +355,21 @@ export function Assets({
         return history
           ?.slice()
           .reverse()
-          .map((row) => <Breakdown row={row} key={row.date} />);
+          .map((row) => (
+            <div key={row.date}>
+              <Breakdown row={row} />
+              {row.cashSource === "wallet" && wallet && (
+                <button
+                  onClick={() => {
+                    show(undefined);
+                    wallet();
+                  }}
+                >
+                  卡包 · 查看当前余额
+                </button>
+              )}
+            </div>
+          ));
       case "持仓详情":
         return (
           <>
@@ -412,7 +432,11 @@ export function Assets({
           </small>
         )}
         {parts.map(({ label, amount, Icon, count }) => (
-          <button className="assetPart" key={label} onClick={() => open(label)}>
+          <button
+            className="assetPart"
+            key={label}
+            onClick={() => (Icon === Wallet && wallet ? wallet() : open(label))}
+          >
             <Icon size={18} />
             <span>
               {label}
@@ -452,7 +476,11 @@ export function Assets({
               <time className="whitespace-nowrap">{history.at(-1)!.date}</time>
             </small>
           )}
-          <WorthTrend rows={history} details={() => open("每日明细")} />
+          <WorthTrend
+            wallet={wallet}
+            rows={history}
+            details={() => open("每日明细")}
+          />
         </section>
       ) : (
         <small>有每日记录后显示走势</small>
