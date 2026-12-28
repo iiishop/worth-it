@@ -62,7 +62,7 @@ export const timestamp =
   /^(?:(?:order|paid|payment)\s+)?date\b[:\s]*|^(?:下单|拼单|付款|支付|交易|成交|消费|结算|创建|购买|账单|订单|结账|开单|记账|出票|收款)?(?:时间|日期)[:\s]*/iu;
 export const obligation = { test: unsuccessful };
 export const merchantLabel =
-  /^(?:merchant|seller|store|shop|payee)(?:\s+name)?\b[:\s]*|^(?:商户|商家|店铺|收款商户|收款商家)(?:全称|名称)(?=\p{L})|^(?:交易对方|门店|店名|商铺|商店|餐厅|消费商户|交易商户|收款门店|收款商家|收款单位|店铺|商家|商户|卖家|卖方|销售方|收款方|收款商户)(?:全称|名称)?(?:[:\s]+|$|(?=[A-Za-z\d]))/iu;
+  /^(?:merchant|seller|store|shop|payee)(?:\s+name)?\b[:\s]*|^(?:商[户戶]|商家|店铺|收款商[户戶]|收款商家)(?:全称|名称)(?=\p{L})|^(?:交易对方|门店|店名|商铺|商店|餐厅|消费商[户戶]|交易商[户戶]|收款门店|收款商家|收款单位|店铺|商家|商[户戶]|卖家|卖方|销售方|收款方|收款商[户戶])(?:全称|名称)?(?:[:\s]+|$|(?=[A-Za-z\d]))/iu;
 export const productLabel =
   /^(?:product|item)(?:\s+name)?\b[:\s]*|^(?:商品|物品|产品)(?:名称|名|标题)?(?:[:\s]+|$)/iu;
 export const declaration =

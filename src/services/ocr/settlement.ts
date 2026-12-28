@@ -3,10 +3,10 @@ import { continuesValue, sameBaseline, type Field } from "../receiptLayout";
 // Only bridge a short actor/reason within a clause. Digits, punctuation
 // and field labels are boundaries, even if OCR removed all whitespace.
 export const subject =
-  /交易|支付|付款|扣款|扣费|订单|结算|收款|款项|资金|预?授权|预?授信|transaction|payment|charge|debit|order|settlement|authori[sz]ation/i;
+  /交易|支付|付款|扣款|扣费|订单|结算|款项|资金|预?授权|预?授信|transaction|payment|charge|debit|order|settlement|authori[sz]ation/i;
 const slot = /状态|结果|status|result/i;
 export const status = new RegExp(
-  `^(?:当前|${subject.source})?\\s*(?:${slot.source})`,
+  `^(?:当前|收款|${subject.source})?\\s*(?:${slot.source})`,
   "iu",
 );
 const negative = /尚未|还未|没有|没能|未|不|无/;

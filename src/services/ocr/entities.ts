@@ -38,7 +38,7 @@ function productTail(title: OcrLine, next: OcrLine) {
   return suffixed && !/\s/.test(next.text) ? "variant" : "continuation";
 }
 const business =
-  /^(?:商户|商家|店铺|门店|商铺|卖家|销售方|店名|商店|seller|store|merchant)/i;
+  /^(?:商[户戶]|商家|店铺|门店|商铺|卖家|销售方|店名|商店|seller|store|merchant)/i;
 
 const action =
   /^(?:查看|点击|返回|复制|分享|关闭|更多|余额|帮助|取消|完成|确认|保存|下载)/;

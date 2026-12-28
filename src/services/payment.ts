@@ -44,6 +44,12 @@ const receiptHeader =
   /^receipt\b|^(?:电子小票|付款回单|消费明细|消费凭证|交易凭证|账单详情|(?:支付|付款)凭证|支付成功|付款成功|交易(?:成功|完成|详情))/i;
 const orderHeader =
   /^(?:order\b|(?:我的|个人)?(?:订单(?:详情|信息|记录|明细|列表|$)|(?:购物|购货|购买)(?:记录|明细|清单|详情))|商品详情|商品信息|下单时间|拼单时间|已收货|待发货)/i;
+// Classification may match a heading prefix, but a prefix alone cannot
+// explain the rest of the line when inferring a debit.
+const walletHeader = new RegExp(
+  "(?:" + receiptHeader.source + "|" + orderHeader.source + ")$",
+  "i",
+);
 const paymentMethod = /^(?:支付|付款)方式[:\s]*/;
 const dish = /^(?:主菜品?|菜品(?:名称)?|商品名称)[:\s]*/;
 // Projection metadata only. No price, date or status is selected here.
@@ -487,7 +493,13 @@ export function readDocument(
     },
   );
   const merchantName = layout.merchant?.value;
-  document.rejected = requireProof(document, merchantName, state);
+  document.rejected = requireProof(
+    document,
+    layout.merchant,
+    state,
+    fields,
+    walletHeader,
+  );
   return {
     document,
     clean,

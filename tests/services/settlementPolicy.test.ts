@@ -356,3 +356,199 @@ it.each([
 ])("recognizes benign remarks %s", (s) => {
   expect(receipt(s).purchasePriceCents).toBe(5500);
 });
+
+function wallet(
+  statement: string,
+  amount = "支付金额",
+  reverse = false,
+  scale = 1,
+) {
+  const lines = [
+    "账单详情",
+    statement,
+    "商戶名称|沉舟工坊",
+    amount + "|49.20 元",
+    "付款时间|2026-07-05 10:20",
+  ]
+    .filter(Boolean)
+    .flatMap((r, i) =>
+      r.split("|").map((text, j, cells) => ({
+        text,
+        box: {
+          x: 0.07 + scale * (0.06 + 0.46 * j),
+          y: 0.1 + scale * 0.12 * i,
+          width: scale * (cells.length === 1 ? 0.8 : 0.38),
+          height: scale * 0.035,
+        },
+      })),
+    );
+  return parseOrderScreenshot({
+    imageWidth: 960,
+    imageHeight: 1600,
+    lines: reverse ? lines.reverse() : lines,
+  });
+}
+it.each([
+  "正在扣款，请稍候",
+  "正在支付",
+  "本笔交易尚在核实中",
+  "正在|扣款，请稍候",
+  "支付|处理中",
+  "该笔资金仍在清算",
+  "当前款项暂时冻结",
+  "稍后自动扣费",
+  "仅授权",
+  "Verifying payment",
+  "Payment in progress",
+  "Transaction under review",
+  "交易成功（仅授权）",
+  "交易完成，稍后扣款",
+  "交易成功|（尚未扣款）",
+])("progress overrides payment evidence %s", (s) => {
+  for (const reverse of [false, true])
+    for (const amount of ["实付", "支付金额"])
+      for (const scale of [1, 0.68]) {
+        const r = wallet(s, amount, reverse, scale);
+        expect(r).toMatchObject({
+          storeName: "沉舟工坊",
+          purchasePriceCents: null,
+          purchaseDate: "2026-07-05",
+          priceCurrency: "CNY",
+          evidence: { paymentStatus: "unknown" },
+        });
+        expect(r.evidence?.originalPaidCents).toBeUndefined();
+      }
+});
+it.each([
+  "银行正在核验该笔款项",
+  "您的资金已暂时锁定",
+  "稍后为您完成扣费",
+  "Verifying with issuer",
+  "本凭据尚需二次校准",
+  "外部环节|另行通知",
+  "供应方稍后答复",
+  "授权码核对中",
+  "跨域验证流程",
+])("unexplained wallet line blocks the nominal amount %s", (s) => {
+  const r = receipt(s, undefined, "支付时间");
+  expect(r).toMatchObject({
+    purchasePriceCents: null,
+    storeName: "雨澄纸品",
+    priceCurrency: "CNY",
+    evidence: { paymentStatus: "unknown" },
+  });
+  expect(
+    r.fieldReviews
+      ?.flatMap((v) => v.sourceBoxes)
+      .some((b) => Math.abs(b.y - 0.17) < 0.001),
+  ).toBe(!s.includes("银行"));
+});
+it.each([
+  "收款万",
+  "收款户",
+  "订单共2件",
+  "Order items",
+  "Order subtotal",
+  "交易类型",
+  "订单配送信息",
+])("metadata cannot veto a posting %s", (s) => {
+  for (const [state, amount] of [
+    [s, "实付 55 元"],
+    ["交易完成\n" + s, "支付金额 55 元"],
+  ]) {
+    expect(receipt(state, amount)).toMatchObject({
+      purchasePriceCents: 5500,
+      evidence: { paymentStatus: "paid" },
+    });
+  }
+});
+it.each([
+  "",
+  "已扣款",
+  "支付成功（小额免密）",
+  "交易成功，若交易失败请联系客服",
+  "备注 自用",
+  "账单分类 日常",
+  "商品说明 文具",
+  "支付方式 零钱",
+  "交易类型 消费",
+  "积分 3",
+  "交易单号 SYN123",
+])("corroborated two column receipt %s", (s) => {
+  expect(wallet(s)).toMatchObject({
+    storeName: "沉舟工坊",
+    purchasePriceCents: 4920,
+    evidence: { paymentStatus: "paid" },
+  });
+});
+it.each(["交易状态：支付成动", "支付结果|支付戍功", "收款状态|等待回执"])(
+  "unknown explicit status still contradicts a debit %s",
+  (s) => {
+    expect(receipt(s, "-CNY 42")).toMatchObject({
+      purchasePriceCents: null,
+      evidence: { paymentStatus: "unknown" },
+    });
+  },
+);
+it.each([
+  "Order awaiting clearance",
+  "Order suspended",
+  "交易详情待补充",
+  "本次尚须判读？",
+  "待复核|备注 自用",
+  "支付金额待核验",
+  "银行处理中",
+  "???",
+  "扣款请求已转交",
+  "中央复核机构正在审阅",
+  "本笔交易暂缓办理",
+])("unbound text cannot serve as a heading %s", (s) => {
+  expect(wallet(s)).toMatchObject({
+    purchasePriceCents: null,
+    evidence: { paymentStatus: "unknown" },
+  });
+});
+it.each([
+  "交易类型|线下",
+  "商品说明|文具",
+  "附言|礼物",
+  "支付方式|储蓄卡",
+  "帮助",
+  "如何申请退款",
+  "人民币",
+  "币种|CNY",
+])("bound statement context %s", (s) => {
+  expect(wallet(s)).toMatchObject({ purchasePriceCents: 4920 });
+});
+it.each(["实付 42 元", "交易金额 42 元"])(
+  "does not infer settlement from page chrome %s",
+  (amount) => {
+    for (const state of [
+      "支付结果：外部复查",
+      "该笔款项正在核验",
+      "这笔交易处理中",
+      "资金尚在审核",
+      "交易正在|复核",
+      "正在|支付",
+      "交易完成，稍后扣款",
+    ]) {
+      expect(receipt(state, amount, "付款时间")).toMatchObject({
+        purchasePriceCents: null,
+        evidence: { paymentStatus: "unknown" },
+      });
+    }
+  },
+);
+it.each([
+  "支付流程有变",
+  "支付等待外部确认",
+  "支付另行划转",
+  "延后支付",
+  "另日支付",
+  "本笔暂缓支付",
+  "交易仍需确认",
+  "Order pending",
+  "新发布的结算说明文字",
+])("does not infer a channel from a sentence %s", (s) => {
+  expect(wallet(s).purchasePriceCents).toBeNull();
+});
