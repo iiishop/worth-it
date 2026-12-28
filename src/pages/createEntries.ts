@@ -1,5 +1,6 @@
 import {
   Box,
+  WalletCards,
   Droplets,
   ArrowRightLeft,
   House,
@@ -15,6 +16,7 @@ type Button = { label: string; icon: LucideIcon };
 export type Extension = Button & { open: () => void };
 export type Entry = Button &
   (
+    | { type: "pool" }
     | { type: "item"; kind: Kind }
     | { type: "plan"; seed: "房租" | "会员" | "" }
     | { type: "position"; mode: "手动填写" | "截图离线识别" }
@@ -27,6 +29,7 @@ export function createGroups(extra?: Extension) {
       entries: [
         { type: "item", kind: "durable", label: "记好物", icon: Box },
         { type: "item", kind: "consumable", label: "消耗品", icon: Droplets },
+        { type: "pool", label: "储值额度池", icon: WalletCards },
         {
           type: "item",
           kind: "instant",

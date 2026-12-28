@@ -17,6 +17,12 @@
 > 一副 ¥320 的耳机，陪你走过 400 天，最后卖了 ¥120。<br>
 > **这 400 天的音乐，每天花了 ¥0.50。**
 
+## v1.6.0 · 这次充值能用多久？
+
+在「物品 → 消耗」点「＋」建一个储值额度池。期初余额只记起点。之后每次充值可关联同币种账户和口袋，外币按本笔汇率锁定。点时间轴上的记录可以改期、改金额或撤销，关联的扣款一起调整。所有扣款只更新本地账本。
+
+例如地铁卡 12 月 2 日和 22 日各充 ¥100，前一笔平均每天花 ¥5，到 27 日预计剩 ¥75，还能用 15 天。如果查到实际余额为 ¥50，点「校准当前余额」，累计消耗变为 ¥150，日均 ¥6，预计 1 月 4 日见底。多次盘点后，剩余天数优先按近期速度估计。每日开机成本只计总体日均，好物日均不变。
+
 ## v1.5.0 · 从一张卡看到每个口袋
 
 点底栏「＋」添加账户、房租、会员或持仓，长按仍可极速记账。把一张卡分成旅行、日常等口袋，分别记录不同币种的余额和年化利率。记账时选支付账户，互转时填实际转出与到账金额，手续费单列。对账有差额时可校准余额。
@@ -62,7 +68,7 @@
 | 日常记录 | 看懂投入 | 留在自己手里 |
 | --- | --- | --- |
 | **贴链接** · 从淘宝、京东、拼多多等分享文案取线索，公开页面可用时补充标题、封面和参考价。遇到登录或验证即停，实付由你确认。 | **日均成本** · 按本地日历计天，最少一天。未来购买暂不计入。全库日均先按精确分数相加，再统一四舍五入到分。单品正日均不足一分显示「&lt; ¥0.01」。 | **离线物品库** · 无需账号。可自定义分类与配色，删除分类时物品迁往「其他」。 |
-| **KitesMotion + Haptics** · 卡片原位展开、滚轮数字、弹簧分段和可关闭的 Android 触觉反馈，支持减弱动效。 | **回血与趋势** · 购入减回血得到净成本。环图和趋势按购入额统计，按年、月追溯，比较最值与最贵 Top 5。 | **本地备份** · 导出 v7 JSON，兼读 v1–v6。替换前核对日期、数量和偏好。货币符号只改变显示。 |
+| **KitesMotion + Haptics** · 卡片原位展开、滚轮数字、弹簧分段和可关闭的 Android 触觉反馈，支持减弱动效。 | **回血与趋势** · 购入减回血得到净成本。环图和趋势按购入额统计，按年、月追溯，比较最值与最贵 Top 5。 | **本地备份** · 导出 v8 JSON，兼读 v1–v7。替换前核对日期、数量和偏好。货币符号只改变显示。 |
 
 ### 安装与备份
 
@@ -110,6 +116,12 @@ cd android
 
 **What did a year of daily use really cost?** WorthIt is a local-first Android inventory built with React, TypeScript, Motion and Capacitor. Track purchases, subtract resale proceeds, and compare daily costs. The library total sums exact daily fractions before rounding once. Tap a spending category or a month to see the actual items behind it.
 
+### New in v1.6.0
+
+Track transit cards, prepaid phone plans and API credits under Consumables. Tap **+** to create a pool. An opening balance has no cash effect. Each top-up can debit a matching wallet pocket and locks its own exchange rate. Edit or undo the entry to adjust the linked debit. All changes stay in the local ledger.
+
+Two top-ups on different dates establish an estimated daily cost. Enter a balance to measure actual usage. The forecast uses recent checkpoints when available and shows whole days left. Only the overall daily cost enters the daily running total. Durable item averages stay separate.
+
 ### New in v1.5.0
 
 Tap **+** to add accounts, rent, subscriptions or investments. Hold it for a quick entry. Split each account into pots with separate currency balances and annual rates. Choose a payment source, enter the amounts sent and received for transfers, record fees separately and reconcile balances.
@@ -134,7 +146,7 @@ Enter positions manually or review Android’s offline screenshot suggestions be
 
 Keep durable assets, consumable batches and daily expenses separate. Received gifts cost you zero and can still carry a market estimate. Check price history and daily milestones in item details. Finish a batch to freeze its cost, then record a repeat purchase with a fresh start date.
 
-The ledger combines active durable costs, overlapping batch costs and everyday spending per observed day. Select a segment to inspect its sources. Daily and monthly bars show actual outflows. Export v7 backups and restore v1–v7. Only a confirmed full backup includes wallet artwork. With salary records present, redaction also excludes wallet accounts and their bindings. A redacted export omits salary data, related flows and net worth snapshots. Keep full plain-text backups private.
+The ledger combines active durable costs, overlapping batch costs and everyday spending per observed day. Select a segment to inspect its sources. Daily and monthly bars show actual outflows. Export v8 backups and restore v1–v8. Only a confirmed full backup includes wallet artwork. With salary records present, redaction also excludes wallet accounts and their bindings. A redacted export omits salary data, related flows and net worth snapshots. Keep full plain-text backups private.
 
 ### Local recognition and themes
 

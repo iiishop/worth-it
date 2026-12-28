@@ -171,6 +171,7 @@ export function Settlement({ d, change, today, errors, sale }: Fields) {
   );
 }
 type Props = {
+  openPool: () => void;
   inbox: Inbox;
   draft: Draft;
   categories: CategoryRecord[];
@@ -182,6 +183,7 @@ type Props = {
   error: string;
 };
 export function Editor({
+  openPool,
   inbox,
   draft,
   categories,
@@ -563,6 +565,19 @@ export function Editor({
                 ]}
                 select={(kind) => change({ kind: kind as Draft["kind"] })}
               />
+            )}
+            {living && !d.base && d.kind === "consumable" && (
+              <button
+                type="button"
+                className="soft"
+                disabled={busy}
+                onClick={() => {
+                  leave();
+                  openPool();
+                }}
+              >
+                储值额度池
+              </button>
             )}
             <div className="amountInput">
               <div className="paidUnit">

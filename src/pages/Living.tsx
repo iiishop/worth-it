@@ -1,5 +1,5 @@
 import { Finance, ChargeLink, TodayLink } from "./pay/Today";
-import { withFixedCosts } from "../data/posting";
+import { withFixedCosts, poolDaily } from "../data/posting";
 import { flowAmount } from "../domain/cashflow";
 import { purchase } from "../domain/currency";
 import { useContext, useState, useLayoutEffect, useRef } from "react";
@@ -106,7 +106,7 @@ export function Living({
               flows.reduce((v, f) => (v < f.date ? v : f.date), today),
             );
   const days = (Date.parse(today) - Date.parse(start)) / day + 1;
-  let daily, spending, trend, total;
+  let daily, spending, trend, total, poolCost;
   const payments = flows.filter((f) => f.date >= start);
   const visiblePayments = !category || category === fixedId ? payments : [];
   const visible = items.filter(
@@ -114,15 +114,15 @@ export function Living({
   );
   try {
     daily = computeDailyLivingCost(items, days, today);
+    poolCost = poolDaily(data.pools, today, owner, tag);
     total = withFixedCosts(
-      daily.totalDailyLivingCents,
+      daily.totalDailyLivingCents + poolCost,
       data.postings,
       data.flows,
       today,
       owner,
       tag,
       data.charges,
-      data.pools,
     );
     const paid = payments.map((f) => ({
       ...f,
@@ -157,7 +157,8 @@ export function Living({
       </button>
     );
   }
-  const fixed = total === null ? null : total - daily.totalDailyLivingCents;
+  const fixed =
+    total === null ? null : total - daily.totalDailyLivingCents - poolCost;
   const pct = (n: number) =>
     total ? Math.round((10000 * n) / total) / 100 : 0;
   const values = monthly
@@ -265,6 +266,11 @@ export function Living({
                 ? null
                 : "暂无记录"}
         </small>
+        {poolCost > 0 && (
+          <small>
+            储值额度池 · 总体日均 <Money value={poolCost} daily />
+          </small>
+        )}
         {fixed !== null && fixed > 0 && (
           <small>
             固定扣费 <Money value={fixed} daily />
@@ -291,6 +297,14 @@ export function Living({
                   />
                 </button>
               ),
+          )}
+          {poolCost > 0 && (
+            <span
+              style={{
+                width: pct(poolCost) + "%",
+                background: "var(--plot-5)",
+              }}
+            />
           )}
           {fixed !== null && fixed > 0 && (
             <span

@@ -410,6 +410,19 @@ export function withFixedCosts(
       : 0;
     current.push({ ...p, amount, refund });
   }
+  return dailyLivingCost(
+    add(items, poolDaily(pools, today, owner, tag)),
+    current,
+    today,
+  );
+}
+
+export function poolDaily(
+  pools: BurnPool[] = [],
+  today: string,
+  owner = "",
+  tag = "",
+) {
   const totals = new Map<number, bigint>();
   if (!tag)
     for (const pool of pools) {
@@ -423,5 +436,5 @@ export function withFixedCosts(
       if (overall)
         addDaily(totals, overall.days, BigInt(overall.primaryConsumed));
     }
-  return dailyLivingCost(add(items, roundedDaily(totals)), current, today);
+  return roundedDaily(totals);
 }

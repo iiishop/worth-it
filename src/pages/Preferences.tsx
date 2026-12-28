@@ -414,7 +414,7 @@ export function Preferences({
         <header>
           <h1>设置</h1>
           <EyeButton />
-          <small className="versionSeal">记物 · 1.5.0</small>
+          <small className="versionSeal">记物 · 1.6.0</small>
         </header>
         <div className="stack preferences">
           <PayLink />
@@ -829,7 +829,7 @@ export function Preferences({
                   settings={panel.file.settings}
                 />
                 <p>
-                  将覆盖本机物品、流水、汇率、持仓、快照和设置。备份含明文个人数据，请妥善保管。
+                  将覆盖本机物品、额度池、账户、流水、汇率、持仓、快照和设置。备份含明文个人数据，请妥善保管。
                 </p>
                 {(drafts > 0 || undo) && (
                   <em>
