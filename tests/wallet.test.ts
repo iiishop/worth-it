@@ -600,3 +600,162 @@ it("retains the original charge binding after a plan change and across a no-note
   expect((await db.potBalances.get(slot.id))?.balanceCents).toBe(300);
   expect((await db.potBalances.get(other.id))?.balanceCents).toBe(400);
 });
+
+it.each([
+  [1, 1],
+  [2, 1],
+  [1, 2],
+  [0, 2],
+])(
+  "reconciles %i manual credits against %i pay runs without guessing",
+  async (manual, runs) => {
+    const { id: potBalanceId } = await db.createAccount(card, "CNY", 1000);
+    const off = await savePlan(db, undefined, {
+      ...initialPlan(),
+      autoPost: false,
+      potBalanceId,
+    });
+    for (let i = 0; i < manual; i++)
+      await db.saveCashFlow({
+        id: "manual" + i,
+        ownerId: "self",
+        direction: "income",
+        category: "salary",
+        date,
+        amountCents: 2100,
+        potBalanceId,
+        tags: [],
+        note: "已收",
+      });
+    for (let i = 0; i < runs; i++)
+      await db.payRuns.add({ id: "pay" + i, date, net: 2100, confirmed: true });
+    await scanDue(db, date);
+    await db.importBackup(await db.exportBackup(true));
+    await savePlan(db, off, { ...off, autoPost: true });
+    await db.initialize();
+    const ambiguous = manual > 0 && (manual > 1 || runs > 1);
+    const count = manual || runs;
+    for (const report of await Promise.all([
+      scanDue(db, date),
+      scanDue(db, date),
+    ])) {
+      expect(report.pending).toHaveLength(ambiguous ? runs : 0);
+      expect(report.added).toBe(0);
+    }
+    expect(await db.postings.count()).toBe(ambiguous ? 0 : runs);
+    expect(await db.cashFlows.count()).toBe(count);
+    if (manual === 1 && runs === 1) {
+      const backup = JSON.parse(await db.exportBackup(true));
+      expect(backup.engine.postings[0].manualFlowId).toBe("manual0");
+      backup.engine.postings[0].manualFlowId = "wrong";
+      await expect(db.importBackup(JSON.stringify(backup))).rejects.toThrow();
+      await expect(db.removeCashFlow("manual0")).rejects.toThrow();
+    }
+    if (manual)
+      expect(await db.cashFlows.get("manual0")).toMatchObject({ note: "已收" });
+    await db.importBackup(await db.exportBackup(true));
+    expect((await scanDue(db, date)).added).toBe(0);
+    expect((await db.potBalances.get(potBalanceId))?.balanceCents).toBe(
+      1000 + count * 2100,
+    );
+  },
+);
+
+it("keeps a v6 manual ID editable even when the matching transfer exists", async () => {
+  const { accounts, pots, potBalances, transfers, adjustments, ...v6 } =
+    JSON.parse(await db.exportBackup());
+  const id = "wallet-fee:legacy";
+  v6.version = 6;
+  v6.cashFlows = [
+    {
+      id,
+      ownerId: "self",
+      tags: [],
+      direction: "income",
+      category: "other_in",
+      date,
+      amountCents: 123,
+      currency: "CNY",
+      baseCurrency: "CNY",
+      fxRateToBase: "1",
+    },
+  ];
+  await db.importBackup(JSON.stringify(v6));
+  await db.importBackup(await db.exportBackup(true));
+  const flow = (await db.cashFlows.get(id))!;
+  expect(flow.amountCents).toBe(123);
+  const a = await db.createAccount(card, "CNY", 500);
+  const b = await db.createAccount(
+    { ...card, id: "b", isDefault: false },
+    "CNY",
+    0,
+  );
+  await db.transfer({
+    id: "legacy",
+    fromId: a.id,
+    toId: b.id,
+    amount: 300,
+    received: 295,
+  });
+  const fee = (await db.cashFlows.toArray()).find((f) => f.id !== id)!;
+  await expect(db.removeCashFlow(fee.id)).rejects.toThrow();
+  await expect(db.saveCashFlow({ ...flow, id: fee.id })).rejects.toThrow();
+  const bad = JSON.parse(await db.exportBackup(true));
+  bad.cashFlows.find((f: { id: string }) => f.id === fee.id).amountCents++;
+  await expect(db.importBackup(JSON.stringify(bad))).rejects.toThrow();
+  bad.cashFlows = [flow];
+  await expect(db.importBackup(JSON.stringify(bad))).rejects.toThrow();
+  await db.saveCashFlow({ ...flow, amountCents: 124 });
+  await db.reverseMovement("legacy");
+  expect(await db.cashFlows.toArray()).toEqual([{ ...flow, amountCents: 124 }]);
+  await db.removeCashFlow(id);
+  expect(await db.cashFlows.count()).toBe(0);
+});
+
+it("keeps equal salaries in different slots independent and redacts only actual fees", async () => {
+  const a = await db.createAccount(card, "CNY", 1000);
+  const b = await db.createAccount(
+    { ...card, id: "b", isDefault: false },
+    "CNY",
+    0,
+  );
+  await db.saveCashFlow({
+    id: "manual",
+    ownerId: "self",
+    direction: "income",
+    category: "salary",
+    date,
+    amountCents: 2100,
+    potBalanceId: a.id,
+    tags: [],
+  });
+  await db.payRuns.add({
+    id: "pay",
+    date,
+    net: 2100,
+    confirmed: true,
+    potBalanceId: b.id,
+  });
+  await scanDue(db, date);
+  expect((await db.potBalances.get(a.id))?.balanceCents).toBe(3100);
+  expect((await db.potBalances.get(b.id))?.balanceCents).toBe(2100);
+  await db.saveCashFlow({
+    id: "wallet-fee:legacy",
+    ownerId: "self",
+    direction: "income",
+    category: "other_in",
+    date,
+    amountCents: 123,
+    tags: [],
+  });
+  await db.transfer({
+    id: "legacy",
+    fromId: a.id,
+    toId: b.id,
+    amount: 300,
+    received: 295,
+  });
+  expect(JSON.parse(await db.exportBackup()).cashFlows).toMatchObject([
+    { id: "wallet-fee:legacy", amountCents: 123 },
+  ]);
+});

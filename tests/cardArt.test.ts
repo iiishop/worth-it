@@ -110,6 +110,11 @@ it("suggests only one matching active slot, never a payment channel alone", asyn
   const match = (text: string) =>
     matchPayment([{ text }], { currency: "CNY", accounts, pots, balances });
   expect(match("微信支付 尾号0318")).toEqual([slot.id]);
+  expect(match("收货手机尾号0318")).toEqual([]);
+  expect(match("订单尾号0318")).toEqual([]);
+  expect(match("付款方式：储蓄卡尾号0318")).toEqual([]);
+  expect(match("付款方式：信用卡尾号0318")).toEqual([slot.id]);
+  expect(match("付款方式：微信支付 收货手机尾号0318")).toEqual([]);
   const parsed = parseOrderScreenshot(
     {
       ...safe,

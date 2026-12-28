@@ -222,8 +222,33 @@ const backup = z
     );
   }, "重复记录、分类或归属引用无效或内置记录已改变");
 
-const feePrefix = "wallet-fee:";
-const feeId = (id: string) => feePrefix + id;
+function feeSource(flow: CashFlowRecord) {
+  return flow.direction === "non_living_outflow"
+    ? flow.feeForTransferId
+    : undefined;
+}
+
+// A receipt can claim a manual credit only if the match is unique in both directions.
+function salaryMatches(cash: CashFlowRecord[], planned: CashFlowRecord[]) {
+  const key = (f: CashFlowRecord) =>
+    JSON.stringify([f.date, f.amountCents, f.currency, f.potBalanceId]);
+  const matches = new Map<string, CashFlowRecord | null>();
+  for (const f of cash) {
+    if (f.category !== "salary" || f.ownerId !== "self" || isAutomatic(f))
+      continue;
+    const k = key(f);
+    matches.set(k, matches.has(k) || f.linkedItemId ? null : f);
+  }
+  const seen = new Set<string>();
+  for (const f of planned) {
+    if (f.category !== "salary") continue;
+    const k = key(f);
+    if (seen.has(k) && matches.has(k)) matches.set(k, null);
+    seen.add(k);
+  }
+  return (f: CashFlowRecord) =>
+    f.category === "salary" ? matches.get(key(f)) : undefined;
+}
 function checkedBackup(input: unknown, mode: "export" | "restore") {
   const data = backup.parse(input);
   const slots = new Map(
@@ -236,14 +261,16 @@ function checkedBackup(input: unknown, mode: "export" | "restore") {
   }
   if (data.version === 7) {
     validateWallet(data, data.items);
-    const fees = new Map(
-      data.cashFlows
-        .filter((f) => f.id.startsWith(feePrefix))
-        .map((f) => [f.id, f]),
-    );
+    const fees = new Map<string, CashFlowRecord>();
+    for (const f of data.cashFlows) {
+      const source = feeSource(f);
+      if (!source) continue;
+      if (fees.has(source)) throw Error("重复互转手续费");
+      fees.set(source, f);
+    }
     for (const t of data.transfers) {
       if (!t.financialCost || t.reversedAt !== undefined) continue;
-      const flow = fees.get(feeId(t.id));
+      const flow = fees.get(t.id);
       if (
         !flow ||
         flow.category !== "other_out" ||
@@ -255,7 +282,7 @@ function checkedBackup(input: unknown, mode: "export" | "restore") {
         flow.date !== shanghaiDate(t.createdAt)
       )
         throw Error("互转手续费流水不一致");
-      fees.delete(flow.id);
+      fees.delete(t.id);
     }
     if (fees.size) throw Error("缺少对应转账");
     const cards = new Set(data.accounts.map((a) => a.id));
@@ -266,6 +293,7 @@ function checkedBackup(input: unknown, mode: "export" | "restore") {
     )
       throw Error("卡面引用无效");
   } else if (
+    data.cashFlows.some(feeSource) ||
     data.items.some(
       (i) => i.potBalanceId || (i.status === "sold" && i.resalePotId),
     )
@@ -562,7 +590,8 @@ export class Library extends Wallet {
                   : undefined));
           await this.cashFlows.add(
             cashFlowSchema.parse({
-              id: feeId(t.id),
+              id: crypto.randomUUID(),
+              feeForTransferId: t.id,
               ownerId: "self",
               direction: "non_living_outflow",
               category: "other_out",
@@ -587,8 +616,13 @@ export class Library extends Wallet {
       async () => {
         const t = await this.transfers.get(id);
         await super.reverseMovement(id);
-        if (t?.financialCost && t.reversedAt === undefined)
-          await this.cashFlows.delete(feeId(id));
+        if (t?.financialCost && t.reversedAt === undefined) {
+          const fees = await this.cashFlows
+            .filter((f) => feeSource(f) === id)
+            .toArray();
+          if (fees.length !== 1) throw Error("互转手续费流水不一致");
+          await this.cashFlows.delete(fees[0].id);
+        }
       },
     );
   }
@@ -605,11 +639,7 @@ export class Library extends Wallet {
     return this.transaction("rw", this.flowTables, async () => {
       const old = await this.cashFlows.get(id);
       if (!old) return;
-      if (
-        id.startsWith(feePrefix) ||
-        isAutomatic(old) ||
-        id.startsWith("resale:")
-      )
+      if (feeSource(old) || isAutomatic(old) || id.startsWith("resale:"))
         throw Error("请通过原记录撤销");
       await this.applyFlow(old);
       await this.cashFlows.delete(id);
@@ -617,14 +647,35 @@ export class Library extends Wallet {
   }
   // A declined automatic debit is retryable. Only catch pre-write domain
   // errors for a single slot. Storage errors still abort the entire scan.
-  async settleDue(flows: CashFlowRecord[]) {
+  async settleDue(
+    flows: CashFlowRecord[],
+    planned: Posting[],
+    cash: CashFlowRecord[],
+  ) {
     return this.transaction(
       "rw",
       [this.cashFlows, ...this.balanceTables],
       async () => {
         const pending = new Set<string>();
         const accepted: CashFlowRecord[] = [];
+        const match = salaryMatches(cash, flows);
+        const receipts = new Map(planned.map((p) => [p.periodKey, p]));
         for (const f of flows) {
+          const manual = match(f);
+          if (manual === null) {
+            pending.add(f.periodKey!);
+            continue;
+          }
+          if (manual) {
+            const receipt = receipts.get(f.periodKey!);
+            if (receipt?.kind !== "salary") throw Error("工资期次不一致");
+            receipt.manualFlowId = manual.id;
+            await this.cashFlows.put({
+              ...manual,
+              periodKey: receipt.periodKey,
+            });
+            continue;
+          }
           try {
             await this.applyFlow(undefined, f);
           } catch (e) {
@@ -654,10 +705,11 @@ export class Library extends Wallet {
     await this.transaction("rw", this.flowTables, async () => {
       const { baseCurrency } = await this.preferences();
       const row = cashFlowSchema.parse(withBase(value, baseCurrency));
+      const old = await this.cashFlows.get(row.id);
       if (
-        row.id.startsWith(feePrefix) ||
+        feeSource(row) ||
         isAutomatic(row) ||
-        (await this.cashFlows.get(row.id))?.periodKey
+        (old && (feeSource(old) || isAutomatic(old)))
       )
         throw Error("自动流水需通过对应计划修改");
       if (row.id.startsWith("resale:")) throw Error("请编辑卖出物品");
@@ -667,7 +719,7 @@ export class Library extends Wallet {
       )
         throw Error("关联记录不存在");
       if (row.baseCurrency !== baseCurrency) throw Error("主币种不符");
-      await this.applyFlow(await this.cashFlows.get(row.id), row);
+      await this.applyFlow(old, row);
       await this.cashFlows.put(row);
     });
   }
@@ -985,9 +1037,7 @@ export class Library extends Wallet {
       return checkedBackup(
         {
           cashFlows: redact
-            ? flows
-                .filter((f) => !salaryFlow(f) && !f.id.startsWith(feePrefix))
-                .map(detach)
+            ? flows.filter((f) => !salaryFlow(f) && !feeSource(f)).map(detach)
             : flows,
           holdings: await this.holdings.toArray(),
           netWorthSnapshots: redact

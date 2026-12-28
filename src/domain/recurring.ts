@@ -167,7 +167,12 @@ export function share(amount: number, bps: number) {
 const common = { periodKey: id, sourceId: id, date: day, amount: money };
 export const postingSchema = z
   .discriminatedUnion("kind", [
-    z.strictObject({ ...common, kind: z.enum(["salary", "fund"]) }),
+    z.strictObject({
+      ...common,
+      kind: z.literal("salary"),
+      manualFlowId: id.refine((value) => !value.startsWith("auto:")).optional(),
+    }),
+    z.strictObject({ ...common, kind: z.literal("fund") }),
     z.strictObject({
       ...common,
       kind: z.literal("charge"),

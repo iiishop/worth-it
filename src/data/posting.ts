@@ -223,9 +223,10 @@ export function scanDue(db: Library, today: string, lookup?: Lookup) {
     // v6 confirmed runs predate profiles. With a profile, the same
     // transaction that writes receipts must observe its current permission.
     const profile = await db.profiles.toCollection().first();
+    const cash = await db.cashFlows.toArray();
     const ledger = reconcile(
       { charges, payRuns, postings: await db.postings.toArray() },
-      await db.cashFlows.toArray(),
+      cash,
     );
     const {
       rows: planned,
@@ -245,7 +246,7 @@ export function scanDue(db: Library, today: string, lookup?: Lookup) {
       ledger,
       lookup,
     );
-    const declined = await db.settleDue(flows);
+    const declined = await db.settleDue(flows, planned, cash);
     report.pending.push(...declined);
     const rows = planned.filter((p) => !declined.has(p.periodKey));
     if (

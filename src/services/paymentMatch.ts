@@ -33,7 +33,18 @@ export function matchPayment(
       .replace(/\s/g, ""),
   );
   const methods = fields.filter((f) => /^(?:支付|付款)方式/.test(f));
-  const text = (methods.length ? methods : fields).join("\n");
+  // Outside a dedicated method row, only a standalone tail field or a
+  // payment instrument can introduce card digits.
+  const instruments = (methods.length ? methods : fields)
+    .map((row) => row.replace(/^(?:支付|付款)方式:?/, ""))
+    .filter(
+      (row) =>
+        !row.includes("尾号") ||
+        /^(?:[^:()]*?(?:银行|银行卡|信用卡|储蓄卡|借记卡|支付|支付宝)[:(·-]?)?尾号/.test(
+          row,
+        ),
+    );
+  const text = instruments.join("\n");
   const tails = new Set(
     Array.from(text.matchAll(/尾号[:为*]*(\d{4})(?!\d)/g), (m) => m[1]),
   );
