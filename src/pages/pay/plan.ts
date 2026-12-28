@@ -1,3 +1,7 @@
+import { trialDue } from "../../data/posting";
+import { pairLedger } from "../../domain/settlement";
+import { paySchema } from "../../domain/recurring";
+import type { Currency } from "../../domain/currency";
 import {
   profileSchema,
   projectMonth,
@@ -35,10 +39,11 @@ export async function savePlan(
     ...draft,
     revision: (original?.revision ?? 0) + 1,
   });
-  return db.transaction("rw", db.profiles, async () => {
+  return db.transaction("rw", [db.profiles, ...db.balanceTables], async () => {
     const current = await db.profiles.get(next.id);
     if (JSON.stringify(current) !== JSON.stringify(original))
       throw new StalePlan();
+    if (next.potBalanceId) await checkSlot(db, next.potBalanceId, "CNY");
     await db.profiles.put(next);
     return next;
   });
@@ -108,4 +113,64 @@ export function forecast(profile: PayrollProfile, year: number) {
 }
 export function periodLabel(e: ReturnType<typeof projectMonth>) {
   return e.start + " 至 " + plusDays(e.end, -1) + " · " + e.date + " 发薪";
+}
+
+export async function checkSlot(db: Library, id: string, currency: Currency) {
+  const slot = await db.potBalances.get(id);
+  const pot = slot && (await db.pots.get(slot.potId));
+  const account = pot && (await db.accounts.get(pot.accountId));
+  if (!account || account.archived || slot?.currency !== currency)
+    throw Error("账户已变更，请重新选择");
+}
+
+// A manual confirmation authorizes this period only, even when auto-post is off.
+export function recordSalary(
+  db: Library,
+  profile: PayrollProfile,
+  period: string,
+  date: string,
+  today: string,
+  net: number,
+  potBalanceId?: string,
+) {
+  const run = paySchema.parse({
+    id: JSON.stringify([profile.id, period]),
+    date,
+    net,
+    potBalanceId,
+    confirmed: true,
+  });
+  return db.transaction(
+    "rw",
+    [
+      db.profiles,
+      db.payRuns,
+      db.postings,
+      db.settings,
+      db.fxCache,
+      db.cashFlows,
+      ...db.balanceTables,
+    ],
+    async () => {
+      if ((await db.profiles.get(profile.id))?.revision !== profile.revision)
+        throw new StalePlan();
+      if (await db.payRuns.get(run.id)) throw Error("本期工资已确认");
+      if (potBalanceId) await checkSlot(db, potBalanceId, "CNY");
+      const cash = await db.cashFlows.toArray();
+      const { rows, flows } = trialDue(
+        today,
+        (await db.preferences()).baseCurrency,
+        await db.fxCache.toArray(),
+        [],
+        [run],
+        pairLedger(await db.postings.toArray(), cash),
+      );
+      if (!flows.length) throw Error("请核对发薪日与汇率");
+      const declined = await db.settleDue(flows, rows, cash);
+      if (declined.size) throw Error("请核对已有工资流水或收款账户");
+      await db.payRuns.add(run);
+      await db.postings.bulkAdd(rows);
+      return rows[0].kind === "salary" && !!rows[0].manualFlowId;
+    },
+  );
 }

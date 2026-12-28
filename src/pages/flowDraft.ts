@@ -43,6 +43,7 @@ export function actionLabel(s: Selection) {
 export function makeFlow(
   d: {
     id: string;
+    potBalanceId?: string;
     selection: Selection;
     date: string;
     ownerId: string;
@@ -57,6 +58,7 @@ export function makeFlow(
   if (direction === "living" || amountCents <= 0)
     throw RangeError("请填写正金额");
   return cashFlowSchema.parse({
+    potBalanceId: d.potBalanceId,
     currency: lock.currency,
     baseCurrency: lock.baseCurrency,
     fxRateToBase: lock.fxRateToBase,

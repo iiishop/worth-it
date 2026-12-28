@@ -1,3 +1,4 @@
+import { AccountPicker, usePayment } from "../components/AccountPicker";
 import { SessionFile } from "../components/PrivateSurface";
 import { Rate, Unit, useDraftQuotes } from "../components/Exchange";
 import { locks } from "./workflow";
@@ -99,6 +100,13 @@ export function Settlement({ d, change, today, errors, sale }: Fields) {
                   <em>{errors.refund}</em>
                 </label>
               </div>
+              <AccountPicker
+                currency={currency}
+                pot
+                label="回血账户"
+                value={d.resalePotId}
+                select={(resalePotId) => change({ resalePotId })}
+              />
               {!needsRefundRate(d) && (
                 <Rate
                   currency={currency}
@@ -207,6 +215,25 @@ export function Editor({
   const foreign = currency !== baseCurrency;
   const { direction } = d.selection;
   const living = direction === "living";
+  const gift = living && d.kind === "durable" && d.gift;
+  const side = direction === "income" ? "收款账户" : "付款账户";
+  const key = side + currency;
+  const choice = d.paymentChoices[key];
+  const candidates =
+    !gift && direction !== "income" && d.scan && !d.scan.photo
+      ? (d.scan.paymentCandidates ?? [])
+      : undefined;
+  const potBalanceId = usePayment(
+    currency,
+    gift
+      ? null
+      : choice !== undefined
+        ? choice
+        : d.base
+          ? (d.potBalanceId ?? null)
+          : undefined,
+    candidates,
+  );
   const amount =
     living && d.kind === "durable" && d.gift
       ? formatCurrency(0, currency)
@@ -242,7 +269,13 @@ export function Editor({
     errors: all,
     preview,
   } = validate(
-    { ...d, gift: living && d.gift, category, tags: recommendations.tags },
+    {
+      ...d,
+      potBalanceId,
+      gift: living && d.gift,
+      category,
+      tags: recommendations.tags,
+    },
     today,
     { purchase: purchase?.rate, sale: sale?.rate },
   );
@@ -375,7 +408,7 @@ export function Editor({
     setPhoto("");
     if (!living)
       return saveFlow(
-        makeFlow(d, item.purchasePrice, item),
+        makeFlow({ ...d, potBalanceId }, item.purchasePrice, item),
         event.currentTarget.getBoundingClientRect(),
       );
     void save(item, event.currentTarget.getBoundingClientRect());
@@ -587,6 +620,23 @@ export function Editor({
                 apply={(manualRate) => change({ manualRate })}
               />
             </div>
+            <AccountPicker
+              currency={currency}
+              label={side}
+              disabled={gift}
+              value={potBalanceId}
+              candidates={
+                choice === undefined && !d.base ? candidates : undefined
+              }
+              select={(id) =>
+                change({
+                  paymentChoices: { ...d.paymentChoices, [key]: id ?? null },
+                })
+              }
+            />
+            {d.base && potBalanceId !== d.base.potBalanceId && (
+              <small>保存后会同步调整关联余额</small>
+            )}
             {living && (
               <>
                 {d.kind === "durable" && (

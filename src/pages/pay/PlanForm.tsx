@@ -1,3 +1,4 @@
+import { AccountPicker, usePayment } from "../../components/AccountPicker";
 import { useMemo, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import { Layer } from "../../components/Layer";
@@ -54,6 +55,10 @@ export function PlanForm({
   const [currency, setCurrency] = useState(
     initial?.currency ?? data.settings.baseCurrency,
   );
+  const [slot, setSlot] = useState<string | null | undefined>(
+    initial ? (initial.potBalanceId ?? null) : undefined,
+  );
+  const potBalanceId = usePayment(currency, slot);
   const [draftPrice, amount] = useState<string>();
 
   const [picked, pick] = useState<string[]>([]);
@@ -106,6 +111,7 @@ export function PlanForm({
     id,
     name: name.trim(),
     currency,
+    potBalanceId,
     ownerId: owner,
     categoryId: category || undefined,
     tags: normalizeTags(tags.split(/\s+/)),
@@ -225,7 +231,10 @@ export function PlanForm({
             <select
               value={currency}
               disabled={!!initial}
-              onChange={(e) => setCurrency(e.target.value as Rule["currency"])}
+              onChange={(e) => {
+                setSlot(undefined);
+                setCurrency(e.target.value as Rule["currency"]);
+              }}
             >
               {currencies.map((c) => (
                 <option key={c}>{c}</option>
@@ -233,6 +242,14 @@ export function PlanForm({
             </select>
           </label>
         </div>
+        <AccountPicker
+          currency={currency}
+          value={potBalanceId}
+          select={(id) => {
+            touch(true);
+            setSlot(id ?? null);
+          }}
+        />
         {initial && datesForPrice.length > 0 && (
           <>
             <label>

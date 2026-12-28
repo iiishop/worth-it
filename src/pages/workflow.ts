@@ -47,6 +47,9 @@ export function startDraft(
   const currency = base?.currency ?? baseCurrency;
   return {
     base,
+    potBalanceId: base?.isReceivedGift ? undefined : base?.potBalanceId,
+    resalePotId: base?.status === "sold" ? base.resalePotId : undefined,
+    paymentChoices: {} as Record<string, string | null>,
     baseCurrency,
     currency,
     manualRate: undefined as string | undefined,
@@ -144,10 +147,15 @@ export function hasItemContent(d: Draft) {
   );
 }
 export function edit(d: Draft, patch: Partial<Draft>): Draft {
+  if (patch.gift)
+    patch = { ...patch, potBalanceId: undefined, paymentChoices: {} };
   if (patch.currency && patch.currency !== d.currency) {
     patch = {
       manualRate: undefined,
-      ...(!d.resaleCurrency ? { manualSale: undefined } : {}),
+      ...(!d.resaleCurrency
+        ? { manualSale: undefined, resalePotId: undefined }
+        : {}),
+      potBalanceId: undefined,
       ...patch,
     };
   }
@@ -155,7 +163,7 @@ export function edit(d: Draft, patch: Partial<Draft>): Draft {
     patch.resaleCurrency &&
     patch.resaleCurrency !== (d.resaleCurrency ?? d.currency)
   )
-    patch = { manualSale: undefined, ...patch };
+    patch = { manualSale: undefined, resalePotId: undefined, ...patch };
   if (patch.kind && patch.kind !== d.kind) {
     patch = {
       status: "active",
@@ -450,7 +458,7 @@ export function validate(
     priorRates: existing.purchase?.priorRates,
     baseCurrency: d.base?.baseCurrency ?? d.baseCurrency,
     itemKind: d.kind,
-    potBalanceId: durable && d.gift ? undefined : d.base?.potBalanceId,
+    potBalanceId: durable && d.gift ? undefined : d.potBalanceId,
     isReceivedGift: durable && d.gift,
     giftFrom: durable && d.gift ? d.from.trim() || undefined : undefined,
     quantity:
@@ -487,8 +495,7 @@ export function validate(
           soldDate: d.end,
           resalePrice: d.unknown ? undefined : refund,
           resaleCurrency: d.resaleCurrency,
-          resalePotId:
-            d.base?.status === "sold" ? d.base.resalePotId : undefined,
+          resalePotId: d.unknown ? undefined : d.resalePotId,
           priorResaleRates: d.unknown
             ? undefined
             : existing.sale?.priorResaleRates,

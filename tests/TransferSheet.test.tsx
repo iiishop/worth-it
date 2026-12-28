@@ -2,6 +2,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
+import { BalanceCalibrationSheet } from "../src/components/BalanceCalibrationSheet";
+import { paymentSlots } from "../src/components/AccountPicker";
 import { TransferSheet } from "../src/components/TransferSheet";
 import { transferInput } from "../src/domain/accountModel";
 import type { ComponentProps } from "react";
@@ -69,7 +71,7 @@ it("uses both actual legs and the R2 outside fee without double-counting", () =>
   fill(1, "9112.50");
   shows("成交 1 GBP = 9.1125 CNY", "较参考少 67.50 CNY");
   click("确认到账额");
-  shows("到账额已核对");
+  shows("已确认到账额");
   click("显式手续费");
   fill(0, "2");
   click("外扣");
@@ -193,4 +195,64 @@ it("does not silently accept an unsupported fee currency on the transfer input",
   expect(
     transferInput.safeParse({ ...request, feeCurrency: "CNY" }).success,
   ).toBe(false);
+});
+
+it("requires fresh review after a concurrent calibration and retains the typed amount", () => {
+  const mounted = (root = createRoot(
+    document.body.appendChild(document.createElement("div")),
+  ));
+  const [slot] = paymentSlots(
+    [
+      {
+        id: "card",
+        name: "甲",
+        type: "debit",
+        order: 0,
+        isDefault: true,
+        archived: false,
+        themeToken: "metal",
+      },
+    ],
+    [
+      {
+        id: "p",
+        name: "主余额",
+        accountId: "card",
+        isPrimary: true,
+        order: 0,
+        interestMode: "none",
+        defaultApyBps: 0,
+      },
+    ],
+    [
+      {
+        id: "a",
+        currency: "CNY",
+        potId: "p",
+        updatedAt: 1,
+        balanceCents: 10000,
+      },
+    ],
+  );
+  const render = (balanceCents: number) =>
+    flushSync(() =>
+      mounted.render(
+        <BalanceCalibrationSheet
+          slot={{ ...slot, balanceCents }}
+          close={props.close}
+        />,
+      ),
+    );
+  render(10000);
+  fill(0, "120");
+  render(11000);
+  expect(document.querySelector("[role=alert]")?.textContent).toContain(
+    "100.00 CNY 变为 110.00 CNY",
+  );
+  expect(field(0).value).toBe("120");
+  click("重新核对");
+  expect(document.querySelector("[role=status]")?.textContent).toContain(
+    "+10.00 CNY",
+  );
+  expect(document.body.textContent).toContain("确认校准");
 });

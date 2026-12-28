@@ -154,3 +154,18 @@ it("uses local digits and wallet providers regardless of the example number", ()
   expect(candidates("支付宝（尾号92 07）", ctx)).toEqual([]);
   expect(candidates("付款方式：储蓄卡尾号**** + 支付宝余额", ctx)).toEqual([]);
 });
+it("scopes negation to its funding clause, including OCR word gaps", () => {
+  const ctx = context("credit", "ewallet", "debit");
+  for (const row of [
+    "未使用信用卡尾号0318",
+    "付款方式：没有 使用 微信支付 零钱",
+    "付款方式：并非 招行 信用卡尾号0318",
+  ])
+    expect(candidates(row, ctx)).toEqual([]);
+  expect(candidates("未使用信用卡尾号0318，储蓄卡尾号0318", ctx)).toEqual([
+    "slot2",
+  ]);
+});
+it("keeps a bank name intact when the first character is also a negator", () => {
+  expect(candidates("付款方式：未央银行储蓄卡尾号0318")).toEqual(["slot0"]);
+});

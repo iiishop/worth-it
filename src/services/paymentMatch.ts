@@ -49,6 +49,21 @@ function paymentRows(lines: readonly Pick<OcrLine, "text">[]) {
   };
 }
 
+// Scope negation before separating the channel from the funding instrument.
+// Segment words so a card issuer containing a negative character still matches.
+const wordsZh =
+  typeof Intl.Segmenter === "function"
+    ? new Intl.Segmenter("zh", { granularity: "word" })
+    : undefined;
+function negated(part: string) {
+  const prefix = part.split("尾号", 1)[0];
+  if (!wordsZh) return /(?:未|没|不|非)(?:使|用|从|经|通|是|由)/.test(prefix);
+  for (const { segment } of wordsZh.segment(prefix)) {
+    if (/^(?:未|没|没有|不|不是|并非|非|并未|并不)$/.test(segment)) return true;
+  }
+  return false;
+}
+
 // Keep OCR word gaps until we can distinguish a new field from a split
 // instrument, number or qualifier. A trailing unknown qualifier stays attached.
 function* clauses(row: string) {
@@ -56,6 +71,7 @@ function* clauses(row: string) {
   // their number, even when OCR puts the label in a separate box.
   const normalized = row.replaceAll(new RegExp(tail, "g"), "尾号$1");
   for (const part of normalized.split(/[+,;|、/]+/)) {
+    if (negated(part)) continue;
     const words = part.trim().split(/\s+/);
     const lastNumber = words.reduce(
       (last, word, i) => (tail.test(word) ? i : last),

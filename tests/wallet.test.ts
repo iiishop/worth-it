@@ -759,3 +759,64 @@ it("keeps equal salaries in different slots independent and redacts only actual 
     { id: "wallet-fee:legacy", amountCents: 123 },
   ]);
 });
+
+it("confirms one paycheck across concurrent taps, preserving the selected CNY slot after restore", async () => {
+  const { recordSalary } = await import("../src/pages/pay/plan");
+  const { build, fields } = await import("../src/pages/pay/fields");
+  const a = await db.createAccount(card, "CNY", 1200);
+  const b = await db.createAccount(
+    { ...card, id: "b", isDefault: false },
+    "CNY",
+    0,
+  );
+  const profile = await savePlan(
+    db,
+    undefined,
+    build({ ...fields(), potBalanceId: a.id, net: "26" }),
+  );
+  expect(fields(profile).potBalanceId).toBe(a.id);
+  const record = () =>
+    recordSalary(
+      db,
+      profile,
+      "2026-02",
+      "2026-02-10",
+      "2026-02-10",
+      2600,
+      b.id,
+    );
+  const outcomes = await Promise.allSettled([record(), record()]);
+  expect(outcomes.filter((o) => o.status === "fulfilled")).toHaveLength(1);
+  expect(JSON.parse(await db.exportBackup()).potBalances).toEqual([]);
+  await db.importBackup(await db.exportBackup(true));
+  expect((await db.potBalances.get(b.id))?.balanceCents).toBe(2600);
+  expect((await db.potBalances.get(a.id))?.balanceCents).toBe(1200);
+  expect(await db.cashFlows.toArray()).toMatchObject([
+    { potBalanceId: b.id, amountCents: 2600 },
+  ]);
+  expect(await db.payRuns.count()).toBe(1);
+  expect(await db.postings.count()).toBe(1);
+});
+it("treats ID, not time or amount, as transfer identity", async () => {
+  const a = await db.createAccount(card, "CNY", 10000);
+  const b = await db.createAccount(
+    { ...card, id: "b", isDefault: false },
+    "CNY",
+    0,
+  );
+  const request = {
+    id: "first",
+    amount: 2600,
+    received: 2600,
+    fromId: a.id,
+    toId: b.id,
+  };
+  await Promise.all([db.transfer(request), db.transfer(request)]);
+  expect((await db.potBalances.get(a.id))?.balanceCents).toBe(7400);
+  await db.transfer({ ...request, id: "second" });
+  db.close();
+  await db.open();
+  expect(await db.transfers.count()).toBe(2);
+  expect((await db.potBalances.get(b.id))?.balanceCents).toBe(5200);
+  expect(await db.cashFlows.count()).toBe(0);
+});
