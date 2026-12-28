@@ -172,8 +172,9 @@ async function reviewLayout(page, click, btn, shot) {
       );
     };
     await check(".toast .grow");
-    await check(".balance");
+    // The receipt can arrive before the ledger live query publishes the row.
     await check(".entryAmount");
+    await check(".balance");
     await page.waitForTimeout(350);
     await shot(sign === "+" ? "positive" : "negative");
     await click("查看");

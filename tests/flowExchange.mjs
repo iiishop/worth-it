@@ -8,9 +8,9 @@ const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const browser = await chromium.launch();
 const directions = ["living", "income", "non_living_outflow"];
 const maskedPrompt =
-  "导出脱敏备份？将排除薪资、奖金、相关流水和净资产快照，恢复后余额可能变化。取消可选择完整备份。";
+  "导出脱敏备份？将排除薪资、奖金、相关流水、净资产快照、卡包及账户关联。取消可选择完整备份。";
 const fullPrompt =
-  "确认导出完整明文备份？文件包含薪资和财务数据，请妥善保管。";
+  "确认导出完整明文备份？文件包含薪资和财务数据、账户、尾号、余额及所列卡面，请妥善保管。\n";
 
 async function exportJson(page, mode = "plain") {
   const prompts = {
