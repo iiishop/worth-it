@@ -1,5 +1,10 @@
 import { analyzePool, type BurnPool } from "../domain/burnPool";
-import { addDaily, roundedDaily, add, computeDailyLivingCost } from "../domain/cost";
+import {
+  addDaily,
+  roundedDaily,
+  add,
+  computeDailyLivingCost,
+} from "../domain/cost";
 import { automaticId, reconcile, pairLedger } from "../domain/settlement";
 import type { Library } from "./library";
 import { day } from "../domain/model";
@@ -414,11 +419,7 @@ export function withFixedCosts(
         (owner && owner !== pool.ownerId)
       )
         continue;
-      const { overall } = analyzePool({
-        ...pool,
-        topUps: pool.topUps.filter((t) => t.date <= today),
-        checkpoints: pool.checkpoints.filter((t) => t.date <= today),
-      });
+      const { overall } = analyzePool(pool, today);
       if (overall)
         addDaily(totals, overall.days, BigInt(overall.primaryConsumed));
     }

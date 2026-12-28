@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { currency, decimal, convert, validLock, product } from "./currency";
 import { add } from "./cost";
+import { daysBetween } from "./civil";
 import { day } from "./model";
 
 const id = z.string().trim().min(1);
@@ -117,17 +118,44 @@ function trend(overall: BurnWindow | null, recent: BurnWindow | null) {
   return difference > 0n ? "faster" : difference < 0n ? "slower" : "steady";
 }
 
-// Project from the latest observation, using unrounded pool units. A partial
-// final day counts as the day of depletion. Never extrapolate a zero rate.
-function forecast(anchor: string, available: number, rate: BurnWindow | null) {
-  const unknown = { remainingDays: null, depletionDate: null };
-  if (!rate || rate.needsReview || !rate.consumed) return unknown;
-  const divisor = BigInt(rate.consumed);
-  const days = (BigInt(available) * BigInt(rate.days) + divisor - 1n) / divisor;
-  if (days > BigInt(Number.MAX_SAFE_INTEGER)) return unknown;
+// Carry the numerator through every segment. Only the displayed balance
+// rounds to a minor unit. A depleted segment cannot consume a later refill.
+function forecast(
+  today: string,
+  anchor: string,
+  balance: number,
+  refills: BurnPool["topUps"],
+  rate: BurnWindow | null,
+) {
+  const unknown = {
+    estimatedBalance: null,
+    lessThanDay: false,
+    remainingDays: null,
+    depletionDate: null,
+  };
+  if (!rate || !rate.consumed) return unknown;
+  const scale = BigInt(rate.days),
+    burn = BigInt(rate.consumed);
+  let units = BigInt(balance) * scale;
+  function advance(date: string) {
+    units -= BigInt(daysBetween(anchor, date)) * burn;
+    if (units < 0n) units = 0n;
+    anchor = date;
+  }
+  for (const refill of refills) {
+    advance(refill.date);
+    units += BigInt(refill.amount) * scale;
+  }
+  advance(today);
+  const days = units / burn;
+  const estimatedBalance = product([], units, scale);
+  if (days > BigInt(Number.MAX_SAFE_INTEGER))
+    return { ...unknown, estimatedBalance };
   const remainingDays = Number(days);
-  const time = Date.parse(anchor) + remainingDays * msPerDay;
+  const time = Date.parse(today) + remainingDays * msPerDay;
   return {
+    estimatedBalance,
+    lessThanDay: units > 0n && days === 0n,
     remainingDays,
     depletionDate:
       time > Date.parse("9999-12-31")
@@ -136,49 +164,62 @@ function forecast(anchor: string, available: number, rate: BurnWindow | null) {
   };
 }
 
-export function analyzePool(input: BurnPool) {
+// Omit the observation date only for a snapshot at the last recorded event.
+export function analyzePool(input: BurnPool, observationDate?: string) {
   const pool = burnPoolSchema.parse(input);
-  const rows = [...pool.topUps, ...pool.checkpoints].sort(
-    (a, b) => a.date.localeCompare(b.date) || a.sequence - b.sequence,
-  );
-  let available = pool.opening?.balance ?? 0,
-    availablePrimary = pool.opening?.primaryAmountCents ?? 0;
+  const cutoff = day.optional().parse(observationDate);
+  const rows = [...pool.topUps, ...pool.checkpoints]
+    .filter((row) => !cutoff || row.date <= cutoff)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.sequence - b.sequence);
+  const opening = cutoff && cutoff < pool.startDate ? undefined : pool.opening;
+  let available = opening?.balance ?? 0,
+    availablePrimary = opening?.primaryAmountCents ?? 0;
   let funded = available,
     fundedPrimary = availablePrimary;
   let overall: BurnWindow | null = null,
     recent: BurnWindow | null = null;
-  let previousDate: string | undefined;
+  let checkpoint: BurnPool["checkpoints"][number] | undefined;
+  let previousDay: { date: string; cost: BurnWindow } | undefined;
+  const refills: BurnPool["topUps"] = [];
   let needsReview = false;
 
   for (const row of rows) {
     if ("amount" in row) {
+      if (checkpoint) refills.push(row);
       available = add(available, row.amount);
       availablePrimary = add(availablePrimary, row.primaryAmountCents);
       funded = add(funded, row.amount);
       fundedPrimary = add(fundedPrimary, row.primaryAmountCents);
       continue;
     }
+    // The final checkpoint on each date is the baseline for the next date.
+    if (checkpoint && overall && checkpoint.date !== row.date)
+      previousDay = { date: checkpoint.date, cost: overall };
     overall = windowCost(
       pool.startDate,
       row.date,
       funded - row.balance,
       fundedPrimary - row.primaryAmountCents,
     );
-    if (previousDate)
+    if (previousDay)
       recent = windowCost(
-        previousDate,
+        previousDay.date,
         row.date,
-        available - row.balance,
-        availablePrimary - row.primaryAmountCents,
+        overall.consumed - previousDay.cost.consumed,
+        overall.primaryConsumed - previousDay.cost.primaryConsumed,
       );
-    needsReview ||= overall.needsReview || !!recent?.needsReview;
-    previousDate = row.date;
+    needsReview ||=
+      overall.needsReview ||
+      row.balance > available ||
+      row.primaryAmountCents > availablePrimary;
+    checkpoint = row;
+    refills.length = 0;
     available = row.balance;
     availablePrimary = row.primaryAmountCents;
   }
 
   const last = rows.at(-1);
-  if (!previousDate && last && "amount" in last && rows.length >= 2) {
+  if (!checkpoint && last && "amount" in last && rows[0].date < last.date) {
     // Only earlier top-ups form closed cycles. Opening credit has no known cycle.
     overall = windowCost(
       rows[0].date,
@@ -191,7 +232,8 @@ export function analyzePool(input: BurnPool) {
     available = last.amount;
     availablePrimary = last.primaryAmountCents;
   }
-  const mode = previousDate ? "checkpoint" : overall ? "closed" : "pending";
+  const mode = checkpoint ? "checkpoint" : overall ? "closed" : "pending";
+  const anchor = checkpoint?.date ?? last?.date ?? pool.startDate;
   return {
     mode,
     overall,
@@ -201,8 +243,10 @@ export function analyzePool(input: BurnPool) {
     available,
     availablePrimary,
     ...forecast(
-      last?.date ?? pool.startDate,
-      available,
+      cutoff ?? last?.date ?? anchor,
+      anchor,
+      checkpoint?.balance ?? available,
+      refills,
       pool.status === "archived" || needsReview ? null : (recent ?? overall),
     ),
   } as const;

@@ -51,11 +51,11 @@ it("orders both streams together and keeps later same-day credit out of both bur
   expect(before).toMatchObject({
     mode: "checkpoint",
     overall: { consumed: 800, days: 2, daily: 400 },
-    recent: { consumed: 600, days: 1, daily: 600 },
-    trend: "faster",
+    recent: null,
+    trend: null,
     available: 700,
-    remainingDays: 2,
-    depletionDate: "2024-03-03",
+    remainingDays: 1,
+    depletionDate: "2024-03-02",
   });
   const after = analyzePool({
     ...input,
@@ -65,8 +65,9 @@ it("orders both streams together and keeps later same-day credit out of both bur
     ...before,
     available: 50700,
     availablePrimary: 50700,
-    remainingDays: 85,
-    depletionDate: "2024-05-25",
+    estimatedBalance: 50700,
+    remainingDays: 126,
+    depletionDate: "2024-07-05",
   });
   expect(input.checkpoints[0].sequence).toBe(5);
 });
@@ -97,11 +98,12 @@ it("excludes opening credit and the newest refill from irregular closed cycles",
   });
 });
 
-it("uses a one-day floor for both modes and orders same-day refills", () => {
+it("requires a cross-day refill cycle but accepts an explicit same-day balance", () => {
   const topUps = [top(2, 50000), top(1, 100)];
   expect(analyzePool({ ...pool, topUps })).toMatchObject({
-    overall: { days: 1, daily: 100 },
-    remainingDays: 500,
+    mode: "pending",
+    overall: null,
+    remainingDays: null,
   });
   expect(
     analyzePool({
@@ -129,8 +131,9 @@ it("anchors consumption to the checkpoint and new runway to the later refill", (
   ).toMatchObject({
     overall: { days: 2, daily: 100 },
     available: 1000,
-    remainingDays: 10,
-    depletionDate: "2024-03-20",
+    estimatedBalance: 200,
+    remainingDays: 2,
+    depletionDate: "2024-03-12",
   });
 });
 

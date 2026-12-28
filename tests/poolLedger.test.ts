@@ -3,7 +3,7 @@ import { afterEach, beforeEach, it, expect } from "vitest";
 import { Library } from "../src/data/library";
 import { openingCost, withFixedCosts } from "../src/data/posting";
 import { planBase } from "../src/services/exchange";
-import type { BurnPool } from "../src/domain/burnPool";
+import { analyzePool, type BurnPool } from "../src/domain/burnPool";
 
 let db: Library;
 const card = {
@@ -236,4 +236,30 @@ it("rejects inconsistent payment references and corrupted v8 pairs before cleari
     ).rejects.toThrow();
     expect(await openingCost(db, date)).toBe(700);
   }
+});
+
+it("reproduces the observed estimate after reopening without spending wallet funds", async () => {
+  const slot = await db.createAccount(card, "CNY", 30000);
+  const input = {
+    ...pool,
+    opening: undefined,
+    startDate: "2026-12-02",
+    checkpoints: [],
+    topUps: ["2026-12-02", "2026-12-22"].map((date) => ({
+      ...top,
+      id: date,
+      date,
+      potId: slot.potId,
+    })),
+  };
+  const today = "2026-12-27";
+  const preview = analyzePool(input, today);
+  expect(preview).toMatchObject({ estimatedBalance: 7500, remainingDays: 15 });
+  await db.savePool(input);
+  db.close();
+  await db.open();
+  expect(analyzePool((await db.pools.get(input.id))!, today)).toEqual(preview);
+  expect(await openingCost(db, today)).toBe(500);
+  expect((await db.potBalances.get(slot.id))?.balanceCents).toBe(10000);
+  expect(await db.cashFlows.count()).toBe(2);
 });
