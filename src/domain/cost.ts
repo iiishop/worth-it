@@ -168,6 +168,34 @@ export function roundedDaily(totals: Map<number, bigint>, windowDays = 1) {
   const rounded = (2n * magnitude + denominator) / (2n * denominator);
   return Number(numerator < 0n ? -rounded : rounded);
 }
+function newContribution(item: ItemRecord, today: string) {
+  if (
+    item.itemKind !== "durable" ||
+    item.status !== "active" ||
+    item.purchaseDate > today ||
+    localDay(new Date(item.createdAt)) !== today
+  )
+    return;
+  const value = cost(item, today);
+  if (value.daily !== null) return value;
+}
+
+export function contributesToday(item: ItemRecord, today: string) {
+  return !!newContribution(item, today);
+}
+
+export function additionsToday(items: readonly ItemRecord[], today: string) {
+  const totals = new Map<number, bigint>();
+  let count = 0;
+  for (const item of items) {
+    const value = newContribution(item, today);
+    if (!value) continue;
+    count++;
+    addDaily(totals, value.effectiveDays ?? value.days, BigInt(value.net));
+  }
+  return { count, daily: roundedDaily(totals) };
+}
+
 export function summary(
   items: readonly ItemRecord[],
   today: string,

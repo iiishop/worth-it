@@ -80,10 +80,10 @@ try {
     await shot("gift");
     const amounts = page.locator(".overview .money");
     assert.equal(
-      await amounts.last().locator(".sr-only").innerText(),
+      await amounts.first().locator(".sr-only").innerText(),
       "¥7,703.15",
     );
-    assert.equal(await amounts.count(), 2);
+    assert.equal(await amounts.count(), 3);
     for (const amount of await amounts.all()) {
       assert(
         await amount.evaluate((el) => {

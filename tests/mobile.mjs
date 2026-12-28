@@ -180,8 +180,7 @@ async function scenario(width, height, quiet) {
   await button("应用").click();
   assert.equal(await find(".card").count(), 1);
   assert.deepEqual(await find(".overview .sr-only").allTextContents(), [
-    "¥388.00",
-    "¥320.00",
+    "¥320.00", "¥388.00", "¥388.00",
   ]);
   await card.click();
   await capture("detail");

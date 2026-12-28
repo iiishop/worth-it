@@ -1,3 +1,4 @@
+import { Gift } from "lucide-react";
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { motion, useInView } from "motion/react";
 import { Actions } from "../components/Actions";
@@ -67,8 +68,9 @@ type Props = {
   today: string;
   open: (id: string) => void;
   source: string;
+  masked?: boolean;
 };
-export function Gallery({ items, today, open, source }: Props) {
+export function Gallery({ items, today, open, source, masked = false }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const previousTop = useRef<number>(undefined);
   // Measure intrinsic text, independent of the current column count or fit.
@@ -80,13 +82,21 @@ export function Gallery({ items, today, open, source }: Props) {
     function measure() {
       const width = grid.clientWidth;
       if (!width) return;
-      const column = (width - 12) / 2;
+      const column = (width - parseFloat(getComputedStyle(grid).columnGap)) / 2;
       const widths = values.map((v) => v.offsetWidth);
       const rem = parseFloat(getComputedStyle(grid).fontSize);
       const single =
         rem >= 24 ||
-        widths.some((w) => w > column - 24) ||
-        Math.min((column - 16) * 0.6, 99) + 4.125 * rem + 20 > 190;
+        widths.some((w, i) => {
+          // Reserve space beside the daily amount for the price or duration.
+          const side =
+            source === "home" && values[i].matches(".cardMetric")
+              ? 2.5 * rem
+              : 0;
+          return w + side > column - 24;
+        }) ||
+        (source !== "home" &&
+          Math.min((column - 16) * 0.6, 99) + 4.125 * rem + 20 > 190);
       // ResizeObserver runs after the header has reflowed. Reconstruct the
       // pre-resize viewport before selecting a card in the old column layout.
       const top = grid.getBoundingClientRect().top + window.scrollY;
@@ -136,7 +146,10 @@ export function Gallery({ items, today, open, source }: Props) {
   return (
     <div ref={host} className="gridlist" data-source={source}>
       {items.map((item, index) => (
-        <Card key={item.id} {...{ item, index, open, today }} />
+        <Card
+          key={item.id}
+          {...{ item, index, open, today, masked, home: source === "home" }}
+        />
       ))}
     </div>
   );
@@ -144,10 +157,14 @@ export function Gallery({ items, today, open, source }: Props) {
 function Card({
   item,
   index,
+  home,
+  masked,
   open,
   today,
 }: {
   item: ItemRecord;
+  home: boolean;
+  masked: boolean;
   index: number;
   open: Props["open"];
   today: string;
@@ -166,6 +183,7 @@ function Card({
       (p) => p.startDate <= today && (!p.endDate || p.endDate >= today),
     );
   const gift = item.isReceivedGift;
+  const giftIcon = home && (gift || owner?.icon === "gift");
   const badge =
     item.status === "sold"
       ? "已出"
@@ -175,7 +193,7 @@ function Card({
           ? "不常用"
           : gift
             ? "受赠"
-            : item.ownerId === "self"
+            : item.ownerId === "self" || (giftIcon && owner?.id === "partner")
               ? ""
               : owner?.name;
   const price =
@@ -193,7 +211,7 @@ function Card({
       : item.currency;
   const prefix = currencyPrefix(baseCurrency, currencySymbol);
   const sub =
-    price === undefined
+    masked || price === undefined
       ? duration
       : (item.status === "sold" ? "回血 " : "现价 ") +
         currencyPrefix(original, currencySymbol) +
@@ -201,7 +219,7 @@ function Card({
           .replace(/\.00$/, "")
           .replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   const exchange =
-    item.currency !== baseCurrency
+    !masked && item.currency !== baseCurrency
       ? currencyPrefix(item.currency, currencySymbol) +
         groupedAmount(item.purchasePrice, item.currency) +
         " ≈ " +
@@ -212,11 +230,13 @@ function Card({
     ? "待生效"
     : daily === null
       ? "待计算"
-      : net > 0 && net < effectiveDays
-        ? "< " + prefix + formatCurrency(1, baseCurrency)
-        : (daily < 0 ? "−" : "") +
-          prefix +
-          formatCurrency(Math.abs(daily), baseCurrency);
+      : masked
+        ? "••••"
+        : net > 0 && net < effectiveDays
+          ? "< " + prefix + formatCurrency(1, baseCurrency)
+          : (daily < 0 ? "−" : "") +
+            prefix +
+            formatCurrency(Math.abs(daily), baseCurrency);
   return (
     <motion.div
       className="cardPosition"
@@ -275,6 +295,7 @@ function Card({
               </span>
             )}
           </span>
+          {giftIcon && <Gift className="cardGift" size={15} aria-hidden />}
           <span className="title" data-anchor="title">
             {item.name}
           </span>

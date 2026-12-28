@@ -6,6 +6,7 @@ import { installBack } from "./components/Layer";
 import "./theme/base.css";
 import "./pages/journal.css";
 import "./theme/collection.css";
+import "./theme/goods.css";
 class Boundary extends Component<{ children: ReactNode }> {
   state = { failed: false };
   static getDerivedStateFromError() {
