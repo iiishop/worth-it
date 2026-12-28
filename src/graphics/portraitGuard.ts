@@ -77,7 +77,7 @@ export function summarizeImage({ width, height, data }: Pixels): ImageSummary {
   };
 }
 
-// Match whole ML Kit labels, not substrings in captions.
+// Match whole labels, not substrings in captions.
 const people = new Set([
   "person",
   "people",

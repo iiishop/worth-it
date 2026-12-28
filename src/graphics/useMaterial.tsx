@@ -70,7 +70,7 @@ export function useMaterial(
       const auto: CardFinishConfig = !image
         ? presets.brushed_gilded
         : classify
-          ? await suggestFinish(image, undefined, pixels)
+          ? await suggestFinish(image, pixels)
           : summary.defaultFinish;
       if (!stale)
         setSample({

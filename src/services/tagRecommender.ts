@@ -106,7 +106,7 @@ function evidence(input: TagInput) {
 const maxRoots = 12;
 const highConfidenceScore = 75;
 
-// Persist product roots, never notes, OCR text or photo labels. Cap the
+// Persist product roots, never notes, vision text or photo labels. Cap the
 // per-item fan-out even for unrecognized names or long imported descriptions.
 export function affinityKeys(input: TagInput): string[] {
   const { product, excluded } = evidence(input);
@@ -168,7 +168,7 @@ export function recommendTags(
   input: TagInput,
   historyStats?: ReadonlyMap<string, number>,
 ): TagRecommendation[] {
-  // Keep the strongest contribution per source. Duplicated OCR, aliases
+  // Keep the strongest contribution per source. Duplicated vision, aliases
   // and multiple image labels must not create additional independent votes.
   const candidates = new Map<string, Map<Reason, number>>();
   function add(tag: string, reason: Reason, points: number) {

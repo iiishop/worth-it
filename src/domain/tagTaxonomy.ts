@@ -295,7 +295,7 @@ const patterns = Object.entries(tagTaxonomy).map(([tag, pattern]) => ({
 // The same aliases used by matchTags also determine the extent of a negated
 // phrase. Prefer the longest noun (e.g. 固态硬盘 over 硬盘, laptop stand over
 // laptop), then rescan that span for overlapping tags and specifications.
-// OCR may insert spaces inside Han words. Compact only for matching, never
+// vision may insert spaces inside Han words. Compact only for matching, never
 // for raw roots or English word boundaries.
 function compactHan(text: string) {
   return text.replace(/(?<=\p{Script=Han}) (?=\p{Script=Han})/gu, "");
@@ -334,7 +334,7 @@ function phraseLength(compact: string) {
   let afterDevice = false;
   while (rest) {
     const spec = specPrefix.exec(rest)?.[0];
-    // OCR sometimes joins the device and wattage (ipad120W). Restore the
+    // vision sometimes joins the device and wattage (ipad120W). Restore the
     // word boundary for the qualifier only, without changing source offsets.
     const beforeWatts = /^[a-z]+(?=\d+(?:\.\d+)?\s*w\b)/.exec(rest)?.[0];
     let length = spec?.length ?? 0;

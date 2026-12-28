@@ -32,8 +32,8 @@ export async function cropNormalizedRegion(
   if (!box || !safeRegion(box, excluded)) return null;
   const x = Math.ceil(box.x * source.width),
     y = Math.ceil(box.y * source.height);
-  const w = Math.floor((box.x + box.width) * source.width) - x;
-  const h = Math.floor((box.y + box.height) * source.height) - y;
+  const w = Math.floor(box.x * source.width + box.width * source.width) - x;
+  const h = Math.floor(box.y * source.height + box.height * source.height) - y;
   if (Math.min(w, h) < 32) return null;
   let bitmap: ImageBitmap | undefined;
   try {

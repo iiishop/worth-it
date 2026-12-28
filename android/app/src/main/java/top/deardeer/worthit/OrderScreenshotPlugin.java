@@ -10,18 +10,11 @@ import java.io.File;
 import java.io.FileInputStream;
 import android.net.Uri;
 import androidx.core.content.IntentCompat;
-import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
-import com.google.android.gms.tasks.Tasks;
-import com.google.mlkit.vision.common.InputImage;
-import com.google.mlkit.vision.label.ImageLabel;
-import com.google.mlkit.vision.label.ImageLabeler;
-import com.google.mlkit.vision.label.ImageLabeling;
-import com.google.mlkit.vision.label.defaults.ImageLabelerOptions;
 import java.util.ArrayDeque;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -33,16 +26,7 @@ import java.util.concurrent.TimeUnit;
 public class OrderScreenshotPlugin extends Plugin {
     // Serialize bitmap work off both the UI thread and Capacitor's plugin thread.
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(
-        1, 1, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(LIMIT)) {
-            @Override protected void terminated() {
-                if (engine != null) engine.close();
-                if (labeler != null) labeler.close();
-            }
-        };
-    private PaddleOcr engine;
-    private ImageLabeler labeler;
-    private final java.util.concurrent.ConcurrentMap<String, Recognition> jobs =
-        new java.util.concurrent.ConcurrentHashMap<>();
+        1, 1, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(LIMIT));
     private static final int LIMIT = 4;
     private final ArrayDeque<JSObject> pending = new ArrayDeque<>();
 
@@ -65,7 +49,7 @@ public class OrderScreenshotPlugin extends Plugin {
     public void capturePhoto(PluginCall call) {
         getActivity().runOnUiThread(() -> {
             if (capture != null) {
-                call.reject("Camera busy", "OCR_BUSY");
+                call.reject("Camera busy", "CAMERA_UNAVAILABLE");
                 return;
             }
             Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
@@ -111,14 +95,14 @@ public class OrderScreenshotPlugin extends Plugin {
                 } catch (ScreenshotImage.TooLarge ignored) {
                     call.reject("Photo too large", "INPUT_LIMIT");
                 } catch (Exception ignored) {
-                    call.reject("Photo unavailable", "OCR_DECODE");
+                    call.reject("Photo unavailable", "INPUT_READ");
                 } finally {
                     file.delete();
                 }
             });
         } catch (RejectedExecutionException ignored) {
             file.delete();
-            call.reject("Camera busy", "OCR_BUSY");
+            call.reject("Camera busy", "CAMERA_UNAVAILABLE");
         }
     }
 
@@ -148,7 +132,7 @@ public class OrderScreenshotPlugin extends Plugin {
 
     private void receive(Uri uri) {
         try {
-            ScreenshotImage image = ScreenshotImage.read(getContext(), uri, null);
+            ScreenshotImage image = ScreenshotImage.read(getContext(), uri);
             try {
                 String dataUrl = image.dataUrl();
                 enqueue(dataUrl, null);
@@ -160,7 +144,7 @@ public class OrderScreenshotPlugin extends Plugin {
         } catch (java.io.FileNotFoundException | SecurityException ignored) {
             enqueue(null, "SHARE_ACCESS");
         } catch (Exception ignored) {
-            enqueue(null, "OCR_DECODE");
+            enqueue(null, "INPUT_READ");
         }
     }
 
@@ -193,148 +177,9 @@ public class OrderScreenshotPlugin extends Plugin {
         call.resolve();
     }
 
-    @PluginMethod
-    public void recognizeText(PluginCall call) {
-        schedule(call, false);
-    }
-
-    @PluginMethod
-    public void imageLabels(PluginCall call) {
-        schedule(call, true);
-    }
-
-    private void schedule(PluginCall call, boolean labelsOnly) {
-        Recognition job = new Recognition(call, labelsOnly);
-        if (jobs.putIfAbsent(job.id, job) != null) {
-            call.reject("Duplicate request", "OCR_BUSY");
-            return;
-        }
-        try {
-            worker.execute(job);
-        } catch (RejectedExecutionException ignored) {
-            jobs.remove(job.id, job);
-            call.reject("Recognition busy", "OCR_BUSY");
-        }
-    }
-
-    @PluginMethod
-    public void cancelRecognition(PluginCall call) {
-        Recognition job = jobs.get(call.getString("requestId", ""));
-        if (job != null) job.cancel();
-        call.resolve();
-    }
-
-    private final class Recognition implements Runnable {
-        final PluginCall call;
-        final String id;
-        final long started = android.os.SystemClock.elapsedRealtime();
-        volatile boolean cancelled;
-
-        final boolean labelsOnly;
-
-        Recognition(PluginCall call, boolean labelsOnly) {
-            this.labelsOnly = labelsOnly;
-            this.call = call;
-            id = call.getString("requestId", UUID.randomUUID().toString());
-        }
-
-        void cancel() {
-            cancelled = true;
-            // The engine owns an in-flight bitmap until its task finishes.
-            if (worker.remove(this)) {
-                jobs.remove(id, this);
-                call.reject("Cancelled", "OCR_CANCELLED");
-            }
-        }
-
-        void check() {
-            if (cancelled) throw new java.util.concurrent.CancellationException();
-        }
-
-        private void label(ScreenshotImage image, JSArray labels) throws Exception {
-            if (labeler == null) labeler = ImageLabeling.getClient(
-                new ImageLabelerOptions.Builder().setConfidenceThreshold(0.15f).build());
-            for (ImageLabel label : Tasks.await(labeler.process(InputImage.fromBitmap(image.bitmap, 0)))) {
-                labels.put(new JSObject().put("label", label.getText())
-                    .put("confidence", (double) label.getConfidence()));
-            }
-        }
-
-        @Override public void run() {
-            String code = "OCR_DECODE";
-            ScreenshotImage image = null;
-            try {
-                check();
-                String uri = call.getString("uri");
-                image = ScreenshotImage.read(getContext(),
-                    uri == null ? null : Uri.parse(uri), call.getString("dataUrl"));
-                check();
-                JSArray lines = new JSArray(), labels = new JSArray();
-                if (labelsOnly) {
-                    code = "OCR_LABELS";
-                    label(image, labels);
-                    check();
-                    call.resolve(new JSObject().put("imageLabels", labels));
-                    return;
-                }
-                code = "OCR_ENGINE";
-                boolean includeLabels = call.getBoolean("includeLabels", false);
-                boolean complete = false;
-                int height = image.height;
-                int[] votes = {0};
-                try {
-                    if (engine == null) engine = new PaddleOcr(getContext().getAssets());
-                    image.visit((part, strip) -> {
-                        check();
-                        votes[0] += engine.scan(part, strip, height, lines, this::check);
-                    });
-                    complete = true;
-                } catch (Exception | LinkageError failure) {
-                    check();
-                    if (!includeLabels || failure instanceof java.io.IOException) throw failure;
-                    if (engine != null) engine.close();
-                    engine = null;
-                }
-                check();
-                // Partial strips cannot establish that an image is safe or text-free.
-                JSArray recognized = complete ? lines : new JSArray();
-                if (includeLabels && (recognized.length() == 0 || call.getBoolean("requireLabels", false))) {
-                    code = "OCR_LABELS";
-                    label(image, labels);
-                }
-                check();
-                if (!complete && labels.length() == 0) {
-                    call.reject("Recognition failed", "OCR_ENGINE");
-                    return;
-                }
-                JSObject diagnostics = new JSObject().put("stage", "recognition")
-                    .put("code", !complete ? "OCR_ENGINE" : recognized.length() == 0 ? "NO_TEXT" : "OK")
-                    .put("elapsedMs", android.os.SystemClock.elapsedRealtime() - started);
-                call.resolve(new JSObject().put("lines", recognized).put("imageLabels", labels)
-                    .put("ocrComplete", complete)
-                    .put("rotation", complete && Math.abs(votes[0]) * 2 > recognized.length() ? Integer.signum(votes[0]) * 90 : 0)
-                    .put("imageWidth", image.width).put("imageHeight", height).put("diagnostics", diagnostics));
-            } catch (Exception | LinkageError failure) {
-                if (failure instanceof java.io.IOException && image != null && engine != null) code = "OCR_DECODE";
-                if (!cancelled && code.equals("OCR_ENGINE") && engine != null) {
-                    engine.close();
-                    engine = null;
-                } else if (code.equals("OCR_LABELS") && labeler != null) {
-                    labeler.close();
-                    labeler = null;
-                }
-                call.reject("Recognition failed", cancelled ? "OCR_CANCELLED" : code);
-            } finally {
-                if (image != null) image.bitmap.recycle();
-                jobs.remove(id, this);
-            }
-        }
-    }
-
     @Override
     protected void handleOnDestroy() {
         if (capture != null) capture.delete();
-        for (Recognition job : jobs.values()) job.cancel();
         worker.shutdown();
     }
 }

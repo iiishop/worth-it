@@ -99,17 +99,6 @@ try {
       const restart = async () => {
         await page.reload();
         await reveal(page);
-        await page.evaluate(() => {
-          const original = window.Capacitor.nativePromise;
-          window.Capacitor.nativePromise = (p, m, a) =>
-            m === "recognizeText"
-              ? Promise.resolve({
-                  ocrComplete: true,
-                  imageLabels: [{ label: "landscape" }],
-                  lines: [],
-                })
-              : original(p, m, a);
-        });
         await tap("设置");
         await tap("账户与卡包");
         await page.locator(".wi-face").first().waitFor();
@@ -371,7 +360,7 @@ try {
       await page.touchscreen.tap(pos.x + 62, pos.y + 24);
       await photo.waitFor();
       await button("换卡面").tap();
-      // Hold the second same-name image during native validation. A new
+      // Hold the second same-name image during local decoding. A new
       // editor must be able to restore the default before that reply arrives.
       await page.locator(".wi-editor input[type=file]").setInputFiles({
         name: "sample.png",
@@ -380,14 +369,13 @@ try {
       });
       await page.getByLabel("缩放").fill("2");
       await page.evaluate(() => {
-        const original = window.Capacitor.nativePromise;
-        window.Capacitor.nativePromise = async (p, m, a) => {
-          if (m === "recognizeText") {
-            if (!window.releaseImage)
-              await new Promise((resolve) => (window.releaseImage = resolve));
-            else window.checkedCrop = true;
+        const original = window.createImageBitmap;
+        window.createImageBitmap = async (...args) => {
+          if (!window.releaseImage) {
+            await new Promise((resolve) => (window.releaseImage = resolve));
+            window.checkedCrop = true;
           }
-          return original(p, m, a);
+          return original(...args);
         };
       });
       await button("应用卡面").tap();

@@ -1,7 +1,7 @@
 import { it, expect } from "vitest";
 import { calculate, quickDraft } from "../src/pages/Quick";
 import { edit, startDraft, validate, applyScan } from "../src/pages/workflow";
-import { parseOrderScreenshot } from "../src/services/orderScreenshotParser";
+import { entryTask } from "../src/services/visionTasks/entryTask";
 const today = "2026-12-27";
 it("sums safe integer cents, including explicit zero, never evaluates text", () => {
   expect(calculate("0")).toBe(0);
@@ -40,16 +40,16 @@ it("separates kind-specific fields, restores a finished draft and preserves hand
     quantity: "3 盒",
     finishedDate: today,
   });
-  const payment = parseOrderScreenshot({
-    imageWidth: 320,
-    imageHeight: 480,
-    lines: ["微信支付", "账单详情", "-18.50", "商户全称", "示例咖啡店"].map(
-      (text, i) => ({
-        text,
-        box: { x: 0.2, y: 0.1 + i * 0.1, width: 0.5, height: 0.05 },
-      }),
-    ),
-  });
+  const payment = entryTask.parseOutput(
+    {
+      kind: "payment",
+      items: [],
+      currency: "CNY",
+      paidAmount: "18.50",
+      storeName: "示例咖啡店",
+    },
+    { model: "fixture", taskId: "entry" },
+  );
   expect(applyScan(meal, payment)).toMatchObject({
     scene: "lunch",
     paid: "10",

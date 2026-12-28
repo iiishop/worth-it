@@ -19,7 +19,7 @@ export type Entry = Button &
     | { type: "pool" }
     | { type: "item"; kind: Kind }
     | { type: "plan"; seed: "房租" | "会员" | "" }
-    | { type: "position"; mode: "手动填写" | "截图离线识别" }
+    | { type: "position"; mode: "手动填写" | "持仓截图识别" }
     | { type: "extension"; open: () => void }
   );
 export function createGroups(extra?: Extension) {
@@ -57,8 +57,8 @@ export function createGroups(extra?: Extension) {
         },
         {
           type: "position",
-          mode: "截图离线识别",
-          label: "截图离线识别",
+          mode: "持仓截图识别",
+          label: "持仓截图识别",
           icon: ScanLine,
         },
       ],

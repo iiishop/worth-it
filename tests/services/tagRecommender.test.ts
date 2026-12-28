@@ -90,7 +90,7 @@ it.each([
   ["down jacket", "羽绒服"],
   ["espresso", "咖啡"],
   ["camping", "露营户外"],
-])("recognizes %s in OCR clues", (keyword, tag) => {
+])("recognizes %s in vision clues", (keyword, tag) => {
   expect(tags({ modelHints: [keyword] })).toContain(tag);
 });
 

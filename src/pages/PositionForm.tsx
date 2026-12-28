@@ -6,9 +6,12 @@ import { Choice, Money } from "../components/Parts";
 import { Unit } from "../components/Exchange";
 import { type HoldingRecord } from "../domain/holdings";
 import { decimal } from "../domain/currency";
-import { compress } from "../services/photo";
-import { recognizeText } from "../services/nativeScreenshot";
-import { parseHoldingScreenshot } from "../services/holdingScreenshotParser";
+import { VisionPrompt } from "./Vision";
+import type { VisionConfig } from "../services/vision/types";
+import { prepareVisionImage } from "../services/vision/imagePrep";
+import { runVisionTask } from "../services/vision/client";
+import { scanFailure } from "../services/photo";
+import { holdingsTask } from "../services/visionTasks/holdingsTask";
 import { pulse } from "../services/haptics";
 import {
   unit,
@@ -61,30 +64,47 @@ export function PositionForm({
     });
   }, [busy, failures]);
   const file = useRef<HTMLInputElement>(null),
-    job = useRef(0);
+    job = useRef(0),
+    request = useRef<AbortController | null>(null);
+  const [image, choose] = useState<File>();
+  function stop() {
+    job.current++;
+    request.current?.abort();
+    scan(false);
+    warn("");
+  }
   useLayoutEffect(
     () => () => {
       job.current++;
+      request.current?.abort();
     },
     [],
   );
-  async function read(image: File) {
-    const ticket = ++job.current;
+  async function read(config: VisionConfig, selected: File | string) {
+    if (!image || scanning) return;
+    stop();
+    const ticket = job.current;
+    const controller = new AbortController();
+    request.current = controller;
+    const { signal } = controller;
     scan(true);
-    warn("");
     try {
-      const dataUrl = await compress(image);
+      const prepared = await prepareVisionImage(selected, signal);
+      const clues = await runVisionTask(holdingsTask, prepared, {
+        config,
+        signal,
+      });
       if (ticket !== job.current) return;
-      const result = await recognizeText({ dataUrl });
-      if (ticket !== job.current) return;
-      const clues = result && parseHoldingScreenshot(result);
-      if (!clues?.length) throw Error();
+      if (!clues.length) {
+        warn("未读到持仓，请换图或手填");
+        return;
+      }
       source(true);
       set(clues.map((c) => draft(undefined, c)));
+      choose(undefined);
       pulse();
-    } catch {
-      if (ticket === job.current)
-        warn("未读到持仓，请在 Android 上换图或手动填写");
+    } catch (e) {
+      if (ticket === job.current) warn(scanFailure(e));
     } finally {
       if (ticket === job.current) scan(false);
     }
@@ -139,9 +159,7 @@ export function PositionForm({
     <>
       {!rows.length && (
         <>
-          <small>
-            只在本机识别，不上传截图。仅提取持仓线索，核对后才保存。
-          </small>
+          <small>仅提取持仓线索，核对后才保存。</small>
           <SessionFile
             hidden
             ref={file}
@@ -150,38 +168,40 @@ export function PositionForm({
             onChange={(e) => {
               const f = e.target.files?.[0];
               e.target.value = "";
-              if (f) void read(f);
+              if (f) {
+                stop();
+                choose(f);
+              }
             }}
           />
-          {scanning ? (
-            <button
-              className="soft assetScan"
-              onClick={() => {
-                job.current++;
-                scan(false);
-                pulse();
+          {image && (
+            <VisionPrompt
+              input={image}
+              busy={scanning}
+              send={read}
+              cancel={stop}
+              dismiss={() => {
+                stop();
+                choose(undefined);
               }}
-            >
-              本机识别中 · 停止
-            </button>
-          ) : (
-            <button
-              className="primary"
-              onClick={() => {
-                pulse();
-                file.current?.click();
-              }}
-            >
-              <ScanLine />
-              {error ? "换图" : "选择持仓截图"}
-            </button>
+            />
           )}
+          <button
+            className="primary"
+            onClick={() => {
+              pulse();
+              file.current?.click();
+            }}
+          >
+            <ScanLine />
+            {image ? "换图" : "选择持仓截图"}
+          </button>
           <button
             className="soft"
             onClick={() => {
               pulse();
-              job.current++;
-              scan(false);
+              stop();
+              choose(undefined);
               warn("");
               set([draft()]);
             }}

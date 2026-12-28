@@ -1,5 +1,7 @@
 import { VisionError, type VisionInput } from "./types";
 
+export const maxVisionBytes = 12 * 1024 * 1024;
+
 export interface ImageSource {
   sourceDataUrl: string;
   width: number;
@@ -62,7 +64,7 @@ export async function prepareVisionImage(
     if (
       typeof input === "string"
         ? input.length > 16 * 1024 * 1024 + 64
-        : input.size > 12 * 1024 * 1024
+        : input.size > maxVisionBytes
     )
       throw new VisionError("VISION_INVALID_INPUT");
     bitmap = await decodeImage(input);

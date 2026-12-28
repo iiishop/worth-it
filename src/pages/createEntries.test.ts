@@ -13,7 +13,7 @@ describe("create menu", () => {
     );
     expect(
       entries.filter((e) => e.type === "position").map((e) => e.mode),
-    ).toEqual(["手动填写", "截图离线识别"]);
+    ).toEqual(["手动填写", "持仓截图识别"]);
   });
   it("keeps imported IDs distinct from all create entries and other edits", () => {
     const keys = createGroups()

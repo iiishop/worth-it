@@ -1,7 +1,7 @@
 import { defaultSelection } from "./flowDraft";
-import { screenshotPrice } from "../services/screenshotPrice";
+import type { EntryResult } from "../services/visionTasks/entryTask";
 import { recommendItemKind } from "../domain/itemKind";
-import { objectClass } from "../data/categoryStats";
+
 import type { Library } from "../data/library";
 import { initializePrice, priceFields } from "../services/priceTracker";
 import { historyForItem } from "../domain/priceHistory";
@@ -204,6 +204,7 @@ export function selectCurrency(d: Draft, currency: Currency): Draft {
       ...d.scan,
       fields,
       orderTotalCents: undefined,
+      paymentCandidates: [],
       applied: d.scan.applied.filter((key) => key !== "paid"),
     };
   }
@@ -472,7 +473,7 @@ export function validate(
     id: d.id,
     ownerId: d.ownerId,
     tags: d.tags,
-    objectClass: d.base ? d.base.objectClass : d.scan && objectClass(d.scan),
+    objectClass: d.base?.objectClass,
     storeName: d.base ? d.base.storeName : d.scan?.storeName,
     skuSpec: d.skuSpec.trim() || undefined,
     name: d.name.trim(),
@@ -604,8 +605,7 @@ type Scan = {
   applied: ScanKey[];
   storeName?: string;
   skuSpec?: string;
-  imageLabels: import("../services/orderScreenshotTypes").ImageLabel[];
-  modelHints: string[];
+
   truncated: boolean;
   photo: boolean;
 };
@@ -626,10 +626,11 @@ export function clearScan(d: Draft): Draft {
 
 export function applyScan(
   d: Draft,
-  result: import("../services/orderScreenshotTypes").OrderScreenshotParseResult,
+  result: EntryResult,
   image?: string,
-  priceMinor = screenshotPrice(result, d.currency),
+  paymentCandidates: string[] = [],
 ): Draft {
+  const priceMinor = result.purchasePriceCents;
   const fields: Scan["fields"] = {};
   if (result.skuSpec) fields.skuSpec = result.skuSpec;
   if (result.name) fields.name = result.name;
@@ -638,16 +639,12 @@ export function applyScan(
     fields.paid = amount(priceMinor, currency);
   if (result.purchaseDate) fields.date = result.purchaseDate;
   if (result.channel) fields.channel = result.channel;
-  if (result.suggestedCategoryId && result.suggestedCategoryId !== "other")
-    fields.category = result.suggestedCategoryId;
+  if (result.suggestedCategoryId) fields.category = result.suggestedCategoryId;
   if (image) fields.image = image;
   const next = clearScan(d);
   const applied: ScanKey[] = [];
   for (const key of Object.keys(fields) as ScanKey[]) {
     if (
-      (key !== "image" &&
-        result.recognitionMode === "product_photo" &&
-        result.confidence < 0.8) ||
       d.manual.has(key) ||
       d.base ||
       next[key] !== d.initial[key] ||
@@ -668,13 +665,7 @@ export function applyScan(
       // A merchandise card outranks name-only suggestions for expenses.
       // Instant entries discard covers on save.
       next.kind =
-        suggested === "instant" &&
-        !result.itemKind &&
-        result.candidates?.length &&
-        result.parserSource &&
-        result.parserSource !== "generic"
-          ? "durable"
-          : suggested;
+        suggested === "instant" && !result.itemKind ? "durable" : suggested;
     }
     if (!next.manual.has("time")) next.time = result.occurredTime ?? "";
     if (!next.manual.has("scene")) next.scene = result.quickPreset;
@@ -684,15 +675,17 @@ export function applyScan(
       currency === "CNY" && result.priceCurrency === currency
         ? result.orderTotalCents
         : undefined,
-    paymentCandidates: result.paymentCandidates,
+    paymentCandidates:
+      result.priceCurrency && result.priceCurrency !== currency
+        ? []
+        : paymentCandidates,
     payment: !!result.itemKind,
     suggestedTags: result.suggestedTags,
     fields,
     applied,
     storeName: result.storeName ?? undefined,
     skuSpec: result.skuSpec ?? undefined,
-    imageLabels: result.imageLabels,
-    modelHints: result.modelHints,
+
     truncated: result.titleTruncated,
     photo: result.recognitionMode === "product_photo",
   };

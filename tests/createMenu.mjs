@@ -101,7 +101,7 @@ try {
   await page.getByRole("switch", { name: "启用投资持仓与净资产视图" }).click();
   await tap("物品");
   await menu();
-  await tap("截图离线识别", "取消", "取消");
+  await tap("持仓截图识别", "取消", "取消");
   assert.equal((await read("settings"))[0].investmentsEnabled, false);
   await menu();
   await tap("手动填写");
@@ -123,7 +123,7 @@ try {
   await page.getByText("已保存 1 项持仓", { exact: true }).waitFor();
   await tap("收起通知");
   await menu();
-  await tap("截图离线识别");
+  await tap("持仓截图识别");
   const png = await page.evaluate(
     () => document.createElement("canvas").toDataURL().split(",")[1],
   );
@@ -132,6 +132,7 @@ try {
     mimeType: "image/png",
     buffer: Buffer.from(png, "base64"),
   });
+  await tap("发送并识别");
   await page.getByText(/核对 2/).waitFor();
   await shot("review");
   await tap("取消");
@@ -156,7 +157,7 @@ try {
   }
   assert.deepEqual(errors, []);
   console.log(
-    "Create menu, drafts, plans, preferences, positions and OCR review passed",
+    "Create menu, drafts, plans, preferences, positions and vision review passed",
   );
 } catch (e) {
   console.error((await page.locator("body").ariaSnapshot()).slice(-900));

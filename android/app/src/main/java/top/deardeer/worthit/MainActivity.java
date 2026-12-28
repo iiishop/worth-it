@@ -36,6 +36,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(WindowTheme.class);
         registerPlugin(BackupFile.class);
         registerPlugin(AppUpdaterPlugin.class);
+        registerPlugin(VisionHttpPlugin.class);
         registerPlugin(OrderScreenshotPlugin.class);
         // BridgeActivity replays the launch intent when rebuilding the bridge.
         if (state != null && android.content.Intent.ACTION_SEND.equals(getIntent().getAction())) {

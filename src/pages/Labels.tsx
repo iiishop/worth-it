@@ -8,10 +8,9 @@ import {
 } from "../domain/model";
 import { computeItemValuation } from "../domain/valuation";
 import { learnedCategory } from "../data/categoryStats";
-import { categoryForName } from "../services/orderScreenshotParser";
+import { categoryForName, recommendTags } from "../services/tagRecommender";
 import { library } from "../data/library";
 import { pulse } from "../services/haptics";
-import { recommendTags } from "../services/tagRecommender";
 import type { Draft } from "./workflow";
 
 const icons = { gift: Gift, user: User, heart: Heart, users: Users };
@@ -120,8 +119,6 @@ export function useRecommendations(d: Draft) {
       channel: d.channel,
       skuSpec: d.scan?.skuSpec,
       storeName: d.scan?.storeName,
-      imageLabels: d.scan?.imageLabels,
-      modelHints: d.scan?.modelHints,
     }),
     [d.name, d.note, d.ownerId, d.category, d.channel, d.scan],
   );

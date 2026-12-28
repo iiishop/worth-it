@@ -18,13 +18,11 @@ final class ScreenshotImage {
     final Bitmap bitmap;
     private final byte[] source;
     private final String mime;
-    private final int orientation;
     final int width, height;
 
-    private ScreenshotImage(Bitmap bitmap, int width, int height, byte[] source, String mime, int orientation) {
+    private ScreenshotImage(Bitmap bitmap, int width, int height, byte[] source, String mime) {
         this.source = source;
         this.mime = mime;
-        this.orientation = orientation;
         this.bitmap = bitmap;
         this.width = width;
         this.height = height;
@@ -39,27 +37,14 @@ final class ScreenshotImage {
         return sample;
     }
 
-    static ScreenshotImage read(Context context, Uri uri, String dataUrl) throws IOException {
-        if ((uri == null) == (dataUrl == null)) throw new IOException();
-        byte[] bytes;
-        if (uri != null) {
-            if (!"content".equals(uri.getScheme()) || uri.getHost() == null ||
-                (context.getPackageName() + ".fileprovider").equalsIgnoreCase(uri.getHost())) {
-                throw new IOException();
-            }
-            try (InputStream input = context.getContentResolver().openInputStream(uri)) {
-                return read(input);
-            }
-        } else {
-            int comma = dataUrl.indexOf(',');
-            if (comma < 0 || comma > 40 || dataUrl.length() - comma - 1 > MAX_BYTES * 4 / 3 ||
-                !dataUrl.substring(0, comma).matches("data:image/(jpeg|png|webp|gif|heif|heic|avif|bmp);base64")) {
-                throw new IOException();
-            }
-            bytes = Base64.decode(dataUrl.substring(comma + 1), Base64.DEFAULT);
+    static ScreenshotImage read(Context context, Uri uri) throws IOException {
+        if (!"content".equals(uri.getScheme()) || uri.getHost() == null ||
+            (context.getPackageName() + ".fileprovider").equalsIgnoreCase(uri.getHost())) {
+            throw new IOException();
         }
-
-        return decode(bytes);
+        try (InputStream input = context.getContentResolver().openInputStream(uri)) {
+            return read(input);
+        }
     }
 
     static ScreenshotImage read(InputStream input) throws IOException {
@@ -87,7 +72,7 @@ final class ScreenshotImage {
         if (bitmap == null) throw new IOException();
         bitmap = orient(bitmap, orientation);
         return orientation >= 5 && orientation <= 8
-            ? new ScreenshotImage(bitmap, h, w, bytes, options.outMimeType, orientation) : new ScreenshotImage(bitmap, w, h, bytes, options.outMimeType, orientation);
+            ? new ScreenshotImage(bitmap, h, w, bytes, options.outMimeType) : new ScreenshotImage(bitmap, w, h, bytes, options.outMimeType);
     }
 
 
@@ -115,37 +100,4 @@ final class ScreenshotImage {
         return "data:" + mime + ";base64," + Base64.encodeToString(source, Base64.NO_WRAP);
     }
 
-    interface Visitor {
-        void accept(Bitmap part, OcrTiles.Strip strip) throws Exception;
-    }
-
-    void visit(Visitor visitor) throws Exception {
-        // Keep ordinary photos on the bounded full-frame path.
-        if (height <= width * 2 || width > 4096 || height == bitmap.getHeight()) {
-            visitor.accept(bitmap, new OcrTiles.Strip(0, height, 0, height));
-            return;
-        }
-        android.graphics.BitmapRegionDecoder decoder =
-            android.graphics.BitmapRegionDecoder.newInstance(source, 0, source.length, false);
-        if (decoder == null) throw new IOException();
-        try {
-            for (OcrTiles.Strip strip : OcrTiles.strips(width, height)) {
-                boolean reverse = orientation == 3 || orientation == 4 || orientation == 7 || orientation == 8;
-                int a = reverse ? height - strip.end() : strip.start();
-                int b = reverse ? height - strip.start() : strip.end();
-                android.graphics.Rect rect = orientation >= 5 && orientation <= 8
-                    ? new android.graphics.Rect(a, 0, b, width) : new android.graphics.Rect(0, a, width, b);
-                Bitmap tile = decoder.decodeRegion(rect, null);
-                if (tile == null) throw new IOException();
-                tile = orient(tile, orientation);
-                try {
-                    visitor.accept(tile, strip);
-                } finally {
-                    tile.recycle();
-                }
-            }
-        } finally {
-            decoder.recycle();
-        }
-    }
 }

@@ -1,4 +1,3 @@
-import { coverLabels } from "../services/nativeScreenshot";
 import { recommendMaterial, summarizeImage } from "./portraitGuard";
 import type { CardFinishConfig } from "./cardMaterialPreset";
 import type { Pixels } from "./textureGenerator";
@@ -43,15 +42,11 @@ export async function materialPixels(
 
 export async function suggestFinish(
   image: string,
-  labels?: string[],
   pixels?: Pixels,
 ): Promise<CardFinishConfig> {
-  const imageLabels =
-    labels ?? (await coverLabels(image).catch(() => undefined));
   const sample = pixels ?? (await materialPixels(image).catch(() => undefined));
   const auto = recommendMaterial({
     ...(sample && summarizeImage(sample)),
-    imageLabels,
   });
   return auto.portraitDetected
     ? { ...auto.defaultFinish, portraitProtected: true }

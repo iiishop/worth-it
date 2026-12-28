@@ -1,3 +1,4 @@
+import { VisionSettings } from "./Vision";
 import { WalletLink } from "./WalletPage";
 import { ChargeLink } from "./pay/Today";
 import { SessionFile, useWorkspacePaused } from "../components/PrivateSurface";
@@ -682,6 +683,7 @@ export function Preferences({
               </button>
             )}
           </section>
+          <VisionSettings />
           <section className="paper stack">
             <h2 className="row">
               <ShieldCheck size={20} />
@@ -695,8 +697,8 @@ export function Preferences({
               />
             </div>
             <p>
-              截图在本机离线识别。Android 会联网检查 GitHub
-              正式版本。物品记录与本地照片保存在本机，不上传到云端。粘贴解析或手动刷新时读取公开商品信息。打开带链接的在役物品时会自动查价，间隔至少
+              确认识图后图片会发往所配置的服务。Android 会联网检查 GitHub
+              正式版本。普通封面、卡面和手工记录保存在本机。粘贴解析或手动刷新时读取公开商品信息。打开带链接的在役物品时会自动查价，间隔至少
               12
               小时。网络封面会向图片来源请求，原链接由浏览器打开。备份去向由你选择。
             </p>

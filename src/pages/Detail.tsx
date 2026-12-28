@@ -21,7 +21,12 @@ import {
   convert,
   resaleLock,
 } from "../domain/currency";
-import { screenshotPrice } from "../services/screenshotPrice";
+import { VisionPrompt } from "./Vision";
+import type { VisionConfig } from "../services/vision/types";
+import { prepareVisionImage } from "../services/vision/imagePrep";
+import { runVisionTask } from "../services/vision/client";
+import { scanFailure } from "../services/photo";
+import { itemPriceTask } from "../services/visionTasks/itemPriceTask";
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -43,9 +48,7 @@ import { historyForItem } from "../domain/priceHistory";
 import { isDurable } from "../domain/model";
 import { PriceTrendChart } from "../components/PriceTrendChart";
 import { MilestoneProgress } from "../components/MilestoneProgress";
-import { compress } from "../services/photo";
-import { recognizeText } from "../services/nativeScreenshot";
-import { parseOrderScreenshot } from "../services/orderScreenshotParser";
+
 import { pulse } from "../services/haptics";
 import { chineseDate } from "../components/Parts";
 import { Layer } from "../components/Layer";
@@ -199,7 +202,14 @@ export function Detail({
     url = item.sourceUrl;
   const panel = useRef<HTMLDivElement>(null);
   const autoPending = useRef(!hasDraft);
+  const [pendingImage, chooseImage] = useState<File>();
+  function cancelVision() {
+    request.current?.abort();
+    loading(false);
+    report("已停止识别");
+  }
   function stop() {
+    chooseImage(undefined);
     autoPending.current = false;
     request.current?.abort();
     report("");
@@ -289,26 +299,31 @@ export function Detail({
       if (!task.signal.aborted) loading(false);
     }
   }
-  async function scan(file: File) {
-    stop();
+  async function scan(config: VisionConfig, selected: File | string) {
+    if (!pendingImage || reading) return;
+    request.current?.abort();
+    report("");
     const task = new AbortController();
     request.current = task;
     loading(true);
     try {
-      const dataUrl = await compress(file);
+      const prepared = await prepareVisionImage(selected, task.signal);
+      const value = await runVisionTask(
+        itemPriceTask(item.currency),
+        prepared,
+        { config, signal: task.signal },
+      );
       if (task.signal.aborted) return;
-      const result = await recognizeText({ dataUrl });
-      if (task.signal.aborted) return;
-      const value =
-        result && screenshotPrice(parseOrderScreenshot(result), item.currency);
       if (value === null) report("未识别到明确价格或币种不符，请手动改价");
-      else
+      else {
+        chooseImage(undefined);
         change({
           base: item,
           candidate: { value, at: Date.now(), source: "screenshot_ocr" },
         });
-    } catch {
-      if (!task.signal.aborted) report("截图无法读取，请手动改价");
+      }
+    } catch (e) {
+      if (!task.signal.aborted) report(scanFailure(e));
     } finally {
       if (!task.signal.aborted) loading(false);
     }
@@ -595,7 +610,13 @@ export function Detail({
                   data-reading={reading}
                   aria-label={reading ? "停止" : "刷新现价"}
                   disabled={busy || !!d || !!quick || hasDraft}
-                  onClick={reading ? stop : () => refresh()}
+                  onClick={
+                    reading
+                      ? pendingImage
+                        ? cancelVision
+                        : stop
+                      : () => refresh()
+                  }
                 >
                   <RefreshCw size={16} />
                   {reading && "停止"}
@@ -677,10 +698,14 @@ export function Detail({
                   </button>
                   <button
                     disabled={
-                      !isDurable(item) || busy || hasDraft || !!d || reading
+                      !isDurable(item) ||
+                      busy ||
+                      hasDraft ||
+                      !!d ||
+                      (reading && !pendingImage)
                     }
                     onClick={() => {
-                      stop();
+                      if (!pendingImage) stop();
                       screenshot.current?.click();
                     }}
                   >
@@ -695,9 +720,21 @@ export function Detail({
                     onChange={(e) => {
                       const file = e.target.files?.[0];
                       e.target.value = "";
-                      if (file) void scan(file);
+                      if (file) {
+                        stop();
+                        chooseImage(file);
+                      }
                     }}
                   />
+                  {pendingImage && (
+                    <VisionPrompt
+                      input={pendingImage}
+                      busy={reading}
+                      send={scan}
+                      cancel={cancelVision}
+                      dismiss={stop}
+                    />
+                  )}
                   {url && notice.startsWith("暂时取不到") && (
                     <Original url={url} label="去原 App 查看" />
                   )}
