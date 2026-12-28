@@ -31,7 +31,7 @@ try {
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto(url);
     await reveal(page);
-    const add = button("记一物");
+    const add = button("新增记录");
     await add.waitFor();
     await dock(page);
     const shot = async (name) => {
@@ -61,6 +61,7 @@ try {
     await page.waitForTimeout(470);
     await page.mouse.up();
     await button("午餐").waitFor();
+    assert.equal(await page.locator(".createMenu").count(), 0);
     assert.equal(await page.locator(".editorHeader").count(), 0);
     await click("午餐");
     for (const k of ["1", "8", "+", "5"]) await click(k);
@@ -112,7 +113,8 @@ try {
     if (!process.env.FOCUS) {
       await click("物品");
       await click("消耗");
-      await click("记一物");
+      await click("新增记录");
+      await click("消耗品");
       const field = (n) =>
         page.locator(".sheet:not([inert]) input[name=" + n + "]");
       await field("name").fill("合成洗手液");
@@ -138,7 +140,8 @@ try {
       await reveal(page);
       await click("好物");
       assert.equal(await page.locator(".card").count(), 0);
-      await click("记一物");
+      await click("新增记录");
+      await click("记好物");
       await field("name").fill("合成礼物");
       await field("paid").fill("100");
       await page.getByRole("switch", { name: "收到的礼物" }).click();

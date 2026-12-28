@@ -595,6 +595,7 @@ try {
       });
       await click("关闭");
       await click("继续填写");
+      await click("记好物 继续填写");
       await page.locator(".layer:not([inert]) .preview img").waitFor();
       assert.equal(await field("paid").inputValue(), "17");
       await click("保存");
@@ -638,7 +639,8 @@ try {
       assert.equal(await page.locator(".valuePanel dd").innerText(), "—");
       await page.reload();
       await reveal(page);
-      await click("记一物");
+      await click("新增记录");
+      await click("记好物");
       await click("导入链接或图片");
       await pickWhileLocked(
         page,

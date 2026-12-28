@@ -74,7 +74,8 @@ async function drafts(ctx, quick) {
   };
   if (quick) await tap("账本", "极速记一笔", "午餐", "5", "4", "3", "2");
   else {
-    await tap("记一物");
+    await tap("新增记录");
+    await tap("记好物");
     await field("name").fill("合成耳机");
     await field("paid").fill("5432.10");
   }
@@ -111,7 +112,8 @@ async function restore(ctx) {
     mimeType: "application/json",
     buffer: await readFile(await (await download).path()),
   };
-  await button(b, "记一物").click();
+  await button(b, "新增记录").click();
+  await button(b, "记好物").click();
   await b.locator("input[name=name]").fill("合成耳机");
   const waiting = b.waitForEvent("filechooser");
   await button(b, "封面操作").click();
@@ -153,7 +155,8 @@ async function restore(ctx) {
   await locked(a);
   await b.waitForFunction((el) => !el.isConnected, pending.element());
   await reveal(b);
-  await button(b, "记一物").click();
+  await button(b, "新增记录").click();
+  await button(b, "记好物").click();
   assert.equal(await b.locator("input[name=name]").inputValue(), "");
   await reveal(a);
   assert.equal(await confirm.count(), 0);

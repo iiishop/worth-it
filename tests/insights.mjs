@@ -69,6 +69,8 @@ export async function insights(browser, url, width = 390, height = 844) {
     await click("唱片");
     await click("浅紫");
     await click("保存分类");
+    // The next category derives its order from the refreshed list.
+    await button(name).waitFor();
   }
   await click("上移通勤");
   await find('button[aria-label="上移通勤"]:disabled').waitFor();
@@ -230,7 +232,8 @@ export async function insights(browser, url, width = 390, height = 844) {
   await page.getByText(/无法恢复/).waitFor();
   assert.deepEqual((await exportFile()).items, moved.items);
   await click("物品");
-  await click("记一物");
+  await click("新增记录");
+  await click("记好物");
   await find(".sheet input[name=name]").fill("会话草稿");
   await click("关闭");
   await button("继续填写").waitFor();
@@ -266,7 +269,7 @@ export async function insights(browser, url, width = 390, height = 844) {
   await confirm();
   await reveal(page);
   await click(/已恢复 1 件物品/);
-  await button("记一物").waitFor();
+  await button("新增记录").waitFor();
   assert.equal(await button("撤销").count(), 0);
   await click("统计");
   await page.getByText("暂无可计算的占比").waitFor();

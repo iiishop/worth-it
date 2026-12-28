@@ -54,6 +54,8 @@ import {
 } from "./Gallery";
 import { Grid, matches } from "./Grid";
 import { Detail } from "./Detail";
+import { CreateMenu } from "./CreateMenu";
+import { newDraftKey } from "./createEntries";
 import { Editor } from "./Editor";
 import { commit, Conflict, startDraft, type Draft } from "./workflow";
 
@@ -241,6 +243,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     });
   const [kind, choose] = useState<Kind>("durable");
   const filters = useRef(new Map<Kind, import("./Grid").Filter>());
+  const [creating, setCreating] = useState(false);
   const [quick, showQuick] = useState(false),
     [savedQuick, remember] = useState<QuickDraft>();
   function startQuick() {
@@ -395,6 +398,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     pulse("Medium");
   }
   const modal =
+    creating ||
     wall !== undefined ||
     earnings ||
     assetLayer ||
@@ -552,8 +556,8 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     report("");
     pulse("Medium");
   }
-  function editor(base?: ItemRecord) {
-    const key = base?.id ?? "";
+  function editor(base?: ItemRecord, entry = kind) {
+    const key = base?.id ?? newDraftKey(entry);
     if (drafts.current.has(key))
       queue((old) => old.filter((r) => r.draftKey !== key));
     newSession((n) => n + 1);
@@ -562,8 +566,8 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
         startDraft(
           today,
           base,
-          filter.category || "other",
-          kind,
+          entry === kind ? filter.category || "other" : "other",
+          entry,
           data!.settings.baseCurrency,
         ),
     );
@@ -571,7 +575,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     pulse("Medium");
   }
   function dismiss(saved?: Draft) {
-    const key = draft?.base?.id ?? "";
+    const key = draft?.base?.id ?? newDraftKey(draft!.initialKind);
     if (saved) {
       drafts.current.set(key, saved);
       notify({ message: "草稿仅本次保留，刷新后失效", draftKey: key });
@@ -829,12 +833,13 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       !assetLayer &&
       !modal &&
       !deferred &&
-      !drafts.current.has("")
+      !drafts.current.has(newDraftKey(kind))
     )
       useImage();
   }, [
     data,
     images,
+    kind,
     privacy.workspacePaused,
     draft,
     flow,
@@ -1001,7 +1006,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                 {images.length > 0 && !draft && !managing && (
                   <div className="hint">
                     <button onClick={useImage}>
-                      {drafts.current.has("")
+                      {drafts.current.has(newDraftKey(kind))
                         ? "用于当前草稿"
                         : "用收到的图片记一物"}
                     </button>
@@ -1181,8 +1186,16 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                   {privacy.workspaceVisible && tab === "物品" && !slice && (
                     <Add
                       key="add"
-                      label={drafts.current.has("") ? "继续填写" : "记一物"}
-                      short={() => editor()}
+                      label={
+                        drafts.current.has(newDraftKey(kind))
+                          ? "继续填写"
+                          : "新增记录"
+                      }
+                      short={() => {
+                        pulse("Medium");
+                        newSession((n) => n + 1);
+                        setCreating(true);
+                      }}
                       long={startQuick}
                     />
                   )}
@@ -1191,6 +1204,32 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
             </main>
             <Salary key={privacy.generation} />
             <PrivateSurface key={"layers-" + privacy.generation}>
+              {/* Hand off directly to Editor without stacking two bottom sheets. */}
+              {!draft && (
+                <AnimatePresence>
+                  {creating && (
+                    <CreateMenu
+                      key={session}
+                      data={data}
+                      today={dayShanghai}
+                      refreshDay={() => setShanghai(shanghaiDate(Date.now()))}
+                      posted={posted}
+                      enable={() => prefs.save({ investmentsEnabled: true })}
+                      hasDraft={(entry) =>
+                        drafts.current.has(newDraftKey(entry))
+                      }
+                      edit={(entry) => {
+                        setCreating(false);
+                        editor(undefined, entry);
+                      }}
+                      close={(message) => {
+                        setCreating(false);
+                        if (message) notify({ message });
+                      }}
+                    />
+                  )}
+                </AnimatePresence>
+              )}
               {earnings && (
                 <div inert={wall !== undefined}>
                   <Today

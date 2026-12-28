@@ -1,0 +1,43 @@
+.createMenu,
+.createConfirm {
+  flex: none;
+  padding-bottom: 16px;
+  overflow-wrap: anywhere;
+}
+.createMenu section {
+  padding-block: 16px 8px;
+}
+.createMenu section + section {
+  border-top: 1px solid var(--hairline);
+}
+.createMenu h3 {
+  font-size: 0.8125rem;
+  color: var(--muted);
+  font-weight: 500;
+  margin-bottom: 8px;
+}
+.createMenu section > div {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+.createMenu button {
+  flex-direction: column;
+  color: var(--ink);
+  border-radius: 16px;
+  min-height: 80px;
+  padding: 8px 2px;
+}
+.createMenu button:active {
+  background: var(--selected);
+}
+.createMenu svg,
+.createMenu button small {
+  color: var(--accent);
+}
+.createMenu > small {
+  display: block;
+  text-align: center;
+  color: var(--muted);
+}

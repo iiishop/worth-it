@@ -92,11 +92,13 @@ async function scenario(width, height, quiet) {
   });
   await page.goto(server.resolvedUrls.local[0]);
   await reveal(page);
-  await click("记一物");
+  await click("新增记录");
+  await click("记好物");
   if (width === 390) {
     await paste("旧 https://item.jd.com/slow");
     await click("关闭");
     await click("继续填写");
+    await click("记好物 继续填写");
     assert.equal(
       await find(".layer:not([inert])").getByText("正在读取公开信息").count(),
       0,
@@ -115,6 +117,7 @@ async function scenario(width, height, quiet) {
   await click("数码");
   await click("关闭");
   await click("继续填写");
+  await click("记好物 继续填写");
   assert.equal(await input("paid").inputValue(), "320");
   await button("保存").evaluate((b) => {
     b.click();
@@ -122,7 +125,8 @@ async function scenario(width, height, quiet) {
   });
   await card.waitFor();
   assert.equal(await find(".card").count(), 1);
-  await click("记一物");
+  await click("新增记录");
+  await click("记好物");
   await paste("【京东】台灯 ¥68 https://item.jd.com/blocked");
   await page.getByText(/平台需要登录或验证/).waitFor();
   await capture("blocked");

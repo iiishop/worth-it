@@ -332,7 +332,8 @@ async function nonSalaryPrivacy() {
     page.getByRole("button", { name, exact: true }).last().click();
   await page.goto(server.resolvedUrls.local[0]);
   await reveal(page);
-  await tap("记一物");
+  await tap("新增记录");
+  await tap("记好物");
   await page.locator('input[name="name"]').fill("合成耳机");
   await page.locator('input[name="paid"]').fill("5432.10");
   await tap("保存");

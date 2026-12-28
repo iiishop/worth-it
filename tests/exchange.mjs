@@ -108,7 +108,8 @@ try {
       await button("撤销").waitFor();
       await p.reload();
       await reveal(p);
-      await click("记一物");
+      await click("新增记录");
+      await click("记好物");
       await input("name").fill("合成耳机");
       await input("date").fill("2026-06-01");
       await p.waitForTimeout(300);

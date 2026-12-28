@@ -62,7 +62,8 @@ async function delayed(page, tap, mode) {
   const item = mode === "item";
   if (item || batch) {
     if (batch) await tap("消耗");
-    await tap("记一物");
+    await tap("新增记录");
+    await tap(batch ? "消耗品" : "记好物");
     await page.locator('input[name="name"]').fill("合成样品");
     await page.locator('input[name="paid"]').fill("25");
     if (batch) {

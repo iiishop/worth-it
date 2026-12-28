@@ -46,7 +46,9 @@ export async function priceWindows(browser, url) {
   try {
     await first.goto(url);
     await reveal(first);
-    await first.getByRole("button", { name: "记一物", exact: true }).waitFor();
+    await first
+      .getByRole("button", { name: "新增记录", exact: true })
+      .waitFor();
     await first.evaluate(async (sourceUrl) => {
       const db = await new Promise((resolve) => {
         const request = indexedDB.open("WorthIt");
