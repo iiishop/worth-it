@@ -23,9 +23,9 @@ beforeEach(async () => {
 afterEach(async () => {
   await db.delete();
 });
-it("exports v8 and restores old snapshots without replay", async () => {
+it("exports v9 and restores old snapshots without replay", async () => {
   const raw = JSON.parse(await db.exportBackup());
-  expect(raw.version).toBe(8);
+  expect(raw.version).toBe(9);
   const { items, categories, settings, owners, exportedAt } = raw;
   for (const version of [1, 2, 3]) {
     await db.createAccount(card, "CNY", 200);

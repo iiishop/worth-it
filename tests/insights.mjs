@@ -87,7 +87,7 @@ export async function insights(browser, url, width = 390, height = 844) {
   await click("设置");
   await capture("categories");
   const snap = await exportFile();
-  assert.equal(snap.version, 8);
+  assert.equal(snap.version, 9);
   assert.deepEqual(snap.settings, {
     baseCurrency: "CNY",
     investmentsEnabled: true,

@@ -242,7 +242,7 @@ try {
   await tap("导出 JSON");
   const buffer = await readFile(await (await download).path());
   const backup = JSON.parse(buffer);
-  assert.equal(backup.version, 8);
+  assert.equal(backup.version, 9);
   assert.equal(backup.pools.length, 2);
   assert.equal(backup.pools.find((p) => p.name === "API").topUps.length, 1);
   await page

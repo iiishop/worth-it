@@ -15,7 +15,7 @@ import { Add, Quick, quickDraft, type QuickDraft, type Kind } from "./Quick";
 import type { BatchAction } from "./Journal";
 import { sameItem } from "../domain/model";
 import { currencyPrefix, formatCurrency } from "../domain/currency";
-import { cost } from "../domain/cost";
+import { naturalCost } from "../domain/cost";
 
 import { scanFailure } from "../services/photo";
 import { recordPrice } from "../services/priceTracker";
@@ -665,7 +665,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
               data!.settings.currencySymbol,
             ) +
             formatCurrency(
-              finish ? cost(after, today).daily : after.purchasePrice,
+              finish ? naturalCost(after, today).daily : after.purchasePrice,
               finish ? data!.settings.baseCurrency : after.currency,
             ) +
             (finish ? "/天" : ""),

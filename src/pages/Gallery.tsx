@@ -159,7 +159,7 @@ function Card({
   const ref = useRef<HTMLButtonElement>(null);
   const quiet = useQuiet(),
     visible = useInView(ref);
-  const { days, net, daily } = cost(item, today);
+  const { days, net, daily, effectiveDays = days } = cost(item, today);
   const gift = item.isReceivedGift;
   const badge =
     item.status === "sold"
@@ -203,11 +203,13 @@ function Card({
       : undefined;
   const metric = !days
     ? "待生效"
-    : net > 0 && net < days
-      ? "< " + prefix + formatCurrency(1, baseCurrency)
-      : (daily < 0 ? "−" : "") +
-        prefix +
-        formatCurrency(Math.abs(daily), baseCurrency);
+    : daily === null
+      ? "待计算"
+      : net > 0 && net < effectiveDays
+        ? "< " + prefix + formatCurrency(1, baseCurrency)
+        : (daily < 0 ? "−" : "") +
+          prefix +
+          formatCurrency(Math.abs(daily), baseCurrency);
   return (
     <motion.div
       className="cardPosition"
@@ -235,7 +237,7 @@ function Card({
           owner?.name,
           sub,
           exchange,
-          metric + (days ? "/天" : ""),
+          metric + (days && daily !== null ? "/天" : ""),
           "查看详情",
         ]
           .filter(Boolean)
@@ -281,7 +283,7 @@ function Card({
               data-anchor={days ? "metric" : undefined}
             >
               {metric}
-              {!!days && <small>/天</small>}
+              {!!days && daily !== null && <small>/天</small>}
             </strong>
           </span>
         </span>

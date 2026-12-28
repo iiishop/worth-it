@@ -60,7 +60,7 @@ it("restores a complete snapshot and rejects damaged or inconsistent input", asy
   for (const bad of [
     "{",
     null,
-    { version: 9 },
+    { version: 10 },
     { pools: undefined },
     { engine: undefined },
     { version: 1 },
@@ -164,7 +164,7 @@ it("previews v6, v3 and legacy v1/v2 without writing, then restores each", async
     engine,
     ...snapshot
   } = JSON.parse(current);
-  expect(snapshot.version).toBe(8);
+  expect(snapshot.version).toBe(9);
   const v3 = JSON.stringify({
     ...snapshot,
     owners,

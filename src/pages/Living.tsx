@@ -10,7 +10,7 @@ import {
   computeDailyLivingCost,
   spendingSummary,
   roundedDaily,
-  cost,
+  naturalCost,
   instantLedger,
 } from "../domain/cost";
 import { pulse } from "../services/haptics";
@@ -381,7 +381,7 @@ export function Living({
                               overlap +
                               " 天") +
                           " · 单品日均",
-                        <Money value={cost(i, today).daily} />,
+                        <Money value={naturalCost(i, today).daily} />,
                         k === "consumable"
                           ? roundedDaily(
                               new Map([

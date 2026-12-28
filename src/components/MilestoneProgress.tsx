@@ -43,11 +43,12 @@ export function MilestoneProgress({
     currencyPrefix(baseCurrency, currencySymbol) +
     (fractionDigits ? formatMoney(Math.abs(n)) : String(Math.abs(n)));
   const perDay = (n: number) => money(n) + "/天";
-  const days = BigInt(result.days);
+  const days = result.days;
   function daily(net: number) {
+    if (!days) return "待计算";
     if (net !== 0 && Math.abs(net) < days)
       return (net < 0 ? "日赚 " : "") + "< " + perDay(1);
-    const rounded = Number((2n * BigInt(Math.abs(net)) + days) / (2n * days));
+    const rounded = Math.round(Math.abs(net) / days);
     return (net < 0 ? "−" : "") + perDay(rounded);
   }
   function badge(value: number | null, status: string) {
@@ -87,7 +88,13 @@ export function MilestoneProgress({
   const price = result.depreciation;
   return (
     <div className="milestone">
-      {result.status === "tracking" ? (
+      {result.status === "resume_required" ||
+      result.status === "beyond_range" ? (
+        <strong>
+          恢复常用后还需 {result.daysAfterResume} 天 ·{" "}
+          {perDay(result.nextTargetCents)}
+        </strong>
+      ) : result.status === "tracking" ? (
         <>
           <div className="milestone-heading">
             <strong>
@@ -126,13 +133,16 @@ export function MilestoneProgress({
           <br />
           {price.status === "already_profitable"
             ? "现价已覆盖买入价 · 提前回本"
-            : price.status === "tracking"
-              ? "折旧日均到 " +
-                perDay(price.nextTargetCents) +
-                " 还差 " +
-                price.daysRemaining +
-                " 天"
-              : badge(price.badgeCents, price.status)}
+            : price.status === "resume_required" ||
+                price.status === "beyond_range"
+              ? "恢复常用后还需 " + price.daysAfterResume + " 天"
+              : price.status === "tracking"
+                ? "折旧日均到 " +
+                  perDay(price.nextTargetCents) +
+                  " 还差 " +
+                  price.daysRemaining +
+                  " 天"
+                : badge(price.badgeCents, price.status)}
         </span>
       )}
     </div>

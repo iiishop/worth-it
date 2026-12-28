@@ -379,17 +379,20 @@ export function Money({
 export function ItemDaily({
   currency: original,
   days,
+  effectiveDays = days,
   net,
   daily,
 }: {
   currency?: Currency;
   days: number;
+  effectiveDays?: number;
   net: number;
-  daily: number;
+  daily: number | null;
 }) {
   const { currencySymbol, baseCurrency } = useContext(Display);
   const currency = original ?? baseCurrency;
-  if (days > 0 && net > 0 && BigInt(net) < BigInt(days))
+  if (daily === null) return <strong>待计算</strong>;
+  if (net > 0 && net < effectiveDays)
     return (
       <strong className="money">
         <Wheel
@@ -407,30 +410,38 @@ export function ItemDaily({
 }
 export function Badge({
   days,
+  effectiveDays = days,
   net,
   daily,
 }: {
   days: number;
+  effectiveDays?: number;
   net: number;
-  daily: number;
+  daily: number | null;
 }) {
   const { currencySymbol, baseCurrency } = useContext(Display);
   const prefix = currencyPrefix(baseCurrency, currencySymbol);
   const unit = baseCurrency === "JPY" ? 1 : 100;
-  const label = !days
-    ? ""
-    : net < 0
-      ? "已赚回"
-      : !net
-        ? "零成本"
-        : net < days
-          ? "不足 " + prefix + formatCurrency(1, baseCurrency) + "/天"
-          : daily < unit
-            ? "日均低于 " + prefix + "1"
-            : "";
+  const label =
+    !days || daily === null
+      ? ""
+      : net < 0
+        ? "已赚回"
+        : !net
+          ? "零成本"
+          : net < effectiveDays
+            ? "不足 " + prefix + formatCurrency(1, baseCurrency) + "/天"
+            : daily < unit
+              ? "日均低于 " + prefix + "1"
+              : "";
   const old = useRef(daily),
     quiet = useQuiet();
-  const shine = old.current >= unit && daily < unit && !quiet;
+  const shine =
+    old.current !== null &&
+    daily !== null &&
+    old.current >= unit &&
+    daily < unit &&
+    !quiet;
   useLayoutEffect(() => {
     old.current = daily;
   }, [daily]);

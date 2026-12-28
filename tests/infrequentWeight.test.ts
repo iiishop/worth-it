@@ -8,6 +8,7 @@ import { computeDailyLivingCost } from "../src/domain/cost";
 import { plusDays } from "../src/domain/civil";
 import {
   infrequentPeriods,
+  type InfrequentPeriod,
   previewPeriod,
   resumeUsage,
   weightedUsage,
@@ -156,7 +157,7 @@ it.each(["log", "pause", "decay"] as const)(
       {},
       Date.parse(window.today + "T12:00:00+08:00"),
     );
-    const financial = (infrequentPeriods: unknown[]) => {
+    const financial = (infrequentPeriods: InfrequentPeriod[]) => {
       const row = {
         ...item,
         purchasePrice: window.netCents,

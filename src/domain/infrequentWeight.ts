@@ -1,6 +1,5 @@
 import { z } from "zod";
-import { daysBetween, plusDays } from "./civil";
-import { day } from "./model";
+import { day, daysBetween, plusDays } from "./civil";
 
 const period = z
   .strictObject({
@@ -183,33 +182,18 @@ const observation = z.strictObject({
   today: day,
   endedOn: day.optional(),
   netCents: z.int(),
-  targetCents: z.int().positive(),
 });
 
 // Only the personal-use view consumes this projection. The caller supplies
 // the locked net amount and target in the same minor currency units.
-export function weightedUsage(
+export function usageProjection(
   input: z.input<typeof observation>,
   history: readonly Input[],
 ) {
-  const { purchaseDate, today, endedOn, netCents, targetCents } =
-    observation.parse(input);
+  const { purchaseDate, today, endedOn, netCents } = observation.parse(input);
   const end = endedOn ?? today;
   if (end < purchaseDate || end > today) throw RangeError("无效持有期");
-  const clipped: InfrequentPeriod[] = [];
-  for (const p of infrequentPeriods.parse(history)) {
-    if (p.startDate > end || (p.endDate !== null && p.endDate < purchaseDate))
-      continue;
-    const startDate = p.startDate < purchaseDate ? purchaseDate : p.startDate;
-    const endDate =
-      p.endDate === null && !endedOn
-        ? null
-        : p.endDate === null || p.endDate > end
-          ? end
-          : p.endDate;
-    clipped.push({ ...p, startDate, endDate });
-  }
-  const periods = normalize(clipped);
+  const periods = boundedPeriods(history, purchaseDate, end, !!endedOn);
   // Like cost(), count elapsed days, with a single provisional day on
   // purchase. Attribute each elapsed day to its closing date (recovery
   // takes effect immediately on that date).
@@ -237,7 +221,7 @@ export function weightedUsage(
   const effectiveDays = normalDays + weightedDays;
   // Tomorrow replaces the provisional purchase day. A closed purchase-only
   // period drops out, while an open period still has age one tomorrow.
-  function milestone() {
+  function milestone(targetCents: number) {
     if (endedOn || netCents === 0) return null;
     const required = netCents / targetCents;
     const result = forecast(required, effectiveDays, active);
@@ -254,6 +238,41 @@ export function weightedUsage(
     effectiveDays,
     currentWeight,
     dailyCents: effectiveDays ? netCents / effectiveDays : null,
-    milestone: milestone(),
+    milestone,
+  };
+}
+
+export function boundedPeriods(
+  history: readonly Input[],
+  purchaseDate: string,
+  end: string,
+  terminal: boolean,
+) {
+  const clipped: InfrequentPeriod[] = [];
+  for (const p of infrequentPeriods.parse(history)) {
+    if (p.startDate > end || (p.endDate !== null && p.endDate < purchaseDate))
+      continue;
+    const startDate = p.startDate < purchaseDate ? purchaseDate : p.startDate;
+    const endDate =
+      p.endDate === null && !terminal
+        ? null
+        : p.endDate === null || p.endDate > end
+          ? end
+          : p.endDate;
+    clipped.push({ ...p, startDate, endDate });
+  }
+  return normalize(clipped);
+}
+
+const target = z.int().positive();
+export function weightedUsage(
+  input: z.input<typeof observation> & { targetCents: number },
+  history: readonly Input[],
+) {
+  const { targetCents, ...window } = input;
+  const projection = usageProjection(window, history);
+  return {
+    ...projection,
+    milestone: projection.milestone(target.parse(targetCents)),
   };
 }
