@@ -502,9 +502,9 @@ export function Assets({
           <Plus size={18} />
           手动添加
         </button>
-        <button className="soft" onClick={() => open("截图离线识别")}>
+        <button className="soft" onClick={() => open("持仓截图识别")}>
           <ScanLine size={18} />
-          截图离线识别
+          持仓截图识别
         </button>
       </div>
       {!list.length && (

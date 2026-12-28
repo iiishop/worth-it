@@ -132,7 +132,9 @@ export function ArtEditor({
       }}
     >
       <div className="wi-editor">
-        <p>请选择照片或插画，请勿使用银行卡照片、证件或付款截图。</p>
+        <p>
+          卡面只在本机裁切，不会检查图片内容。请选择照片或插画，请勿使用银行卡照片、证件或付款截图。
+        </p>
         <label className="upload">
           选图
           <SessionFile

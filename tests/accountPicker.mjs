@@ -87,18 +87,27 @@ async function read() {
     flows,
   };
 }
-// Only the Android inbox and OCR output are synthetic. Parsing and selection run in the app.
+// Only the Android inbox and vision output are synthetic. Parsing and selection run in the app.
 function bridge() {
   if (!sessionStorage.scan) return;
   const canvas = document.createElement("canvas");
   canvas.width = 480;
   canvas.height = 800;
   let image = { id: "receipt", dataUrl: canvas.toDataURL() };
+  localStorage.setItem(
+    "worthit.vision.v1",
+    JSON.stringify({
+      baseUrl: "https://example.org/v1",
+      model: "test",
+      apiKey: "synthetic",
+    }),
+  );
   window.androidBridge = {};
   window.Capacitor = {
     PluginHeaders: [
       "App",
       "OrderScreenshot",
+      "VisionHttp",
       "Haptics",
       "WindowTheme",
       "AppUpdater",
@@ -109,7 +118,7 @@ function bridge() {
         "addListener",
         "removeListener",
         "peekScreenshot",
-        "recognizeText",
+        "request",
         "acknowledgeScreenshot",
         "impact",
         "notification",
@@ -127,20 +136,28 @@ function bridge() {
     async nativePromise(_, method) {
       if (method === "peekScreenshot") return image;
       if (method === "acknowledgeScreenshot") image = {};
-      if (method === "recognizeText")
+      if (method === "request")
         return {
-          imageWidth: 480,
-          imageHeight: 800,
-          imageLabels: [],
-          lines: [
-            "京东",
-            "合成耳机",
-            "实付款 ¥26",
-            "付款方式：" + sessionStorage.scan,
-          ].map((text, i) => ({
-            text,
-            box: { x: 0.2, y: 0.1 + i * 0.12, width: 0.6, height: 0.04 },
-          })),
+          status: 200,
+          body: JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    kind: "order",
+                    items: [{ name: "合成耳机" }],
+                    currency: "CNY",
+                    paidAmount: "26",
+                    channel: "京东",
+                    paymentHint:
+                      sessionStorage.scan === "储蓄卡尾号0312"
+                        ? { type: "debit", last4: "0312" }
+                        : null,
+                  }),
+                },
+              },
+            ],
+          }),
         };
       return {};
     },
@@ -172,6 +189,7 @@ try {
       await page.evaluate((value) => (sessionStorage.scan = value), scan);
       await page.reload();
       await reveal(page);
+      await tap("发送并识别");
       await button(/付款账户.*不关联.*未匹配/).waitFor();
       await tap("保存");
       await page.locator(".editorHeader").waitFor({ state: "detached" });
@@ -302,11 +320,12 @@ try {
       await page.evaluate(() => (sessionStorage.scan = "储蓄卡尾号0312"));
       await page.reload();
       await reveal(page);
+      await tap("发送并识别");
       const chip = button(/付款账户.*截图建议/);
       await chip.waitFor();
       assert.match(await chip.innerText(), /晴川/);
       await chip.scrollIntoViewIfNeeded();
-      await shot("ocr");
+      await shot("vision");
       await chip.click();
       await tap(/远山/);
       assert.match(await button(/付款账户/).innerText(), /远山/);
@@ -355,7 +374,7 @@ try {
         height,
         "quick x2, transfer, reversal, adjustment, daily",
         before,
-        "OCR passed",
+        "vision passed",
       );
     } catch (e) {
       console.log(

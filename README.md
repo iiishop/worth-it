@@ -45,13 +45,13 @@
 
 在「统计 → 净资产」查看全部记录。累计现金结余加上在役好物参考现价和持仓收盘市值，得到当日估算。缺价或缺汇率时会标明未计入项，缺成本时不推算盈亏。持仓不会自动扣减现金，也不会补入未记录的余额和负债。
 
-- **持仓**　手动填代码和份额，或在 Android 本机离线识别持仓截图，勾选核对后保存。开启时按交易日向腾讯或东方财富查询公开收盘价或基金净值，发送市场和代码，不发送成本、份额或截图。同日替换手改价要先确认。可在设置中关闭，保留本机数据。
+- **持仓**　手动填代码和份额，或使用视觉服务识别持仓截图，勾选核对后保存。开启时按交易日向腾讯或东方财富查询公开收盘价或基金净值，发送市场和代码，不发送成本、份额或截图。同日替换手改价要先确认。可在设置中关闭，保留本机数据。
 - **多币种**　买入和闲置回血可使用不同币种，汇率来自 Frankfurter / ECB，支持手动核对。已记流水保留原币和锁定汇率。
 - **双向现金流**　入账和非消费出账影响结余，单独列示，不混入生活开支。
 
 ## 从一副耳机到每天三餐
 
-**长按 ＋，三秒记一笔。** 点「午餐」，输入 `18 + 5`，按「记一笔」。账本增加 ¥23，耳机仍留在好物展柜。记错了就点浮岛里的「撤销」。点按 ＋ 可以补日期、归属和标签，也能在 Android 上离线识别付款或外卖截图，核对后再保存。
+**长按 ＋，三秒记一笔。** 点「午餐」，输入 `18 + 5`，按「记一笔」。账本增加 ¥23，耳机仍留在好物展柜。记错了就点浮岛里的「撤销」。点按 ＋ 可以补日期、归属和标签，也能用视觉服务识别付款或外卖截图，核对后再保存。
 
 - **好物**　今日只累计仍在服役的日均。收到的礼物自付为零，可另填参考现价。点进详情看价格走势和下一个日均里程碑。
 - **消耗**　洗手液从开用到用完按首尾日计算。点「已用完」定格日均，「再来一单」只新增本地记录。
@@ -59,7 +59,9 @@
 
 ## 从一张图开始
 
-从相册把订单截图分享给记物，或打开「记一物 → 订单截图 / 拍物识图」。Android 安装包内置中文识字与物体标签模型，**断网也能识别，无需配置云端 AI，截图不会上传**。扫描光束经过缩图后，核对实付、日期和名称。标题可能截断或识错，手改过的字段会保留。保存前检查裁出的封面，避开地址与订单号。
+在「设置 → 视觉服务」填写兼容 OpenAI 的服务地址（含版本路径，例如 `https://example.com/v1`）、视觉模型名和 API 密钥。配置仅存于本机，密钥未加密，不随备份导出，可随时清除。公网和局域网建议使用 HTTPS。Android 明文 HTTP 仅开放本机回环和模拟器宿主地址 `10.0.2.2`。网页版还需服务允许跨域访问。
+
+从相册分享订单给记物，或在「记好物 → 导入链接或图片」选图或拍照。付款、外卖、持仓和详情现价使用同一服务。**点「发送并识别」才会把整张图片压缩后发给提示中的服务**，可能产生费用，请先遮挡隐私。核对实付、日期、名称与封面，按需手改或手裁。未配置或断网时可手填。普通选封面、换卡面和恢复备份不调用视觉服务，卡面不再自动检查敏感文字。
 
 - **一件礼物值多少？** 切换归属、按标签查找，或在详情更新现价。估算市值只计算已填现价的在役物品，未填价不会算作亏损。
 - **从暗夜钛金到冷调瓷白**　切换外观或跟随系统。滚轮金额、原位展开和图表动效支持减弱动态效果。
@@ -150,11 +152,11 @@ Add rent or subscriptions in Settings. Split a bill, preview service dates and c
 
 Statistics → Net worth combines recorded cash flow, active items with a reference price and holdings at their latest close. Missing prices and rates are flagged. Holdings do not create ledger entries. Income and non-living outflows affect the balance separately from spending. Purchases and resales can use different currencies with locked rates from Frankfurter / ECB or manual input.
 
-Enter positions manually or review Android’s offline screenshot suggestions before saving. While enabled, daily close lookups send market and symbol to Tencent or Eastmoney. Quantities, costs and screenshots stay on device. Confirm any replacement of a manual price for the same date. Turning the view off in Settings keeps the data. Plain-text backups include holdings and daily snapshots.
+Enter positions manually or review suggestions from your configured vision service before saving. While enabled, daily close lookups send market and symbol to Tencent or Eastmoney. These price lookups exclude quantities, costs and screenshots. Confirm any replacement of a manual price for the same date. Turning the view off in Settings keeps the data. Plain-text backups include holdings and daily snapshots.
 
 ### Everyday spending
 
-**Long-press + for a three-second entry.** Pick lunch, type `18 + 5` and save. Undo just that entry from the receipt. Tap + for the full form or review a payment or delivery screenshot offline on Android.
+**Long-press + for a three-second entry.** Pick lunch, type `18 + 5` and save. Undo just that entry from the receipt. Tap + for the full form or review a payment or delivery screenshot using your vision service.
 
 Keep durable assets, consumable batches and daily expenses separate. Received gifts cost you zero and can still carry a market estimate. Check price history and daily milestones in item details. Finish a batch to freeze its cost, then record a repeat purchase with a fresh start date.
 
@@ -162,7 +164,9 @@ The ledger combines active durable costs, overlapping batch costs and everyday s
 
 ### Local recognition and themes
 
-Share a receipt screenshot or photograph an item on Android. **Bundled Chinese OCR and object labeling work entirely offline.** No cloud AI setup or screenshot uploads. Check truncated titles and amounts, then fine-tune the cover crop before saving. Local tag suggestions learn from your library.
+In Settings, enter the base URL (including the version path, e.g. `https://example.com/v1`), model and API key of an OpenAI-compatible vision service. The key is stored unencrypted on this device and excluded from backups. Use HTTPS. Android allows plain HTTP only for loopback and the emulator host at `10.0.2.2`. Web previews also require CORS.
+
+Share an order screenshot or photograph an item on Android. Orders, payments, deliveries, holdings and reference prices use the same service. **Only confirming recognition sends the entire resized image to the displayed provider.** Mask sensitive information first. Provider fees may apply. Check the amount, date, item and crop before saving. Manual entry remains available offline. Choosing covers, changing card art and restoring backups never call the vision service. Card art is no longer screened for sensitive text.
 
 Switch between your own items and gifts. Compare your original spend with the estimated market value of active items that have a reference price. Obsidian Glass and Cool Studio themes support system appearance and reduced motion. Android checks GitHub for stable releases every 12 hours and verifies the APK checksum before opening the system installer.
 

@@ -1,6 +1,6 @@
 import { useWorkspacePaused } from "../components/PrivateSurface";
 import { useLayoutEffect, useRef, useState } from "react";
-import type { NormalizedBox } from "../services/orderScreenshotTypes";
+import type { NormalizedBox } from "../services/vision/types";
 import { Layer } from "../components/Layer";
 import { pulse } from "../services/haptics";
 
@@ -30,7 +30,11 @@ export function Crop({
   const { url, w, h, box, privateBoxes } = source;
   const max = Math.min(w, h);
   const start = box
-    ? { x: box.x * w, y: box.y * h, size: box.width * w }
+    ? {
+        x: box.x * w,
+        y: box.y * h,
+        size: Math.min(box.width * w, box.height * h),
+      }
     : { x: (w - max) / 2, y: (h - max) / 2, size: max };
   const [area, set] = useState(start),
     [error, fail] = useState(false);
