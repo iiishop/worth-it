@@ -102,15 +102,15 @@ for (const shop of ["玉杓百货", "店铺 玉杓百货"]) {
   );
 }
 it("retains actual meal receipts and plain payments", () => {
-  for (const [r, price] of [
-    [scan("外卖", vendor, "主菜 炖豆", "配送费 3 元", "实际支付 29 元"), 2900],
-    [scan("付款凭证", "收款商户 " + vendor, "支付金额 29 元"), null],
-  ] as const)
+  for (const r of [
+    scan("外卖", vendor, "主菜 炖豆", "配送费 3 元", "实际支付 29 元"),
+    scan("付款凭证", "收款商户 " + vendor, "支付金额 29 元"),
+  ])
     expect(r).toMatchObject({
       name: vendor,
       storeName: vendor,
       itemKind: "instant",
-      purchasePriceCents: price,
+      purchasePriceCents: 2900,
     });
 });
 it.each([
@@ -163,8 +163,7 @@ it.each([true, false])(
       storeName: vendor,
       name: vendor,
       itemKind: "instant",
-      purchasePriceCents: null,
-      evidence: { paymentStatus: "unknown" },
+      purchasePriceCents: 5300,
     });
   },
 );

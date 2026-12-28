@@ -55,7 +55,7 @@ export function clauses(raw: string) {
 // Only a terminal event with fully explained qualifiers proves settlement.
 // Parse the complete sentence before stripping help or parenthetical notes.
 const terminal =
-  /^(?:(?:支付|付款|交易|扣款|结算)(?:已)?(?:成功|完成)|已(?:完成|支付|付款?|扣款|结算|结账|成交|入账|结清|付清)|(?:(?:payment|transaction|settlement)\s*)?(?:paid|settled|completed?|successful|succeeded)\b(?!\s+date))/i;
+  /^(?:(?:支付|付款|交易|扣款|结算)(?:已)?(?:成功|完成)|已(?:完成|支付|付款?|扣款|结算|结账|成交|送达|签收|入账|结清|付清)|(?:(?:payment|transaction|settlement)\s*)?(?:paid|settled|completed?|successful|succeeded)\b(?!\s+date))/i;
 const instruction =
   /^(?:假如|如果|若|如|if|when|如何|帮助|说明|联系客服|可申请|申请退款|(?:退款|售后)(?:规则|指南|帮助)|[^，,。；;]*前请勿)/i;
 const confirmation =
@@ -98,7 +98,7 @@ export function completion(raw: string) {
     return;
   if (
     !notes.length &&
-    /^(?:实付|实际支付)?\s*(?:[A-Z]{2,3})?[¥￥$€£]?\s*[\d,.]+\s*(?:元|円|[A-Z]{3})?$/i.test(
+    /^(?:实付|实际支付)?\s*[-−]?\s*(?:[A-Z]{2,3})?[¥￥$€£]?\s*[\d,.]+\s*(?:元|円|[A-Z]{3})?$/i.test(
       tail,
     )
   )

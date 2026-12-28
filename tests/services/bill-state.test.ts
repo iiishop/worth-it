@@ -25,7 +25,7 @@ it.each(["账单详情", "支付成功"])(
       itemKind: "instant",
       channel: "支付宝",
       storeName: "示例餐厅",
-      purchasePriceCents: header === "支付成功" ? 1300 : null,
+      purchasePriceCents: 1300,
       occurredTime: "08:00",
     });
   },

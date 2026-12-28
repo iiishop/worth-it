@@ -696,7 +696,7 @@ it("vetoes a sign-only payable amount with a fractured pending state", () => {
     read("订单详情", ["付款状态", "等待用户操作"], "纸笺", "应付金额 £9"),
   ).toMatchObject({
     purchasePriceCents: null,
-    evidence: { dueCents: 900, paymentStatus: "unknown" },
+    evidence: { dueCents: 900, paymentStatus: "unpaid" },
   });
 });
 it("does not mix currency declarations with the item name", () => {

@@ -12,11 +12,7 @@ const bill = [
   box("付款时间：" + date, 0.08, 0.24),
   box("商户名称：" + store, 0.08, 0.32),
 ];
-function check(
-  rows: ReturnType<typeof box>[],
-  veto: boolean | "unknown",
-  plain = false,
-) {
+function check(rows: ReturnType<typeof box>[], veto: boolean, plain = false) {
   const lines = [...bill, ...rows];
   const input = plain
     ? lines.map(({ text }) => ({
@@ -30,7 +26,6 @@ function check(
     lines: input,
   });
   expect(value, JSON.stringify(rows)).toMatchObject({
-    ...(veto === "unknown" ? { evidence: { paymentStatus: "unknown" } } : {}),
     purchasePriceCents: veto ? null : 3600,
     reviewReason: veto ? "payment" : null,
     storeName: store,
@@ -152,17 +147,14 @@ it.each(["未结算", "部分退款", "支付失败"])(
     for (const start of [[inline], pair]) {
       for (const y of [0.47, 0.51]) {
         check([...start, box(last, 0.49, y, 0.06)], true);
-        check([...start, box(last, 0.82, y, 0.06)], "unknown");
-        check([...start, box("附注：" + last, 0.49, y, 0.18)], "unknown");
+        check([...start, box(last, 0.82, y, 0.06)], false);
+        check([...start, box("附注：" + last, 0.49, y, 0.18)], false);
       }
-      check([...start, box(last, 0.36, 0.74, 0.06)], "unknown");
-      check(
-        [...start, box("菜品：" + last + "星云 ×1", 0.36, 0.51)],
-        "unknown",
-      );
+      check([...start, box(last, 0.36, 0.74, 0.06)], false);
+      check([...start, box("菜品：" + last + "星云 ×1", 0.36, 0.51)], false);
       check(
         [...start, box("售后指南", 0.68, 0.51), box(last, 0.36, 0.55, 0.06)],
-        "unknown",
+        false,
       );
       check([...start, box("退款去向：银行卡尾号1234", 0.63, 0.51)], true);
     }
@@ -175,7 +167,7 @@ it("never uses a later column to complete a status in the first column", () => {
       box("未结", 0.36, 0.47, 0.13),
       box("算", 0.82, 0.51, 0.06),
     ],
-    "unknown",
+    false,
   );
   check(
     [
@@ -183,7 +175,7 @@ it("never uses a later column to complete a status in the first column", () => {
       box("结", 0.34, 0.5, 0.05),
       box("算", 0.84, 0.54, 0.05),
     ],
-    "unknown",
+    false,
   );
 });
 

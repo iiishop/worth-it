@@ -153,10 +153,6 @@ function dates(rows: OcrLine[], visible: Set<OcrLine>) {
       return [
         {
           rank,
-          paymentDate:
-            /^(?:(?:付款|支付)(?:时间|日期)|(?:paid|payment)\s+date)[:：\s]*$/i.test(
-              label,
-            ),
           purchaseDate: iso,
           occurredTime: time
             ? time[1].padStart(2, "0") + ":" + time[2]
@@ -169,8 +165,6 @@ function dates(rows: OcrLine[], visible: Set<OcrLine>) {
   if (!best || (best.rank === 1 && options.length > 1))
     return { purchaseDate: null };
   return {
-    paymentDate:
-      best.paymentDate && options.filter((x) => x.paymentDate).length === 1,
     purchaseDate: best.purchaseDate,
     occurredTime: best.occurredTime,
   };
