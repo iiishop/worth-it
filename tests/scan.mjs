@@ -318,14 +318,19 @@ try {
               };
             }),
         );
-      async function replace(index, debit, label = "订单金额领") {
+      async function replace(
+        index,
+        debit,
+        label = "订单金额领",
+        discount = "7.20",
+      ) {
         if (index) {
           await page.evaluate((n) => window.sendImage("rice" + n), index);
           await click("用于当前草稿");
         }
         await page.waitForFunction((n) => window.jobs.length === n + 1, index);
         await page.evaluate(
-          ({ index, debit, label }) =>
+          ({ index, debit, label, discount }) =>
             window.jobs[index](false, 1, [
               label === "订单金额领" ? "支付戍功" : "支付成功",
               "青竹饭堂",
@@ -333,9 +338,9 @@ try {
               "支付时间 2026-02-03 12:30:00",
               "支付状态 支付成功",
               label + " ¥25.00",
-              "优惠 ¥7.20",
+              "优惠 ¥" + discount,
             ]),
-          { index, debit, label },
+          { index, debit, label, discount },
         );
         await field("time").waitFor();
       }
@@ -387,6 +392,9 @@ try {
         .waitFor();
       await field("paid").fill("17.80");
       await replace(3, ["-19.00元"]);
+      await page.getByText(/付款待核对/).waitFor();
+      assert.equal(await field("paid").inputValue(), "17.80");
+      await replace(4, ["-19.00元"], "订单金额领", "6.00");
       await page.getByText(/本地离线 · 付款记录/).waitFor();
       assert.equal(await field("paid").inputValue(), "17.80");
       await click("记一笔");
@@ -609,6 +617,9 @@ try {
       await click("账本");
       await click("选择月份");
       await click("2026-02");
+      await page
+        .locator(".receipts .toast.island")
+        .waitFor({ state: "hidden", timeout: 12000 });
       await page.locator(".entry").click();
       await page
         .locator(".detail")

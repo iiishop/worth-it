@@ -355,12 +355,13 @@ export function analyzeDocument(
     gross.length > 0 ||
     (table.size > 0 && classified.some((c) => c.role === "total"));
   // A wallet's standalone signed posting can accompany a separate
-  // saving, or a payment timestamp and an order amount. Neither a
+  // saving, or precede a timestamped breakdown. Neither a
   // timestamp by itself nor a difference between prices is a debit.
+  const hasBenefit = classified.some((c) => c.role === "benefit");
   const walletContext =
     gross.length === 1 &&
     /^(?:订单|消费)(?:金额|总额)$/.test(gross[0].key) &&
-    (classified.some((c) => c.role === "benefit") ||
+    (hasBenefit ||
       fields.some(
         (f) => !f.masked && /^(?:付款|支付)(?:时间|日期)/.test(f.key),
       ));
@@ -454,7 +455,10 @@ export function analyzeDocument(
       // context. A dated subtotal and a plain reduction are insufficient.
       const walletPosting =
         walletContext &&
-        /^[-−]\s*(?:[A-Z]{3}|(?:[A-Z]{2})?\p{Sc})/iu.test(numeric);
+        // A reduction below the subtotal is not itself proof of payment.
+        (settled || index < basisIndex || hasBenefit) &&
+        debit.test(numeric) &&
+        priceParts(numeric).markers.length > 0;
       if (
         priceParts(numeric).digits &&
         (inline || pair || (hasGross && !walletPosting))

@@ -165,3 +165,27 @@ it("respects an order header before its payment status", () => {
   expect(result.itemKind).toBeUndefined();
   expect(result.purchasePriceCents).toBe(2000);
 });
+
+it.each(["-21.60元", "−21.60 CNY", "-CNY 21.60"])(
+  "keeps a signed wallet posting with a separate discount (%s)",
+  (posting) => {
+    const result = parse(
+      "支付成功",
+      "春溪小馆",
+      posting,
+      "支付时间 2026-02-03 12:30:00",
+      "支付状态 支付成功",
+      "订单金额 ¥30.00",
+      "优惠 ¥8.40",
+    );
+    expect(result).toMatchObject({
+      purchasePriceCents: 2160,
+      priceCurrency: "CNY",
+      evidence: {
+        originalCents: 3000,
+        discountCents: 840,
+        arithmeticVerified: true,
+      },
+    });
+  },
+);

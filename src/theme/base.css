@@ -117,7 +117,10 @@
 :root {
   --pad: 16px;
   --top: calc(8px + env(safe-area-inset-top));
-  --bottom: max(calc(8px + env(safe-area-inset-bottom)), var(--gesture-bottom, 0px));
+  --bottom: max(
+    calc(8px + env(safe-area-inset-bottom)),
+    var(--gesture-bottom, 0px)
+  );
 
   --left: max(var(--pad), env(safe-area-inset-left));
   --right: max(var(--pad), env(safe-area-inset-right));
