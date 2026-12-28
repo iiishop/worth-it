@@ -97,11 +97,14 @@ type Sample = {
 type ConsumableProfile = {
   ownerId: string;
   categoryId: string;
+  title: string;
   identity: string;
   residualSpec: string;
+  residualQty: string;
   measures: readonly string[];
   packaging: string | null;
   packagingConflict: boolean;
+  refill: boolean;
   brandHint: string | null;
   genericOnly: boolean;
 };
@@ -169,8 +172,33 @@ const delimR = "(?=$|[\\s()\\[\\]【】/,，;；|·×*\\u0000])";
 // Exclude uppercase "M" from meters so brand tokens like "3M" remain intact.
 const physicalRe =
   /(?<![A-Za-z0-9.])(\d+(?:\.\d+)?)\s*(ml|mg|mm|cm|kg|cc|毫升|公升|毫克|千克|公斤|毫米|厘米|公分|升|克|米|l|g|m)(?![a-wy-zA-WY-Z]|x(?!\s*\d))(?:\s*装(?![\p{Script=Han}a-z0-9]))?/giu;
+const opaqueUnits: Readonly<Record<string, string>> = {
+  floz: "floz",
+  oz: "oz",
+  盎司: "oz",
+  lb: "lb",
+  lbs: "lb",
+  磅: "lb",
+  gal: "gal",
+  加仑: "gal",
+  pt: "pt",
+  qt: "qt",
+  inch: "in",
+  inches: "in",
+  英寸: "in",
+  ft: "ft",
+  英尺: "ft",
+  斤: "斤",
+  两: "两",
+  ppm: "ppm",
+};
+const opaqueRe =
+  /(?<![a-z0-9.])(\d+(?:\.\d+)?)\s*(fl\.?\s*oz|floz|inches|inch|lbs|oz|lb|gal|pt|qt|ft|ppm|盎司|加仑|英寸|英尺|磅|斤|两)(?![a-wy-z]|x(?!\s*\d))(?:\s*装(?![\p{Script=Han}a-z0-9]))?/gu;
+const percentRe = /(?<![a-z0-9.])(\d+(?:\.\d+)?)\s*%/g;
 const contentRe =
   /(?<![a-z0-9.])(\d+)\s*(层|抽|张|节|片|粒|颗|枚|贴|根)(?:\s*装(?![\p{Script=Han}a-z0-9]))?/gu;
+const refillRe = /(?:补充装|替换装)(?![\p{Script=Han}a-z0-9])|\brefills?\b/gu;
+const asciiWord = /[a-z0-9]/;
 const suffixMulRe = new RegExp(
   `(?:[×*]|(?<![a-z])x)\\s*(\\d+)\\s*(${unitAlt})?(?:装)?(?![a-z])`,
   "g",
@@ -222,6 +250,7 @@ function parseField(
   mode: "name" | "spec" | "quantity",
   measures: Set<string>,
   packagings: Set<string>,
+  flags: { refill: boolean },
 ) {
   if (!raw) return "";
   const recordPkg = (unit?: string) => {
@@ -239,12 +268,29 @@ function parseField(
     return " \u0000 ";
   });
   text = text.toLowerCase();
-  text = text.replace(contentRe, (match, num: string, unit: string) => {
-    const value = scaleDecimal(num, 1);
-    if (!value) return match;
-    measures.add(`cnt:${unit}:${value}`);
-    return " \u0000 ";
-  });
+  text = text
+    .replace(opaqueRe, (match, num: string, unit: string) => {
+      const value = scaleDecimal(num, 1);
+      if (!value) return match;
+      measures.add(`raw:${opaqueUnits[unit.replace(/[.\s]+/g, "")]}:${value}`);
+      return " \u0000 ";
+    })
+    .replace(percentRe, (match, num: string) => {
+      const value = scaleDecimal(num, 1);
+      if (!value) return match;
+      measures.add(`pct:${value}`);
+      return " \u0000 ";
+    })
+    .replace(contentRe, (match, num: string, unit: string) => {
+      const value = scaleDecimal(num, 1);
+      if (!value) return match;
+      measures.add(`cnt:${unit}:${value}`);
+      return " \u0000 ";
+    })
+    .replace(refillRe, () => {
+      flags.refill = true;
+      return " ";
+    });
   text = text
     .replace(suffixMulRe, (_, _n, unit?: string) => {
       recordPkg(unit);
@@ -286,14 +332,25 @@ function extractBrandHint(storeName: string | undefined, identity: string) {
 function profileOf(item: ItemRecord): ConsumableProfile {
   const measures = new Set<string>();
   const packagings = new Set<string>();
-  // Reorders may rename the item. Keep unconverted SKU information
-  // independent of the title, even when the combined text is unchanged.
-  const residualSpec = parseField(item.skuSpec, "spec", measures, packagings);
-  const parts = [
-    parseField(item.name, "name", measures, packagings),
-    residualSpec,
-    parseField(item.quantity, "quantity", measures, packagings),
-  ].filter(Boolean);
+  const flags = { refill: false };
+  // Keep title and residual SKU information separated so explicit reorders
+  // check conflicts uniformly across both fields.
+  const title = parseField(item.name, "name", measures, packagings, flags);
+  const residualSpec = parseField(
+    item.skuSpec,
+    "spec",
+    measures,
+    packagings,
+    flags,
+  );
+  const residualQty = parseField(
+    item.quantity,
+    "quantity",
+    measures,
+    packagings,
+    flags,
+  );
+  const parts = [title, residualSpec, residualQty].filter(Boolean);
   const identity = cleanIdentity(parts.join(" "));
   const brandHint = extractBrandHint(item.storeName, identity);
   const objectClass = item.objectClass
@@ -303,11 +360,14 @@ function profileOf(item: ItemRecord): ConsumableProfile {
   return {
     ownerId: item.ownerId,
     categoryId: item.categoryId,
+    title,
     identity,
     residualSpec,
+    residualQty,
     measures: sortedMeasures,
     packaging: packagings.size === 1 ? [...packagings][0] : null,
     packagingConflict: packagings.size > 1,
+    refill: flags.refill,
     brandHint,
     genericOnly:
       !identity ||
@@ -323,11 +383,39 @@ function groupKey(p: ConsumableProfile) {
     p.categoryId,
     p.identity,
     p.residualSpec,
+    p.residualQty,
+    p.refill,
     p.brandHint,
   ]);
 }
 function sameMeasures(a: readonly string[], b: readonly string[]) {
   return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+// Allow additive/reductive title refinements on explicit reorders, but reject
+// token substitutions or unrelated title overwrites.
+function compatibleTitle(a: string, b: string) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const min = Math.min(a.length, b.length);
+  let prefix = 0;
+  while (prefix < min && a[prefix] === b[prefix]) prefix++;
+  let suffix = 0;
+  while (
+    suffix < min - prefix &&
+    a[a.length - 1 - suffix] === b[b.length - 1 - suffix]
+  )
+    suffix++;
+  const diffA = a.slice(prefix, a.length - suffix);
+  const diffB = b.slice(prefix, b.length - suffix);
+  if (diffA && diffB) return false;
+  const inserted = diffA || diffB;
+  const full = diffA ? a : b;
+  const left = prefix > 0 ? full[prefix - 1] : "";
+  const right = suffix > 0 ? full[full.length - suffix] : "";
+  if (asciiWord.test(left) && asciiWord.test(inserted[0])) return false;
+  if (asciiWord.test(right) && asciiWord.test(inserted[inserted.length - 1]))
+    return false;
+  return true;
 }
 
 export function consumableUsage(
@@ -404,18 +492,19 @@ export function consumableUsage(
 
   return active.map(({ row, from, profile }): UsageSource => {
     const matched = new Map<string, Sample>();
-    // A reorder can survive a renamed title, but not contradict concrete
-    // specifications. Check endpoints even when stock bridges the chain.
+    // A reorder can survive additive title refinements, but not contradict
+    // specifications, refill form, brand or substituted title terms.
     for (const s of explicitGroups.get(find(row.item.id)) ?? []) {
       const prior = s.profile;
       if (
         profile.packagingConflict ||
         prior.packagingConflict ||
+        profile.refill !== prior.refill ||
         profile.residualSpec !== prior.residualSpec ||
+        profile.residualQty !== prior.residualQty ||
         !sameMeasures(profile.measures, prior.measures) ||
-        (profile.brandHint &&
-          prior.brandHint &&
-          profile.brandHint !== prior.brandHint) ||
+        !compatibleTitle(profile.title, prior.title) ||
+        profile.brandHint !== prior.brandHint ||
         (profile.packaging &&
           prior.packaging &&
           profile.packaging !== prior.packaging)

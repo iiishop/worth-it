@@ -1153,7 +1153,7 @@ it("isolates an unrepresentable lock without discarding other usable sources", (
   });
 });
 
-it("checks residual specifications at both ends of a reorder chain through unopened stock", () => {
+it("checks residual specifications and title conflicts at both ends of a reorder chain through unopened stock", () => {
   const history = bottle("old", 0, {
     name: "A",
     skuSpec: "500 mL Alpha",
@@ -1174,11 +1174,20 @@ it("checks residual specifications at both ends of a reorder chain through unope
     return at(11, { items: [next, stock, history], opened: { stock: null } })
       .buckets.consumable;
   }
-  expect(replay("Renamed", "０.５ Ｌ  ＡＬＰＨＡ")).toMatchObject({
+  expect(replay("A 新版", "０.５ Ｌ  ＡＬＰＨＡ")).toMatchObject({
     rawMinor: 300,
     sources: [{ sampleIds: ["old"] }],
   });
-  expect(replay("Renamed", "0.5 L Beta")).toMatchObject({
+  expect(replay("A 新版", "0.5 L Beta")).toMatchObject({
+    rawMinor: 200,
+    sources: [{ sampleIds: [] }],
+  });
+  // Unrelated title overwrite or partial ASCII word match is rejected.
+  expect(replay("Renamed", "０.５ Ｌ  ＡＬＰＨＡ")).toMatchObject({
+    rawMinor: 200,
+    sources: [{ sampleIds: [] }],
+  });
+  expect(replay("Apple", "0.5 L Alpha")).toMatchObject({
     rawMinor: 200,
     sources: [{ sampleIds: [] }],
   });
@@ -1186,5 +1195,103 @@ it("checks residual specifications at both ends of a reorder chain through unope
   expect(replay("A Alpha", "0.5 L")).toMatchObject({
     rawMinor: 200,
     sources: [{ sampleIds: [] }],
+  });
+  // Reorder with measure-only title, ASCII prefix word boundary, opaque units, percents and refills.
+  const wash = bottle("w0", 0, {
+    name: "Wash 8.0 fl. oz 5% 补充装",
+    quantity: "1袋",
+    status: "finished",
+    finishedDate: d(9),
+    purchasePrice: 3000,
+  });
+  const washSame = bottle("w1", 10, {
+    name: "Pro Wash 8 fl oz 5.0% 替换装",
+    quantity: "2袋",
+    reorderedFrom: "w0",
+    purchasePrice: 6000,
+  });
+  const washPrefixMerge = bottle("w2", 10, {
+    name: "Prewash 8 fl oz 5% 补充装",
+    quantity: "1袋",
+    reorderedFrom: "w0",
+    purchasePrice: 6000,
+  });
+  const washEmptyTitle = bottle("w3", 10, {
+    name: "8 fl oz 5% 补充装",
+    quantity: "1袋",
+    reorderedFrom: "w0",
+    purchasePrice: 6000,
+  });
+  expect(at(10, { items: [wash, washSame] }).buckets.consumable).toMatchObject({
+    rawMinor: 300,
+    sources: [{ id: "w1", sampleIds: ["w0"] }],
+  });
+  expect(
+    at(10, { items: [wash, washPrefixMerge] }).buckets.consumable,
+  ).toMatchObject({
+    rawMinor: 200,
+    sources: [{ id: "w2", sampleIds: [] }],
+  });
+  expect(
+    at(10, { items: [wash, washEmptyTitle] }).buckets.consumable,
+  ).toMatchObject({
+    rawMinor: 200,
+    sources: [{ id: "w3", sampleIds: [] }],
+  });
+  // Zero-valued opaque unit and percentage are ignored as numeric measures.
+  const zeroCheck = bottle("z0", 0, {
+    name: "测试液 0 oz 0%",
+    status: "finished",
+    finishedDate: d(9),
+    purchasePrice: 3000,
+  });
+  const zeroNext = bottle("z1", 10, {
+    name: "测试液 8 oz 5%",
+    reorderedFrom: "z0",
+    purchasePrice: 6000,
+  });
+  expect(
+    at(10, { items: [zeroCheck, zeroNext] }).buckets.consumable,
+  ).toMatchObject({
+    rawMinor: 200,
+    sources: [{ id: "z1", sampleIds: [] }],
+  });
+  // Reverse refinement (removing a trailing annotation) keeps explicit reorder.
+  const annotated = bottle("an0", 0, {
+    name: "青禾清洁液 新版 500 mL",
+    status: "finished",
+    finishedDate: d(9),
+    purchasePrice: 3000,
+  });
+  const simplified = bottle("an1", 10, {
+    name: "青禾清洁液 0.5 L",
+    reorderedFrom: "an0",
+    purchasePrice: 6000,
+  });
+  expect(
+    at(10, { items: [annotated, simplified] }).buckets.consumable,
+  ).toMatchObject({
+    rawMinor: 300,
+    sources: [{ id: "an1", sampleIds: ["an0"] }],
+  });
+  // Qualitative quantity edits (non-count text) also block explicit reorder reuse.
+  const largeQty = bottle("q0", 0, {
+    name: "青禾清洁液",
+    quantity: "大瓶",
+    status: "finished",
+    finishedDate: d(9),
+    purchasePrice: 3000,
+  });
+  const smallQty = bottle("q1", 10, {
+    name: "青禾清洁液",
+    quantity: "小瓶",
+    reorderedFrom: "q0",
+    purchasePrice: 6000,
+  });
+  expect(
+    at(10, { items: [largeQty, smallQty] }).buckets.consumable,
+  ).toMatchObject({
+    rawMinor: 200,
+    sources: [{ id: "q1", sampleIds: [] }],
   });
 });

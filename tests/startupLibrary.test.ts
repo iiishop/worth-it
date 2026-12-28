@@ -278,3 +278,71 @@ it.each<[string, string, boolean]>([
     }
   },
 );
+
+it.each<[string, string, boolean]>([
+  ["500 mL", "新版 500 mL", true],
+  ["500 mL", "0.5 L", true],
+  ["500 mL", "1 L", false],
+  ["8 oz", "16 oz", false],
+  ["甲牌 500 mL", "乙牌 500 mL", false],
+  ["500 mL 原装", "500 mL 补充装", false],
+  ["500 mL", "500 mL 补充装", false],
+  ["500 mL 浓度 5%", "500 mL 浓度 20%", false],
+])(
+  "rechecks an edited reorder title after reopening: %s → %s",
+  async (oldSpec, newSpec, compatible) => {
+    const db = new Library(crypto.randomUUID());
+    try {
+      await db.initialize();
+      const original = await db.saveItem({
+        ...item,
+        name: "青禾清洁液 " + oldSpec,
+        itemKind: "consumable",
+        purchaseDate: "2024-02-01",
+        purchasePrice: 3000,
+        status: "finished",
+        finishedDate: "2024-02-10",
+      });
+      const [next, retry] = await Promise.all(
+        [1, 2].map(() =>
+          db.reorderConsumable(original.id, { purchasePrice: 6000 }),
+        ),
+      );
+      expect(next.id).toBe(retry.id);
+      await db.saveItem({ ...next, name: "青禾清洁液 " + newSpec });
+      db.close();
+      await db.open();
+      const snapshot = await readStartupSnapshot(db);
+      expect(snapshot.items).toHaveLength(2);
+      expect(snapshot.items.find((x) => x.id === next.id)).toMatchObject({
+        name: "青禾清洁液 " + newSpec,
+        reorderedFrom: original.id,
+      });
+      const bucket = startupSummary(
+        {
+          asOfDate: next.purchaseDate,
+          ownerScope: "all",
+          baseCurrency: snapshot.baseCurrency,
+        },
+        snapshot,
+      ).buckets.consumable;
+      expect(bucket).toMatchObject(
+        compatible
+          ? {
+              rawMinor: 300,
+              sources: [
+                { reason: "completed_cycles", sampleIds: [original.id] },
+              ],
+              gaps: [],
+            }
+          : {
+              rawMinor: 200,
+              sources: [{ reason: "estimated_30d", sampleIds: [] }],
+              gaps: [{ id: next.id, reason: "no_cycle" }],
+            },
+      );
+    } finally {
+      await db.delete();
+    }
+  },
+);
