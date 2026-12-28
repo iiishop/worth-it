@@ -36,11 +36,13 @@ export function StatsFilter({
   return (
     <Actions title="统计筛选" dismissLabel="取消" close={close}>
       <div className="filterMenu stack">
+        {!goods && <small>归属同时影响今日估算和历史账</small>}
         <OwnerChoice
           all
           value={f.owner}
           select={(owner) => set({ ...f, owner })}
         />
+        {!goods && <small>日期和标签只筛历史账</small>}
         {goods ? (
           <>
             <Choice

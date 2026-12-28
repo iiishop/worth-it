@@ -1,0 +1,114 @@
+.startup-card,
+.startup-sources {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.startup-card {
+  background: var(--card);
+  border-radius: 24px;
+  box-shadow: var(--shadow-card);
+  padding: 16px;
+}
+.startup-title,
+.startup-row,
+.startup-link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+:is(.startup-card, .startup-sources) small,
+:is(.startup-card, .startup-sources) p {
+  display: block;
+  color: var(--muted);
+  font-size: 0.875rem;
+  line-height: 1.55;
+}
+:is(.startup-card, .startup-sources) p {
+  margin-block: 10px;
+}
+.startup-total {
+  font-size: 2.25rem;
+  line-height: 1.23;
+  margin-block: 10px 16px;
+}
+.startup-value {
+  overflow-wrap: normal;
+  word-break: keep-all;
+}
+.startup-value[data-credit="true"] {
+  color: var(--info);
+}
+.startup-chart {
+  display: flex;
+  height: 5px;
+  overflow: hidden;
+  border-radius: 5px;
+  margin-bottom: 8px;
+}
+.startup-row,
+.startup-link {
+  width: 100%;
+  text-align: left;
+  min-height: 56px;
+  padding-block: 10px;
+  border-bottom: 1px solid var(--hairline);
+}
+.startup-row > span,
+.startup-action {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.startup-row > span:first-child {
+  flex-wrap: wrap;
+}
+.startup-row > span:last-child {
+  margin-left: auto;
+  text-align: right;
+}
+.startup-row i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.startup-card summary,
+.startup-action {
+  min-height: 48px;
+  color: var(--accent);
+  cursor: pointer;
+}
+.startup-card summary {
+  padding-block: 12px;
+}
+.startup-link {
+  flex-wrap: nowrap;
+}
+.startup-link > span {
+  flex: 1;
+  min-width: 0;
+}
+.startup-link svg {
+  flex: none;
+}
+.startup-link .startup-value {
+  display: block;
+  color: var(--accent);
+  margin-block: 4px;
+}
+.startup-link .startup-value[data-credit="true"] {
+  color: var(--info);
+}
+.startup-sources article > div {
+  padding-inline-start: 12px;
+}
+:is(.startup-row, .startup-link, .startup-action):active {
+  background: var(--raised);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.startup-row, .startup-link, .startup-action):active {
+    transform: translateY(2px) scale(0.982);
+  }
+}

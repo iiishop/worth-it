@@ -301,11 +301,24 @@ try {
     ["JPY 620", "JPY 20", "USD 2.00", "USD 2.00"].sort(),
   );
   await categories.getByRole("button", { pressed: true }).click();
-  await press("消耗品");
-  assert.deepEqual(await amounts(".sunrise .display"), ["JPY 310"]);
-  assert.deepEqual(await amounts(".sunrise .line"), ["JPY 150", "JPY 150"]);
-  await press("餐饮与日常");
-  assert.deepEqual(await amounts(".sunrise .line"), ["JPY 20", "USD 2.00"]);
+  // JPY 300 / 30 initial cycle + (JPY 300 + JPY 20) / two days.
+  assert.deepEqual(await amounts(".sunrise .display"), ["JPY 170"]);
+  const bucket = (name) =>
+    page.locator(".startup-row").filter({ hasText: name });
+  await bucket("消耗品").click();
+  const sources = page.locator(".startup-link");
+  assert.match(await sources.innerText(), /首次估算.*JPY 300 ÷ 30 天/);
+  assert.match(await sources.innerText(), /\+JPY 10/);
+  await press("返回总账");
+  await bucket("日常消费").click();
+  assert.deepEqual(await sources.locator(".startup-value").allTextContents(), [
+    "+JPY 150",
+    "+JPY 10",
+  ]);
+  await sources.filter({ hasText: "合成餐费" }).click();
+  assert.deepEqual(await amounts(".purchase-record h2"), ["USD 2.00"]);
+  await press("返回");
+  await press("返回总账");
   await press("2026-05-01");
   const period = ".living .histogram + div";
   assert.deepEqual(await amounts(period), ["JPY 600", "USD 2.00", "USD 2.00"]);

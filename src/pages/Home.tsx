@@ -1,3 +1,4 @@
+import { startupReader } from "./startup";
 import { suggestFinish } from "../graphics/materialImage";
 import { WalletPage, WalletRoute } from "./WalletPage";
 import { UnavailableBalance } from "../data/wallet";
@@ -28,6 +29,7 @@ import {
 } from "../services/nativeScreenshot";
 import {
   useCallback,
+  useMemo,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -262,7 +264,8 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   }
   const [restoredCount, setRestoredCount] = useState<number>();
   const prefs = usePreferences(stored?.settings);
-  const data = stored && { ...stored, settings: prefs.settings! };
+  const data = useMemo(() => stored && { ...stored, settings: prefs.settings! }, [stored, prefs.settings]);
+  const startup = useMemo(() => data && startupReader(data, dayShanghai), [data, dayShanghai]);
   const [tab, switchTo] = useState("物品"),
     [filter, update] = useState({
       category: "",
@@ -311,6 +314,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     restorePosition(anchors.current.get("grid-" + kind));
   }, [kind]);
   const [session, newSession] = useState(0);
+  const [sourceOwner, setSourceOwner] = useState<string>();
   const [id, select] = useState<string>(),
     [draft, show] = useState<Draft>(),
     drafts = useRef(new Map<DraftKey, Draft>());
@@ -595,6 +599,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     }
   }
   function open(id: string) {
+    setSourceOwner(undefined);
     select(id);
     report("");
     pulse("Medium");
@@ -989,6 +994,16 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       value={{
         data,
         today: dayShanghai,
+        startup: startup!,
+        routes: {
+          item: (id, scope) => {
+            open(id);
+            setSourceOwner(scope);
+          },
+          flow: openFlow,
+          pool: openPool,
+          charge: openWall,
+        },
         open: (id = "") => {
           pulse();
           openWall(id);
@@ -1378,7 +1393,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                 </AnimatePresence>
               )}
               {earnings && (
-                <div inert={wall !== undefined}>
+                <div inert={wall !== undefined} hidden={!!item || !!draft || !!flow || poolId !== undefined}>
                   <Today
                     active={!privacy.workspacePaused && wall === undefined}
                     close={() => showEarnings(false)}
@@ -1433,6 +1448,17 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                 <AnimatePresence>
                   {item && (
                     <Detail
+                      sourceOwner={sourceOwner}
+                      refund={(row, action) =>
+                        transact(
+                          async () => {
+                            if ("undo" in action)
+                              await library.undoItemRefund(row.id, action.undo);
+                            else await library.refundItem(row, action);
+                          },
+                          () => notify({ message: "undo" in action ? "已撤销退款" : "已记录退款" }),
+                        )
+                      }
                       materialEnabled={
                         !draft && data.settings.cardMaterialEnabled
                       }

@@ -1,3 +1,4 @@
+import { ItemPurchase, type RefundAction } from "./ItemPurchase";
 import {
   InfrequentTimeline,
   InfrequentPreview,
@@ -73,6 +74,8 @@ import {
 } from "./workflow";
 
 type Props = {
+  sourceOwner?: string;
+  refund: RefundAction;
   updateUsage: (
     before: ItemRecord,
     periods: ItemRecord["infrequentPeriods"],
@@ -108,6 +111,8 @@ function Comparison({ item, today }: { item: ItemRecord; today: string }) {
   );
 }
 export function Detail({
+  sourceOwner,
+  refund,
   materialEnabled = true,
   source,
   items,
@@ -388,6 +393,15 @@ export function Detail({
     if (await updateUsage(usageEdit?.base ?? item, periods))
       setUsageEdit(undefined);
   }
+  const purchaseRecord = (
+    <ItemPurchase
+      key={JSON.stringify([
+        item.id, item.createdAt, item.ownerId, item.purchasePrice, item.purchaseDate,
+        item.currency, item.baseCurrency, item.fxRateToBase, item.potBalanceId,
+      ])}
+      {...{ item, busy, refund, sourceOwner }}
+    />
+  );
   const candidate = quick?.candidate;
   const value = candidate
     ? { ...quick.base, currentPrice: candidate.value }
@@ -481,6 +495,7 @@ export function Detail({
             </small>
           )}
           <JournalDetail {...{ item, today, action, items, busy }} />
+          {purchaseRecord}
           {error && <em>{error}</em>}
         </>
       ) : (
@@ -507,6 +522,7 @@ export function Detail({
               )}
             </div>
           </div>
+          {purchaseRecord}
           <Labels item={item} />
           <dl className="costFacts">
             <dt>购入价</dt>

@@ -201,6 +201,8 @@ async function settlement() {
   await tap("统计");
   await tap("总账视角");
   await checkCash(page, "¥318.00");
+  const total = page.locator(".startup-total .sr-only");
+  assert.equal(await total.textContent(), "¥28.00");
   const living = page.locator(".living");
   await living.getByRole("button", { name: /周期扣费 · 94.34%/ }).click();
   await checkCash(page, "¥318.00", "¥300.00");
@@ -215,10 +217,12 @@ async function settlement() {
   await tap("#合租");
   await tap("应用");
   await checkCash(page, "¥300.00");
+  assert.equal(await total.textContent(), "¥28.00");
   await tap("统计筛选");
   await tap("送女朋友");
   await tap("应用");
   await checkCash(page, "¥0.00");
+  assert.equal(await total.count(), 0);
   await page.close();
   console.log("mixed cash, category, date, tag and owner passed");
 }
@@ -260,7 +264,10 @@ async function periods() {
   await tap("统计");
   await tap("总账视角");
   const summary = page.locator(".sunrise");
-  await summary.getByText(/2026-04-01 — 2026-04-08/).waitFor();
+  await page
+    .locator(".living")
+    .getByText(/2026-04-01 — 2026-04-08/)
+    .waitFor();
   await checkCash(page, "¥300.00");
   await tap("统计筛选");
   await tap("本年");
@@ -277,7 +284,10 @@ async function periods() {
   await page.clock.setFixedTime(new Date("2026-04-30T16:01:00Z"));
   await background(page);
   await reveal(page);
-  await summary.getByText(/2026-05-01 — 2026-05-01/).waitFor();
+  await page
+    .locator(".living")
+    .getByText(/2026-05-01 — 2026-05-01/)
+    .waitFor();
   await page
     .getByText(/已记五月/)
     .first()
@@ -299,7 +309,7 @@ async function periods() {
     "¥310.00",
   );
   await tap("统计");
-  await page.getByRole("button", { name: /用今天的成本算回本/ }).click();
+  await page.getByRole("button", { name: /用本人估算看今日回本/ }).click();
   await page
     .locator(".earnings-result")
     .getByText(/20\.00/)
