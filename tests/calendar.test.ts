@@ -16,7 +16,9 @@ import {
   nextPay,
   computeLiveEarnings,
   computeDailyBreakEven,
+  unwrapShifts,
 } from "../src/domain/cnCalendar";
+import { schedule } from "../src/pages/pay/plan";
 import { syncHolidays, readCalendar } from "../src/services/cnHolidaySync";
 import { Library } from "../src/data/library";
 it("distinguishes statutory holidays, make-up weekends and personal overrides", () => {
@@ -218,4 +220,179 @@ it("rolls the journal date and clock together at Shanghai midnight", () => {
     "2026-04-01",
     "00:00",
   ]);
+});
+
+it("keeps originating day attribution across overnight breaks and stays compatible with independent shifts", () => {
+  const cases: Array<{
+    pause: [string, string];
+    satParts: [number, number][];
+    monParts: [number, number][];
+  }> = [
+    {
+      pause: ["23:00", "23:30"],
+      satParts: [[0, 21600]],
+      monParts: [
+        [79200, 82800],
+        [84600, 86400],
+      ],
+    },
+    {
+      pause: ["23:30", "00:00"],
+      satParts: [[0, 21600]],
+      monParts: [[79200, 84600]],
+    },
+    {
+      pause: ["23:30", "00:30"],
+      satParts: [[1800, 21600]],
+      monParts: [[79200, 84600]],
+    },
+    {
+      pause: ["00:00", "00:30"],
+      satParts: [[1800, 21600]],
+      monParts: [[79200, 86400]],
+    },
+    {
+      pause: ["01:00", "01:30"],
+      satParts: [
+        [0, 3600],
+        [5400, 21600],
+      ],
+      monParts: [[79200, 86400]],
+    },
+  ];
+  for (const { pause, satParts, monParts } of cases) {
+    const night = schedule("22:00", "06:00", pause);
+    const sat = computeLiveEarnings(
+      { net: 840000, shifts: night },
+      {},
+      Date.parse("2026-04-11T03:00:00+08:00"),
+    );
+    expect(sat.parts).toEqual(satParts);
+    expect(sat.workParts).toEqual(satParts);
+    expect(sat.today).toBeGreaterThan(0);
+    const mon = computeLiveEarnings(
+      { net: 840000, shifts: night },
+      {},
+      Date.parse("2026-04-13T03:00:00+08:00"),
+    );
+    expect(mon.parts).toEqual(monParts);
+    expect(mon.today).toBe(0);
+  }
+  // Conserves residual fen over a full month with a midnight-starting break.
+  const midnightBreak = schedule("22:00", "06:00", ["00:00", "00:30"]);
+  const aprilSum = Array.from({ length: 30 }, (_, i) =>
+    computeLiveEarnings(
+      { net: 840001, shifts: midnightBreak },
+      {},
+      Date.parse("2026-04-01T23:59:59+08:00") + i * 86400000 + 1000 - 1,
+    ),
+  ).reduce((sum, d) => sum + d.dayLimit, 0);
+  expect(aprilSum).toBe(840001);
+
+  // Independent early + evening same-day shifts stay on the current workday.
+  const splitSameDay: [number, number][] = [
+    [0, 21600],
+    [79200, 84600],
+  ];
+  expect(
+    computeLiveEarnings(
+      { net: 840000, shifts: splitSameDay },
+      {},
+      Date.parse("2026-04-11T03:00:00+08:00"),
+    ).parts,
+  ).toEqual([]);
+  expect(
+    computeLiveEarnings(
+      { net: 840000, shifts: splitSameDay },
+      {},
+      Date.parse("2026-04-13T03:00:00+08:00"),
+    ).parts,
+  ).toEqual(splitSameDay);
+
+  // Independent daytime + overnight shift keeps daytime on current and tail on next day.
+  const dayPlusNight: [number, number][] = [
+    [32400, 43200],
+    [79200, 21600],
+  ];
+  expect(
+    computeLiveEarnings(
+      { net: 840000, shifts: dayPlusNight },
+      {},
+      Date.parse("2026-04-11T03:00:00+08:00"),
+    ).parts,
+  ).toEqual([[0, 21600]]);
+
+  // Shift ending at 00:00 does not spill into the following day.
+  const endsAtMidnight = schedule("16:00", "00:00", ["20:00", "20:30"]);
+  expect(
+    computeLiveEarnings(
+      { net: 840000, shifts: endsAtMidnight },
+      {},
+      Date.parse("2026-04-11T03:00:00+08:00"),
+    ).parts,
+  ).toEqual([]);
+
+  // Legacy unordered multi-segment profiles remain readable without losing saved hours.
+  const legacyUnordered: [number, number][] = [
+    [28800, 36000],
+    [50400, 64800],
+    [39600, 43200],
+  ];
+  expect(
+    computeLiveEarnings(
+      { net: 840000, shifts: legacyUnordered },
+      {},
+      Date.parse("2026-04-10T15:00:00+08:00"),
+    ).parts,
+  ).toEqual([
+    [28800, 36000],
+    [39600, 43200],
+    [50400, 64800],
+  ]);
+  expect(
+    computeLiveEarnings(
+      { net: 840000, shifts: legacyUnordered },
+      {},
+      Date.parse("2026-04-11T03:00:00+08:00"),
+    ).parts,
+  ).toEqual([]);
+  expect(
+    unwrapShifts([
+      [50000, 60000],
+      [30000, 40000],
+      [10000, 20000],
+    ]),
+  ).toEqual([
+    [50000, 60000],
+    [30000, 40000],
+    [10000, 20000],
+  ]);
+  expect(
+    unwrapShifts([
+      [50400, 64800],
+      [28800, 36000],
+      [79200, 7200],
+    ]),
+  ).toEqual([
+    [50400, 64800],
+    [28800, 36000],
+    [79200, 93600],
+  ]);
+
+  // Rejects post-midnight overlaps, double midnight wrap, and spans over 24h.
+  for (const invalid of [
+    [
+      [79200, 3600],
+      [1800, 5400],
+    ],
+    [
+      [79200, 3600],
+      [7200, 5400],
+    ],
+    [
+      [79200, 3600],
+      [5400, 82800],
+    ],
+  ] as [number, number][][])
+    expect(() => unwrapShifts(invalid)).toThrow();
 });

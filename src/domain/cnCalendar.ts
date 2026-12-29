@@ -120,10 +120,14 @@ interface Config {
   cutoff?: number;
   shifts: Shift[];
 }
-function segments(date: string, c: Calendar, shifts: Shift[]) {
-  const current = resolveDay(date, c),
-    previous = resolveDay(plusDays(date, -1), c);
-  const result: Shift[] = [];
+// Validate that shifts do not overlap on the 24-hour clock. When they form
+// one circular workday starting at shifts[0][0] (all UI schedules and ordered
+// multi-shifts), unwrap them onto a continuous [start0, start0 + 86400]
+// timeline so post-midnight resumes stay anchored to the originating day.
+// Legacy unordered multi-segment profiles fall back to per-segment intervals
+// so backups, upgrades and saved hours remain intact.
+export function unwrapShifts(shifts: Shift[]): Shift[] {
+  const flat: Shift[] = [];
   for (const [start, end] of shifts) {
     if (
       !Number.isInteger(start) ||
@@ -135,17 +139,71 @@ function segments(date: string, c: Calendar, shifts: Shift[]) {
       start === end
     )
       throw RangeError("无效班段");
-    if (current.work || current.paidLeave)
-      result.push([start, end < start ? 86400 : end]);
-    if (end < start && end && (previous.work || previous.paidLeave))
-      result.push([0, end]);
+    if (end < start) {
+      flat.push([start, 86400]);
+      if (end) flat.push([0, end]);
+    } else flat.push([start, end]);
+  }
+  flat.sort((a, b) => a[0] - b[0]);
+  if (flat.some(([s], i) => i && s < flat[i - 1][1]))
+    throw RangeError("班段重叠");
+  if (!shifts.length) return [];
+
+  const firstStart = shifts[0][0];
+  const circular: Shift[] = [];
+  let dayOffset = 0;
+  let prevEnd = 0;
+  let ordered = true;
+  for (let i = 0; i < shifts.length; i++) {
+    const [start, end] = shifts[i];
+    let s = start + dayOffset;
+    if (i > 0 && s < prevEnd) {
+      if (dayOffset) {
+        ordered = false;
+        break;
+      }
+      dayOffset = 86400;
+      s = start + dayOffset;
+    }
+    if (end < start) {
+      if (dayOffset) {
+        ordered = false;
+        break;
+      }
+      dayOffset = 86400;
+    }
+    const e = end + dayOffset;
+    if (e > firstStart + 86400) {
+      ordered = false;
+      break;
+    }
+    circular.push([s, e]);
+    prevEnd = e;
+  }
+  return ordered
+    ? circular
+    : shifts.map(([start, end]): Shift => [
+        start,
+        end < start ? end + 86400 : end,
+      ]);
+}
+// Keep the originating shift's attendance when splitting at midnight.
+// Both kinds accrue salary, but only worked intervals can trigger feedback.
+type PaidSegment = [start: number, end: number, worked: boolean];
+function segments(date: string, c: Calendar, unwrapped: Shift[]) {
+  const current = resolveDay(date, c),
+    previous = resolveDay(plusDays(date, -1), c);
+  const result: PaidSegment[] = [];
+  for (const [start, end] of unwrapped) {
+    if (start < 86400 && (current.work || current.paidLeave))
+      result.push([start, Math.min(end, 86400), current.work]);
+    if (end > 86400 && (previous.work || previous.paidLeave))
+      result.push([Math.max(start, 86400) - 86400, end - 86400, previous.work]);
   }
   result.sort((a, b) => a[0] - b[0]);
-  if (result.some(([s], i) => i && s < result[i - 1][1]))
-    throw RangeError("班段重叠");
   return result;
 }
-function duration(parts: Shift[], until = 86400) {
+function duration(parts: PaidSegment[], until = 86400) {
   return parts.reduce(
     (t, [s, e]) => t + Math.max(0, Math.min(until, e) - s),
     0,
@@ -154,6 +212,7 @@ function duration(parts: Shift[], until = 86400) {
 export function computeLiveEarnings(config: Config, c: Calendar, now: number) {
   if (!Number.isSafeInteger(config.net) || config.net < 0)
     throw RangeError("无效薪资");
+  const unwrapped = unwrapShifts(config.shifts);
   const date = shanghaiDate(now),
     midnight = Date.parse(date + "T00:00:00+08:00");
   const { start, end } = periodFor(date, config.cutoff);
@@ -161,19 +220,22 @@ export function computeLiveEarnings(config: Config, c: Calendar, now: number) {
     total = 0,
     known = true;
   for (let d = start; d < end; d = plusDays(d, 1)) {
-    const seconds = duration(segments(d, c, config.shifts));
+    const seconds = duration(segments(d, c, unwrapped));
     total += seconds;
     if (d < date) before += seconds;
     known &&= resolveDay(d, c).known;
   }
-  const parts = segments(date, c, config.shifts),
+  const parts = segments(date, c, unwrapped),
     elapsed = duration(parts, Math.floor((now - midnight) / 1000));
   const earned = (seconds: number) =>
     total ? Number((BigInt(seconds) * BigInt(config.net)) / BigInt(total)) : 0;
   return {
     date,
     midnight,
-    parts,
+    parts: parts.map(([s, e]): Shift => [s, e]),
+    workParts: parts
+      .filter(([, , worked]) => worked)
+      .map(([s, e]): Shift => [s, e]),
     net: config.net,
     total,
     known,

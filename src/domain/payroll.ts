@@ -6,29 +6,20 @@ import {
   periodFor,
   payDate,
   resolveDay,
+  unwrapShifts,
   type Calendar,
-  type Shift,
 } from "./cnCalendar";
 
 const anchor = z.int().min(1).max(31);
 const shifts = z
   .array(z.tuple([z.int().min(0).max(86399), z.int().min(0).max(86400)]))
   .refine((parts) => {
-    const intervals = parts
-      .flatMap(([s, e]): Shift[] =>
-        e < s
-          ? [
-              [s, 86400],
-              [0, e],
-            ]
-          : [[s, e]],
-      )
-      .filter(([s, e]) => s !== e)
-      .sort((a, b) => a[0] - b[0]);
-    return (
-      parts.every(([s, e]) => s !== e) &&
-      intervals.every(([s], i) => !i || s >= intervals[i - 1][1])
-    );
+    try {
+      unwrapShifts(parts);
+      return true;
+    } catch {
+      return false;
+    }
   });
 export const profileSchema = z.strictObject({
   potBalanceId: z.string().trim().min(1).optional(),

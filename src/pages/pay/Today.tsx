@@ -159,6 +159,26 @@ export function Today({
   const { data, today, routes, startup } = useContext(Finance)!;
   const { openConfig } = usePayroll();
   const [detail, show] = useState(false);
+  const [expanded, expand] = useState(() => {
+    try {
+      return localStorage.getItem("salary-share-days") === "1";
+    } catch {
+      return false;
+    }
+  });
+  function changeExpanded(value: boolean) {
+    pulse();
+    expand(value);
+    try {
+      localStorage.setItem("salary-share-days", value ? "1" : "0");
+    } catch {
+      /* Session only. */
+    }
+  }
+  function openEstimate() {
+    pulse();
+    show(true);
+  }
   const result = useMemo(() => {
     try {
       return {
@@ -187,9 +207,12 @@ export function Today({
             onConfigure={openConfig}
             onPeriod={openConfig}
             onWork={openConfig}
-            onCost={() => {
-              pulse();
-              show(true);
+            targets={{
+              summary: result.summary,
+              expanded,
+              onExpandedChange: changeExpanded,
+              onEstimate: openEstimate,
+              onAttendance: openConfig,
             }}
           />
         ) : (
@@ -202,7 +225,7 @@ export function Today({
               : "缺人民币汇率，暂不比较"}
           </small>
         )}
-        {result?.partial && (
+        {result?.partial && !result.schedule && (
           <small>
             {result.total === null
               ? "暂无估算依据"
@@ -212,13 +235,7 @@ export function Today({
         {result && result.summary.rawMinor < 0 && (
           <small>净抵减，不计作今日收入</small>
         )}
-        <button
-          className="payLine financeLink"
-          onClick={() => {
-            pulse();
-            show(true);
-          }}
-        >
+        <button className="payLine financeLink" onClick={openEstimate}>
           开机成本 · 本人今日估算
           <ChevronRight />
         </button>

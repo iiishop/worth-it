@@ -106,11 +106,31 @@ try {
     .waitFor();
   await tap("返回", "返回总账");
   assert.equal(await total(), "¥0.28");
-  await tap("用本人估算看今日回本", "开机成本 · 本人今日估算");
+  await tap("用本人估算看今日回本", "开始设置");
+  await page.getByLabel("税后到手", { exact: true }).fill("12000");
+  await tap("保存工资方案");
+  await page.getByText("工资方案已保存").waitFor();
+  await tap("返回");
+  const targets = page.locator(".salary-targets");
+  await targets.waitFor();
+  assert.match(await targets.innerText(), /本人今日估算 ¥0\.28/);
+  assert.equal(await targets.locator("progress").count(), 1);
+  await tap("分摊休息日 展开");
+  assert.match(await targets.innerText(), /¥0\.2846 × 30 ÷ 21 ≈ ¥0\.41/);
+  assert.equal(await targets.locator("progress").count(), 2);
+  await tap(
+    "分摊休息日 收起",
+    "分摊休息日 展开",
+    "返回",
+    "用本人估算看今日回本",
+  );
+  await targets.locator("progress").nth(1).waitFor();
+  await targets.getByRole("button", { name: /本人今日估算/ }).click();
   assert.equal(
     await page.locator(".payPage .startup-total .sr-only").textContent(),
     "¥0.28",
   );
+  await tap("返回", "开机成本 · 本人今日估算");
   await detail(page.locator(".payPage"));
   await button("记录退款").click({ timeout: 2000 });
   await tap("取消", "返回", "返回本人估算", "返回", "返回", "设置");

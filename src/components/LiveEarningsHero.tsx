@@ -8,6 +8,8 @@ import {
   type EarningsFrame,
   type EarningsSchedule,
 } from "./earningsClock";
+import { SalaryTargets, estimateNotes } from "./SalaryTargets";
+import type { StartupResult } from "../pages/startup";
 import "./liveEarnings.css";
 
 export interface LiveEarningsProps {
@@ -15,6 +17,13 @@ export interface LiveEarningsProps {
   /** Same basis as schedule.net, in CNY fen. null means incomplete pricing. */
   cost: number | null;
   active?: boolean;
+  targets?: {
+    summary: StartupResult;
+    expanded: boolean;
+    onExpandedChange: (expanded: boolean) => void;
+    onEstimate: () => void;
+    onAttendance: () => void;
+  };
   onConfigure: () => void;
   onPeriod?: () => void;
   onCost?: () => void;
@@ -114,11 +123,15 @@ function Amount({ fen, roll }: { fen: number; roll?: boolean }) {
 }
 
 export function BreakEvenProgress({
+  targets,
+  schedule,
   frame,
   flash,
 }: {
   frame: EarningsFrame;
   flash: boolean;
+  targets?: LiveEarningsProps["targets"];
+  schedule: EarningsSchedule;
 }) {
   const { cost, live, result, now, breakEvenTime: at } = frame;
   // The Shanghai date key resets the cost comparison on a new day.
@@ -132,35 +145,42 @@ export function BreakEvenProgress({
     );
     previousCost.current = cost;
   }, [cost]);
+  const reached = result.shortfall === 0;
+  const level = cost ? Math.max(0.1, 0.88 - (0.38 * live.today) / cost) : 0;
+  const horizon = !!live.parts.length && (
+    <div aria-hidden="true" className="earnings-land" data-covered={reached}>
+      <i className="earnings-sun" />
+      <div
+        className="earnings-sea"
+        style={{ transform: "translateY(" + 100 * level + "%)" }}
+      />
+      <div className="earnings-line">
+        {flash && (
+          <span className="earnings-flash">
+            <i />
+            <i />
+            <i />
+          </span>
+        )}
+      </div>
+    </div>
+  );
+  if (targets)
+    return (
+      <SalaryTargets
+        {...targets}
+        salary={{ frame, schedule }}
+        horizon={horizon}
+        recalculated={recalculated}
+        onConfigure={targets.onAttendance}
+      />
+    );
   if (live.missing) return <strong>核对排班</strong>;
   if (cost === null) return <strong>开机成本待补全</strong>;
   if (!cost) return <strong>今天无需回本</strong>;
-  const reached = result.shortfall === 0;
-  const level = Math.max(0.1, 0.88 - (0.38 * live.today) / cost);
   return (
     <div className="earnings-result">
-      {!!live.parts.length && (
-        <div
-          aria-hidden="true"
-          className="earnings-land"
-          data-covered={reached}
-        >
-          <i className="earnings-sun" />
-          <div
-            className="earnings-sea"
-            style={{ transform: "translateY(" + 100 * level + "%)" }}
-          />
-          <div className="earnings-line">
-            {flash && (
-              <span className="earnings-flash">
-                <i />
-                <i />
-                <i />
-              </span>
-            )}
-          </div>
-        </div>
-      )}
+      {horizon}
       <div className="earnings-pair">
         {reached ? (
           <strong className="earnings-covered">{at} 已覆盖今日成本</strong>
@@ -199,6 +219,7 @@ function Configured({
   schedule,
   cost,
   active = true,
+  targets,
   onConfigure,
   onPeriod,
   onCost,
@@ -208,17 +229,28 @@ function Configured({
     schedule,
     cost,
     active,
+    targets?.summary.query.asOfDate,
   );
   const { live, label, working, pay, hours, seconds } = frame;
   const quiet = useQuiet();
+  const partial = flash && targets && estimateNotes(targets.summary);
   const animate = continuous && !quiet;
-  const roll = animate && working && !live.paidLeave;
+  const roll = animate && working;
+  const progress = (
+    <BreakEvenProgress
+      key={live.date}
+      frame={frame}
+      schedule={schedule}
+      targets={targets}
+      flash={flash && animate}
+    />
+  );
   return (
     <section
       ref={ref}
       className="earnings"
       data-live={animate}
-      data-working={working && !live.paidLeave}
+      data-working={working}
     >
       <div className="earnings-pair">
         <span>今日此时已赚</span>
@@ -244,15 +276,16 @@ function Configured({
         aria-live="polite"
         aria-atomic="true"
       >
-        {flash ? frame.breakEvenTime + " 已覆盖今日成本" : ""}
+        {flash
+          ? frame.breakEvenTime +
+            (partial ? " 已覆盖估算部分" : " 已覆盖今日成本")
+          : ""}
       </span>
-      <Row open={live.missing ? onConfigure : onCost}>
-        <BreakEvenProgress
-          key={live.date}
-          frame={frame}
-          flash={flash && animate}
-        />
-      </Row>
+      {targets ? (
+        progress
+      ) : (
+        <Row open={live.missing ? onConfigure : onCost}>{progress}</Row>
+      )}
       <div className="earnings-work">
         {hours !== null && (
           <>
