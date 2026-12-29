@@ -1,5 +1,7 @@
 import { AccountPicker, usePayment } from "../../components/AccountPicker";
-import { useMemo, useState } from "react";
+import { Finance } from "./Today";
+import { library } from "../../data/library";
+import { useContext, useMemo, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import { Layer } from "../../components/Layer";
 import { Money } from "../../components/Parts";
@@ -34,6 +36,7 @@ export function PlanForm({
   initial,
   history,
   seed,
+  managed = false,
   save,
   close,
   busy,
@@ -44,11 +47,13 @@ export function PlanForm({
   initial?: Rule;
   history: Charge[];
   seed: string;
-  save: (r: Rule, from?: string) => void;
+  managed?: boolean;
+  save: (r: Rule, from?: string) => Promise<void>;
   close: () => void;
   busy: boolean;
   error: string;
 }) {
+  const finance = useContext(Finance);
   const [id] = useState(() => initial?.id ?? crypto.randomUUID());
   const [name, setName] = useState(initial?.name ?? seed);
   const [currency, setCurrency] = useState(
@@ -158,6 +163,10 @@ export function PlanForm({
   }
   const next = rule && nextPeriod(rule, today, history);
   const converted = rule && next && quote(data, rule, next);
+  const remindFrom =
+    next && remind > 0 && next.date > today
+      ? plusDays(next.date, -remind)
+      : undefined;
   const dates: string[] = [];
   if (rule)
     try {
@@ -193,10 +202,20 @@ export function PlanForm({
       <form
         className="payPage chargeForm"
         onChange={() => touch(true)}
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault();
           validate(true);
-          if (rule && !invalid) save(rule, changed ? from : undefined);
+          if (!rule || invalid || busy) return;
+          const view =
+            (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") ===
+            "view";
+          await save(rule, changed ? from : undefined);
+          // The menu reports write errors itself and resolves in both cases.
+          if (
+            view &&
+            (await library.charges.get(rule.id).catch(() => undefined))
+          )
+            finance?.open(rule.id);
         }}
       >
         <header>
@@ -240,14 +259,20 @@ export function PlanForm({
             </select>
           </label>
         </div>
-        <AccountPicker
-          currency={currency}
-          value={potBalanceId}
-          select={(id) => {
-            touch(true);
-            setSlot(id ?? null);
-          }}
-        />
+        <label>
+          本人承担（%）
+          <input
+            inputMode="decimal"
+            value={percent}
+            onChange={(e) => setPercent(e.target.value)}
+          />
+        </label>
+        {converted && (
+          <div className="planShare">
+            我付 <Money value={converted.mine} /> · 约{" "}
+            <Money value={converted.daily} daily />
+          </div>
+        )}
         {initial && datesForPrice.length > 0 && (
           <>
             <label>
@@ -331,9 +356,8 @@ export function PlanForm({
         </label>
         {dates.length > 0 && (
           <small>
-            {dates.join(" → ")}
-            <br />
-            短月取月末。
+            {dates.join(" → ")}{" "}
+            {unit !== "days" && unit !== "week" && "短月取月末。"}
           </small>
         )}
         {past > 0 && (
@@ -381,14 +405,6 @@ export function PlanForm({
           </fieldset>
         )}
         <label>
-          本人承担（%）
-          <input
-            inputMode="decimal"
-            value={percent}
-            onChange={(e) => setPercent(e.target.value)}
-          />
-        </label>
-        <label>
           归属
           <select
             disabled={!!initial}
@@ -434,6 +450,11 @@ export function PlanForm({
             ))}
           </select>
         </label>
+        {remindFrom && (
+          <small>
+            账本提醒 · {remindFrom <= today ? "今天" : remindFrom}起
+          </small>
+        )}
         <label className="payLine">
           到期自动记账
           <input
@@ -442,20 +463,23 @@ export function PlanForm({
             onChange={(e) => enable(e.target.checked)}
           />
         </label>
+        <AccountPicker
+          currency={currency}
+          value={potBalanceId}
+          select={(id) => {
+            touch(true);
+            setSlot(id ?? null);
+          }}
+        />
         <section className="paySection">
           {next && (
             <>
               {next.date} · {auto ? "自动记账" : "手动确认"}
-              <br />
-              {converted ? (
-                <>
-                  我付 <Money value={converted.mine} /> · 约{" "}
-                  <Money value={converted.daily} daily />
-                  <small>{converted.source}</small>
-                </>
-              ) : (
-                "缺汇率，届时需手动确认"
-              )}
+              {!converted
+                ? " · 缺汇率，届时需手动确认"
+                : currency !== data.settings.baseCurrency && (
+                    <small>{converted.source}</small>
+                  )}
             </>
           )}
           <small>
@@ -475,6 +499,11 @@ export function PlanForm({
         <button type="submit" className="primary" disabled={busy}>
           {busy ? "保存中…" : "保存计划"}
         </button>
+        {!managed && finance && (
+          <button type="submit" className="soft" value="view" disabled={busy}>
+            保存并查看计划
+          </button>
+        )}
       </form>
       {discard && (
         <Layer label="放弃更改" close={() => confirm(false)}>
