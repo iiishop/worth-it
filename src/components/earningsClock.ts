@@ -36,8 +36,17 @@ export function earningsAt(
   const seconds = Math.floor((now - midnight) / 1000);
   const active = ([s, e]: [number, number]) => s <= seconds && seconds < e;
   const working = live.workParts.some(active);
+  const isWorkPart = ([s, e]: [number, number]) =>
+    live.workParts.some(([ws, we]) => ws === s && we === e);
+  const prevPart = [...parts].reverse().find(([, e]) => e <= seconds);
+  const nextPart = parts.find(([s]) => s > seconds);
+  const inLeaveGap =
+    !!prevPart && !!nextPart && !isWorkPart(prevPart) && !isWorkPart(nextPart);
   const onLeave =
-    !working && (parts.some(active) || (!hasWork && live.paidLeave));
+    !working &&
+    (parts.some(active) ||
+      inLeaveGap ||
+      (!hasWork && (live.paidLeave || parts.length > 0)));
   const next = live.workParts.find(([s]) => s > seconds);
   const total = parts.reduce((sum, [s, e]) => sum + e - s, 0);
   const elapsed = parts.reduce(

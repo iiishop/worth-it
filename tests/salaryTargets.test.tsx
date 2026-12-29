@@ -546,16 +546,20 @@ function nightShift(
   time: string,
   calendar: EarningsSchedule["calendar"] = {},
   dailyCost = 10000,
+  pause?: [string, string],
+  net = 880000,
 ) {
   const plan: EarningsSchedule = {
-    net: 880000,
+    net,
     calendar: { years: { 2026: { off: [], work: [] } }, ...calendar },
-    shifts: shiftTimes("22:00", "06:00"),
+    shifts: shiftTimes("22:00", "06:00", pause),
   };
   const summary = startupSummary(
     { asOfDate: day, ownerScope: { ownerId: "self" }, baseCurrency: "CNY" },
     {
-      items: [2, 3, 4, 5].map((n) => item(n, dailyCost)),
+      items: [-1, 0].map((offset) =>
+        item(offset, dailyCost, { purchaseDate: plusDays(day, offset) }),
+      ),
       flows: [],
       postings: [],
       charges: [],
@@ -682,4 +686,102 @@ it("attributes a crossing at exactly 06:00 to the segment ending then", () => {
     expect(pulse).toHaveBeenCalledTimes(leave === day ? 1 : 0);
     flushSync(() => root.render(null));
   }
+});
+it("keeps overnight work and paid leave attribution after an in-shift midnight break", () => {
+  const prev = "2026-04-16";
+  const day = "2026-04-17";
+  const pause: [string, string] = ["01:00", "01:30"];
+
+  // Thu work + Fri paidLeave: post-break morning stays work, crosses at 02:22:30.
+  const workBreak = nightShift(
+    day,
+    "01:15:00",
+    { overrides: { [day]: "paidLeave" } },
+    10000,
+    pause,
+  );
+  expect(workBreak.label).toBe("休息中 · 01:30 继续");
+  flushSync(() => root.render(null));
+
+  const workMorning = nightShift(
+    day,
+    "03:00:00",
+    { overrides: { [day]: "paidLeave" } },
+    10000,
+    pause,
+  );
+  expect(workMorning.working).toBe(true);
+  expect(workMorning.label).toBe("工作中");
+  expect(workMorning.breakEvenTime).toBe("02:22:30");
+  expect(host.textContent).toContain("已覆盖于 02:22:30");
+  expect(bars()).toEqual([100]);
+  expect(host.querySelector("[aria-expanded]")).toBeNull();
+  flushSync(() => root.render(null));
+
+  // Reverse: Thu paidLeave + Fri work: post-break morning stays paidLeave with no pulse.
+  const leaveBreak = nightShift(
+    day,
+    "01:15:00",
+    { overrides: { [prev]: "paidLeave" } },
+    10000,
+    pause,
+  );
+  expect(leaveBreak.label).toBe("带薪休假");
+  flushSync(() => root.render(null));
+
+  nightShift(
+    day,
+    "02:22:29",
+    { overrides: { [prev]: "paidLeave" } },
+    10000,
+    pause,
+  );
+  flushSync(() => vi.advanceTimersByTime(1000));
+  expect(pulse).not.toHaveBeenCalled();
+  expect(host.querySelector("[role=status]")?.textContent).toBe("");
+  expect(host.querySelector(".earnings-meta")?.textContent).toContain(
+    "带薪休假",
+  );
+  expect(host.textContent).toContain("02:22:30（含带薪休假计薪）");
+  expect(bars()).toHaveLength(2);
+  flushSync(() => root.render(null));
+
+  // Real work crossing after the break celebrates once.
+  nightShift(
+    day,
+    "02:22:29",
+    { overrides: { [day]: "paidLeave" } },
+    10000,
+    pause,
+  );
+  flushSync(() => vi.advanceTimersByTime(1000));
+  expect(pulse).toHaveBeenCalledTimes(1);
+  expect(host.querySelector("[role=status]")?.textContent).toBe(
+    "02:22:30 已覆盖今日成本",
+  );
+});
+it("keeps Saturday earnings and daily target after midnight-boundary breaks and preserves paid-leave rest", () => {
+  for (const pause of [
+    ["00:00", "00:30"],
+    ["23:30", "00:30"],
+    ["23:30", "00:00"],
+  ] as [string, string][]) {
+    const frame = nightShift("2026-04-11", "03:00:00", {}, 10000, pause);
+    expect(frame.working).toBe(true);
+    expect(frame.label).toBe("工作中");
+    expect(frame.live.today).toBeGreaterThan(10000);
+    expect(bars()).toEqual([100]);
+    expect(host.querySelector("[aria-expanded]")).toBeNull();
+    flushSync(() => root.render(null));
+  }
+  const satLeaveBreak = nightShift(
+    "2026-04-11",
+    "01:15:00",
+    { overrides: { "2026-04-10": "paidLeave" } },
+    10000,
+    ["01:00", "01:30"],
+  );
+  expect(satLeaveBreak.label).toBe("带薪休假");
+  expect(host.textContent).toContain("带薪休假，今天不计回本");
+  expect(bars()).toEqual([]);
 });

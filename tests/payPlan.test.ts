@@ -189,3 +189,36 @@ it("retains the Beijing limit only while using that source", () => {
     1000000,
   );
 });
+it("validates overnight break schedules and rejects wrapped overlaps in profileSchema", () => {
+  for (const pause of [
+    ["23:30", "00:00"],
+    ["23:30", "00:30"],
+    ["00:00", "00:30"],
+    ["01:00", "01:30"],
+  ] as [string, string][]) {
+    const parsed = profileSchema.parse({
+      ...basic,
+      shifts: schedule("22:00", "06:00", pause),
+    });
+    expect(parsed.shifts).toHaveLength(2);
+  }
+  expect(() =>
+    profileSchema.parse({
+      ...basic,
+      shifts: [
+        [79200, 3600],
+        [5400, 82800],
+      ],
+    }),
+  ).toThrow();
+  expect(() =>
+    profileSchema.parse({
+      ...basic,
+      shifts: [
+        [50000, 60000],
+        [30000, 40000],
+        [10000, 20000],
+      ],
+    }),
+  ).toThrow();
+});
