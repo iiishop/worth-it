@@ -32,6 +32,12 @@ export function entryInfo(row: Entry) {
     original: row.purchasePrice,
   };
 }
+function inScope(row: Entry, filter: { owner: string; tag: string }) {
+  return (
+    (!filter.owner || row.ownerId === filter.owner) &&
+    (!filter.tag || row.tags.includes(filter.tag))
+  );
+}
 export function ledgerMonth(
   items: ItemRecord[],
   flows: CashFlowRecord[],
@@ -40,10 +46,7 @@ export function ledgerMonth(
   filter: { owner: string; tag: string },
 ) {
   const within = (row: Entry, date: string) =>
-    date.startsWith(month + "-") &&
-    date <= today &&
-    (!filter.owner || row.ownerId === filter.owner) &&
-    (!filter.tag || row.tags.includes(filter.tag));
+    date.startsWith(month + "-") && date <= today && inScope(row, filter);
   const purchases = items
     .filter((i) => within(i, i.purchaseDate))
     .sort(
@@ -77,5 +80,24 @@ export function ledgerMonth(
         rows: [...flows, ...items],
       };
     }),
+  };
+}
+
+export function todaySpending(
+  items: ItemRecord[],
+  flows: CashFlowRecord[],
+  today: string,
+  filter: { owner: string; tag: string },
+) {
+  const purchases = items.filter(
+    (i) =>
+      i.purchaseDate === today && i.purchasePrice > 0 && inScope(i, filter),
+  );
+  const charges = flows.filter(
+    (f) => f.date === today && f.direction === "living" && inScope(f, filter),
+  );
+  return {
+    rows: [...charges, ...purchases],
+    amount: cashFlowSummary(purchases, charges, today, today).livingCents,
   };
 }
