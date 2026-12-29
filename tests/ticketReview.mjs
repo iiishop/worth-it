@@ -241,6 +241,201 @@ async function restoreAfterPause(paused) {
   await page.close();
 }
 
+async function restoreAutoPostEligibility() {
+  for (const rateDay of [undefined, "2026-04-10", "2026-04-09"]) {
+    const { page, tap, field, button } = await start(412, 915);
+    await tap("记房租");
+    await page.locator(".chargeForm .amountPair select").selectOption("USD");
+    await field("原币金额").fill("1200");
+    await field("首扣日").fill("2026-04-09");
+    await field("到期自动记账").check();
+    await tap("保存计划");
+    await tap("跳过 2026-04-09");
+    await tap("确认跳过");
+    await button("恢复 2026-04-09").waitFor();
+    await page.clock.setFixedTime(new Date("2026-04-10T03:00:00Z"));
+    if (rateDay) {
+      await page.evaluate(async (date) => {
+        const db = await new Promise((resolve) => {
+          const req = indexedDB.open("WorthIt");
+          req.onsuccess = () => resolve(req.result);
+        });
+        const tx = db.transaction("fxCache", "readwrite");
+        tx.objectStore("fxCache").put({
+          currency: "USD",
+          baseCurrency: "CNY",
+          date,
+          checkedOn: "2026-04-10",
+          rateToBase: "7",
+        });
+        await new Promise((resolve, reject) => {
+          tx.oncomplete = resolve;
+          tx.onabort = reject;
+        });
+        db.close();
+      }, rateDay);
+    }
+    const reopen = async () => {
+      await page.reload();
+      await reveal(page);
+      await tap("设置");
+      await tap("周期扣费");
+    };
+    await reopen();
+    await tap("恢复 2026-04-09");
+    const dialog = page.getByRole("dialog", { name: "确认操作" });
+    await dialog.waitFor();
+    const message = await dialog.innerText();
+    const eligible = rateDay === "2026-04-09";
+    if (eligible) {
+      assert.match(message, /恢复后将按计划自动记账/);
+    } else {
+      assert.doesNotMatch(message, /恢复后将按计划自动记账/);
+      assert.match(message, /缺少该日及之前汇率.*暂不自动记账/);
+    }
+    await tap("确认恢复");
+    await dialog.waitFor({ state: "detached" });
+    await page
+      .locator('[aria-label="恢复 2026-04-09"]')
+      .waitFor({ state: "detached" });
+    await reopen();
+    const counts = await page.evaluate(async () => {
+      const db = await new Promise((resolve) => {
+        const req = indexedDB.open("WorthIt");
+        req.onsuccess = () => resolve(req.result);
+      });
+      const tables = ["cashFlows", "postings", "charges"];
+      const tx = db.transaction(tables);
+      const [flows, posts, rules] = tables.map((t) =>
+        tx.objectStore(t).getAll(),
+      );
+      await new Promise((resolve) => (tx.oncomplete = resolve));
+      db.close();
+      return [flows.result.length, posts.result.length, rules.result[0].skip];
+    });
+    assert.deepEqual(counts, eligible ? [1, 1, []] : [0, 0, []]);
+    if (!eligible) {
+      assert(await button("记这一期").isDisabled());
+      await page.locator(".tear input").fill("7");
+      await button("记这一期").evaluate((el) => {
+        el.click();
+        el.click();
+      });
+      await button("撤销入账").waitFor();
+      await reopen();
+      const afterManual = await page.evaluate(async () => {
+        const db = await new Promise((resolve) => {
+          const req = indexedDB.open("WorthIt");
+          req.onsuccess = () => resolve(req.result);
+        });
+        const tx = db.transaction(["cashFlows", "postings"]);
+        const flows = tx.objectStore("cashFlows").getAll();
+        const posts = tx.objectStore("postings").getAll();
+        await new Promise((resolve) => (tx.oncomplete = resolve));
+        db.close();
+        return [
+          flows.result.length,
+          posts.result.length,
+          posts.result[0].amount,
+        ];
+      });
+      assert.deepEqual(afterManual, [1, 1, 840000]);
+    }
+    await page.close();
+  }
+
+  // Insufficient debit balance: restore dialog warns instead of promising auto-post.
+  {
+    const { page, tap, field, button } = await start(412, 915);
+    await page.evaluate(async () => {
+      const db = await new Promise((resolve) => {
+        const req = indexedDB.open("WorthIt");
+        req.onsuccess = () => resolve(req.result);
+      });
+      const tx = db.transaction(
+        ["accounts", "pots", "potBalances"],
+        "readwrite",
+      );
+      tx.objectStore("accounts").add({
+        id: "low-card",
+        name: "储蓄卡",
+        type: "debit",
+        last4: "2026",
+        themeToken: "metal",
+        order: 0,
+        archived: false,
+        isDefault: true,
+      });
+      tx.objectStore("pots").add({
+        id: "low-pot",
+        accountId: "low-card",
+        isPrimary: true,
+        order: 0,
+        name: "日常",
+        interestMode: "none",
+        defaultApyBps: 0,
+      });
+      tx.objectStore("potBalances").add({
+        id: "low-slot",
+        potId: "low-pot",
+        currency: "CNY",
+        balanceCents: 8000,
+        updatedAt: 1,
+      });
+      await new Promise((resolve, reject) => {
+        tx.oncomplete = resolve;
+        tx.onabort = reject;
+      });
+      db.close();
+    });
+    const reopen = async () => {
+      await page.reload();
+      await reveal(page);
+      await tap("设置");
+      await tap("周期扣费");
+    };
+    await reopen();
+    await tap("记房租");
+    await field("原币金额").fill("1200");
+    await field("首扣日").fill("2026-04-09");
+    await field("到期自动记账").check();
+    await tap("保存计划");
+    await tap("跳过 2026-04-09");
+    await tap("确认跳过");
+    await button("恢复 2026-04-09").waitFor();
+    await page.clock.setFixedTime(new Date("2026-04-10T03:00:00Z"));
+    await reopen();
+    await tap("恢复 2026-04-09");
+    const dialog = page.getByRole("dialog", { name: "确认操作" });
+    await dialog.waitFor();
+    const message = await dialog.innerText();
+    assert.doesNotMatch(message, /恢复后将按计划自动记账/);
+    assert.match(message, /付款账户余额不足或不可用.*暂不自动记账/);
+    await tap("确认恢复");
+    await dialog.waitFor({ state: "detached" });
+    await page
+      .locator('[aria-label="恢复 2026-04-09"]')
+      .waitFor({ state: "detached" });
+    await reopen();
+    const counts = await page.evaluate(async () => {
+      const db = await new Promise((resolve) => {
+        const req = indexedDB.open("WorthIt");
+        req.onsuccess = () => resolve(req.result);
+      });
+      const tables = ["cashFlows", "postings", "charges"];
+      const tx = db.transaction(tables);
+      const [flows, posts, rules] = tables.map((t) =>
+        tx.objectStore(t).getAll(),
+      );
+      await new Promise((resolve) => (tx.oncomplete = resolve));
+      db.close();
+      return [flows.result.length, posts.result.length, rules.result[0].skip];
+    });
+    assert.deepEqual(counts, [0, 0, []]);
+    await page.close();
+  }
+}
+
 async function pricePreview() {
   const { page, field, tap } = await start(412, 892);
   await tap("记房租");
@@ -704,6 +899,7 @@ try {
     await saveAndView();
     await restoreAfterPause(true);
     await restoreAfterPause(false);
+    await restoreAutoPostEligibility();
     await cycleDates();
     await keepPlan();
     await settlement();

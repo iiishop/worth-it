@@ -288,3 +288,90 @@ export function saveWithHistory(
     },
   );
 }
+
+export type RestoreOutcome =
+  | "paused"
+  | "unscheduled"
+  | "upcoming"
+  | "manual"
+  | "needs_fx"
+  | "needs_balance"
+  | "conflict"
+  | "auto_post";
+
+// Evaluate the exact restored period through the posting engine and wallet
+// rules so the confirmation copy never promises an automatic charge that
+// scanDue/settleDue will leave pending.
+export function previewRestore(
+  data: Snapshot,
+  rule: Rule,
+  date: string,
+  today: string,
+): RestoreOutcome {
+  if (
+    rule.pauses?.some(
+      ({ from, until }) => from <= date && (!until || date < until),
+    ) ||
+    (!rule.pauses?.length && !rule.active)
+  )
+    return "paused";
+  const restored: Rule = {
+    ...rule,
+    skip: rule.skip.filter((d) => d !== date),
+  };
+  if (
+    !chargeSchema.safeParse(restored).success ||
+    currentDue(restored, date) !== date
+  )
+    return "unscheduled";
+  if (date > today) return "upcoming";
+
+  const key = periodKey("charge", restored.id, date);
+  const postings = data.postings.filter(
+    (p) => !(p.periodKey === key && p.kind === "charge" && p.skipped),
+  );
+  const charges = data.charges.some((c) => c.id === restored.id)
+    ? data.charges.map((c) => (c.id === restored.id ? restored : c))
+    : [...data.charges, restored];
+  const ledger = pairLedger(postings, data.flows, charges);
+  if (ledger.conflicts.has(key) || ledger.seen.has(key)) return "conflict";
+
+  const result = trialDue(
+    today,
+    data.settings.baseCurrency,
+    data.cache,
+    charges,
+    [],
+    ledger,
+  );
+  if (!restored.autoPost) return "manual";
+
+  const row = result.rows.find((r) => r.periodKey === key);
+  const flow = result.flows.find((f) => f.periodKey === key);
+  if (!row || !flow) return "needs_fx";
+
+  if (flow.potBalanceId && data.slots !== undefined) {
+    const remaining = new Map(data.slots.map((s) => [s.id, s.balanceCents]));
+    const slots = new Map(data.slots.map((s) => [s.id, s]));
+    for (const f of result.flows) {
+      if (!f.potBalanceId) {
+        if (f.periodKey === key) return "auto_post";
+        continue;
+      }
+      const slot = slots.get(f.potBalanceId);
+      const before = remaining.get(f.potBalanceId);
+      const debit =
+        f.direction === "living" ? share(f.amountCents, f.shareBps) : 0;
+      const after = before !== undefined ? before - debit : NaN;
+      const ok =
+        !!slot &&
+        slot.currency === f.currency &&
+        (debit === 0 ||
+          (Number.isSafeInteger(after) &&
+            (slot.account.type === "credit" || after >= 0)));
+      if (f.periodKey === key) return ok ? "auto_post" : "needs_balance";
+      if (ok && debit > 0) remaining.set(f.potBalanceId, after);
+    }
+  }
+  return "auto_post";
+}

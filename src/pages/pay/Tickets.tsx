@@ -19,7 +19,7 @@ import { Layer } from "../../components/Layer";
 import { Money } from "../../components/Parts";
 import { pulse } from "../../services/haptics";
 
-import { changeRenewal, currentDue } from "../../domain/recurring";
+import { changeRenewal } from "../../domain/recurring";
 import { daysBetween, plusDays } from "../../domain/civil";
 import { library } from "../../data/library";
 import { cancelChargeShare, reverseCharge } from "../../data/posting";
@@ -28,6 +28,7 @@ import { PlanForm } from "./PlanForm";
 import {
   plans,
   nextPeriod,
+  previewRestore,
   quote,
   writePlan,
   saveWithHistory,
@@ -220,31 +221,69 @@ export function Tickets({
       await writePlan(restored, rule, today, date);
       top.current?.scrollTo(0, 0);
     };
-    if (
-      rule.pauses?.some(
-        ({ from, until }) => from <= date && (!until || date < until),
-      )
-    )
-      confirmAction(
-        "确认恢复",
-        rule.name +
-          " · " +
-          date +
-          " 在暂停期间，恢复只移除跳过标记，不补记、不分摊。",
-        restore,
-      );
-    else if (
-      date <= today &&
-      rule.autoPost &&
-      rule.active &&
-      currentDue(restored, date) === date
-    )
-      confirmAction(
-        "确认恢复",
-        rule.name + " · " + date + " 已到期，恢复后将按计划自动记账。",
-        restore,
-      );
-    else void run(restore, true);
+    switch (previewRestore(data, rule, date, today)) {
+      case "paused":
+        confirmAction(
+          "确认恢复",
+          rule.name +
+            " · " +
+            date +
+            " 在暂停期间，恢复只移除跳过标记，不补记、不分摊。",
+          restore,
+        );
+        break;
+      case "unscheduled":
+        confirmAction(
+          "确认恢复",
+          rule.name +
+            " · " +
+            date +
+            " 已不在当前扣费周期内，恢复只移除跳过标记，不补记、不分摊。",
+          restore,
+        );
+        break;
+      case "auto_post":
+        confirmAction(
+          "确认恢复",
+          rule.name + " · " + date + " 已到期，恢复后将按计划自动记账。",
+          restore,
+        );
+        break;
+      case "needs_fx":
+        confirmAction(
+          "确认恢复",
+          rule.name +
+            " · " +
+            date +
+            " 已到期，缺少该日及之前汇率，恢复后暂不自动记账，需补汇率后手动确认。",
+          restore,
+        );
+        break;
+      case "needs_balance":
+        confirmAction(
+          "确认恢复",
+          rule.name +
+            " · " +
+            date +
+            " 已到期，付款账户余额不足或不可用，恢复后暂不自动记账，请核对账户后手动确认。",
+          restore,
+        );
+        break;
+      case "conflict":
+        confirmAction(
+          "确认恢复",
+          rule.name +
+            " · " +
+            date +
+            " 已有待核对账务记录，恢复后暂不自动记账，请先核对流水。",
+          restore,
+        );
+        break;
+      case "manual":
+      case "upcoming":
+        void run(restore, true);
+        break;
+    }
   }
   function restoreRow(rule: Rule, date: string) {
     return (

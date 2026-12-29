@@ -7,6 +7,7 @@ import { automaticId } from "../src/domain/settlement";
 import { periodKey } from "../src/domain/recurring";
 import {
   nextPeriod,
+  previewRestore,
   backfillRule,
   saveWithHistory,
   reprice,
@@ -15,6 +16,8 @@ import {
   recordOne,
   type Rule,
 } from "../src/pages/pay/tickets";
+import { paymentSlots } from "../src/components/AccountPicker";
+import type { Snapshot } from "../src/pages/Home";
 const today = shanghaiDate(Date.now());
 const plan: Rule = {
   id: "r",
@@ -121,4 +124,172 @@ it("posts just selected past dates, keeping monthly anchors and subsequent scans
       .filter((p) => p.date < today)
       .map((r) => r.date),
   ).toEqual(selected);
+});
+
+async function snapshot(): Promise<Snapshot> {
+  return {
+    holdings: [],
+    cache: await library.fxCache.toArray(),
+    charges: await library.charges.toArray(),
+    postings: await library.postings
+      .filter((p) => p.kind === "charge")
+      .toArray(),
+    flows: await library.cashFlows.toArray(),
+    items: [],
+    owners: await library.listOwners(),
+    categories: await library.categories.toArray(),
+    settings: await library.preferences(),
+    slots: paymentSlots(
+      await library.accounts.toArray(),
+      await library.pots.toArray(),
+      await library.potBalances.toArray(),
+    ),
+  };
+}
+
+it("matches previewRestore outcomes with actual scanDue settlement across FX, pause, wallet and manual rules", async () => {
+  await library.initialize();
+  const due = "2026-04-09";
+  const scanDay = "2026-04-10";
+  const usdRule: Rule = {
+    ...plan,
+    id: "usd-auto",
+    name: "房租",
+    firstDue: due,
+    autoPost: true,
+    currency: "USD",
+    amountMinor: 120000,
+    shareBps: 10000,
+    skip: [due],
+  };
+  await library.charges.put(usdRule);
+
+  // 1. No FX quote at all -> needs_fx, and scanDue posts nothing after restore.
+  expect(previewRestore(await snapshot(), usdRule, due, scanDay)).toBe(
+    "needs_fx",
+  );
+
+  // 2. FX quote dated AFTER due date (2026-04-10 > 2026-04-09) -> still needs_fx.
+  await library.fxCache.put({
+    currency: "USD",
+    baseCurrency: "CNY",
+    date: "2026-04-10",
+    checkedOn: "2026-04-10",
+    rateToBase: "7",
+  });
+  expect(previewRestore(await snapshot(), usdRule, due, scanDay)).toBe(
+    "needs_fx",
+  );
+  await library.charges.put({ ...usdRule, skip: [] });
+  expect((await scanDue(library, scanDay)).chargeKeys).toEqual([]);
+  expect(await library.cashFlows.count()).toBe(0);
+
+  // 3. FX quote on/before due date (2026-04-09) -> auto_post, and scanDue posts 1.
+  await library.charges.put(usdRule);
+  await library.fxCache.put({
+    currency: "USD",
+    baseCurrency: "CNY",
+    date: "2026-04-09",
+    checkedOn: "2026-04-10",
+    rateToBase: "7",
+  });
+  expect(previewRestore(await snapshot(), usdRule, due, scanDay)).toBe(
+    "auto_post",
+  );
+  await library.charges.put({ ...usdRule, skip: [] });
+  expect((await scanDue(library, scanDay)).chargeKeys).toEqual([
+    periodKey("charge", usdRule.id, due),
+  ]);
+  expect(await library.cashFlows.count()).toBe(1);
+
+  // 4. Period inside pause interval -> paused, even when FX exists.
+  const pausedRule: Rule = {
+    ...usdRule,
+    id: "paused-overlap",
+    pauses: [{ from: "2026-04-08", until: "2026-04-10" }],
+  };
+  await library.charges.put(pausedRule);
+  expect(previewRestore(await snapshot(), pausedRule, due, scanDay)).toBe(
+    "paused",
+  );
+  await library.charges.put({ ...pausedRule, skip: [] });
+  expect((await scanDue(library, scanDay)).chargeKeys).toEqual([]);
+
+  // 5. Plan paused AFTER due date -> due date is outside pause, WILL auto-post!
+  const pausedLater: Rule = {
+    ...usdRule,
+    id: "paused-after",
+    active: false,
+    pauses: [{ from: "2026-04-10" }],
+  };
+  await library.charges.put(pausedLater);
+  expect(previewRestore(await snapshot(), pausedLater, due, scanDay)).toBe(
+    "auto_post",
+  );
+  await library.charges.put({ ...pausedLater, skip: [] });
+  expect((await scanDue(library, scanDay)).chargeKeys).toEqual([
+    periodKey("charge", pausedLater.id, due),
+  ]);
+
+  // 6. Debit wallet balance insufficient -> needs_balance, and scanDue declines.
+  await library.accounts.add({
+    id: "debit-card",
+    name: "储蓄卡",
+    type: "debit",
+    last4: "0001",
+    themeToken: "metal",
+    order: 0,
+    archived: false,
+    isDefault: true,
+  });
+  await library.pots.add({
+    id: "debit-pot",
+    accountId: "debit-card",
+    isPrimary: true,
+    order: 0,
+    name: "日常",
+    interestMode: "none",
+    defaultApyBps: 0,
+  });
+  await library.potBalances.add({
+    id: "cny-low",
+    potId: "debit-pot",
+    currency: "CNY",
+    balanceCents: 8000,
+    updatedAt: 1,
+  });
+  const lowBalanceRule: Rule = {
+    ...usdRule,
+    id: "cny-auto-low",
+    currency: "CNY",
+    amountMinor: 120000,
+    potBalanceId: "cny-low",
+  };
+  await library.charges.put(lowBalanceRule);
+  expect(previewRestore(await snapshot(), lowBalanceRule, due, scanDay)).toBe(
+    "needs_balance",
+  );
+  await library.charges.put({ ...lowBalanceRule, skip: [] });
+  expect((await scanDue(library, scanDay)).chargeKeys).toEqual([]);
+
+  // 7. Manual plan & future period -> manual / upcoming.
+  const manualRule: Rule = {
+    ...usdRule,
+    id: "manual-due",
+    autoPost: false,
+  };
+  await library.charges.put(manualRule);
+  expect(previewRestore(await snapshot(), manualRule, due, scanDay)).toBe(
+    "manual",
+  );
+  const futureRule: Rule = {
+    ...usdRule,
+    id: "future-auto",
+    firstDue: "2026-04-15",
+    skip: ["2026-04-15"],
+  };
+  await library.charges.put(futureRule);
+  expect(
+    previewRestore(await snapshot(), futureRule, "2026-04-15", scanDay),
+  ).toBe("upcoming");
 });
