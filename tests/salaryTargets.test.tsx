@@ -10,6 +10,7 @@ import {
 } from "../src/components/earningsClock";
 import { startupSummary } from "../src/domain/startupSummary";
 import { LiveEarningsHero } from "../src/components/LiveEarningsHero";
+import { schedule as shiftTimes } from "../src/pages/pay/plan";
 import { Display } from "../src/components/Parts";
 import { pulse } from "../src/services/haptics";
 import { salaryEstimate } from "../src/pages/pay/Today";
@@ -538,4 +539,91 @@ it("uses the same salary conversion for both lines and drops unavailable FX", ()
   draw({ ...data, cache: [] });
   expect(host.textContent).toContain("缺人民币汇率");
   expect(bars()).toEqual([]);
+});
+
+function nightShift(
+  day: string,
+  time: string,
+  calendar: EarningsSchedule["calendar"] = {},
+) {
+  const plan: EarningsSchedule = {
+    net: 880000,
+    calendar: { years: { 2026: { off: [], work: [] } }, ...calendar },
+    shifts: shiftTimes("22:00", "06:00"),
+  };
+  const summary = startupSummary(
+    { asOfDate: day, ownerScope: { ownerId: "self" }, baseCurrency: "CNY" },
+    {
+      items: [2, 3, 4, 5].map((n) => item(n, 10000)),
+      flows: [],
+      postings: [],
+      charges: [],
+    },
+  );
+  const targets = {
+    summary,
+    expanded: true,
+    onEstimate: vi.fn(),
+    onAttendance: vi.fn(),
+    onExpandedChange: vi.fn(),
+  };
+  const now = Date.parse(day + "T" + time + "+08:00");
+  vi.useFakeTimers();
+  vi.setSystemTime(now);
+  flushSync(() =>
+    root.render(
+      <LiveEarningsHero
+        schedule={plan}
+        cost={summary.displayMinor}
+        targets={targets}
+        onConfigure={vi.fn()}
+      />,
+    ),
+  );
+  return earningsAt(plan, summary.displayMinor, now);
+}
+
+it("keeps Friday's overnight work on the Saturday daily line only", () => {
+  const frame = nightShift("2026-04-11", "03:00:00");
+  expect(frame.live.parts).toEqual([[0, 21600]]);
+  expect(frame.live.today).toBe(15000);
+  expect(frame.breakEvenTime).toBe("02:00");
+  expect(host.textContent).toContain("工作中");
+  expect(host.textContent).not.toMatch(
+    /今天休息|不计回本|含休息日的工作日目标/,
+  );
+  expect(host.textContent).toContain("预估余量 ¥50.00 · 已覆盖于 02:00");
+  expect(bars()).toEqual([100]);
+  expect(host.querySelector("[aria-expanded]")).toBeNull();
+  expect(pulse).not.toHaveBeenCalled();
+});
+it("celebrates the real overnight crossing once and never on reopen", () => {
+  nightShift("2026-04-11", "01:59:59");
+  flushSync(() => vi.advanceTimersByTime(1000));
+  expect(pulse).toHaveBeenCalledWith("Success", "earnings");
+  expect(host.querySelector("[role=status]")?.textContent).toBe(
+    "02:00 已覆盖今日成本",
+  );
+  flushSync(() => root.render(null));
+  nightShift("2026-04-11", "02:00:01");
+  expect(host.querySelector("[role=status]")?.textContent).toBe("");
+  expect(pulse).toHaveBeenCalledTimes(1);
+});
+it("keeps both lines on the scheduled night and neither on a full rest day", () => {
+  nightShift("2026-04-10", "23:00:00");
+  expect(bars()).toHaveLength(2);
+  expect(host.textContent).toContain("已覆盖于 02:00");
+  const sunday = nightShift("2026-04-12", "03:00:00");
+  expect(sunday.live.today).toBe(0);
+  expect(host.textContent).toContain("今天休息");
+  expect(bars()).toEqual([]);
+});
+it("does not treat overnight paid leave as work", () => {
+  const frame = nightShift("2026-04-11", "01:59:59", {
+    overrides: { "2026-04-10": "paidLeave" },
+  });
+  expect(frame.live.parts).toEqual([[0, 21600]]);
+  flushSync(() => vi.advanceTimersByTime(1000));
+  expect(bars()).toEqual([]);
+  expect(pulse).not.toHaveBeenCalled();
 });

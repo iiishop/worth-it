@@ -213,19 +213,24 @@ export function SalaryTargets({
   const { period, days, work, changes } = cycle;
   const day = resolveDay(live.date, schedule.calendar);
   const override = schedule.calendar.overrides?.[live.date];
-  const pause = !work
-    ? "没有应出勤日，无法分摊"
-    : !day.work
-      ? (day.paidLeave
+  let pause: string | null = null;
+  if (!frame.hasWork) {
+    if (!work) pause = "没有应出勤日，无法分摊";
+    else if (day.work) pause = "未设置班段";
+    else {
+      const reason =
+        live.parts.length || day.paidLeave
           ? "带薪休假"
           : override === "leave"
             ? "今天请假"
-            : "今天休息") + "，今天不计回本"
-      : !live.parts.length
-        ? "未设置班段"
-        : null;
+            : "今天休息";
+      pause = reason + "，今天不计回本";
+    }
+  }
   const basis = baseCurrency === "CNY" ? summary.rawMinor : cost;
-  const scaled = pause || !live.known ? null : (basis * days) / work;
+  const canShare = day.work && work > 0;
+  const scaled =
+    pause || !live.known || !canShare ? null : (basis * days) / work;
   const shared =
     scaled !== null && scaled <= Number.MAX_SAFE_INTEGER
       ? roundMinor(scaled)
@@ -268,7 +273,9 @@ export function SalaryTargets({
       ) : (
         <>
           {recalculated && <small>按新成本重算</small>}
-          {!live.known ? (
+          {!canShare ? (
+            <p>跨夜班延续到今天，今天不分摊休息日</p>
+          ) : !live.known ? (
             <p>考勤信息不足，分摊待估</p>
           ) : (
             <>
@@ -302,7 +309,7 @@ export function SalaryTargets({
           <small>余量仅作估算，实际结余请看账本</small>
         </>
       )}
-      {(pause || !live.known || expanded) && (
+      {(pause || !canShare || !live.known || expanded) && (
         <button type="button" onClick={onAttendance}>
           考勤依据 · {period.start} 至 {plusDays(period.end, -1)}
           {live.known && " · " + days + " 个自然日，" + work + " 个应出勤日"}

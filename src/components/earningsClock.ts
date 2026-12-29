@@ -7,6 +7,7 @@ import {
   resolveDay,
   type Calendar,
 } from "../domain/cnCalendar";
+import { plusDays } from "../domain/civil";
 import { bundled } from "../domain/holidayData";
 
 export type EarningsSchedule = Parameters<typeof computeLiveEarnings>[0] & {
@@ -30,6 +31,12 @@ export function earningsAt(
   const live = computeLiveEarnings(schedule, calendar, now);
   const { date, parts, midnight } = live;
   const day = resolveDay(date, calendar);
+  // On an unscheduled date the engine can still return the end of
+  // yesterday's shift. Paid leave also creates paid segments, not work.
+  const hasWork =
+    parts.length > 0 &&
+    (day.work ||
+      (!day.paidLeave && resolveDay(plusDays(date, -1), calendar).work));
   const year = Number(date.slice(0, 4));
   const makeup = (calendar.years?.[year] ?? bundled[year])?.work.includes(date);
   const seconds = Math.floor((now - midnight) / 1000);
@@ -63,11 +70,13 @@ export function earningsAt(
     now,
     working,
     seconds,
-    label: live.paidLeave
-      ? "带薪休假"
-      : makeup && day.work
-        ? "调休补班 · " + status
-        : status,
+    hasWork,
+    label:
+      live.paidLeave || (parts.length > 0 && !hasWork)
+        ? "带薪休假"
+        : makeup && day.work
+          ? "调休补班 · " + status
+          : status,
     hours: total ? elapsed / total : null,
     result,
     breakEvenTime:
@@ -142,7 +151,7 @@ export function useEarningsClock(
     continuous &&
     live.known &&
     (!costDate || costDate === live.date) &&
-    resolveDay(live.date, schedule.calendar).work &&
+    frame.hasWork &&
     result.at !== null &&
     previous < result.at &&
     now >= result.at;
