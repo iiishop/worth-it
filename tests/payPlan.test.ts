@@ -189,10 +189,11 @@ it("retains the Beijing limit only while using that source", () => {
     1000000,
   );
 });
-it("validates overnight break schedules and rejects wrapped overlaps in profileSchema", () => {
+it("validates overnight break schedules, rejects overlaps, and preserves legacy unordered backups", async () => {
   for (const pause of [
     ["23:30", "00:00"],
     ["23:30", "00:30"],
+    ["23:45", "00:15"],
     ["00:00", "00:30"],
     ["01:00", "01:30"],
   ] as [string, string][]) {
@@ -202,23 +203,54 @@ it("validates overnight break schedules and rejects wrapped overlaps in profileS
     });
     expect(parsed.shifts).toHaveLength(2);
   }
-  expect(() =>
-    profileSchema.parse({
-      ...basic,
-      shifts: [
-        [79200, 3600],
-        [5400, 82800],
-      ],
-    }),
-  ).toThrow();
-  expect(() =>
-    profileSchema.parse({
-      ...basic,
-      shifts: [
-        [50000, 60000],
-        [30000, 40000],
-        [10000, 20000],
-      ],
-    }),
-  ).toThrow();
+  for (const overlapping of [
+    [
+      [79200, 3600],
+      [5400, 82800],
+    ],
+    [
+      [79200, 3600],
+      [1800, 5400],
+    ],
+  ] as [number, number][][])
+    expect(() =>
+      profileSchema.parse({ ...basic, shifts: overlapping }),
+    ).toThrow();
+
+  const legacyShifts: [number, number][] = [
+    [28800, 36000],
+    [50400, 64800],
+    [39600, 43200],
+  ];
+  const db = new Library("legacy-unordered-shifts");
+  await db.initialize();
+  try {
+    const saved = await savePlan(db, undefined, {
+      ...initialPlan(),
+      manualNet: 840000,
+      shifts: legacyShifts,
+    });
+    const backup = await db.exportBackup(true);
+    expect(db.previewBackup(backup).containsSalary).toBe(true);
+    const restored = new Library("legacy-unordered-restore");
+    await restored.initialize();
+    try {
+      await restored.importBackup(backup);
+      const profile = await restored.profiles.get(saved.id);
+      expect(profile?.shifts).toEqual(legacyShifts);
+      expect(
+        JSON.parse(await restored.exportBackup(true)).engine.profiles[0].shifts,
+      ).toEqual(legacyShifts);
+      const updated = await savePlan(
+        restored,
+        profile,
+        build({ ...fields(profile!), payDay: "16" }, profile!),
+      );
+      expect(updated.shifts).toEqual(legacyShifts);
+    } finally {
+      await restored.delete();
+    }
+  } finally {
+    await db.delete();
+  }
 });

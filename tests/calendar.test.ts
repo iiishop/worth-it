@@ -332,7 +332,54 @@ it("keeps originating day attribution across overnight breaks and stays compatib
     ).parts,
   ).toEqual([]);
 
-  // Rejects post-midnight overlaps, double midnight wrap, spans over 24h, and non-circular order.
+  // Legacy unordered multi-segment profiles remain readable without losing saved hours.
+  const legacyUnordered: [number, number][] = [
+    [28800, 36000],
+    [50400, 64800],
+    [39600, 43200],
+  ];
+  expect(
+    computeLiveEarnings(
+      { net: 840000, shifts: legacyUnordered },
+      {},
+      Date.parse("2026-04-10T15:00:00+08:00"),
+    ).parts,
+  ).toEqual([
+    [28800, 36000],
+    [39600, 43200],
+    [50400, 64800],
+  ]);
+  expect(
+    computeLiveEarnings(
+      { net: 840000, shifts: legacyUnordered },
+      {},
+      Date.parse("2026-04-11T03:00:00+08:00"),
+    ).parts,
+  ).toEqual([]);
+  expect(
+    unwrapShifts([
+      [50000, 60000],
+      [30000, 40000],
+      [10000, 20000],
+    ]),
+  ).toEqual([
+    [50000, 60000],
+    [30000, 40000],
+    [10000, 20000],
+  ]);
+  expect(
+    unwrapShifts([
+      [50400, 64800],
+      [28800, 36000],
+      [79200, 7200],
+    ]),
+  ).toEqual([
+    [50400, 64800],
+    [28800, 36000],
+    [79200, 93600],
+  ]);
+
+  // Rejects post-midnight overlaps, double midnight wrap, and spans over 24h.
   for (const invalid of [
     [
       [79200, 3600],
@@ -345,11 +392,6 @@ it("keeps originating day attribution across overnight breaks and stays compatib
     [
       [79200, 3600],
       [5400, 82800],
-    ],
-    [
-      [50000, 60000],
-      [30000, 40000],
-      [10000, 20000],
     ],
   ] as [number, number][][])
     expect(() => unwrapShifts(invalid)).toThrow();

@@ -120,17 +120,15 @@ interface Config {
   cutoff?: number;
   shifts: Shift[];
 }
-// Unwrap a workday's ordered shifts onto a continuous timeline starting at
-// shifts[0][0] on the originating day. Segments that cross or resume after
-// midnight remain anchored to that originating day within one 24-hour span.
+// Validate that shifts do not overlap on the 24-hour clock. When they form
+// one circular workday starting at shifts[0][0] (all UI schedules and ordered
+// multi-shifts), unwrap them onto a continuous [start0, start0 + 86400]
+// timeline so post-midnight resumes stay anchored to the originating day.
+// Legacy unordered multi-segment profiles fall back to per-segment intervals
+// so backups, upgrades and saved hours remain intact.
 export function unwrapShifts(shifts: Shift[]): Shift[] {
-  if (!shifts.length) return [];
-  const result: Shift[] = [];
-  const firstStart = shifts[0][0];
-  let dayOffset = 0;
-  let prevEnd = 0;
-  for (let i = 0; i < shifts.length; i++) {
-    const [start, end] = shifts[i];
+  const flat: Shift[] = [];
+  for (const [start, end] of shifts) {
     if (
       !Number.isInteger(start) ||
       !Number.isInteger(end) ||
@@ -141,22 +139,53 @@ export function unwrapShifts(shifts: Shift[]): Shift[] {
       start === end
     )
       throw RangeError("无效班段");
+    if (end < start) {
+      flat.push([start, 86400]);
+      if (end) flat.push([0, end]);
+    } else flat.push([start, end]);
+  }
+  flat.sort((a, b) => a[0] - b[0]);
+  if (flat.some(([s], i) => i && s < flat[i - 1][1]))
+    throw RangeError("班段重叠");
+  if (!shifts.length) return [];
+
+  const firstStart = shifts[0][0];
+  const circular: Shift[] = [];
+  let dayOffset = 0;
+  let prevEnd = 0;
+  let ordered = true;
+  for (let i = 0; i < shifts.length; i++) {
+    const [start, end] = shifts[i];
     let s = start + dayOffset;
     if (i > 0 && s < prevEnd) {
-      if (dayOffset) throw RangeError("班段重叠");
+      if (dayOffset) {
+        ordered = false;
+        break;
+      }
       dayOffset = 86400;
       s = start + dayOffset;
     }
     if (end < start) {
-      if (dayOffset) throw RangeError("班段重叠");
+      if (dayOffset) {
+        ordered = false;
+        break;
+      }
       dayOffset = 86400;
     }
     const e = end + dayOffset;
-    if (e > firstStart + 86400) throw RangeError("班段重叠");
-    result.push([s, e]);
+    if (e > firstStart + 86400) {
+      ordered = false;
+      break;
+    }
+    circular.push([s, e]);
     prevEnd = e;
   }
-  return result;
+  return ordered
+    ? circular
+    : shifts.map(([start, end]): Shift => [
+        start,
+        end < start ? end + 86400 : end,
+      ]);
 }
 // Keep the originating shift's attendance when splitting at midnight.
 // Both kinds accrue salary, but only worked intervals can trigger feedback.
