@@ -1,7 +1,13 @@
 import { AccountPicker, usePayment } from "../../components/AccountPicker";
 import { Finance } from "./Today";
-import { useIsPresent } from "motion/react";
-import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { usePresence } from "motion/react";
+import {
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useEffectEvent,
+  useState,
+} from "react";
 import { ArrowLeft } from "lucide-react";
 import { Layer } from "../../components/Layer";
 import { Money } from "../../components/Parts";
@@ -56,18 +62,31 @@ export function PlanForm({
 }) {
   const finance = useContext(Finance);
   const [id] = useState(() => initial?.id ?? crypto.randomUUID());
-  // CreateMenu exits only on a successful save. A failed write leaves the
-  // draft mounted, and a subsequent cancel must not open a ticket.
-  const present = useIsPresent();
+  // The menu exits after a successful write, before the live snapshot
+  // necessarily contains the new ticket. Keep the draft underneath until
+  // that exact ID can be displayed. Failed writes leave the menu mounted.
+  const [present, remove] = usePresence();
   const [viewAfterSave, setViewAfterSave] = useState(false);
-  const opened = useRef(false);
   const handoff = !present && viewAfterSave && !error;
+  const ready = handoff && finance?.data.charges.some((r) => r.id === id);
+  const openSaved = useEffectEvent(() => finance?.open(id));
+  const finishExit = useEffectEvent(() => remove?.());
   useLayoutEffect(() => {
-    if (handoff && finance && !opened.current) {
-      opened.current = true;
-      finance.open(id);
+    if (present) return;
+    if (!handoff) {
+      finishExit();
+      return;
     }
-  }, [handoff, finance, id]);
+    // A concurrent deletion must not leave an inert form over Home.
+    if (!ready) {
+      const fallback = window.setTimeout(finishExit, 3000);
+      return () => window.clearTimeout(fallback);
+    }
+    openSaved();
+    // Cover the incoming Layer's 280ms slide even on a slow refresh.
+    const cover = window.setTimeout(finishExit, 280);
+    return () => window.clearTimeout(cover);
+  }, [present, handoff, ready]);
   const [name, setName] = useState(initial?.name ?? seed);
   const [currency, setCurrency] = useState(
     initial?.currency ?? data.settings.baseCurrency,

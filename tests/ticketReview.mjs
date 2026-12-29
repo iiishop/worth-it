@@ -311,6 +311,15 @@ async function saveAndView() {
         .opacity === "1",
   );
   await page.evaluate(() => {
+    window.wrongTickets = [];
+    const observer = new MutationObserver(() => {
+      const wall = document.querySelector(".chargeWall");
+      if (!wall) return;
+      const name = wall.querySelector(".chargeTicket .ticketHead")?.textContent;
+      if (!name?.includes("房租")) window.wrongTickets.push(name ?? "空模板");
+      else observer.disconnect();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
     window.framesSeen = [];
     function observe() {
       const opacity = (selector) => {
@@ -330,6 +339,7 @@ async function saveAndView() {
   await page.waitForFunction(() => window.framesSeen.at(-1)?.[1] === 1);
   const frames = await page.evaluate(() => window.framesSeen);
   if (process.env.SHOTS) console.log("handoff", JSON.stringify(frames));
+  assert.deepEqual(await page.evaluate(() => window.wrongTickets), []);
   assert(frames.length > 0);
   assert(
     !frames.some(([form, wall]) => form < 0.95 && wall < 0.95),
