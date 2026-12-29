@@ -10,6 +10,13 @@ export type Availability =
   "no_records" | "known_zero" | "insufficient_history" | "ready";
 export type Interval = { from: string; to: string };
 export type CostGap = { id: string; reason: string };
+// Validated records with no active contribution on the observation date.
+// Keep their identities separate from both gaps and monetary rows.
+export type InactiveSource = {
+  kind: "item" | "pool" | "period";
+  ownerId: string;
+  id: string;
+};
 export type CostSource = {
   id: string;
   ownerId: string;

@@ -1295,3 +1295,30 @@ it("checks residual specifications and title conflicts at both ends of a reorder
     sources: [{ id: "q1", sampleIds: [] }],
   });
 });
+
+it("keeps expired services and archived pools as zero evidence only for the matching base and observation", () => {
+  const pool = {
+    id: "p",
+    ownerId: "self",
+    status: "archived",
+    baseCurrency: "CNY",
+    startDate: d(0),
+    asOfDate: d(30),
+    through: d(30),
+    mode: "closed",
+    needsReview: false,
+    overall: { days: 30, primaryConsumed: 5000 },
+  } as const;
+  const s = { ...fixed, items: [], pools: [pool] };
+  expect(at(30, s).inactive).toEqual([
+    { kind: "period", ownerId: "self", id: key },
+    { kind: "pool", ownerId: "self", id: "p" },
+  ]);
+  expect(at(29, s).inactive).toEqual([]);
+  expect(
+    startupSummary(
+      { asOfDate: d(30), ownerScope: "all", baseCurrency: "USD" },
+      s,
+    ).inactive,
+  ).toEqual([]);
+});

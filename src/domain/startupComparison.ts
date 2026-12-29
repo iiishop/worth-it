@@ -65,30 +65,20 @@ function isPool(source: Source) {
   return "openingBasis" in source && source.openingBasis === "pool";
 }
 
-function history(before: Summary, s: StartupSnapshot) {
-  const date = before.query.asOfDate;
-  const owners = new Set<string>();
+function history(before: Summary) {
+  const owners = new Set(before.inactive.map((row) => row.ownerId));
   for (const kind of kinds)
     for (const row of before.buckets[kind].sources) owners.add(row.ownerId);
-  // Completed stock and expired service periods can prove zero without
-  // contributing an active row.
-  const mirrors = new Set(s.mirrorItemIds);
-  for (const item of s.items)
-    if (
-      item.itemKind === "consumable" &&
-      item.purchaseDate <= date &&
-      item.baseCurrency === before.query.baseCurrency &&
-      !mirrors.has(item.id)
-    )
-      owners.add(item.ownerId);
-  const rules = new Map(s.charges.map((c) => [c.id, c.ownerId]));
-  const conflicts = new Set(before.buckets.fixed.gaps.map((g) => g.id));
-  for (const p of s.postings)
-    if (p.kind === "charge" && p.date <= date && !conflicts.has(p.periodKey)) {
-      const owner = rules.get(p.sourceId);
-      if (owner) owners.add(owner);
-    }
   return owners;
+}
+
+// Only the same verified source on both dates establishes an unchanged zero.
+// A gap on a sibling record can change the whole bucket's availability.
+function sharesInactiveSource(before: Summary, after: Summary) {
+  const key = ({ kind, ownerId, id }: Summary["inactive"][number]) =>
+    JSON.stringify([kind, ownerId, id]);
+  const prior = new Set(before.inactive.map(key));
+  return after.inactive.some((row) => prior.has(key(row)));
 }
 
 function refundIds(s: Source) {
@@ -165,7 +155,7 @@ function changes(
   gaps: Gap[],
 ) {
   const date = before.query.asOfDate;
-  const owners = history(before, snapshot);
+  const owners = history(before);
   const windows = new Set(before.buckets.instant.sources.map((r) => r.ownerId));
   const selected = new Set<Source>();
   const items = new Map(snapshot.items.map((i) => [i.id, i]));
@@ -281,15 +271,7 @@ function changes(
       });
     }
   }
-  // Include unchanged and known-zero rows in both rounding bases.
-  const knownZero = kinds.some(
-    (k) =>
-      before.buckets[k].state === "known_zero" &&
-      after.buckets[k].state === "known_zero" &&
-      !before.buckets[k].sources.length &&
-      !after.buckets[k].sources.length,
-  );
-  if (!selected.size && !knownZero) return;
+  if (!selected.size && !sharesInactiveSource(before, after)) return;
   const comparable = {
     beforeMinor: before.displayMinor,
     afterMinor: after.displayMinor,

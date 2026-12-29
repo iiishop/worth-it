@@ -514,3 +514,34 @@ it("does not count a first owner's records, a missing sale price or an unknown f
   });
   expect(startupComparison(query, snapshot({})).state).toBe("unavailable");
 });
+
+it("does not borrow zero evidence from other owners, currencies, mirror rows or invalid opening dates", () => {
+  const finished = item("cleaner", -14, {
+    itemKind: "consumable",
+    status: "finished",
+    finishedDate: day(-5),
+  });
+  const pool = {
+    id: "p",
+    ownerId: "self",
+    status: "active",
+    baseCurrency: "CNY",
+    startDate: day(14),
+    asOfDate: day(30),
+    through: day(14),
+    needsReview: false,
+    mode: "pending",
+    overall: null,
+  } as const;
+  const data = snapshot({ items: [finished], pools: [pool] });
+  for (const patch of [
+    { items: [{ ...finished, ownerId: "other" }] },
+    { items: [{ ...finished, baseCurrency: "USD" as const }] },
+    { mirrorItemIds: ["cleaner"] },
+    { opened: { cleaner: day(-15) } },
+  ]) {
+    expect(startupComparison(query, { ...data, ...patch }).state).toBe(
+      "unavailable",
+    );
+  }
+});
