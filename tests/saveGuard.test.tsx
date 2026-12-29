@@ -152,3 +152,29 @@ it("consumes the long press release but lets a new touch reach the note", () => 
   root.unmount();
   node.remove();
 });
+
+it("expires a burst relative to its first press, even with another pointer held", () => {
+  vi.useFakeTimers();
+  const clear = vi.fn();
+  const node = document.createElement("div");
+  const root = createRoot(node);
+  flushSync(() =>
+    root.render(<SaveGuard clear={clear} rect={new DOMRect()} />),
+  );
+  const guard = node.querySelector<HTMLElement>(".saveGuard")!;
+  guard.setPointerCapture = vi.fn();
+  vi.advanceTimersByTime(441);
+  guard.dispatchEvent(new Event("pointerdown"));
+  guard.dispatchEvent(new Event("pointerup"));
+  vi.advanceTimersByTime(314);
+  guard.dispatchEvent(new Event("pointerdown"));
+  vi.advanceTimersByTime(85);
+  expect(clear).not.toHaveBeenCalled();
+  expect(guard.style.pointerEvents).toBe("");
+  vi.advanceTimersByTime(1);
+  expect(guard.style.pointerEvents).toBe("none");
+  expect(clear).not.toHaveBeenCalled();
+  guard.dispatchEvent(new Event("pointercancel"));
+  expect(clear).toHaveBeenCalledOnce();
+  root.unmount();
+});

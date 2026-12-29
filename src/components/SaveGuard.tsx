@@ -40,7 +40,17 @@ export function SaveGuard({
   useLayoutEffect(() => {
     const guard = node.current!;
     const held = new Set<number>();
-    let timer = window.setTimeout(clear, 520);
+    // Expire once per save. Captured pointers still finish here even when
+    // the shield stops participating in hit testing for new gestures.
+    let expired = false;
+    const deadline = performance.now() + 520;
+    let repeated = false;
+    let timer = window.setTimeout(expire, 520);
+    function expire() {
+      expired = true;
+      guard.style.pointerEvents = "none";
+      if (!held.size) clear();
+    }
     function consume(event: Event) {
       event.preventDefault();
       event.stopPropagation();
@@ -48,13 +58,22 @@ export function SaveGuard({
     function down(event: PointerEvent) {
       consume(event);
       held.add(event.pointerId);
-      window.clearTimeout(timer);
       guard.setPointerCapture(event.pointerId);
+      // Allow one double-tap interval from the first intercepted press.
+      // Otherwise the next tap can open a sheet under a still-repeating
+      // finger and activate an unrelated action. Never renew on release.
+      if (!repeated) {
+        repeated = true;
+        window.clearTimeout(timer);
+        timer = window.setTimeout(
+          expire,
+          Math.max(deadline - performance.now(), 400),
+        );
+      }
     }
     function release(event: PointerEvent) {
       consume(event);
-      if (held.delete(event.pointerId) && !held.size)
-        timer = window.setTimeout(clear, 520);
+      if (held.delete(event.pointerId) && expired && !held.size) clear();
     }
     // React delegates touchstart passively. Cancel compatibility clicks at source.
     guard.addEventListener("touchstart", consume, { passive: false });
@@ -65,6 +84,7 @@ export function SaveGuard({
     guard.addEventListener("click", consume);
     return () => {
       window.clearTimeout(timer);
+      guard.style.pointerEvents = "";
       guard.removeEventListener("touchstart", consume);
       guard.removeEventListener("pointerdown", down);
       guard.removeEventListener("pointerup", release);
