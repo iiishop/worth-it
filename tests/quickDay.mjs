@@ -54,7 +54,9 @@ async function check(zone, stamp, date, time, width, price, light) {
   await reveal(page);
   await tap("设置");
   if (light) await tap("浅色");
-  await tap("周期扣费");
+  await tap("物品");
+  await tap("财务");
+  await tap("周期账单");
   await tap("记房租");
   await field("原币金额").fill(price);
   await field("本人承担（%）").fill("50");

@@ -146,7 +146,7 @@ try {
   assert.equal((await read("items")).length, 0);
   for (const again of [false, true]) {
     if (again) await reload();
-    await tap("设置", "周期扣费");
+    await tap("财务", "周期账单");
     for (const name of ["房租", "会员"])
       await page.locator(".ticketHead").filter({ hasText: name }).waitFor();
     assert.equal(await page.locator(".ticketHead").count(), 2);

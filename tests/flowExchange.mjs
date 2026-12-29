@@ -216,7 +216,8 @@ async function staleFlow() {
       await click(draft, label);
     await settings.goto(server.resolvedUrls.local[0]);
     await reveal(settings);
-    await click(settings, "设置");
+    await click(settings, "财务");
+    await click(settings, "币种与汇率");
     await click(settings, "主币种 CNY");
     await settings.locator(".fxOption").filter({ hasText: "USD" }).click();
     await click(settings, "应用主币种");

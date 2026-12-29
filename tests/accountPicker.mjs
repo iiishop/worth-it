@@ -350,8 +350,8 @@ try {
           [118000, 602600, 4800],
         );
         await tap("返回");
-        await tap("设置");
-        await tap("周期扣费");
+        await tap("财务");
+        await tap("周期账单");
         await tap("记房租");
         await page.getByLabel("原币金额", { exact: true }).fill("12");
         await page.getByLabel("首扣日", { exact: true }).fill("2026-12-28");

@@ -61,7 +61,7 @@ type Props = {
   flows?: CashFlowRecord[];
   openFlow?: (id: string) => void;
   kind?: Kind;
-  changeKind?: (k: Kind) => void;
+  changeKind?: (k: Kind | "finance") => void;
   action?: BatchAction;
   busy?: boolean;
   quick?: () => void;
@@ -75,6 +75,24 @@ type Props = {
   update: (filter: Filter) => void;
   open: (id: string) => void;
 };
+export function HomeTabs({
+  value,
+  select,
+}: {
+  value: Kind | "finance";
+  select: Props["changeKind"];
+}) {
+  return (
+    <Choice
+      style="textAxis"
+      label="形态"
+      options={Object.entries({ ...kinds, finance: "财务" })}
+      value={value}
+      select={(v) => select?.(v as Kind | "finance")}
+    />
+  );
+}
+
 export function Grid({
   pools = [],
   openPool,
@@ -262,13 +280,7 @@ export function Grid({
           {temporary ? "记物" : kinds[kind]}
         </h1>
         {!temporary && (
-          <Choice
-            style="textAxis"
-            label="形态"
-            options={Object.entries(kinds)}
-            value={kind}
-            select={(v) => changeKind?.(v as Kind)}
-          />
+          <HomeTabs value={kind} select={changeKind} />
         )}
 
         {!temporary && (

@@ -1,0 +1,176 @@
+.pageHead:has(.textAxis) .textAxis:has(button:nth-child(4)) {
+  max-width: 16rem;
+}
+.financePanel {
+  padding: 8px 2px;
+  font-variant-numeric: tabular-nums;
+}
+.financePanel button {
+  text-align: left;
+  width: 100%;
+  transition: transform 160ms ease-out;
+}
+.financePanel button:active {
+  transform: scale(0.985);
+  transition-duration: 80ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .financePanel button:active {
+    transform: none;
+  }
+}
+.financeCard {
+  min-height: 167px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: stretch;
+  background: linear-gradient(126deg, #243d69, #375785 57%, #536ca4);
+  color: #fffcfa;
+  border-radius: 22px;
+  padding: 17px 19px;
+  font-size: 13px;
+  box-shadow: inset 0 1px 1px #fff5;
+}
+.financeCard b {
+  font-size: 18px;
+}
+.financeCard .money {
+  font-size: clamp(20px, 7vw, 30px);
+  color: inherit;
+}
+.financeCard svg {
+  display: inline;
+}
+.financeSample {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: start;
+  width: 102px;
+  height: 64px;
+  background: linear-gradient(115deg, #264360, #648bb2);
+  border-radius: 9px;
+  box-shadow:
+    0 6px 16px #14294c66,
+    inset 1px 1px #fff5,
+    2px -6px #c58f66;
+  transform: rotate(-6deg);
+  font-size: 11px;
+  padding: 6px 9px;
+  line-height: 1.3;
+}
+.financeSample span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.financeRow,
+.financeProgress,
+.financeWages {
+  border-radius: 0;
+  padding: 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.financeRow {
+  color: var(--ink);
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-height: 78px;
+  font-weight: 650;
+}
+.financeRow svg {
+  flex: none;
+  color: var(--accent);
+}
+.financeRow svg:last-child {
+  color: var(--muted);
+}
+.financeRow > span:first-of-type {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: block;
+  color: inherit;
+  font-size: 1rem;
+}
+.financePanel small {
+  display: block;
+  font-weight: 400;
+  font-size: 13px;
+  margin-top: 3px;
+}
+.financeRow:has(time) {
+  min-height: 102px;
+}
+.financeRow time {
+  text-align: center;
+  font-size: 21px;
+  width: 48px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.financeRow time small {
+  margin: 0;
+  background: var(--lilac);
+  color: var(--accent);
+}
+.financeRow > span + span,
+.financeProgress .between > span:last-child {
+  text-align: right;
+}
+.financeWages button {
+  border: none;
+}
+.financeProgress {
+  display: block;
+  padding-bottom: 18px;
+}
+.financeProgress .between > span:first-child .money {
+  color: var(--value);
+  font-size: 24px;
+}
+.financeProgress progress {
+  width: 100%;
+  height: 6px;
+  accent-color: var(--value);
+}
+.financeDetail {
+  padding: calc(8px + env(safe-area-inset-top)) 16px
+    calc(32px + env(safe-area-inset-bottom));
+}
+.financeDetail header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.financeDetail .fxPanel > h2 {
+  display: none;
+}
+
+.financeSample:has(> svg:only-child) {
+  align-items: center;
+  justify-content: center;
+}
+.financeDetail > [role="status"] {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--raised);
+  padding: 12px;
+  border-radius: 12px;
+}
+.financeCard .between > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.financeCard .money {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}

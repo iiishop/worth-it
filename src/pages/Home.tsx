@@ -1,3 +1,4 @@
+import { FinancePanel, FinanceDetail, type Destination } from "./FinancePanel";
 import { startupReader } from "./startup";
 import { suggestFinish } from "../graphics/materialImage";
 import { WalletPage, WalletRoute } from "./WalletPage";
@@ -59,7 +60,7 @@ import {
   restorePosition,
   type ScrollPosition,
 } from "./Gallery";
-import { Grid, matches } from "./Grid";
+import { Grid, HomeTabs, matches } from "./Grid";
 import { Detail } from "./Detail";
 import { PoolLayer } from "./PoolLayer";
 import type { PoolDraft } from "./poolDraft";
@@ -70,6 +71,7 @@ import { commit, Conflict, startDraft, type Draft } from "./workflow";
 
 export type Snapshot = {
   slots?: Slot[];
+  hasArchivedAccounts?: boolean;
   profile?: import("../domain/payroll").PayrollProfile;
   holdings: import("../domain/holdings").HoldingRecord[];
   cache: FxRecord[];
@@ -101,30 +103,34 @@ function useLibrary(posted: (keys: string[]) => void) {
   useEffect(() => {
     let alive = true;
     const query = liveQuery(() =>
-      library.transaction("r", library.tables, async () => ({
-        profile: await library.profiles.toCollection().first(),
-        owners: await library.listOwners(),
-        holdings: (await library.preferences()).investmentsEnabled
-          ? await library.holdings.toArray()
-          : [],
-        cache: await library.fxCache.toArray(),
-        charges: await library.charges.toArray(),
-        pools: await library.pools.toArray(),
-        postings: await library.postings
-          .filter((p) => p.kind === "charge")
-          .toArray(),
-        slots: paymentSlots(
-          await library.accounts.toArray(),
-          await library.pots.toArray(),
-          await library.potBalances.toArray(),
-        ),
-        flows: await library.cashFlows.toArray(),
-        items: await library.items.toArray(),
-        // Sample inside the read transaction, while item writes are excluded.
-        readRevision: revision.current,
-        categories: await library.categories.orderBy("order").toArray(),
-        settings: await library.preferences(),
-      })),
+      library.transaction("r", library.tables, async () => {
+        const accounts = await library.accounts.toArray();
+        return {
+          hasArchivedAccounts: accounts.some((a) => a.archived),
+          profile: await library.profiles.toCollection().first(),
+          owners: await library.listOwners(),
+          holdings: (await library.preferences()).investmentsEnabled
+            ? await library.holdings.toArray()
+            : [],
+          cache: await library.fxCache.toArray(),
+          charges: await library.charges.toArray(),
+          pools: await library.pools.toArray(),
+          postings: await library.postings
+            .filter((p) => p.kind === "charge")
+            .toArray(),
+          slots: paymentSlots(
+            accounts,
+            await library.pots.toArray(),
+            await library.potBalances.toArray(),
+          ),
+          flows: await library.cashFlows.toArray(),
+          items: await library.items.toArray(),
+          // Sample inside the read transaction, while item writes are excluded.
+          readRevision: revision.current,
+          categories: await library.categories.orderBy("order").toArray(),
+          settings: await library.preferences(),
+        };
+      }),
     );
     const error = () => {
       if (alive) {
@@ -250,7 +256,15 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   const [wallet, openWallet] = useState(false);
   const [addingAccount, setAddingAccount] = useState(false);
   const walletOrigin = useRef<HTMLElement | null>(null);
+  const walletPosition = useRef<ScrollPosition | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (wallet || !walletPosition.current) return;
+    restorePosition(walletPosition.current);
+    walletPosition.current = undefined;
+    walletOrigin.current?.focus({ preventScroll: true });
+  }, [wallet]);
   function showWallet() {
+    walletPosition.current = rememberPosition();
     walletOrigin.current = document.activeElement as HTMLElement;
     pulse();
     openWallet(true);
@@ -258,9 +272,6 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   function closeWallet() {
     openWallet(false);
     setAddingAccount(false);
-    requestAnimationFrame(() =>
-      walletOrigin.current?.focus({ preventScroll: true }),
-    );
   }
   const [restoredCount, setRestoredCount] = useState<number>();
   const prefs = usePreferences(stored?.settings);
@@ -274,7 +285,11 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       owner: "",
       tag: "",
     });
-  const [kind, choose] = useState<Kind>("durable");
+  const [section, choose] = useState<Kind | "finance">("durable");
+  const finance = section === "finance";
+  // Item drafts and shared images still need a real item kind.
+  const kind = finance ? "durable" : section;
+  const [destination, go] = useState<Destination>();
   const filters = useRef(new Map<Kind, import("./Grid").Filter>());
   const poolDrafts = useRef(new Map<string, PoolDraft>());
   const [poolId, selectPool] = useState<string | null>();
@@ -295,13 +310,13 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     showQuick(true);
     pulse("Medium");
   }
-  function changeKind(next: Kind) {
-    if (next === kind) return;
-    filters.current.set(kind, filter);
-    anchors.current.set("grid-" + kind, rememberPosition());
+  function changeKind(next: Kind | "finance") {
+    if (next === section) return;
+    if (!finance) filters.current.set(kind, filter);
+    anchors.current.set("grid-" + section, rememberPosition());
     choose(next);
     update({
-      ...(filters.current.get(next) ?? {
+      ...((next === "finance" ? undefined : filters.current.get(next)) ?? {
         category: "",
         tag: "",
         status: "",
@@ -311,8 +326,8 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     });
   }
   useLayoutEffect(() => {
-    restorePosition(anchors.current.get("grid-" + kind));
-  }, [kind]);
+    restorePosition(anchors.current.get("grid-" + section));
+  }, [section]);
   const [session, newSession] = useState(0);
   const [sourceOwner, setSourceOwner] = useState<string>();
   const [id, select] = useState<string>(),
@@ -442,6 +457,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     pulse("Medium");
   }
   const modal =
+    !!destination ||
     poolId !== undefined ||
     creating ||
     wall !== undefined ||
@@ -1123,7 +1139,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                     <button onClick={() => take()}>忽略</button>
                   </div>
                 )}
-                <section hidden={tab !== "物品"} className={!slice && kind === "durable" ? "goods" : undefined}>
+                <section hidden={tab !== "物品"} className={!slice && !finance && kind === "durable" ? "goods" : undefined}>
                   {error && !modal && <em role="alert">{error}</em>}
                   {slice ? (
                     <>
@@ -1155,6 +1171,24 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                         }}
                         update={update}
                         temporary
+                      />
+                    </>
+                  ) : finance ? (
+                    <>
+                      <header className="pageHead">
+                        <h1 className="sr-only" tabIndex={-1}>财务</h1>
+                        <HomeTabs value="finance" select={changeKind} />
+                      </header>
+                      <FinancePanel
+                        active={tab === "物品" && !modal && !wallet && !privacy.workspacePaused}
+                        wallet={(create) => {
+                          setAddingAccount(create);
+                          showWallet();
+                        }}
+                        go={(page) => {
+                          pulse();
+                          go(page);
+                        }}
                       />
                     </>
                   ) : (
@@ -1323,6 +1357,22 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                 </AnimatePresence>
               </div>
             </main>
+            {destination && (
+              <PrivateSurface key={"finance-" + privacy.generation}>
+                <div hidden={wallet} inert={wallet || assetLayer}>
+                  <FinanceDetail
+                    page={destination}
+                    close={() => go(undefined)}
+                    drafts={drafts.current.size + poolDrafts.current.size + Number(!!savedQuick)}
+                    enable={() => prefs.save({ investmentsEnabled: true })}
+                    failed={!!prefs.failed?.investmentsEnabled}
+                    active={!wallet && !privacy.workspacePaused}
+                    assets={assets}
+                    layer={setAssetLayer}
+                  />
+                </div>
+              </PrivateSurface>
+            )}
             {wallet && (
                 <PrivateSurface key={"wallet-" + privacy.generation}>
                   <WalletPage
