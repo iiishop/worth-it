@@ -1,4 +1,8 @@
-import { AccountPicker, usePayment } from "../components/AccountPicker";
+import {
+  AccountPicker,
+  usePayment,
+  useSlots,
+} from "../components/AccountPicker";
 import { SessionFile } from "../components/PrivateSurface";
 import { Rate, Unit, useDraftQuotes } from "../components/Exchange";
 import { locks } from "./workflow";
@@ -17,6 +21,7 @@ import { Capacitor } from "@capacitor/core";
 import {
   Check,
   ClipboardPaste,
+  CreditCard,
   ImagePlus,
   Store,
   ChevronLeft,
@@ -54,6 +59,19 @@ import {
   validate,
   type Draft,
 } from "./workflow";
+
+import "./editor.css";
+
+const entryNames = {
+  durable: "记好物",
+  instant: "日常收支",
+  consumable: "消耗品",
+};
+const kindNames = {
+  durable: "好物",
+  instant: "日常支出",
+  consumable: "消耗品",
+};
 
 type Change = (patch: Partial<Draft>) => void;
 type Fields = {
@@ -237,10 +255,30 @@ export function Editor({
           : undefined,
     candidates,
   );
-  const amount =
-    living && d.kind === "durable" && d.gift
-      ? formatCurrency(0, currency)
-      : d.paid;
+  const slots = useSlots();
+  const payment = slots.find(
+    (s) => s.currency === currency && s.id === potBalanceId,
+  );
+  const unavailable = !!potBalanceId && !payment;
+  const suggested = choice === undefined && !d.base ? candidates : undefined;
+  const daily = living && d.kind === "instant";
+  const title = !living
+    ? direction === "income"
+      ? "记入账"
+      : "非消费出账"
+    : d.base
+      ? "编辑" + kindNames[d.kind]
+      : daily
+        ? "日常支出"
+        : "记" + kindNames[d.kind];
+  const action =
+    !living || daily
+      ? actionLabel(d.selection)
+      : d.kind === "consumable"
+        ? "保存消耗品"
+        : "保存";
+  const [target, setTarget] = useState<Pick<Draft, "kind" | "selection">>();
+  const amount = gift ? formatCurrency(0, currency) : d.paid;
   useLayoutEffect(() => {
     const input = paid.current;
     if (!input) return;
@@ -275,7 +313,7 @@ export function Editor({
     {
       ...d,
       potBalanceId,
-      gift: living && d.gift,
+      gift,
       category,
       tags: recommendations.tags,
     },
@@ -292,6 +330,7 @@ export function Editor({
       problems.paid = all.paid || "金额必须大于零";
     if (all.date || d.date > today) problems.date = "请选择不晚于今天的日期";
   }
+  if (daily && problems.name) problems.name = "请选择场景或填写支出名称";
   const errors = submitted ? problems : {};
   const change: Change = (patch) => set((old) => edit(old, patch));
   function stop() {
@@ -475,7 +514,7 @@ export function Editor({
   const dirty = d.manual.size > 0 || !!d.share || !!d.scan;
   const computed = preview ? cost(item, today) : undefined;
   return (
-    <Layer label={d.base ? "编辑物品" : "记一物"} close={leave}>
+    <Layer label={title} close={leave}>
       <div className="handle" />
       <header className="editorHeader">
         <button
@@ -487,7 +526,7 @@ export function Editor({
           <ChevronLeft size={18} />
           返回
         </button>
-        <h2>{d.base ? "编辑物品" : "记一物"}</h2>
+        <h2>{title}</h2>
         {dirty && (
           <button
             aria-label="放弃草稿"
@@ -526,63 +565,17 @@ export function Editor({
             }}
             data-filled={d.scan?.applied.join(",")}
             inert={busy}
-            className="stack body"
+            className="stack body editorFields"
+            data-kind={living ? d.kind : "flow"}
           >
-            {!d.base && (
-              <FlowChoice
-                value={d.selection}
-                select={(selection) => {
-                  cancel();
-                  loading(false);
-                  setPhoto("");
-                  submit(false);
-                  change({ selection });
-                }}
-              />
-            )}
-            {!living && hasItemContent(d) && (
-              <button
-                className="hint"
-                onClick={() => {
-                  pulse();
-                  change({
-                    selection: { ...d.selection, direction: "living" },
-                  });
-                }}
-              >
-                保存流水将放弃本次物品内容 · 返回支出
-              </button>
-            )}
-            {living && !d.base && (
-              <Choice
-                label="记录类型"
-                style="textAxis"
-                value={d.kind}
-                options={[
-                  ["durable", "好物", "耐用品"],
-                  ["consumable", "消耗", "消耗品"],
-                  ["instant", "账本", "即时消费"],
-                ]}
-                select={(kind) => change({ kind: kind as Draft["kind"] })}
-              />
-            )}
-            {living && !d.base && d.kind === "consumable" && (
-              <button
-                type="button"
-                className="soft"
-                disabled={busy}
-                onClick={() => {
-                  leave();
-                  openPool();
-                }}
-              >
-                储值额度池
-              </button>
-            )}
             <div className="amountInput">
               <div className="paidUnit">
                 <label htmlFor="paid">
-                  {living ? "实付金额" : "流水金额"}
+                  {living
+                    ? "实付金额"
+                    : direction === "income"
+                      ? "收款金额"
+                      : "出账金额"}
                   {d.base || currency === "CNY"
                     ? " · " + currencyPrefix(currency, symbol)
                     : ""}
@@ -636,50 +629,122 @@ export function Editor({
                 apply={(manualRate) => change({ manualRate })}
               />
             </div>
-            <AccountPicker
-              currency={currency}
-              label={side}
-              disabled={gift}
-              value={potBalanceId}
-              candidates={
-                choice === undefined && !d.base ? candidates : undefined
-              }
-              select={(id) =>
-                change({
-                  paymentChoices: { ...d.paymentChoices, [key]: id ?? null },
-                })
-              }
-            />
-            {d.base && potBalanceId !== d.base.potBalanceId && (
-              <small>保存后会同步调整关联余额</small>
+            {!d.base && (
+              <button
+                className="selectRow editorType"
+                aria-label="更换类型"
+                aria-haspopup="dialog"
+                onClick={() => {
+                  pulse();
+                  setTarget({ kind: d.kind, selection: d.selection });
+                }}
+              >
+                更换类型
+                <span>
+                  {living
+                    ? daily
+                      ? "入账、投资损益与非消费"
+                      : kindNames[d.kind]
+                    : flowNames[d.selection[direction]]}{" "}
+                  ›
+                </span>
+              </button>
+            )}
+            {target && (
+              <Actions
+                title="更换类型"
+                dismissLabel="取消"
+                close={() => setTarget(undefined)}
+              >
+                <div className="editorTypes">
+                  <FlowChoice
+                    value={target.selection}
+                    select={(selection) => setTarget({ ...target, selection })}
+                  />
+                  {target.selection.direction === "living" && (
+                    <Choice
+                      label="记录类型"
+                      style="chips"
+                      value={target.kind}
+                      options={[
+                        ["durable", "好物", "耐用品"],
+                        ["consumable", "消耗品"],
+                        ["instant", "日常支出", "即时消费"],
+                      ]}
+                      select={(kind) =>
+                        setTarget({ ...target, kind: kind as Draft["kind"] })
+                      }
+                    />
+                  )}
+                </div>
+                <small role="status">
+                  切换不入账，金额和日期保留，请核对账户。关闭后从「
+                  {entryNames[d.initialKind]}」续填。
+                  {target.selection.direction !== "living" && hasItemContent(d)
+                    ? "保存流水将放弃名称、图片等支出内容，保存前切回可恢复。"
+                    : target.kind !== d.kind &&
+                      "保存时仅保留新类型适用的内容，保存前切回可恢复。"}
+                  {gift && "离开好物后不再按礼物计算。"}
+                  {(pending || photo === "正在压缩…") && "未完成的读取将停止。"}
+                </small>
+                <button
+                  className="primary"
+                  onClick={() => {
+                    pulse();
+                    cancel();
+                    loading(false);
+                    setPhoto("");
+                    submit(false);
+                    change(
+                      target.kind === d.kind
+                        ? { selection: target.selection }
+                        : target,
+                    );
+                    setTarget(undefined);
+                    body.current?.scrollTo(0, 0);
+                  }}
+                >
+                  确认切换
+                </button>
+              </Actions>
             )}
             {living && (
               <>
-                {d.kind === "durable" && (
-                  <>
-                    <button
-                      className="soft"
-                      role="switch"
-                      aria-checked={d.gift}
-                      onClick={() => {
-                        pulse();
-                        change({ gift: !d.gift });
-                      }}
-                    >
-                      收到的礼物 <span className="toggle" />
-                    </button>
-                    {d.gift && (
-                      <label>
-                        谁送的
-                        <input
-                          placeholder="选填"
-                          value={d.from}
-                          onChange={(e) => change({ from: e.target.value })}
-                        />
-                      </label>
-                    )}
-                  </>
+                {daily && (
+                  <div className="editorScenes">
+                    <Scenes
+                      value={d.scene}
+                      select={(scene) =>
+                        change({
+                          scene,
+                          ...(!d.name ||
+                          (d.scene && d.name === presets[d.scene])
+                            ? { name: presets[scene] }
+                            : {}),
+                        })
+                      }
+                    />
+                  </div>
                 )}
+                <div className="row identity">
+                  <label className="grow">
+                    {daily ? "这笔支出" : kindNames[d.kind] + "名称"}
+                    <input
+                      name="name"
+                      value={d.name}
+                      placeholder={
+                        daily
+                          ? "填名称或选场景"
+                          : d.kind === "durable"
+                            ? "例如 无线耳机"
+                            : "例如 洗衣液"
+                      }
+                      onCompositionStart={() => change({ name: d.name })}
+                      onChange={(e) => change({ name: e.target.value })}
+                    />
+                    <em>{errors.name}</em>
+                  </label>
+                </div>
                 <Scanner
                   cover={
                     <button
@@ -695,7 +760,7 @@ export function Editor({
                       {d.image ? (
                         <Cover category={category} image={d.image} preview />
                       ) : (
-                        <span>添加封面</span>
+                        <span>{daily ? "临时预览" : "本地封面"}</span>
                       )}
                       <ImagePlus size={18} />
                     </button>
@@ -885,19 +950,44 @@ export function Editor({
                       ),
                   )}
                 </section>
-                <div className="row identity">
-                  <label className="grow">
-                    物品名称
-                    <input
-                      name="name"
-                      value={d.name}
-                      placeholder="这件物品叫什么？"
-                      onCompositionStart={() => change({ name: d.name })}
-                      onChange={(e) => change({ name: e.target.value })}
-                    />
-                    <em>{errors.name}</em>
-                  </label>
-                </div>
+                {d.kind === "durable" && (
+                  <>
+                    <button
+                      className="soft"
+                      role="switch"
+                      aria-checked={d.gift}
+                      onClick={() => {
+                        pulse();
+                        change({ gift: !d.gift });
+                      }}
+                    >
+                      收到的礼物 <span className="toggle" />
+                    </button>
+                    {d.gift && (
+                      <label>
+                        谁送的
+                        <input
+                          placeholder="选填"
+                          value={d.from}
+                          onChange={(e) => change({ from: e.target.value })}
+                        />
+                      </label>
+                    )}
+                  </>
+                )}
+                {living && !d.base && d.kind === "consumable" && (
+                  <button
+                    type="button"
+                    className="soft"
+                    disabled={busy}
+                    onClick={() => {
+                      leave();
+                      openPool();
+                    }}
+                  >
+                    储值额度池
+                  </button>
+                )}
                 {(d.kind !== "instant" || d.skuSpec) && (
                   <label>
                     商品规格
@@ -964,18 +1054,6 @@ export function Editor({
                 )}
                 {d.kind === "instant" && (
                   <>
-                    <Scenes
-                      value={d.scene}
-                      select={(scene) =>
-                        change({
-                          scene,
-                          ...(!d.name ||
-                          (d.scene && d.name === presets[d.scene])
-                            ? { name: presets[scene] }
-                            : {}),
-                        })
-                      }
-                    />
                     <label>
                       时间（选填）
                       <input
@@ -1001,7 +1079,7 @@ export function Editor({
               </>
             )}
             <label>
-              {living ? "购买日期" : "交易日期"}
+              {living && !daily ? "购买日期" : "交易日期"}
               <span className="calendar">
                 <span aria-hidden>{chineseDate(d.date)}</span>
                 <input
@@ -1218,59 +1296,111 @@ export function Editor({
               </>
             )}
           </motion.div>
-          <footer>
+          <footer className="editorFooter">
             {error && <em role="alert">{error}</em>}
-            <div className="between">
-              <div>
-                {direction !== "living" ? (
-                  <>
-                    <small>{flowNames[d.selection[direction]]}</small>
-                    <div>
-                      <Money
-                        currency={currency}
-                        value={all.paid ? undefined : item.purchasePrice}
-                      />
-                    </div>
-                  </>
-                ) : d.kind === "instant" ? (
-                  <>
-                    <small>记入账本 · {item.tags.length} 个标签</small>
-                    <Money
-                      currency={currency}
-                      value={preview ? item.purchasePrice : undefined}
-                    />
-                  </>
-                ) : (
-                  <>
-                    <small>预计日均</small>
-                    <div>
-                      {computed?.days === 0 ? (
-                        "待生效 · 0 天"
-                      ) : computed ? (
-                        <ItemDaily {...computed} />
-                      ) : (
-                        <>—</>
+            {d.base && potBalanceId !== d.base.potBalanceId && (
+              <small>保存后会同步调整关联余额</small>
+            )}
+            <div className="editorSummary">
+              <span>本地 {d.date || "请选择日期"}</span>
+              {!living
+                ? flowNames[d.selection[direction]]
+                : daily
+                  ? "记入账本"
+                  : computed?.days === 0
+                    ? "待生效 · 0 天"
+                    : computed && (
+                        <>
+                          预计日均 <ItemDaily {...computed} />
+                        </>
                       )}
-                    </div>
-                  </>
-                )}
+            </div>
+            <div className="quickCommit">
+              <div className="quickPayment">
+                <AccountPicker
+                  currency={currency}
+                  label={side}
+                  disabled={gift}
+                  value={potBalanceId}
+                  candidates={suggested}
+                  select={(id) =>
+                    change({
+                      paymentChoices: {
+                        ...d.paymentChoices,
+                        [key]: id ?? null,
+                      },
+                    })
+                  }
+                />
+
+                <span
+                  className="quickCard"
+                  aria-hidden={!!slots.length || !!potBalanceId}
+                >
+                  {payment && <CreditCard size={22} />}
+                  <span>
+                    {gift ? (
+                      "收礼不扣款"
+                    ) : payment ? (
+                      <>
+                        <b>
+                          <span>{payment.account.name}</span>
+                          {payment.account.last4 &&
+                            " ••" + payment.account.last4}
+                        </b>
+                        <small>
+                          <span>{payment.pot.name}</span> · {currency}
+                        </small>
+                      </>
+                    ) : unavailable ? (
+                      "请重选账户"
+                    ) : (
+                      <>
+                        只记账<small>不关联账户</small>
+                      </>
+                    )}
+                    {suggested && !!slots.length && (
+                      <small>{payment ? "截图建议" : "请手选账户"}</small>
+                    )}
+                  </span>
+                </span>
               </div>
               <button
                 className="primary"
+                aria-label={action}
                 disabled={
-                  busy || switching || pendingRate || photo === "正在压缩…"
+                  busy ||
+                  unavailable ||
+                  switching ||
+                  pendingRate ||
+                  photo === "正在压缩…"
                 }
                 onClick={persist}
               >
-                {busy
-                  ? "保存中…"
-                  : !living
-                    ? actionLabel(d.selection)
-                    : d.kind === "instant"
-                      ? "记一笔"
-                      : d.kind === "consumable"
-                        ? "保存消耗品"
-                        : "保存"}
+                <span>
+                  {busy
+                    ? "保存中…"
+                    : action === "保存"
+                      ? d.base
+                        ? "保存修改"
+                        : "保存好物"
+                      : action}
+                </span>
+                {!all.paid && (
+                  <small>
+                    <Money
+                      currency={currency}
+                      value={item.purchasePrice}
+                      sign={
+                        item.purchasePrice
+                          ? direction === "income"
+                            ? "+"
+                            : "−"
+                          : undefined
+                      }
+                    />
+                  </small>
+                )}
               </button>
             </div>
           </footer>
