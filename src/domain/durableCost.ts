@@ -1,3 +1,4 @@
+import { applyRefundToBasis } from "./itemRefund";
 import { saleId, type CashFlowRecord } from "./cashflow";
 import { day, daysBetween } from "./civil";
 import { resaleLock, tryConvert, validLock, type Locked } from "./currency";
@@ -122,7 +123,10 @@ export function durableCost(
     ownerScope === "all" || ownerScope.ownerId === id;
   const byId = new Map(items.map((i) => [i.id, i]));
   const gaps: { id: string; reason: GapReason }[] = [];
-  const refunds = new Map<string, Refund[]>();
+  const refunds = new Map<
+    string,
+    { flow: CashFlowRecord; amountMinor: number }[]
+  >();
   const sources: DurableSource[] = [];
   for (const f of new Map(flows.map((f) => [f.id, f])).values()) {
     if (
@@ -169,7 +173,7 @@ export function durableCost(
       continue;
     }
     const list = refunds.get(item.id) ?? [];
-    list.push({ id: f.id, date: f.date, amountMinor: value });
+    list.push({ flow: f, amountMinor: value });
     refunds.set(item.id, list);
   }
   for (const item of byId.values()) {
@@ -182,17 +186,21 @@ export function durableCost(
       : "invalid_date";
     if (typeof paid === "string") gaps.push({ id: item.id, reason: paid });
     else {
-      let principal = paid;
+      const balance = {
+        item,
+        remainingCents: item.isReceivedGift ? 0 : item.purchasePrice,
+        minor: paid,
+      };
       const applied: Refund[] = [];
-      for (const r of (refunds.get(item.id) ?? []).sort(
-        (a, b) => compare(a.date, b.date) || compare(a.id, b.id),
+      for (const { flow, amountMinor } of (refunds.get(item.id) ?? []).sort(
+        (a, b) =>
+          compare(a.flow.date, b.flow.date) || compare(a.flow.id, b.flow.id),
       )) {
-        if (r.amountMinor > principal) {
-          gaps.push({ id: r.id, reason: "over_refund" });
+        if (!applyRefundToBasis(balance, flow, amountMinor)) {
+          gaps.push({ id: flow.id, reason: "over_refund" });
           continue;
         }
-        principal -= r.amountMinor;
-        applied.push(r);
+        applied.push({ id: flow.id, date: flow.date, amountMinor });
       }
       sources.push(
         contribution(
@@ -200,7 +208,7 @@ export function durableCost(
           item.isReceivedGift ? "gift" : "purchase",
           item.purchaseDate,
           to,
-          principal,
+          balance.minor,
           applied,
         ),
       );

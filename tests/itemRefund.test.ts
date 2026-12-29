@@ -203,3 +203,63 @@ it("reports out-of-range purchase locks without throwing in detail", () => {
   };
   expect(itemRefunds(large, []).error).toBeTruthy();
 });
+
+for (const itemKind of ["durable", "consumable", "instant"] as const) {
+  it.each([
+    [18000, 3002, 108736],
+    [18002, 3001, 108757],
+    [18000, 3000, 108750],
+  ])(
+    `settles split USD refunds on ${itemKind} (paid %i, first %i) in original units`,
+    async (purchasePrice, part, expected) => {
+      const slot = await db.createAccount(card, "USD", purchasePrice);
+      const row = await db.saveItem({
+        ...paid,
+        itemKind,
+        currency: "USD",
+        fxRateToBase: "7.25",
+        purchasePrice,
+        potBalanceId: slot.id,
+      });
+      const a = { id: "r1", date: row.purchaseDate, amountCents: part };
+      const b = { id: "r2", date, amountCents: purchasePrice - part };
+      async function basis(asOfDate = date) {
+        const snapshot = await readStartupSnapshot(db);
+        const result = startupSummary(
+          { ownerScope: "all", asOfDate, baseCurrency: "CNY" },
+          snapshot,
+        );
+        const source = itemContribution(result, row)!.sources[0];
+        return "principalMinor" in source
+          ? source.principalMinor
+          : "basisMinor" in source
+            ? source.basisMinor
+            : source.amountMinor;
+      }
+      await db.refundItem(row, a);
+      await Promise.all([db.refundItem(row, b), db.refundItem(row, b)]);
+      expect(await basis()).toBe(0);
+      expect(await basis(a.date)).toBe(expected);
+      await expect(
+        db.refundItem(row, { id: "extra", date, amountCents: 1 }),
+      ).rejects.toThrow();
+      await db.importBackup(await db.exportBackup());
+      await db.refundItem(row, b);
+      expect(await basis()).toBe(0);
+      expect(await db.cashFlows.toArray()).toMatchObject(
+        [a, b].map((r) => ({
+          ...r,
+          potBalanceId: slot.id,
+          currency: "USD",
+          fxRateToBase: "7.25",
+        })),
+      );
+      expect((await db.potBalances.get(slot.id))?.balanceCents).toBe(
+        purchasePrice,
+      );
+      await db.undoItemRefund(row.id, b.id);
+      expect(await basis()).toBe(expected);
+      expect((await db.potBalances.get(slot.id))?.balanceCents).toBe(part);
+    },
+  );
+}

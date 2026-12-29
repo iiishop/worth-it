@@ -1,3 +1,4 @@
+import { applyRefundToBasis } from "./itemRefund";
 import type { BurnPool } from "./burnPool";
 import { flowAmount, type CashFlowRecord } from "./cashflow";
 import { daysBetween, plusDays } from "./civil";
@@ -224,7 +225,7 @@ export function startupSummary(query: StartupQuery, s: StartupSnapshot) {
     instant: [],
     consumable: [],
   };
-  const facts = new Map<string, PurchaseFact>();
+  const facts = new Map<string, PurchaseFact & { remainingCents: number }>();
   for (const item of items) {
     if (
       item.itemKind === "durable" ||
@@ -250,6 +251,7 @@ export function startupSummary(query: StartupQuery, s: StartupSnapshot) {
       continue;
     }
     facts.set(item.id, {
+      remainingCents: item.purchasePrice,
       kind: item.itemKind,
       item,
       minor,
@@ -266,7 +268,7 @@ export function startupSummary(query: StartupQuery, s: StartupSnapshot) {
       f.baseCurrency !== query.baseCurrency ||
       f.date < fact.item.purchaseDate ||
       amount === undefined ||
-      amount > fact.minor
+      !applyRefundToBasis(fact, f, amount)
     ) {
       gaps[fact.kind].push({
         id: f.id,
@@ -275,7 +277,6 @@ export function startupSummary(query: StartupQuery, s: StartupSnapshot) {
       });
       continue;
     }
-    fact.minor -= amount;
     fact.refundIds.push(f.id);
   }
   const usage = [...facts.values()];
