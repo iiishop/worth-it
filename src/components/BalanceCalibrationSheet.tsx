@@ -7,18 +7,47 @@ import { parseAmount } from "../services/shareText";
 import { pulse } from "../services/haptics";
 import "./transfer.css";
 
+type Receipt = {
+  id: string;
+  message: string;
+  reversed?: boolean;
+  legs: { id: string; label: string; before: string; after: string }[];
+};
+function reverseReceipt(receipt: Receipt) {
+  return library.transaction(
+    "rw",
+    [
+      ...library.balanceTables,
+      library.transfers,
+      library.adjustments,
+      library.cashFlows,
+    ],
+    async () => {
+      const keys = receipt.legs.map((l) => l.id);
+      const before = await library.potBalances.bulkGet(keys);
+      await library.reverseMovement(receipt.id);
+      const after = await library.potBalances.bulkGet(keys);
+      const money = (s: NonNullable<(typeof before)[number]>) =>
+        formatCurrency(s.balanceCents, s.currency) + " " + s.currency;
+      return {
+        ...receipt,
+        reversed: true,
+        legs: receipt.legs.map((leg, i) => ({
+          ...leg,
+          before: money(before[i]!),
+          after: money(after[i]!),
+        })),
+      };
+    },
+  );
+}
+
 export function useMovement(close: () => void) {
   const lock = useRef(false);
   const [busy, wait] = useState(false);
-  const [receipt, set] = useState<{
-    id: string;
-    message: string;
-    reversed?: boolean;
-  }>();
+  const [receipt, set] = useState<Receipt>();
   const [error, report] = useState("");
-  async function run(
-    write: () => Promise<{ id: string; message: string; reversed?: boolean }>,
-  ) {
+  async function run(write: () => Promise<Receipt>) {
     if (lock.current) return;
     lock.current = true;
     wait(true);
@@ -45,15 +74,19 @@ export function useMovement(close: () => void) {
   const summary = receipt && (
     <div className="body transfer">
       <h2 role="status">{receipt.reversed ? "已撤销" : receipt.message}</h2>
+      {receipt.legs.map((leg) => (
+        <p key={leg.id}>
+          {leg.label}
+          <br />
+          <b>
+            {leg.before} → {leg.after}
+          </b>
+        </p>
+      ))}
       {!receipt.reversed && (
         <button
           disabled={busy}
-          onClick={() =>
-            run(async () => {
-              await library.reverseMovement(receipt.id);
-              return { ...receipt, reversed: true };
-            })
-          }
+          onClick={() => run(() => reverseReceipt(receipt))}
         >
           撤销
         </button>
@@ -106,7 +139,18 @@ function Calibration({ slot, select, close }: Props) {
         expected,
       );
       if (!row) throw Error("余额已一致");
-      return { id: row.id, message: "已校准 · " + money(row.delta) };
+      return {
+        id: row.id,
+        message: "已校准 · " + money(row.delta),
+        legs: [
+          {
+            id: slot.id,
+            label: slot.path,
+            before: money(current),
+            after: money(actual),
+          },
+        ],
+      };
     });
   }
   return (

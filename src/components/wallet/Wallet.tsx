@@ -6,6 +6,8 @@ import type {
 } from "../../domain/accountModel";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
+  ArrowLeftRight,
+  Coins,
   Banknote,
   CreditCard,
   Landmark,
@@ -42,6 +44,7 @@ export const kinds = {
 // Read-only projections of DEA-899 records and aggregate results. No local ledger.
 type Card = Omit<AccountRecord, "isDefault">;
 type Pot = Omit<PotRecord, "isPrimary" | "interestMode"> & {
+  isPrimary?: boolean;
   interestMode: string;
 };
 type Slot = Omit<PotBalanceRecord, "updatedAt">;
@@ -76,8 +79,9 @@ type Props = {
   onNewPot?: (id: string) => void;
   onPot?: (id: string) => void;
   onCurrency?: (id: string) => void;
-  transfer?: (id?: string) => void;
-  calibrate?: (id?: string) => void;
+  source?: { path: string; currency: Currency };
+  transfer?: () => void;
+  calibrate?: () => void;
   onSlot?: (id: string) => void;
 };
 function money(n: number, c: Currency) {
@@ -123,13 +127,19 @@ function Pocket({
   const [open, setOpen] = useState(false);
   const multiple = rows.length > 1;
   const quiet = useQuiet();
+  const name = (
+    <>
+      {pot.name}
+      {pot.isPrimary && <strong className="wi-primaryPot">主口袋</strong>}
+    </>
+  );
   const lines = rows.map((row) => {
     const daily = interest.slots.get(row.id);
     const rate = row.apyBpsOverride ?? pot.defaultApyBps;
     const content = (
       <>
         <span>
-          {multiple ? row.currency : pot.name}
+          {multiple ? row.currency : name}
           <small>
             {pot.interestMode === "none" ? (
               "不计息"
@@ -181,8 +191,7 @@ function Pocket({
           }}
         >
           <span>
-            {pot.name} · {rows.length} 币种{" "}
-            <ChevronDown size={16} aria-hidden />
+            {name} · {rows.length} 币种 <ChevronDown size={16} aria-hidden />
           </span>
           <span>
             {amount(value.pots.get(pot.id), base)}
@@ -478,16 +487,6 @@ export function Wallet(props: Props) {
               </div>
             ))}
           </div>
-          {props.transfer && (
-            <button onClick={() => props.transfer?.(current?.id)}>
-              账户互转
-            </button>
-          )}
-          {props.calibrate && (
-            <button onClick={() => props.calibrate?.(current?.id)}>
-              校准余额
-            </button>
-          )}
           {current && (
             <motion.section
               key={current.id}
@@ -498,6 +497,29 @@ export function Wallet(props: Props) {
                 delay: quiet ? 0 : 0.08,
               }}
             >
+              {props.source && (
+                <>
+                  <div className="wi-source">
+                    {props.source.path} · {props.source.currency}
+                  </div>
+                  <div className="wi-actions">
+                    {props.transfer ? (
+                      <button onClick={props.transfer}>
+                        <ArrowLeftRight size={18} />
+                        账户互转
+                      </button>
+                    ) : (
+                      <button onClick={() => props.onNewPot?.(current.id)}>
+                        ＋ 添加口袋后互转
+                      </button>
+                    )}
+                    <button onClick={props.calibrate}>
+                      <Coins size={18} />
+                      校准余额
+                    </button>
+                  </div>
+                </>
+              )}
               <div className="between">
                 <h2>口袋</h2>
                 {props.finishControls}

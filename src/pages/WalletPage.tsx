@@ -1,3 +1,8 @@
+import { AnimatePresence } from "motion/react";
+import { AccountPortal, useSlots } from "../components/AccountPicker";
+import { TransferSheet } from "../components/TransferSheet";
+import { BalanceCalibrationSheet } from "../components/BalanceCalibrationSheet";
+import { Finance } from "./pay/Today";
 import { ZodError } from "zod";
 import { useMaterial } from "../graphics/useMaterial";
 import { applyCardArt, changeCard } from "../data/walletManage";
@@ -90,6 +95,22 @@ export function WalletPage({
   const [panel, show] = useState<Panel | undefined>(
     adding ? { kind: "添加账户" } : undefined,
   );
+  const finance = useContext(Finance);
+  const slots = useSlots();
+  const [movement, move] = useState<{ from: string; to?: string }>();
+  const from = slots.find((s) => s.id === movement?.from);
+  const to = slots.find((s) => s.id === movement?.to);
+  useLayoutEffect(() => {
+    if (paused || (movement && (!from || (movement.to && !to))))
+      move(undefined);
+  }, [paused, movement, from, to]);
+  function reference(a: Currency, b: Currency) {
+    const row = finance?.data.cache.find(
+      (r) =>
+        r.currency === a && r.baseCurrency === b && r.date <= finance.today,
+    );
+    return row && { rate: row.rateToBase, date: row.date, source: "本机缓存" };
+  }
   const [selection, select] = useState<string>();
   const [created, focus] = useState<string>();
 
@@ -115,6 +136,20 @@ export function WalletPage({
     }
   }, [created, data]);
   const card = data?.accounts.find((c) => !c.archived && c.id === selection);
+  const local = slots.filter((s) => s.account.id === card?.id);
+  const primary = local.filter((s) => s.pot.isPrimary);
+  const source =
+    primary.find((s) => s.currency === baseCurrency) ?? primary[0] ?? local[0];
+  const others = slots.filter((s) => s.id !== source?.id);
+  const target =
+    others.find(
+      (s) =>
+        s.account.id !== card?.id &&
+        s.currency === source?.currency &&
+        s.pot.isPrimary,
+    ) ??
+    others.find((s) => s.currency === source?.currency) ??
+    others[0];
   const image = data?.art.find((a) => a.accountId === selection)?.image;
   const material = useMaterial(
     materialEnabled && !!card,
@@ -156,6 +191,23 @@ export function WalletPage({
         selection={{ id: selection, select }}
         encodeCardArt={encodeCardArt}
         setCardArt={(id, source, valid) => applyCardArt(db, id, source, valid)}
+        source={source}
+        transfer={
+          source && target
+            ? () => {
+                pulse();
+                move({ from: source.id, to: target.id });
+              }
+            : undefined
+        }
+        calibrate={
+          source
+            ? () => {
+                pulse();
+                move({ from: source.id });
+              }
+            : undefined
+        }
         onNew={() => open({ kind: "添加账户" })}
         onManage={() => open({ kind: "管理账户" })}
         onEdit={(id) =>
@@ -178,6 +230,28 @@ export function WalletPage({
           })
         }
       />
+      <AnimatePresence>
+        {!paused && movement && from && (!movement.to || to) && (
+          <AccountPortal key="movement">
+            {to ? (
+              <TransferSheet
+                from={from}
+                to={to}
+                reference={reference(from.currency, to.currency)}
+                reverseReference={reference(to.currency, from.currency)}
+                select={(side, id) => move({ ...movement, [side]: id })}
+                close={() => move(undefined)}
+              />
+            ) : (
+              <BalanceCalibrationSheet
+                slot={from}
+                select={(id) => move({ from: id })}
+                close={() => move(undefined)}
+              />
+            )}
+          </AccountPortal>
+        )}
+      </AnimatePresence>
       {panel && !paused && (
         <WalletPanel
           key={panel.kind}
