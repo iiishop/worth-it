@@ -140,12 +140,15 @@ function Target({
       <strong>
         {label} {money(cost)}
       </strong>
-      <progress
-        aria-label={partial ? label + "（仅已知和估算部分）" : label}
-        max={100}
-        value={result.progress}
-      />
-      <span>
+      <span className="targetTrack">
+        <progress
+          aria-label={partial ? label + "（仅已知和估算部分）" : label}
+          max={100}
+          value={result.progress}
+        />
+        <i aria-hidden="true" />
+      </span>
+      <span className="targetResult">
         {result.shortfall
           ? "还差 " + money(result.shortfall)
           : "预估余量 " + money(result.surplus)}{" "}
@@ -280,31 +283,30 @@ export function SalaryTargets({
             <p>考勤信息不足，分摊待估</p>
           ) : (
             <>
+              {shared !== null && !merged && (
+                <Target
+                  partial={!!notes}
+                  label="含休息日的工作日目标"
+                  frame={frame}
+                  cost={shared}
+                />
+              )}
               <button type="button" onClick={toggle} aria-expanded={expanded}>
                 分摊休息日{merged && " · 两道目标相同"}{" "}
-                {expanded ? "收起" : "展开"}
+                <span>{expanded ? "收起" : "展开"}</span>
               </button>
-              {expanded &&
-                (shared === null ? (
-                  <p>金额超出可计算范围</p>
-                ) : (
-                  <>
-                    {!merged && (
-                      <Target
-                        partial={!!notes}
-                        label="含休息日的工作日目标"
-                        frame={frame}
-                        cost={shared}
-                      />
-                    )}
-                    <small>
-                      {operand} × {days} ÷ {work} ≈ {money(shared)}
-                      {baseCurrency === "CNY"
-                        ? "（按未舍入估算折算）"
-                        : "（按折回人民币的目标分摊）"}
-                    </small>
-                  </>
-                ))}
+              {shared === null ? (
+                <p>金额超出可计算范围</p>
+              ) : (
+                expanded && (
+                  <small>
+                    {operand} × {days} ÷ {work} ≈ {money(shared)}
+                    {baseCurrency === "CNY"
+                      ? "（按未舍入估算折算）"
+                      : "（按折回人民币的目标分摊）"}
+                  </small>
+                )
+              )}
             </>
           )}
           <small>余量仅作估算，实际结余请看账本</small>

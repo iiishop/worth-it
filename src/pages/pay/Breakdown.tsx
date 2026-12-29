@@ -108,7 +108,9 @@ export function Breakdown({
   year,
   index,
   select,
+  children,
 }: {
+  children?: React.ReactNode;
   profile: PayrollProfile;
   rows: Rows;
   year: number;
@@ -189,7 +191,7 @@ export function Breakdown({
       </div>
       <small>
         {manual
-          ? "手填 · 不推算税"
+          ? "预计到手 · 手填 · 不推算税"
           : review
             ? "负差待核 · 不计作收入"
             : "预计实发 · 全年按同薪试算"}
@@ -209,6 +211,7 @@ export function Breakdown({
           {!e.known && " · 周历估算"}
         </small>
       ))}
+      {children}
       {!manual && (
         <>
           <Curve rows={rows} index={index} select={choose} />

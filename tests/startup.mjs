@@ -142,7 +142,9 @@ try {
   const targets = page.locator(".salary-targets");
   await targets.waitFor();
   assert.match(await targets.innerText(), /本人今日估算 ¥0\.28/);
-  assert.equal(await targets.locator("progress").count(), 1);
+  assert.equal(await targets.locator("progress").count(), 2);
+  assert.match(await targets.innerText(), /含休息日的工作日目标 ¥0\.41/);
+  assert.doesNotMatch(await targets.innerText(), /× 30 ÷ 21/);
   await tap("分摊休息日 展开");
   assert.match(await targets.innerText(), /¥0\.2846 × 30 ÷ 21 ≈ ¥0\.41/);
   assert.equal(await targets.locator("progress").count(), 2);

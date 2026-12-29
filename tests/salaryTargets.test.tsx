@@ -109,8 +109,10 @@ function render(patch: Partial<ComponentProps<typeof SalaryTargets>> = {}) {
 }
 it("uses the personal estimate and a single live observation for both targets", () => {
   const props = render({ expanded: false });
-  expect(bars()).toEqual([100]);
-  expect(host.textContent).not.toContain("245.45");
+  expect(bars()).toEqual([100, 100]);
+  expect(host.textContent).toContain("含休息日的工作日目标 ¥245.45");
+  expect(host.textContent).toContain("预估余量 ¥181.35");
+  expect(host.textContent).not.toContain("× 30 ÷ 22");
   host.querySelector("button")!.click();
   expect(props.onEstimate).toHaveBeenCalledOnce();
   host.querySelector<HTMLButtonElement>("[aria-expanded]")!.click();
