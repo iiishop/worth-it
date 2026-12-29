@@ -1,5 +1,11 @@
+import { analyzePool, type BurnPool } from "../domain/burnPool";
+import {
+  addDaily,
+  roundedDaily,
+  add,
+  computeDailyLivingCost,
+} from "../domain/cost";
 import { automaticId, reconcile, pairLedger } from "../domain/settlement";
-import { computeDailyLivingCost } from "../domain/cost";
 import type { Library } from "./library";
 import { day } from "../domain/model";
 import {
@@ -32,6 +38,7 @@ export type Lookup = (
 ) => Quote | undefined;
 function tables(db: Library) {
   return [
+    ...db.balanceTables,
     db.charges,
     db.payRuns,
     db.profiles,
@@ -148,6 +155,7 @@ export function trialDue(
             category: "recurring",
             date: p.date,
             ownerId: r.ownerId,
+            potBalanceId: r.potBalanceId,
             tags: r.tags ?? [],
             note: r.name + " · 自动记录，未核销",
             amountCents: p.amountMinor,
@@ -184,6 +192,7 @@ export function trialDue(
             category: "salary",
             date: run.date,
             ownerId: "self",
+            potBalanceId: run.potBalanceId,
             tags: [],
             amountCents: amount,
             currency: "CNY",
@@ -220,23 +229,114 @@ export function scanDue(db: Library, today: string, lookup?: Lookup) {
     // v6 confirmed runs predate profiles. With a profile, the same
     // transaction that writes receipts must observe its current permission.
     const profile = await db.profiles.toCollection().first();
+    const cash = await db.cashFlows.toArray();
     const ledger = reconcile(
       { charges, payRuns, postings: await db.postings.toArray() },
-      await db.cashFlows.toArray(),
+      cash,
     );
-    const { rows, flows, ...report } = trialDue(
+    const {
+      rows: planned,
+      flows,
+      ...report
+    } = trialDue(
       today,
       baseCurrency,
       rates,
       charges,
-      profile?.autoPost === false ? [] : payRuns,
+      profile?.autoPost === false
+        ? []
+        : payRuns.map((r) => ({
+            ...r,
+            potBalanceId: r.potBalanceId ?? profile?.potBalanceId,
+          })),
       ledger,
       lookup,
     );
-    await db.cashFlows.bulkAdd(flows);
+    const declined = await db.settleDue(flows, planned, cash);
+    report.pending.push(...declined);
+    const rows = planned.filter((p) => !declined.has(p.periodKey));
+    if (
+      planned.some(
+        (p) =>
+          declined.has(p.periodKey) && p.kind === "charge" && today < p.end,
+      )
+    )
+      report.missingToday = true;
     await db.postings.bulkAdd(rows);
-    return { added: rows.length, ...report };
+    const chargeKeys = rows.flatMap((p) =>
+      p.kind === "charge" && !p.skipped ? [p.periodKey] : [],
+    );
+    return { added: rows.length, chargeKeys, ...report };
   });
+}
+
+// Undo cash only. Keep the paid service interval and its original lock.
+export function reverseCharge(db: Library, key: string) {
+  return correctCharge(db, key);
+}
+
+type ChargeReceipt = Extract<Posting, { kind: "charge" }>;
+
+export function cancelChargeShare(db: Library, expected: ChargeReceipt) {
+  return correctCharge(db, expected.periodKey, expected);
+}
+
+function correctCharge(db: Library, key: string, cancel?: ChargeReceipt) {
+  return db.transaction(
+    "rw",
+    [db.charges, db.postings, db.cashFlows, ...db.balanceTables],
+    async () => {
+      const receipt = await db.postings.get(key);
+      if (receipt?.kind !== "charge" || receipt.skipped)
+        throw Error("本期没有可冲正的扣费");
+      const reverseKey = periodKey("reversal", key);
+      const keys = [key, reverseKey];
+      // Check both unique identities, including crossed id/period pairs.
+      const flows = await db.cashFlows
+        .where("periodKey")
+        .anyOf(keys)
+        .or("id")
+        .anyOf(keys.map(automaticId))
+        .toArray();
+      const { paired, conflicts } = pairLedger(
+        [receipt],
+        flows,
+        await db.charges.where("id").equals(receipt.sourceId).toArray(),
+      );
+      const original = paired.get(key);
+      if (!original || conflicts.has(key))
+        throw Error("扣费与流水不一致，请先核对");
+      if (cancel) {
+        if (!receipt.reversed) throw Error("请先撤销入账");
+        if (receipt.refund === receipt.amount) return false;
+        if (
+          JSON.stringify(postingSchema.parse(cancel)) !==
+          JSON.stringify(postingSchema.parse(receipt))
+        )
+          throw Error("期次已变化，请重新核对");
+        // v6 offsets service cost in the original locked share's units.
+        // The existing reversal already offsets cash. Keep both rows and the period key.
+        await db.postings.put(
+          postingSchema.parse({ ...receipt, refund: receipt.amount }),
+        );
+        return true;
+      }
+      if (receipt.reversed) return false;
+      await db.addPostedFlows([
+        cashFlowSchema.parse({
+          ...original,
+          id: automaticId(reverseKey),
+          periodKey: reverseKey,
+          reversalOf: key,
+          note: "冲正 · " + (original.note ?? "周期扣费"),
+        }),
+      ]);
+      await db.postings.put(
+        postingSchema.parse({ ...receipt, reversed: true }),
+      );
+      return true;
+    },
+  );
 }
 
 // Read the current base lock from the ledger. Receipts retain the original amount.
@@ -246,7 +346,7 @@ export function openingCost(
   lookup?: Lookup,
   windowDays = 30,
 ) {
-  return db.transaction("rw", [db.items, ...tables(db)], async () => {
+  return db.transaction("rw", [db.items, db.pools, ...tables(db)], async () => {
     const { missingToday } = await scanDue(db, today, lookup);
     if (missingToday) return null;
 
@@ -263,6 +363,7 @@ export function openingCost(
       "",
       "",
       await db.charges.toArray(),
+      await db.pools.toArray(),
     );
   });
 }
@@ -274,6 +375,7 @@ export function withFixedCosts(
   owner = "",
   tag = "",
   charges?: RecurringChargeRecord[],
+  pools: BurnPool[] = [],
 ) {
   // Derive pending state from the same snapshot as the displayed cost. A
   // previous scan result may already be stale after a restore or FX update.
@@ -308,5 +410,31 @@ export function withFixedCosts(
       : 0;
     current.push({ ...p, amount, refund });
   }
-  return dailyLivingCost(items, current, today);
+  return dailyLivingCost(
+    add(items, poolDaily(pools, today, owner, tag)),
+    current,
+    today,
+  );
+}
+
+export function poolDaily(
+  pools: BurnPool[] = [],
+  today: string,
+  owner = "",
+  tag = "",
+) {
+  const totals = new Map<number, bigint>();
+  if (!tag)
+    for (const pool of pools) {
+      if (
+        pool.status !== "active" ||
+        pool.startDate > today ||
+        (owner && owner !== pool.ownerId)
+      )
+        continue;
+      const { overall } = analyzePool(pool, today);
+      if (overall)
+        addDaily(totals, overall.days, BigInt(overall.primaryConsumed));
+    }
+  return roundedDaily(totals);
 }

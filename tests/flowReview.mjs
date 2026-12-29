@@ -61,7 +61,6 @@ async function reviewUndo(page, click) {
     .filter({ hasText: "奖金" })
     .waitFor({ state: "detached" });
   await page.reload();
-  await click("显示薪资");
   await click("账本");
   await page.locator(".entry").filter({ hasText: "工资" }).waitFor();
   assert.equal(await page.locator(".balance .sr-only").innerText(), "¥1.00");
@@ -70,7 +69,8 @@ async function reviewDraft(page, click) {
   const field = (name) =>
     page.locator(".sheet:not([inert]) input[name=" + name + "]");
   const warning = page.getByText(/保存流水将放弃/);
-  await click("记一物");
+  await click("新增记录");
+  await click("记好物");
   await field("paid").fill("6");
   await click("入账");
   assert.equal(await warning.count(), 0);
@@ -86,7 +86,8 @@ async function reviewDraft(page, click) {
   assert.equal(await field("refund").inputValue(), "356");
 }
 async function reviewForeign(page, click) {
-  await click("记一物");
+  await click("新增记录");
+  await click("记好物");
   await click("购入币种 CNY");
   await page.locator(".fxOption").filter({ hasText: "USD" }).click();
   await page.getByText(/1 USD = 7.25 CNY/).waitFor();
@@ -102,7 +103,6 @@ async function reviewForeign(page, click) {
   await click("记入账", "账本");
   await page.locator(".entry").waitFor();
   await page.reload();
-  await click("显示薪资");
   await click("账本");
   await page.locator(".entry").click();
   await page.getByText(/已锁定 · 1 USD = 7.25 CNY/).waitFor();
@@ -170,8 +170,9 @@ async function reviewLayout(page, click, btn, shot) {
       );
     };
     await check(".toast .grow");
-    await check(".balance");
+    // The receipt can arrive before the ledger live query publishes the row.
     await check(".entryAmount");
+    await check(".balance");
     await page.waitForTimeout(350);
     await shot(sign === "+" ? "positive" : "negative");
     await click("查看");

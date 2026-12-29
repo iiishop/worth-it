@@ -6,7 +6,6 @@ import "../../src/theme/base.css";
 const root = createRoot(document.getElementById("root")!);
 function show(
   cost: number | null = 40000,
-  masked = false,
   empty = false,
   net = 1575000,
 ) {
@@ -27,7 +26,6 @@ function show(
               }
         }
         cost={cost}
-        masked={masked}
         onConfigure={() => show()}
         onPeriod={() => show()}
         onCost={() => show(42000)}

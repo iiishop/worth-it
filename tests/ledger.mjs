@@ -1,5 +1,5 @@
 import { reveal } from "./reveal.mjs";
-import {recurringRecovery} from "./recurringRecovery.mjs"
+import { recurringRecovery } from "./recurringRecovery.mjs";
 import { dock } from "./dock.mjs";
 import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
@@ -10,7 +10,7 @@ const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const url = server.resolvedUrls.local[0];
 const browser = await chromium.launch();
 try {
-  await recurringRecovery(browser,url)
+  await recurringRecovery(browser, url);
   for (const [width, height] of [
     [320, 480],
     [360, 780],
@@ -31,7 +31,7 @@ try {
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto(url);
     await reveal(page);
-    const add = button("记一物");
+    const add = button("新增记录");
     await add.waitFor();
     await dock(page);
     const shot = async (name) => {
@@ -61,6 +61,7 @@ try {
     await page.waitForTimeout(470);
     await page.mouse.up();
     await button("午餐").waitFor();
+    assert.equal(await page.locator(".createMenu").count(), 0);
     assert.equal(await page.locator(".editorHeader").count(), 0);
     await click("午餐");
     for (const k of ["1", "8", "+", "5"]) await click(k);
@@ -106,13 +107,15 @@ try {
     await shot("timeline");
     await click("统计");
     await click("总账视角");
-    await click("餐饮与日常");
+    await page.locator(".startup-row").filter({hasText:"日常消费"}).click();
     await page.locator(".living").getByText("午餐").first().waitFor();
     await shot("living");
+    await click("返回总账");
     if (!process.env.FOCUS) {
       await click("物品");
       await click("消耗");
-      await click("记一物");
+      await click("新增记录");
+      await click("消耗品");
       const field = (n) =>
         page.locator(".sheet:not([inert]) input[name=" + n + "]");
       await field("name").fill("合成洗手液");
@@ -138,7 +141,8 @@ try {
       await reveal(page);
       await click("好物");
       assert.equal(await page.locator(".card").count(), 0);
-      await click("记一物");
+      await click("新增记录");
+      await click("记好物");
       await field("name").fill("合成礼物");
       await field("paid").fill("100");
       await page.getByRole("switch", { name: "收到的礼物" }).click();
@@ -193,34 +197,57 @@ try {
         updatedAt: 1,
       };
       const { categories, settings, owners, exportedAt } = original;
-      const { engine, ...v5 } = original;
+      const {
+        accounts,
+        pots,
+        potBalances,
+        transfers,
+        adjustments,
+        pools,
+        engine,
+        ...v5
+      } = original;
       const { cashFlows, holdings, netWorthSnapshots, fxCache, ...old } = v5;
-      for (const version of [1, 2, 3, 4, 5, 6]) {
+      for (const version of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
         const snapshot =
           version === 5
             ? { ...v5, version }
-            : version === 6
-              ? original
-              : version === 4
+            : version >= 8
+              ? { ...original, version }
+              : version === 7
                 ? {
-                    ...old,
+                    ...v5,
+                    engine,
+                    accounts,
+                    pots,
+                    potBalances,
+                    transfers,
+                    adjustments,
                     version,
-                    items: old.items.map(
-                      ({ currency, baseCurrency, fxRateToBase, ...row }) => row,
-                    ),
                   }
-                : {
-                    version,
-                    settings,
-                    categories,
-                    exportedAt: version > 1 ? exportedAt : undefined,
-                    owners: version === 3 ? owners : undefined,
-                    items: [
-                      version === 3
-                        ? { ...legacy, ownerId: "partner", tags: ["纪念"] }
-                        : legacy,
-                    ],
-                  };
+                : version === 6
+                  ? { ...v5, engine, version }
+                  : version === 4
+                    ? {
+                        ...old,
+                        version,
+                        items: old.items.map(
+                          ({ currency, baseCurrency, fxRateToBase, ...row }) =>
+                            row,
+                        ),
+                      }
+                    : {
+                        version,
+                        settings,
+                        categories,
+                        exportedAt: version > 1 ? exportedAt : undefined,
+                        owners: version === 3 ? owners : undefined,
+                        items: [
+                          version === 3
+                            ? { ...legacy, ownerId: "partner", tags: ["纪念"] }
+                            : legacy,
+                        ],
+                      };
         await page.locator(".preferences input[type=file]").setInputFiles({
           name: "same.json",
           mimeType: "application/json",
@@ -230,7 +257,7 @@ try {
         await reveal(page);
         await page.locator(".sheet").waitFor({ state: "detached" });
         const restored = await backup();
-        assert.equal(restored.version, 6);
+        assert.equal(restored.version, 9);
         if (version >= 4) assert.deepEqual(restored.items, original.items);
         else {
           assert.equal(restored.items[0].itemKind, "durable");

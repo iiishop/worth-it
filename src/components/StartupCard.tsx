@@ -1,14 +1,14 @@
 import { useContext, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+
 import { ChevronRight, ArrowLeft } from "lucide-react";
 import type { startupSummary } from "../domain/startupSummary";
 import type { StartupKind, CostGap } from "../domain/startupCost";
 import { currencyPrefix, type Currency } from "../domain/currency";
 import { daysBetween, plusDays } from "../domain/civil";
 import { pulse } from "../services/haptics";
-import { Display, groupedAmount } from "./Parts";
+import { Display, groupedAmount, Money } from "./Parts";
 import { Layer } from "./Layer";
-import { usePrivatePortal } from "./PrivateSurface";
+import { startupState } from "../pages/startup";
 import "./startupCard.css";
 
 type Summary = ReturnType<typeof startupSummary>;
@@ -25,10 +25,11 @@ export type StartupReference = { kind: StartupKind } & (
 type Navigation = {
   describe: (ref: StartupReference) => string;
   onOpen: (ref: StartupReference) => void;
+  onPlan?: (periodKey: string) => void;
 };
 type Props = Navigation & {
   summary: Summary;
-  masked: boolean;
+  returnLabel?: string;
   ownerName: string;
   comparison?: ReactNode;
   onSalary?: () => void;
@@ -61,6 +62,7 @@ const sections = [
   ],
 ] as const;
 const reasons: Record<string, string> = {
+  pending_charge: "当期扣费待入账，暂未计入",
   unknown_sale: "缺回血价，回血尚未抵减",
   invalid_lock: "缺有效成交汇率，暂未计入",
   base_mismatch: "主币不一致，暂未计入",
@@ -77,12 +79,9 @@ const reasons: Record<string, string> = {
   unpaired: "扣费未匹配服务期",
   invalid_refund: "退款待核实",
   invalid_opening: "启用日期待核实",
-  no_cycle: "还没有完整使用周期",
   pending_pool: "待估 · 盘点后再算",
   review_pool: "储值余额待核实",
   stale: "近期缺少日常记录",
-  recording_gap: "记录有间隔，仅取最近连续记录",
-  isolated: "仅有一天记录，样本不足",
 };
 
 function useMoney(currency: Currency) {
@@ -92,7 +91,7 @@ function useMoney(currency: Currency) {
     (minor < 0 ? "−" : "") + prefix + groupedAmount(Math.abs(minor), currency);
 }
 
-function Amount({
+export function StartupAmount({
   value,
   currency,
   signed = false,
@@ -126,7 +125,13 @@ function Amount({
   );
 }
 
-function Evidence({ row, currency }: { row: Source; currency: Currency }) {
+export function Evidence({
+  row,
+  currency,
+}: {
+  row: Source;
+  currency: Currency;
+}) {
   const money = useMoney(currency);
   const { from, to } = row.interval;
   if ("itemId" in row)
@@ -153,8 +158,10 @@ function Evidence({ row, currency }: { row: Source; currency: Currency }) {
   if ("periodKey" in row)
     return (
       <>
-        原扣费个人负担 {money(row.paidMinor)} · 服务 {from} 至 {to}（
-        {daysBetween(from, to) + 1} 天）
+        原扣费个人负担 {money(row.paidMinor)}
+        {row.serviceCreditMinor > 0 &&
+          " · 服务抵扣 " + money(row.serviceCreditMinor)}{" "}
+        · 服务 {from} 至 {to}（{daysBetween(from, to) + 1} 天）
       </>
     );
   return (
@@ -163,7 +170,7 @@ function Evidence({ row, currency }: { row: Source; currency: Currency }) {
         ? "储值消耗"
         : row.sampleIds.length
           ? "已完成周期"
-          : "首次估算"}{" "}
+          : "暂无完整周期 · 首次估算"}{" "}
       · {money(row.basisMinor)} ÷ {row.days} 天<br />
       {row.openingBasis === "purchase"
         ? "按购入日启用"
@@ -179,6 +186,7 @@ function Sources({
   bucket,
   describe,
   onOpen,
+  onPlan,
 }: Navigation & { bucket: Bucket }) {
   const {
     kind,
@@ -216,19 +224,23 @@ function Sources({
             : "今天没有在用的消耗记录"}
         </p>
       )}
-      {gaps.map((gap) => (
-        <div key={JSON.stringify([gap.id, gap.reason])}>
-          {link(
-            { kind, gap },
-            <small>
-              {reasons[gap.reason] ?? "资料待核实"}
-              {"lastRecorded" in gap &&
-                typeof gap.lastRecorded === "string" &&
-                " · 上次记录 " + gap.lastRecorded}
-            </small>,
-          )}
-        </div>
-      ))}
+      {gaps
+        .filter((gap) => gap.reason !== "no_cycle")
+        .map((gap) => (
+          <div key={JSON.stringify([gap.id, gap.reason])}>
+            {link(
+              { kind, gap },
+              <small>
+                {gap.reason === "invalid_date" && gap.id.startsWith("resale:")
+                  ? "出售日缺失或无效，回血尚未抵减"
+                  : (reasons[gap.reason] ?? "资料待核实")}
+                {"lastRecorded" in gap &&
+                  typeof gap.lastRecorded === "string" &&
+                  " · 上次记录 " + gap.lastRecorded}
+              </small>,
+            )}
+          </div>
+        ))}
       {sources.map((source) => {
         const refunds =
           "refundIds" in source
@@ -248,7 +260,7 @@ function Sources({
             {link(
               { kind, source },
               <>
-                <Amount value={source} currency={currency} signed />
+                <StartupAmount value={source} currency={currency} signed />
                 <small>
                   <Evidence row={source} currency={currency} />
                 </small>
@@ -259,6 +271,18 @@ function Sources({
                   </small>
                 )}
               </>,
+            )}
+            {"periodKey" in source && onPlan && (
+              <button
+                type="button"
+                className="startup-action"
+                onClick={() => {
+                  pulse();
+                  onPlan(source.periodKey);
+                }}
+              >
+                核对扣费计划
+              </button>
             )}
             {"sampleIds" in source &&
               source.sampleIds.map((sampleId) => (
@@ -284,11 +308,7 @@ function Sources({
 export function StartupCard(props: Props) {
   const { ownerScope, baseCurrency } = props.summary.query;
   const owner = ownerScope === "all" ? null : ownerScope.ownerId;
-  return props.masked ? (
-    <section className="startup-card">每日开机成本 · 估算　••••</section>
-  ) : (
-    <VisibleCard key={JSON.stringify([owner, baseCurrency])} {...props} />
-  );
+  return <VisibleCard key={JSON.stringify([owner, baseCurrency])} {...props} />;
 }
 
 function VisibleCard({
@@ -296,17 +316,18 @@ function VisibleCard({
   ownerName,
   comparison,
   onSalary,
+  returnLabel = "返回总账",
   ...navigation
 }: Props) {
   const [selected, select] = useState<StartupKind>();
-  const portal = usePrivatePortal();
+
   const {
     buckets,
     query: { baseCurrency: currency, ownerScope, asOfDate },
   } = summary;
   const rows = Object.values(buckets);
-  const partial = rows.some((b) => b.state === "insufficient_history");
-  const known = rows.some((b) => b.sources.length || b.state === "known_zero");
+  const { known, gaps } = startupState(summary);
+  const partial = gaps.length > 0;
   const chart =
     summary.rawMinor > 0 &&
     rows.every(
@@ -320,21 +341,31 @@ function VisibleCard({
     </small>
   );
   return (
-    <section className="startup-card">
+    <section className="startup-card sunrise">
       <div className="startup-title">
         <h2>每日开机成本 · 估算</h2>
         {scope}
       </div>
       {known ? (
-        <div className="startup-total">
-          <Amount value={summary} currency={currency} />
+        <div className="startup-total display">
+          {!summary.displayMinor && summary.rawMinor !== 0 ? (
+            <StartupAmount value={summary} currency={currency} />
+          ) : (
+            <Money value={summary.displayMinor} currency={currency} />
+          )}
         </div>
+      ) : partial ? (
+        <div className="display">待核</div>
       ) : (
-        !partial && <p>还没有记录，记下第一笔后再估算</p>
+        <p>还没有记录，记下第一笔后再估算</p>
       )}
       {partial && (
         <p>
-          {known ? "仅已知部分" : "资料不足，暂无法估算"} · 点开待核项查看原因
+          {known ? "含可估部分" : "资料不足，暂无法估算"} ·{" "}
+          {gaps
+            .map((g) => sections.find(([k]) => k === g.kind)?.[1])
+            .join("、")}
+          待核，点开查看原因
         </p>
       )}
       {known && summary.rawMinor < 0 && (
@@ -370,6 +401,10 @@ function VisibleCard({
             <span>
               <i style={{ background: "var(--plot-" + color + ")" }} />
               {title}
+              {kind === "consumable" &&
+                buckets.consumable.sources.some(
+                  (r) => r.openingBasis === "pool",
+                ) && <small>储值额度池</small>}
               {bucket.gaps.length > 0 && <small>待核</small>}
             </span>
             <span>
@@ -379,7 +414,7 @@ function VisibleCard({
                 !bucket.sources.length ? (
                 "待估"
               ) : (
-                <Amount value={bucket} currency={currency} signed />
+                <StartupAmount value={bucket} currency={currency} signed />
               )}
               <ChevronRight aria-hidden size={16} />
             </span>
@@ -404,30 +439,28 @@ function VisibleCard({
           用本人估算看今日回本
         </button>
       )}
-      {current &&
-        createPortal(
-          <Layer label={current[1] + "来源"} close={() => select(undefined)}>
-            <div className="handle" />
-            <div className="startup-sources">
-              <button
-                type="button"
-                className="startup-action"
-                onClick={() => {
-                  pulse();
-                  select(undefined);
-                }}
-              >
-                <ArrowLeft aria-hidden size={18} />
-                返回总账
-              </button>
-              <h2>{current[1]}来源</h2>
-              {scope}
-              <p>{current[3]}</p>
-              <Sources bucket={buckets[current[0]]} {...navigation} />
-            </div>
-          </Layer>,
-          portal,
-        )}
+      {current && (
+        <Layer label={current[1] + "来源"} close={() => select(undefined)}>
+          <div className="handle" />
+          <div className="startup-sources">
+            <button
+              type="button"
+              className="startup-action"
+              onClick={() => {
+                pulse();
+                select(undefined);
+              }}
+            >
+              <ArrowLeft aria-hidden size={18} />
+              {returnLabel}
+            </button>
+            <h2>{current[1]}来源</h2>
+            {scope}
+            <p>{current[3]}</p>
+            <Sources bucket={buckets[current[0]]} {...navigation} />
+          </div>
+        </Layer>
+      )}
     </section>
   );
 }

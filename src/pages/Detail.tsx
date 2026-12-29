@@ -1,4 +1,14 @@
-import { SessionFile } from "../components/PrivateSurface";
+import { ItemPurchase, type RefundAction } from "./ItemPurchase";
+import {
+  InfrequentTimeline,
+  InfrequentPreview,
+} from "../components/InfrequentTimeline";
+import { sameItem } from "../domain/model";
+import { milestone } from "../domain/milestone";
+
+import type { InfrequentPeriod } from "../domain/infrequentWeight";
+import { useMaterial } from "../graphics/useMaterial";
+
 import { useDraftQuotes } from "../components/Exchange";
 import { JournalDetail, type BatchAction } from "./Journal";
 import { Actions } from "../components/Actions";
@@ -6,12 +16,18 @@ import { Labels, Tags, Valuation } from "./Labels";
 import { parseAmount } from "../services/shareText";
 import { computeItemValuation } from "../domain/valuation";
 import {
+  currencyPrefix,
   formatCurrency,
   purchase,
   convert,
   resaleLock,
 } from "../domain/currency";
-import { screenshotPrice } from "../services/screenshotPrice";
+import { VisionPrompt, VisionPicker } from "./Vision";
+import type { VisionConfig } from "../services/vision/types";
+import { prepareVisionImage } from "../services/vision/imagePrep";
+import { runVisionTask } from "../services/vision/client";
+import { scanFailure } from "../services/photo";
+import { itemPriceTask } from "../services/visionTasks/itemPriceTask";
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -33,13 +49,12 @@ import { historyForItem } from "../domain/priceHistory";
 import { isDurable } from "../domain/model";
 import { PriceTrendChart } from "../components/PriceTrendChart";
 import { MilestoneProgress } from "../components/MilestoneProgress";
-import { compress } from "../services/photo";
-import { recognizeText } from "../services/nativeScreenshot";
-import { parseOrderScreenshot } from "../services/orderScreenshotParser";
+
 import { pulse } from "../services/haptics";
 import { chineseDate } from "../components/Parts";
 import { Layer } from "../components/Layer";
 import {
+  groupedAmount,
   Badge,
   Cover,
   Mark,
@@ -59,6 +74,15 @@ import {
 } from "./workflow";
 
 type Props = {
+  sourceOwner?: string;
+  refund: RefundAction;
+  updateUsage: (
+    before: ItemRecord,
+    periods: ItemRecord["infrequentPeriods"],
+    undoing?: boolean,
+  ) => Promise<boolean>;
+  usageUndo?: ItemRecord;
+  materialEnabled?: boolean;
   source?: string;
   items: ItemRecord[];
   action: BatchAction;
@@ -87,6 +111,9 @@ function Comparison({ item, today }: { item: ItemRecord; today: string }) {
   );
 }
 export function Detail({
+  sourceOwner,
+  refund,
+  materialEnabled = true,
   source,
   items,
   action,
@@ -99,7 +126,22 @@ export function Detail({
   close,
   openEditor,
   write,
+  updateUsage,
+  usageUndo,
 }: Props) {
+  const hasMaterial = materialEnabled && isDurable(item) && !!item.imageDataUrl;
+  const material = useMaterial(
+    hasMaterial,
+    item.imageDataUrl,
+    undefined,
+    item.cardFinish,
+    (cardFinish) =>
+      write(item, {
+        ...item,
+        cardFinish,
+        updatedAt: Math.max(Date.now(), item.updatedAt + 1),
+      }),
+  );
   const [quick, change] = useState<{
     base: ItemRecord;
     tags?: string[];
@@ -152,7 +194,7 @@ export function Detail({
     rates = {},
     dates = {},
   } = useContext(Display);
-  const screenshot = useRef<HTMLInputElement>(null);
+
   const [touched, touch] = useState(false);
   const [more, menu] = useState(false),
     [d, set] = useState<Draft>();
@@ -166,7 +208,14 @@ export function Detail({
     url = item.sourceUrl;
   const panel = useRef<HTMLDivElement>(null);
   const autoPending = useRef(!hasDraft);
+  const [pendingImage, chooseImage] = useState<File | string>();
+  function cancelVision() {
+    request.current?.abort();
+    loading(false);
+    report("已停止识别");
+  }
   function stop() {
+    chooseImage(undefined);
     autoPending.current = false;
     request.current?.abort();
     report("");
@@ -186,10 +235,16 @@ export function Detail({
   useLayoutEffect(() => {
     if (d) panel.current?.scrollIntoView({ block: "nearest" });
   }, [!!d, next?.preview]);
+  const [usageEdit, setUsageEdit] = useState<{
+    base: ItemRecord;
+    day: string;
+    draft: InfrequentPeriod;
+  }>();
   function back() {
     if (busy) return;
     if (more) menu(false);
     else if (quick) change(undefined);
+    else if (usageEdit) setUsageEdit(undefined);
     else if (d) set(undefined);
     else {
       stop();
@@ -250,26 +305,31 @@ export function Detail({
       if (!task.signal.aborted) loading(false);
     }
   }
-  async function scan(file: File) {
-    stop();
+  async function scan(config: VisionConfig, selected: File | string) {
+    if (!pendingImage || reading) return;
+    request.current?.abort();
+    report("");
     const task = new AbortController();
     request.current = task;
     loading(true);
     try {
-      const dataUrl = await compress(file);
+      const prepared = await prepareVisionImage(selected, task.signal);
+      const value = await runVisionTask(
+        itemPriceTask(item.currency),
+        prepared,
+        { config, signal: task.signal },
+      );
       if (task.signal.aborted) return;
-      const result = await recognizeText({ dataUrl });
-      if (task.signal.aborted) return;
-      const value =
-        result && screenshotPrice(parseOrderScreenshot(result), item.currency);
       if (value === null) report("未识别到明确价格或币种不符，请手动改价");
-      else
+      else {
+        chooseImage(undefined);
         change({
           base: item,
           candidate: { value, at: Date.now(), source: "screenshot_ocr" },
         });
-    } catch {
-      if (!task.signal.aborted) report("截图无法读取，请手动改价");
+      }
+    } catch (e) {
+      if (!task.signal.aborted) report(scanFailure(e));
     } finally {
       if (!task.signal.aborted) loading(false);
     }
@@ -294,6 +354,55 @@ export function Detail({
   }
 
   const date = endDate(item);
+  function targetFor(infrequentPeriods: ItemRecord["infrequentPeriods"]) {
+    const goal = milestone(
+      { ...item, infrequentPeriods },
+      today,
+      baseCurrency === "JPY" ? 0 : 2,
+    );
+    return goal && "nextTargetCents" in goal ? goal.nextTargetCents : undefined;
+  }
+  const target = targetFor(item.infrequentPeriods);
+  const usageContext = {
+    observation: {
+      purchaseDate: item.purchaseDate,
+      today,
+      endedOn: date,
+      netCents: c.net,
+      targetCents: target ?? 1,
+    },
+    hideGoal: target === undefined,
+    history: item.infrequentPeriods ?? [],
+    busy: busy || !!d || !!quick || hasDraft,
+    formatAmount: (n: number) => {
+      const prefix = currencyPrefix(baseCurrency, currencySymbol);
+      if (n > 0 && n < 1)
+        return "< " + prefix + formatCurrency(1, baseCurrency);
+      return (
+        (n < 0 ? "−" : "") +
+        prefix +
+        groupedAmount(Math.round(Math.abs(n)), baseCurrency)
+      );
+    },
+  };
+  function editUsage(draft: InfrequentPeriod) {
+    stop();
+    pulse();
+    setUsageEdit({ base: item, day: today, draft });
+  }
+  async function saveUsage(periods: InfrequentPeriod[]) {
+    if (await updateUsage(usageEdit?.base ?? item, periods))
+      setUsageEdit(undefined);
+  }
+  const purchaseRecord = (
+    <ItemPurchase
+      key={JSON.stringify([
+        item.id, item.createdAt, item.ownerId, item.purchasePrice, item.purchaseDate,
+        item.currency, item.baseCurrency, item.fxRateToBase, item.potBalanceId,
+      ])}
+      {...{ item, busy, refund, sourceOwner }}
+    />
+  );
   const candidate = quick?.candidate;
   const value = candidate
     ? { ...quick.base, currentPrice: candidate.value }
@@ -372,7 +481,9 @@ export function Detail({
           anchor="photo"
           category={item.categoryId}
           image={item.imageDataUrl}
-        />
+        >
+          {material.canvas}
+        </Cover>
       )}
       <h1 data-anchor="title" tabIndex={-1}>
         <span>{item.name}</span>
@@ -385,6 +496,7 @@ export function Detail({
             </small>
           )}
           <JournalDetail {...{ item, today, action, items, busy }} />
+          {purchaseRecord}
           {error && <em>{error}</em>}
         </>
       ) : (
@@ -393,6 +505,13 @@ export function Detail({
             <Mark id={item.categoryId} />
             {category} · {statuses[item.status]}
             <Badge {...c} />
+            {/* Image classification starts after measurement and stops on exit.
+                Keep its slot stable in both directions of the home transition. */}
+            {material.controls ?? (source === "home" && hasMaterial && (
+              <button disabled aria-hidden style={{ visibility: "hidden" }}>
+                卡面工艺
+              </button>
+            ))}
           </div>
           <div className="dailyPair">
             {" "}
@@ -410,6 +529,7 @@ export function Detail({
               )}
             </div>
           </div>
+          {purchaseRecord}
           <Labels item={item} />
           <dl className="costFacts">
             <dt>购入价</dt>
@@ -454,6 +574,57 @@ export function Detail({
             marketRate={rates[item.currency]}
             baseCurrency={baseCurrency}
           />
+          {!!c.days &&
+            (!date || date <= today) &&
+            (usageEdit ? (
+              !sameItem(usageEdit.base, item) || usageEdit.day !== today ? (
+                <div role="alert">
+                  记录或日期已改变，请重新选择时段。
+                  <button
+                    className="soft"
+                    onClick={() => setUsageEdit(undefined)}
+                  >
+                    返回时段
+                  </button>
+                </div>
+              ) : (
+                <InfrequentPreview
+                  {...usageContext}
+                  targetFor={targetFor}
+                  draft={usageEdit.draft}
+                  onChange={(draft) => setUsageEdit({ ...usageEdit, draft })}
+                  onCancel={() => setUsageEdit(undefined)}
+                  onConfirm={saveUsage}
+                />
+              )
+            ) : (
+              <>
+                <InfrequentTimeline
+                  {...usageContext}
+                  onEdit={editUsage}
+                  onApply={saveUsage}
+                  onAdd={(id) =>
+                    editUsage({
+                      id,
+                      mode: "log",
+                      startDate: date ?? today,
+                      endDate: date ?? today,
+                    })
+                  }
+                />
+                {usageUndo && (
+                  <button
+                    className="soft"
+                    disabled={busy}
+                    onClick={() =>
+                      updateUsage(item, usageUndo.infrequentPeriods, true)
+                    }
+                  >
+                    撤销时段更改
+                  </button>
+                )}
+              </>
+            ))}
           <div className="reference" data-edit={!!quick}>
             <div className="valuePanel" ref={compare}>
               {isDurable(item) && (url || reading) && (
@@ -462,7 +633,13 @@ export function Detail({
                   data-reading={reading}
                   aria-label={reading ? "停止" : "刷新现价"}
                   disabled={busy || !!d || !!quick || hasDraft}
-                  onClick={reading ? stop : () => refresh()}
+                  onClick={
+                    reading
+                      ? pendingImage
+                        ? cancelVision
+                        : stop
+                      : () => refresh()
+                  }
                 >
                   <RefreshCw size={16} />
                   {reading && "停止"}
@@ -542,29 +719,36 @@ export function Detail({
                   >
                     {url ? "手动改价" : "更新现价"}
                   </button>
-                  <button
+                  <VisionPicker
+                    label="选择商品截图"
                     disabled={
-                      !isDurable(item) || busy || hasDraft || !!d || reading
+                      !isDurable(item) ||
+                      busy ||
+                      hasDraft ||
+                      !!d ||
+                      (reading && !pendingImage)
                     }
-                    onClick={() => {
-                      stop();
-                      screenshot.current?.click();
+                    begin={() => {
+                      if (!pendingImage) stop();
+                      else if (reading) cancelVision();
                     }}
+                    select={(file) => {
+                      stop();
+                      chooseImage(file);
+                    }}
+                    fail={report}
                   >
                     截图识别
-                  </button>
-                  <SessionFile
-                    hidden
-                    ref={screenshot}
-                    type="file"
-                    accept="image/*"
-                    aria-label="选择商品截图"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      e.target.value = "";
-                      if (file) void scan(file);
-                    }}
-                  />
+                  </VisionPicker>
+                  {pendingImage && (
+                    <VisionPrompt
+                      input={pendingImage}
+                      busy={reading}
+                      send={scan}
+                      cancel={cancelVision}
+                      dismiss={stop}
+                    />
+                  )}
                   {url && notice.startsWith("暂时取不到") && (
                     <Original url={url} label="去原 App 查看" />
                   )}
@@ -662,6 +846,12 @@ export function Detail({
                 <>
                   <dt>{item.status === "sold" ? "售出日" : "退役日"}</dt>
                   <dd>{chineseDate(date)}</dd>
+                </>
+              )}
+              {item.skuSpec && (
+                <>
+                  <dt>商品规格</dt>
+                  <dd>{item.skuSpec}</dd>
                 </>
               )}
               <dt>购买渠道</dt>

@@ -1,3 +1,4 @@
+import { Capacitor } from "@capacitor/core";
 import { Component, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { Home } from "./pages/Home";
@@ -5,6 +6,7 @@ import { installBack } from "./components/Layer";
 import "./theme/base.css";
 import "./pages/journal.css";
 import "./theme/collection.css";
+import "./theme/goods.css";
 class Boundary extends Component<{ children: ReactNode }> {
   state = { failed: false };
   static getDerivedStateFromError() {
@@ -21,6 +23,8 @@ class Boundary extends Component<{ children: ReactNode }> {
     );
   }
 }
+if (Capacitor.getPlatform() === "android")
+  document.documentElement.style.setProperty("--gesture-bottom", "48px");
 installBack();
 createRoot(document.getElementById("root")!).render(
   <Boundary>

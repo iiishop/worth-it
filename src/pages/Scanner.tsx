@@ -1,4 +1,5 @@
-import { SessionFile, usePrivatePortal } from "../components/PrivateSurface";
+import { library } from "../data/library";
+import { usePrivatePortal } from "../components/PrivateSurface";
 import { Display } from "../components/Parts";
 import { Actions } from "../components/Actions";
 import { createPortal } from "react-dom";
@@ -12,23 +13,29 @@ import {
 } from "react";
 import { Capacitor } from "@capacitor/core";
 import { ScanLine, Camera, Images } from "lucide-react";
+import { VisionPrompt, VisionPicker } from "./Vision";
+import type { VisionConfig } from "../services/vision/types";
+import { prepareVisionImage } from "../services/vision/imagePrep";
+import { runVisionTask } from "../services/vision/client";
+import { scanFailure } from "../services/photo";
 import {
   capturePhoto,
-  recognizeText,
   type SharedScreenshot,
 } from "../services/nativeScreenshot";
-import { screenshotPrice } from "../services/screenshotPrice";
-import { privateRows } from "../services/orderScreenshotPrivacy";
-import { parseOrderScreenshot } from "../services/orderScreenshotParser";
-import { cropThumbnail } from "../services/thumbnailCropper";
+import {
+  entryTask,
+  selectEntry,
+  type EntryResult,
+} from "../services/visionTasks/entryTask";
+import { matchPaymentHint } from "../services/visionTasks/paymentHint";
+import { cropNormalizedRegion } from "../services/vision/crop";
 import { pulse } from "../services/haptics";
-import { compress } from "../services/photo";
 import { Layer } from "../components/Layer";
 import { applyScan, edit, type Draft } from "./workflow";
-import { Crop, safe, type Source } from "./Crop";
-type ScanMode = "order" | "photo" | "camera";
+import { Crop, type Source } from "./Crop";
+
 export type Inbox = {
-  failed: boolean;
+  failed: boolean | string;
   clearError: () => void;
   release: () => void;
   initial?: SharedScreenshot;
@@ -40,6 +47,7 @@ export function Scanner({
   set,
   inbox,
   cancelRef,
+  setSwitching,
   replace,
   linkEntry,
   cover,
@@ -49,13 +57,19 @@ export function Scanner({
   d: Draft;
   set: Dispatch<SetStateAction<Draft>>;
   inbox: Inbox;
+  setSwitching: (pending: boolean) => void;
   cancelRef: { current: () => void };
   replace: () => void;
 }) {
   const { categories } = useContext(Display);
   const [keep, retain] = useState(false);
-  const [source, show] = useState<Source>(),
-    [candidate, stage] = useState<{ url: string; mode?: ScanMode }>(),
+  const [source, show] = useState<
+      Source & { result: EntryResult; matches: string[]; input: string | File }
+    >(),
+    [candidate, stage] = useState<{
+      input: string | File;
+      mode?: "photo" | "order";
+    }>(),
     [cropSource, cropFrom] = useState<Source>(),
     [running, run] = useState(false),
     [message, tell] = useState(""),
@@ -64,6 +78,7 @@ export function Scanner({
     [later, defer] = useState(false);
   const ticket = useRef(0),
     timer = useRef(0);
+  const recognition = useRef<AbortController | null>(null);
   const effects = useRef<AbortController | null>(null);
   const portal = usePrivatePortal();
   function highlight(id: number) {
@@ -99,6 +114,7 @@ export function Scanner({
       for (const key of [
         "image",
         "name",
+        "skuSpec",
         "paid",
         "date",
         "category",
@@ -140,10 +156,42 @@ export function Scanner({
     });
   }
   function cancelScan() {
+    recognition.current?.abort();
+    setSwitching(false);
     effects.current?.abort();
     ticket.current++;
     clearTimeout(timer.current);
     run(false);
+  }
+  async function selectProduct(index: number) {
+    if (!source) return;
+    cancelScan();
+    const id = ticket.current;
+    const controller = new AbortController();
+    recognition.current = controller;
+    setSwitching(true);
+    const result = selectEntry(source.result, index);
+    try {
+      const crop = await cropNormalizedRegion(
+        { sourceDataUrl: source.url, width: source.w, height: source.h },
+        result.imageRegion,
+        result.sensitiveRegions,
+        controller.signal,
+      );
+      if (id !== ticket.current) return;
+      show({
+        ...source,
+        result,
+        box: crop ? (result.imageRegion ?? undefined) : undefined,
+      });
+      set((old) => applyScan(old, result, crop ?? undefined, source.matches));
+      tell("已识别 · 请确认单品价格");
+      highlight(id);
+    } catch {
+      if (id === ticket.current) tell("裁剪失败，请重试");
+    } finally {
+      if (id === ticket.current) setSwitching(false);
+    }
   }
   async function photograph() {
     cancelScan();
@@ -151,63 +199,73 @@ export function Scanner({
     const id = ticket.current;
     try {
       const photo = await capturePhoto();
-      if (photo && id === ticket.current) await start(photo, "camera");
+      if (photo && id === ticket.current) start(photo);
     } catch {
       if (id === ticket.current) tell("拍摄未完成，请重拍或从相册选图");
     }
   }
-  async function start(input: string | File, mode?: ScanMode) {
+  function start(input: string | File, mode?: "order" | "photo") {
     cancelScan();
-    stage(undefined);
     pick(false);
+    stage({ input, mode });
+    tell("");
+  }
+  async function recognize(config: VisionConfig, selected: File | string) {
+    if (!candidate || running) return;
+    cancelScan();
     run(true);
-    tell("正在本机识别");
+    tell("正在识别");
     const id = ticket.current;
     timer.current = window.setTimeout(() => tell("仍在识别，可先手填"), 2000);
+    const controller = new AbortController();
+    recognition.current = controller;
+    const { signal } = controller;
     try {
-      const dataUrl = typeof input === "string" ? input : await compress(input);
+      const prepared = await prepareVisionImage(selected, signal);
+      const task = candidate.mode
+        ? {
+            ...entryTask,
+            instruction:
+              entryTask.instruction +
+              "\n用户要求按 " +
+              candidate.mode +
+              " 识别，若不符合请留空。",
+          }
+        : entryTask;
+      const result = await runVisionTask(task, prepared, { config, signal });
       if (id !== ticket.current) return;
-      stage({ url: dataUrl, mode });
-      const raw = await recognizeText({ dataUrl });
+      // Wallet lookup is optional. A failed lookup must not discard a valid
+      // replacement scan or retain suggestions from the previous image.
+      const context = await library
+        .transaction("r", library.balanceTables, async () => ({
+          currency: d.currency,
+          accounts: await library.accounts.toArray(),
+          pots: await library.pots.toArray(),
+          balances: await library.potBalances.toArray(),
+        }))
+        .catch(() => undefined);
       if (id !== ticket.current) return;
-      if (!raw) throw Error();
-      const privateBoxes = Array.from(privateRows(raw.lines), (r) => r.box);
-      const original = parseOrderScreenshot(raw);
-      const result =
-        mode === "photo"
-          ? parseOrderScreenshot({ ...raw, lines: [] })
-          : original;
-      const currency = d.currency;
-      const price = screenshotPrice(result, currency);
-      if (mode === "order" && original.recognitionMode === "product_photo") {
-        result.recognitionMode = "order_screenshot";
-        result.name = null;
-        result.suggestedCategoryId = null;
-        result.imageLabels = [];
-      }
+      const matches = context
+        ? matchPaymentHint(result.paymentHint, context)
+        : [];
+      result.paymentHint = null;
       const photo = result.recognitionMode === "product_photo";
-      // Confirming the system camera selects a photo, not a model label.
-      // Never promote a text-bearing image or an anonymous gallery input.
-      const captured = mode === "camera" && photo && raw.lines.length === 0;
-      const crop =
-        result.thumbnailCropBox && safe(result.thumbnailCropBox, privateBoxes)
-          ? await cropThumbnail(
-              dataUrl,
-              result.thumbnailCropBox,
-              result.recognitionMode,
-              result.channel === "拼多多",
-            )
-          : null;
+      const crop = await cropNormalizedRegion(
+        prepared,
+        result.imageRegion,
+        result.sensitiveRegions,
+        signal,
+      );
       if (id !== ticket.current) return;
-      // A pending image can be previewed or retried without becoming
-      // the source of the accepted draft. Commit only after the last await.
       if (
-        !captured &&
-        !result.reviewReason &&
         !result.name &&
         !result.channel &&
-        price === null &&
-        !result.purchaseDate
+        !result.purchaseDate &&
+        result.purchasePriceCents === null &&
+        !result.candidates.some(
+          (c) => c.name || c.purchasePriceCents !== null,
+        ) &&
+        !crop
       ) {
         tell("没认清，请重选图片或手动填写");
         return;
@@ -215,54 +273,38 @@ export function Scanner({
       stage(undefined);
       retain(false);
       show({
-        url: dataUrl,
-        w: raw.imageWidth,
-        h: raw.imageHeight,
-        box:
-          crop?.thumbnailCropBox ??
-          (result.reviewCropBox && safe(result.reviewCropBox, privateBoxes)
-            ? result.reviewCropBox
-            : undefined),
-        privateBoxes,
+        input: selected,
+        result,
+        matches,
+        url: prepared.sourceDataUrl,
+        w: prepared.width,
+        h: prepared.height,
+        box: crop ? (result.imageRegion ?? undefined) : undefined,
+        privateBoxes: result.sensitiveRegions,
       });
-      if (result.reviewReason && !result.itemKind) {
-        set((old) => applyScan(old, result, undefined, price));
-        highlight(id);
-        tell(
-          result.reviewReason === "payment"
-            ? "金额归属不明，请核对单件实付"
-            : "检测到多件商品，请确认单品价格",
-        );
-        return;
-      }
-      const cover =
-        !result.itemKind &&
-        (captured ||
-          (photo &&
-            result.name &&
-            raw.lines.length === 0 &&
-            result.confidence >= 0.8))
-          ? dataUrl
-          : crop?.dataUrl;
-      set((old) => applyScan(old, result, cover, price));
+      set((old) =>
+        applyScan(
+          old,
+          result,
+          crop ?? undefined,
+          old.currency === d.currency ? matches : [],
+        ),
+      );
       highlight(id);
-      if (result.itemKind && price === null) {
-        tell("本地离线 · 付款待核对，请确认实付金额");
-        pulse("Warning", "scan");
-        return;
-      }
       tell(
-        captured && !result.name
-          ? "本地离线 · 已选照片，请填写名称和价格"
-          : photo
-            ? "本地离线 · 实物建议"
-            : result.itemKind
-              ? "本地离线 · " + (result.channel || "付款记录")
-              : "本地离线 · 订单",
+        "已识别 · " +
+          (result.reviewReason === "products"
+            ? "检测到多件商品，请确认单品价格"
+            : photo
+              ? "实物建议"
+              : result.priceCurrency !== d.currency ||
+                  result.purchasePriceCents === null
+                ? "请核对实付金额与币种"
+                : result.channel || "请核对"),
       );
       if (!document.hidden) pulse("Success", "scan");
-    } catch {
-      if (id === ticket.current) tell("没认清，请重选图片或手动填写");
+    } catch (error) {
+      if (id === ticket.current) tell(scanFailure(error));
     } finally {
       if (id === ticket.current) {
         clearTimeout(timer.current);
@@ -281,12 +323,14 @@ export function Scanner({
       inbox.release();
     }
     return () => {
+      recognition.current?.abort();
+      setSwitching(false);
       effects.current?.abort();
       ticket.current++;
       clearTimeout(timer.current);
     };
   }, []);
-  const preview = running ? candidate?.url : source?.url || candidate?.url;
+  const preview = candidate ? undefined : source?.url;
   const scan = d.scan;
   const native = Capacitor.getPlatform() === "android";
   const title =
@@ -324,7 +368,10 @@ export function Scanner({
     <>
       {inbox.failed && (
         <div className="hint" role="alert">
-          部分图片未接收，请处理待办后逐张重选
+          部分图片未接收，
+          {typeof inbox.failed === "string"
+            ? inbox.failed
+            : "请处理待办后逐张重选"}
           <button
             onClick={() => {
               inbox.clearError();
@@ -382,37 +429,36 @@ export function Scanner({
           导入链接或图片
         </button>
 
-        <small>
-          {native
-            ? "纯本地离线识别，截图不离开手机"
-            : "离线识图仅限 Android · 网页可选封面并手填"}
-        </small>
+        <small>选图后确认发送，普通封面仅保存在本机</small>
         {choose && (
           <Actions title="导入链接或图片" close={() => pick(false)}>
             {linkEntry?.(() => pick(false))}
             <h2>订单截图 / 拍物识图</h2>
-            {native ? (
-              <div className="stack">
-                <label className="upload">
-                  <Images />
-                  从相册选图
-                  <SessionFile
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      e.target.value = "";
-                      if (file) void start(file);
-                    }}
-                  />
-                </label>
+            <div className="stack">
+              <VisionPicker
+                className="upload"
+                label="选择识图图片"
+                begin={() => {
+                  if (running) {
+                    cancelScan();
+                    tell("已停止识别");
+                  }
+                }}
+                select={start}
+                fail={(reason) => {
+                  pick(false);
+                  tell(reason);
+                }}
+              >
+                <Images />
+                从相册选图
+              </VisionPicker>
+              {native && (
                 <button className="upload" onClick={photograph}>
                   <Camera />
                   拍实物
                 </button>
-                <small>无法拍照时可从相册选图</small>
-              </div>
-            ) : (
+              )}
               <button
                 onClick={() => {
                   pick(false);
@@ -421,16 +467,31 @@ export function Scanner({
               >
                 选封面
               </button>
-            )}
+            </div>
           </Actions>
         )}
       </div>
+      {candidate && (
+        <VisionPrompt
+          input={candidate.input}
+          busy={running}
+          send={recognize}
+          cancel={() => {
+            cancelScan();
+            tell("已停止识别");
+          }}
+          dismiss={() => {
+            stage(undefined);
+            tell("");
+          }}
+        />
+      )}
       {(message || scan) && (
         <div
           ref={receipt}
           className="scanReceipt"
           data-ready={!!scan}
-          data-feedback={!!message && !message.startsWith("本地离线")}
+          data-feedback={!!message && !message.startsWith("已识别")}
         >
           <div className="row">
             {preview && (
@@ -451,26 +512,6 @@ export function Scanner({
                   !d.name.trim() &&
                   " · 请补充名称"}
               </strong>
-              {running ? (
-                <button
-                  onClick={() => {
-                    cancelScan();
-                    tell("已停止识别");
-                  }}
-                >
-                  停止识别
-                </button>
-              ) : (
-                <>
-                  {candidate && (
-                    <button
-                      onClick={() => start(candidate.url, candidate.mode)}
-                    >
-                      重试识图
-                    </button>
-                  )}
-                </>
-              )}
             </div>
           </div>
           {!running && !candidate && scan?.orderTotalCents !== undefined && (
@@ -483,104 +524,127 @@ export function Scanner({
             candidate &&
             scan &&
             message &&
-            !message.startsWith("本地离线") && (
+            !message.startsWith("已识别") && (
               <small>未替换 · 已保留原草稿</small>
             )}
-          {!running && scan && (!message || message.startsWith("本地离线")) && (
-            <>
-              <small>
-                已填{" "}
-                {scan.applied.filter((k) => k !== "image" && !d.manual.has(k))
-                  .length +
-                  Number(
-                    !!d.time && !d.manual.has("time") && d.kind === "instant",
-                  )}{" "}
-                项{!d.image && d.kind !== "instant" ? " · 没找到商品图" : ""}
-                {d.manual.has("paid") &&
-                  d.paid &&
-                  (d.kind === "instant"
-                    ? " · 保留了手填的实付金额"
-                    : " · 保留了手填的购入价")}
-              </small>
-              {title && (
-                <div className="titleCheck">
-                  <button
-                    className="hint"
-                    onClick={() => {
-                      const el = document.querySelector<HTMLInputElement>(
-                        ".layer:not([inert]) input[name=name]",
-                      );
-                      el?.focus();
-                      el?.setSelectionRange(d.name.length, d.name.length);
-                    }}
-                  >
-                    标题不完整 · 补全
-                  </button>
-                  {scan.modelHints.map((h) => (
+          {!running &&
+            !candidate &&
+            scan &&
+            (!message || message.startsWith("已识别")) && (
+              <>
+                <small>
+                  已填{" "}
+                  {scan.applied.filter((k) => k !== "image" && !d.manual.has(k))
+                    .length +
+                    Number(
+                      !!d.time && !d.manual.has("time") && d.kind === "instant",
+                    )}{" "}
+                  项{!d.image && d.kind !== "instant" ? " · 没找到商品图" : ""}
+                  {d.manual.has("paid") &&
+                    d.paid &&
+                    (d.kind === "instant"
+                      ? " · 保留了手填的实付金额"
+                      : " · 保留了手填的购入价")}
+                </small>
+                {title && (
+                  <div className="titleCheck">
                     <button
-                      key={h}
+                      className="hint"
+                      onClick={() => {
+                        const el = document.querySelector<HTMLInputElement>(
+                          ".layer:not([inert]) input[name=name]",
+                        );
+                        el?.focus();
+                        el?.setSelectionRange(d.name.length, d.name.length);
+                      }}
+                    >
+                      标题不完整 · 补全
+                    </button>
+                    <button
                       onClick={() =>
-                        set((old) => edit(old, { name: old.name + " " + h }))
+                        set((old) => edit(old, { name: old.name }))
                       }
                     >
-                      图中有 {h} · 加到名称
+                      保留原名
                     </button>
-                  ))}
-                  <button
-                    onClick={() => set((old) => edit(old, { name: old.name }))}
-                  >
-                    保留原名
-                  </button>
-                </div>
-              )}
-              {Object.entries(scan.fields).map(
-                ([k, v]) =>
-                  d[k as keyof Draft] !== v && (
+                  </div>
+                )}
+                {Object.entries(scan.fields).map(
+                  ([k, v]) =>
+                    d[k as keyof Draft] !== v && (
+                      <button
+                        key={k}
+                        onClick={() => set((old) => edit(old, { [k]: v }))}
+                      >
+                        采用识图值 ·{" "}
+                        {k === "image"
+                          ? "封面"
+                          : k === "category"
+                            ? (categories.find((c) => c.id === v)?.name ??
+                              "其他")
+                            : v}
+                      </button>
+                    ),
+                )}
+                {!keep && (d.url || d.current) && (
+                  <div className="hint">
+                    请核对原关联与现价
+                    <button onClick={() => retain(true)}>保留原关联</button>
                     <button
-                      key={k}
-                      onClick={() => set((old) => edit(old, { [k]: v }))}
+                      onClick={() => {
+                        set((old) =>
+                          edit(old, {
+                            url: "",
+                            current: "",
+                            source: { url: "", confirmed: false },
+                            image: old.image.startsWith("data:")
+                              ? old.image
+                              : "",
+                          }),
+                        );
+                      }}
                     >
-                      采用识图值 ·{" "}
-                      {k === "image"
-                        ? "封面"
-                        : k === "category"
-                          ? (categories.find((c) => c.id === v)?.name ?? "其他")
-                          : v}
+                      清除原链接与参考价
                     </button>
-                  ),
-              )}
-              {!keep && (d.url || d.current) && (
-                <div className="hint">
-                  请核对原关联与现价
-                  <button onClick={() => retain(true)}>保留原关联</button>
-                  <button
-                    onClick={() => {
-                      set((old) =>
-                        edit(old, {
-                          url: "",
-                          current: "",
-                          source: { url: "", confirmed: false },
-                          image: old.image.startsWith("data:") ? old.image : "",
-                        }),
-                      );
-                    }}
-                  >
-                    清除原链接与参考价
-                  </button>
-                </div>
-              )}
-            </>
-          )}
+                  </div>
+                )}
+              </>
+            )}
         </div>
       )}
-      {source && !scan?.payment && (
+      {!candidate &&
+        !running &&
+        source?.result.candidates &&
+        source.result.candidates.length > 1 && (
+          <div
+            className="row wrap scanActions"
+            role="group"
+            aria-label="选择商品"
+          >
+            {source.result.candidates.map((item, index) => (
+              <button
+                key={index}
+                className={
+                  source.result.selectedCandidateIndex === index
+                    ? "primary"
+                    : "soft"
+                }
+                aria-pressed={source.result.selectedCandidateIndex === index}
+                onClick={() => selectProduct(index)}
+              >
+                {index + 1} · {item.name}
+              </button>
+            ))}
+          </div>
+        )}
+      {!candidate && !running && source && !scan?.payment && (
         <div className="row wrap scanActions">
           <button onClick={() => cropFrom(source)}>
             {d.image ? "微调裁剪" : source.box ? "确认首件封面" : "手动裁剪"}
           </button>
           <button onClick={replace}>重新换图</button>
           <button
-            onClick={() => start(source.url, scan?.photo ? "order" : "photo")}
+            onClick={() => start(source.input, scan?.photo ? "order" : "photo")}
           >
             {scan?.photo ? "改为订单" : "改为实物"}
           </button>

@@ -1,14 +1,12 @@
 import { expect, it } from "vitest";
 import { startDraft, edit, applyScan, validate } from "../src/pages/workflow";
-import { parseOrderScreenshot } from "../src/services/orderScreenshotParser";
+import { entryTask } from "../src/services/visionTasks/entryTask";
 import { safe } from "../src/pages/Crop";
 const today = "2026-12-26";
-const camera = parseOrderScreenshot({
-  lines: [],
-  imageWidth: 640,
-  imageHeight: 640,
-  imageLabels: [{ label: "Camera", confidence: 0.94 }],
-});
+const camera = entryTask.parseOutput(
+  { kind: "photo", items: [] },
+  { taskId: "entry", model: "test" },
+);
 const order = {
   ...camera,
   recognitionMode: "order_screenshot" as const,
@@ -36,15 +34,13 @@ it("releases values owned by a previous image without changing explicit edits", 
   });
   expect(validate(next, today).errors.paid).toBeDefined();
 });
-it("protects existing records, cleared fields, and low confidence suggestions", () => {
+it("protects existing records, cleared fields, and empty suggestions", () => {
   const { item } = validate(applyScan(startDraft(today), order), today);
   expect(
     validate(applyScan(startDraft(today, item), camera), today).item.name,
   ).toBe(item.name);
   expect(applyScan(edit(startDraft(today), { paid: "" }), order).paid).toBe("");
-  expect(
-    applyScan(startDraft(today), { ...camera, confidence: 0.65 }).name,
-  ).toBe("");
+  expect(applyScan(startDraft(today), camera).name).toBe("");
 });
 it("blocks partial overlap with known private regions", () => {
   const box = { x: 0.1, y: 0.1, width: 0.2, height: 0.2 };
@@ -52,266 +48,73 @@ it("blocks partial overlap with known private regions", () => {
   expect(safe(box, [{ ...box, x: 0.31 }])).toBe(true);
 });
 
-function receipt(rows: string[]) {
-  return parseOrderScreenshot({
-    imageWidth: 480,
-    imageHeight: 800,
-    lines: rows.map((text, i) => ({
-      text,
-      box: { x: 0.35, y: 0.1 + i * 0.055, width: 0.45, height: 0.03 },
-    })),
+it("persists edited specs including a deliberate clear across rescans and edits", () => {
+  const first = applyScan(
+    startDraft(today),
+    { ...order, skuSpec: "小号" },
+    "first",
+  );
+  expect(first.skuSpec).toBe("小号");
+  const next = applyScan(edit(first, { skuSpec: "手填规格" }), {
+    ...order,
+    skuSpec: "大号",
   });
-}
-function ambiguousOrder(rows: string[]) {
-  return !!receipt(rows).reviewReason;
-}
-it.each([
-  ["¥44 ×2"],
-  ["蓝色 ×2"],
-  ["¥44 × 2"],
-  ["×", "2"],
-  ["数量：", "２"],
-  ["¥44", "×", "2"],
-  ["¥44 ×1", "合成键盘", "¥44 ×1"],
-  ["×1", "第二件商品", "×1"],
-  ["×2", "共1件"],
-  ["共2件", "×1"],
-  ["¥44", "合成键盘", "¥44"],
-  ["实付款 ¥44"],
-  ["×"],
-  ["合并付款"],
-])("blocks ambiguous item rows %j", (...parts: string[]) => {
-  const r = receipt([
-    "京东",
-    "合成耳机",
-    ...parts,
-    "实付款 ¥88",
-    "下单时间 2026-01-01",
-  ]);
-  expect(r.reviewReason).toBeTruthy();
-  expect(r.purchasePriceCents).toBeNull();
-  expect(r.thumbnailCropBox).toBeNull();
-});
-it.each(["合成餐具3件套", "合成耳机", "餐具三件套", "地毯 2×3米"])(
-  "keeps one purchased bundle %s",
-  (name) => {
-    const lines = ["京东", name, "蓝色 ×1", "共1件", "实付款 ¥88"];
-    const one = receipt(lines);
-    expect(one).toMatchObject({ name, purchasePriceCents: 8800 });
-    expect(one.reviewReason).toBeFalsy();
-    expect(one.thumbnailCropBox).not.toBeNull();
-    expect(receipt([...lines, "猜你喜欢", "×2", "实付款 ¥999"])).toEqual(one);
-  },
-);
-it("reassembles neighbouring quantity boxes in reading order", () => {
-  const line = (text: string, x: number, y: number) => ({
-    text,
-    box: { x, y, width: 0.08, height: 0.03 },
-  });
-  const read = (n: string) =>
-    parseOrderScreenshot({
-      imageWidth: 900,
-      imageHeight: 1600,
-      lines: [
-        line("京东", 0.1, 0.1),
-        line("合成耳机", 0.32, 0.2),
-        line("¥44", 0.71, 0.2),
-        line(n, 0.88, 0.245),
-        line("×", 0.8, 0.25),
-        line("实付款 ¥88", 0.42, 0.42),
-      ],
-    });
-  expect(read("2")).toMatchObject({
-    purchasePriceCents: null,
-    thumbnailCropBox: null,
-  });
-  expect(read("1").purchasePriceCents).toBe(8800);
-});
-import { clearScan } from "../src/pages/workflow";
-
-it.each([2, 9, 10, 11, 18, 19, 20, 100, 101, 110])(
-  "blocks a total for %i products",
-  (n) => {
-    expect(ambiguousOrder(["共 " + n + " 件", "实付 ¥88"])).toBe(true);
-  },
-);
-it("separates single orders from merged, ambiguous and wrapped OCR", () => {
-  for (const line of [
-    "共1件",
-    "共一件",
-    "数量：1",
-    "×1",
-    "优惠 ¥1",
-    "共 01 件",
-  ])
-    expect(ambiguousOrder([line, "实付款 ¥88"])).toBe(false);
-  for (const lines of [
-    ["合并付款"],
-    ["共", "１０", "件"],
-    ["数量:19"],
-    ["×2"],
-    ["共两件"],
-    ["成交价 ¥8 实付 ¥9"],
-    ["¥12", "¥88"],
-    ["实付 ¥3 ¥8"],
-  ])
-    expect(ambiguousOrder(lines)).toBe(true);
-  expect(ambiguousOrder(["¥99", "¥1", "实付", "88"])).toBe(false);
-  expect(ambiguousOrder(["¥99", "实付 ¥88"])).toBe(false);
-  expect(ambiguousOrder(["实付 ¥88", "运费 ¥10"])).toBe(false);
-  const first = applyScan(startDraft(today), order, "cover");
-  expect(clearScan(edit(first, { name: "手改" }))).toMatchObject({
-    paid: "",
-    image: "",
-    name: "手改",
-    scan: undefined,
-  });
-});
-it("anchors a two-line product under banners, a protected address and a short merchant", () => {
-  const lines = [
-    ["KEl Ril令100)", 0.02, 0.28],
-    ["5G", 0.06, 0.26],
-    ["12 KB/s", 0.06, 0.27],
-    ["延误赠券", 0.09, 0.06],
-    ["物流提示", 0.13, 0.05],
-    ["收货地址：虚构测试路", 0.18, 0.03],
-    ["vivo 品牌 >", 0.235, 0.06],
-    ["[百亿补贴][品牌]合成手机", 0.28, 0.26],
-    ["¥1999", 0.28, 0.81],
-    ["白色轻享版", 0.31, 0.26],
-    ["×1", 0.34, 0.85],
-    ["顺丰包邮 正品险 7天价保", 0.376, 0.26],
-    ["实付 ¥1888", 0.49, 0.4],
-    ["实付 ¥999", 0.975, 0.31],
-  ] as const;
-  const parse = (extra: typeof rows = []) =>
-    parseOrderScreenshot({
-      imageWidth: 1000,
-      imageHeight: 2000,
-      lines: [...rows, ...extra],
-    });
-  const rows = lines.map(([text, y, x]) => ({
-    text: text as string,
-    box: { x: x as number, y: y as number, width: 0.42, height: 0.019 },
-  }));
-  const r = parse();
-  expect(r).toMatchObject({
-    name: "合成手机 白色轻享版",
-    storeName: "vivo",
-    purchasePriceCents: 188800,
-    channel: "拼多多",
-    suggestedCategoryId: "digital",
-    thumbnailCropBox: { x: 0.03, y: 0.28 },
-  });
-  expect(r.thumbnailCropBox?.width).toBeCloseTo(0.21);
+  expect(next.image).toBe("");
+  const { item } = validate(next, today);
+  expect(item.skuSpec).toBe("手填规格");
+  const reopened = startDraft(today, item);
+  expect(reopened.skuSpec).toBe("手填规格");
   expect(
-    parse([
-      { text: "微信支付", box: { x: 0.1, y: 0.6, width: 0.2, height: 0.02 } },
-    ]),
-  ).toMatchObject({
-    channel: "拼多多",
-    name: r.name,
-    thumbnailCropBox: r.thumbnailCropBox,
-  });
-  expect(r.thumbnailCropBox?.height).toBeCloseTo(0.105);
-  expect(
-    parse([
-      { text: "联系人", box: { x: 0.06, y: 0.3, width: 0.1, height: 0.019 } },
-    ]).thumbnailCropBox,
-  ).toBeNull();
+    validate(
+      applyScan(edit(reopened, { skuSpec: "" }), {
+        ...order,
+        skuSpec: "新规格",
+      }),
+      today,
+    ).item.skuSpec,
+  ).toBeUndefined();
 });
 
-it("keeps payment tokens distinct from unit labels and ignores malformed prices", () => {
-  expect(receipt(["京东", "合成耳机", "实付 ¥88.00元"])).toMatchObject({
-    purchasePriceCents: 8800,
-    reviewReason: null,
+it("preserves product cover and payment date when name suggests instant expense", () => {
+  const result = entryTask.parseOutput(
+    {
+      kind: "order",
+      items: [{ name: "咖啡" }],
+      currency: "CNY",
+      paidAmount: "41.60",
+      paidDate: "2026-03-12",
+      orderDate: "2026-03-11",
+    },
+    { taskId: "entry", model: "test" },
+  );
+  const draft = applyScan(startDraft(today), result, "blue");
+  expect(result.reviewReason).toBeNull();
+  expect(validate(draft, today).item).toMatchObject({
+    purchasePrice: 4160,
+    itemKind: "durable",
+    imageDataUrl: "blue",
+    purchaseDate: "2026-03-12",
   });
-  expect(receipt(["京东", "合成耳机", "实付 ¥3.141"])).toMatchObject({
-    purchasePriceCents: null,
-  });
   expect(
-    receipt(["京东", "合成耳机", "¥44 ×1 ¥44 ×1", "实付 ¥88"]).reviewReason,
-  ).toBe("products");
-  expect(
-    receipt(["京东", "合成耳机", "收货地址 合成路 ×2", "实付 ¥88"])
-      .purchasePriceCents,
-  ).toBe(8800);
-  expect(
-    receipt(["京东", "合成耳机", "×1", "共", "1", "件", "实付款", "88"])
-      .purchasePriceCents,
-  ).toBe(8800);
-  expect(
-    receipt(["京东", "合成耳机", "×", "1", "实付 ¥88"]).purchasePriceCents,
-  ).toBe(8800);
+    applyScan(edit(startDraft(today), { kind: "instant" }), result, "blue")
+      .kind,
+  ).toBe("instant");
 });
-
-it.each([
-  ["合并", "付款"],
-  ["合", "并", "支", "付"],
-  ["收货地址", "合并", "支付"],
-  ["合并支", "付"],
-  ["收货地址", "蓝色 x2"],
-  ["¥44 X2"],
-  ["型号 X200", "数量:2"],
-  ["规格 1920×1080", "¥44 ×2"],
-  ["合成手机 vivo X200", "蓝色 ×2"],
-])(
-  "does not use a payment shared across adjacent tokens %j",
-  (...parts: string[]) => {
-    const r = receipt(["京东", "合成耳机", ...parts, "实付款 ¥88"]);
-    expect(r.reviewReason).toBeTruthy();
-    expect(r).toMatchObject({
-      purchasePriceCents: null,
-      thumbnailCropBox: null,
-    });
-  },
-);
-it.each([
-  "合成手机 vivo X200 ¥99",
-  "相框尺寸 20 × 30",
-  "设备 3×4×5",
-  "工具 2件套",
-  "耳机型号 X200",
-])("keeps descriptive numbers in %s", (name) => {
-  expect(receipt(["京东", name, "共1件", "实付款 ¥88"])).toMatchObject({
-    reviewReason: null,
-    purchasePriceCents: 8800,
-  });
+it("applies yen only to yen drafts without scaling twice", () => {
+  const yen = {
+    ...order,
+    priceCurrency: "JPY" as const,
+    purchasePriceCents: 230,
+  };
+  expect(applyScan(startDraft(today), yen).paid).toBe("");
+  expect(applyScan({ ...startDraft(today), currency: "JPY" }, yen).paid).toBe(
+    "230",
+  );
 });
-it("does not stitch a payment label across a mask or a distant group", () => {
+it("keeps the order cover for a wallet channel and classifies consumables", () => {
+  const base = startDraft(today);
   expect(
-    receipt(["京东", "合成耳机", "合并", "收货地址", "付款", "实付 ¥88"])
-      .reviewReason,
-  ).toBeNull();
-  const r = parseOrderScreenshot({
-    imageWidth: 720,
-    imageHeight: 1600,
-    lines: ["合并", "支付", "实付款 ¥88"].map((text, i) => ({
-      text,
-      box: { x: 0.3, y: 0.1 + i * 0.32, width: 0.2, height: 0.02 },
-    })),
-  });
-  expect(r.reviewReason).toBeNull();
+    applyScan(base, { ...order, channel: "微信支付" }, "cover"),
+  ).toMatchObject({ kind: "durable", image: "cover" });
+  expect(applyScan(base, { ...order, name: "抽纸" }).kind).toBe("consumable");
 });
-
-// ML Kit can preserve the payment verb while corrupting its qualifier.
-// Unclassified payment scope is unsafe even if an amount is legible.
-it.each(["台井支付", "未知付款", "跨店支付"])(
-  "asks for confirmation for an unresolved payment label %s",
-  (label) => {
-    expect(receipt(["京东", "合成耳机", label, "实付款 ¥88"])).toMatchObject({
-      reviewReason: "payment",
-      purchasePriceCents: null,
-      thumbnailCropBox: null,
-    });
-  },
-);
-it.each(["微信支付", "支付宝付款", "多多支付", "京东支付"])(
-  "does not confuse a payment method with payment scope: %s",
-  (label) => {
-    expect(receipt(["合成耳机", label, "实付款 ¥88"])).toMatchObject({
-      reviewReason: null,
-      purchasePriceCents: 8800,
-    });
-  },
-);

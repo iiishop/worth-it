@@ -1,10 +1,17 @@
+import { applyRefundToBasis } from "./itemRefund";
+import type { BurnPool } from "./burnPool";
 import { flowAmount, type CashFlowRecord } from "./cashflow";
 import { daysBetween, plusDays } from "./civil";
-import { purchase } from "./currency";
+import { product, tryConvert } from "./currency";
 import { durableCost } from "./durableCost";
 import type { ItemRecord } from "./model";
-import type { Posting, RecurringChargeRecord } from "./recurring";
-import { pairLedger } from "./settlement";
+import {
+  currentDue,
+  periodKey,
+  type Posting,
+  type RecurringChargeRecord,
+} from "./recurring";
+import { automaticId, pairLedger } from "./settlement";
 import {
   sumMinor,
   alignMinor,
@@ -20,6 +27,7 @@ import {
   instantUsage,
   consumableUsage,
   poolUsage,
+  observePool,
   type PoolObservation,
   type InstantGap,
   type PurchaseFact,
@@ -33,6 +41,9 @@ export type StartupSnapshot = {
   charges: readonly RecurringChargeRecord[];
   postings: readonly Posting[];
   opened?: Readonly<Record<string, string | null>>;
+  // Raw storage rows replay at any date. Precomputed observations remain
+  // supported for callers that only have a dated projection.
+  burnPools?: readonly BurnPool[];
   pools?: readonly PoolObservation[];
   mirrorItemIds?: readonly string[];
   // creditMinor is the entitlement reduction in the query base, independent
@@ -75,6 +86,8 @@ function bucket<K extends StartupKind, S extends CostSource, G extends CostGap>(
 type FixedSource = CostSource & {
   periodKey: string;
   paidMinor: number;
+  reversalId?: string;
+  serviceCreditMinor: number;
   refunds: { id: string; cashMinor: number; creditMinor: number }[];
 };
 function fixedUsage(
@@ -86,7 +99,9 @@ function fixedUsage(
   const to = query.asOfDate;
   const posts = s.postings.filter((p) => p.date <= to);
   const rules = new Map(s.charges.map((c) => [c.id, c]));
-  const { conflicts, paired } = pairLedger(posts, flows, [...rules.values()]);
+  const { seen, conflicts, paired } = pairLedger(posts, flows, [
+    ...rules.values(),
+  ]);
   const gaps: CostGap[] = [],
     sources: FixedSource[] = [];
   const credits = new Map<
@@ -104,6 +119,14 @@ function fixedUsage(
     list.push(a);
     credits.set(a.periodKey, list);
   }
+  for (const rule of rules.values()) {
+    if (!includes(rule.ownerId)) continue;
+    const due = currentDue(rule, to);
+    if (!due) continue;
+    const id = periodKey("charge", rule.id, due);
+    if (!seen.has(id)) gaps.push({ id, reason: "pending_charge" });
+  }
+  const reversals = new Set<string>();
   let known = false;
   for (const p of posts) {
     if (p.kind !== "charge") continue;
@@ -115,6 +138,7 @@ function fixedUsage(
       gaps.push({ id, reason: "ledger_conflict" });
       continue;
     }
+    if (p.reversed) reversals.add(periodKey("reversal", id));
     known = true;
     if (p.skipped || to >= p.end) continue;
     if (f!.baseCurrency !== query.baseCurrency) {
@@ -147,8 +171,16 @@ function fixedUsage(
         creditMinor: a.creditMinor,
       });
     }
-    if (p.refund && !refunds.length)
-      gaps.push({ id, reason: "undated_refund" });
+    // A reversal offsets cash only. The posting's refund offsets the
+    // period share in the original base. Dated credits take precedence.
+    if (p.refund && !credits.has(id)) {
+      net -= product(
+        [],
+        BigInt(p.refund) * BigInt(paidMinor),
+        BigInt(p.amount),
+      );
+      if (!p.reversed) gaps.push({ id, reason: "undated_refund" });
+    }
     if (to < end)
       sources.push({
         id: f!.id,
@@ -156,6 +188,10 @@ function fixedUsage(
         ownerId: f!.ownerId,
         reason: "paid_service",
         paidMinor,
+        reversalId: p.reversed
+          ? automaticId(periodKey("reversal", id))
+          : undefined,
+        serviceCreditMinor: paidMinor - net,
         refunds,
         interval: { from: p.date, to: plusDays(end, -1) },
         rawMinor: net / daysBetween(p.date, end),
@@ -165,7 +201,8 @@ function fixedUsage(
     if (
       row.direction === "living" &&
       includes(row.ownerId) &&
-      !paired.has(row.periodKey)
+      !paired.has(row.periodKey) &&
+      !reversals.has(row.periodKey)
     )
       gaps.push({ id: row.id, reason: "unpaired" });
   return { fixed: bucket("fixed", query, sources, gaps, known), claimed };
@@ -188,7 +225,7 @@ export function startupSummary(query: StartupQuery, s: StartupSnapshot) {
     instant: [],
     consumable: [],
   };
-  const facts = new Map<string, PurchaseFact>();
+  const facts = new Map<string, PurchaseFact & { remainingCents: number }>();
   for (const item of items) {
     if (
       item.itemKind === "durable" ||
@@ -204,10 +241,20 @@ export function startupSummary(query: StartupQuery, s: StartupSnapshot) {
       });
       continue;
     }
+    const minor = tryConvert(item.purchasePrice, item);
+    if (minor === undefined) {
+      gaps[item.itemKind].push({
+        id: item.id,
+        ownerId: item.ownerId,
+        reason: "invalid_lock",
+      });
+      continue;
+    }
     facts.set(item.id, {
+      remainingCents: item.purchasePrice,
       kind: item.itemKind,
       item,
-      minor: purchase(item),
+      minor,
       refundIds: [],
     });
   }
@@ -215,12 +262,13 @@ export function startupSummary(query: StartupQuery, s: StartupSnapshot) {
     if (f.category !== "refund" || !f.linkedItemId) continue;
     const fact = facts.get(f.linkedItemId);
     if (!fact) continue;
-    const amount = flowAmount(f);
+    const amount = tryConvert(f.amountCents, f);
     if (
       f.ownerId !== fact.item.ownerId ||
       f.baseCurrency !== query.baseCurrency ||
       f.date < fact.item.purchaseDate ||
-      amount > fact.minor
+      amount === undefined ||
+      !applyRefundToBasis(fact, f, amount)
     ) {
       gaps[fact.kind].push({
         id: f.id,
@@ -229,14 +277,13 @@ export function startupSummary(query: StartupQuery, s: StartupSnapshot) {
       });
       continue;
     }
-    fact.minor -= amount;
     fact.refundIds.push(f.id);
   }
   const usage = [...facts.values()];
   const ordinary = usage.filter((r) => r.kind === "consumable");
-  const pools = unique(s.pools ?? []).filter(
-    (p) => includes(p.ownerId) && p.startDate <= to,
-  );
+  const pools = unique([...(s.pools ?? []), ...(s.burnPools ?? [])])
+    .filter((p) => includes(p.ownerId) && p.startDate <= to)
+    .map((p) => ("topUps" in p ? observePool(p, to) : p));
   const consumable = bucket(
     "consumable",
     query,
@@ -290,5 +337,28 @@ export function startupSummary(query: StartupQuery, s: StartupSnapshot) {
         sources: alignMinor(instant.sources, i.displayMinor),
       },
     },
+  };
+}
+
+// Read the already allocated display amounts, including a separate sale leg.
+// No source (e.g. a stale meal) is distinct from a known zero contribution.
+export function itemContribution(
+  summary: ReturnType<typeof startupSummary>,
+  item: ItemRecord,
+) {
+  const { durable, consumable, instant } = summary.buckets;
+  const sources =
+    item.itemKind === "durable"
+      ? durable.sources.filter((s) => s.itemId === item.id)
+      : item.itemKind === "instant"
+        ? instant.sources.filter((s) => s.id === item.id)
+        : consumable.sources.filter(
+            (s) => s.openingBasis !== "pool" && s.id === item.id,
+          );
+  if (!sources.length) return undefined;
+  return {
+    sources,
+    rawMinor: sumMinor(sources),
+    displayMinor: sources.reduce((n, s) => n + s.displayMinor, 0),
   };
 }

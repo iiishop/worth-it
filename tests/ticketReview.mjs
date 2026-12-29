@@ -1,0 +1,338 @@
+import { checkCash } from "./checkCash.mjs";
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+import { preview } from "vite";
+import { reveal, background } from "./reveal.mjs";
+const server = await preview({ preview: { port: 0, host: "127.0.0.1" } });
+const browser = await chromium.launch();
+const url = server.resolvedUrls.local[0];
+async function start(width, height) {
+  const page = await browser.newPage({
+    viewport: { width, height },
+    timezoneId: "America/Los_Angeles",
+    reducedMotion: "no-preference",
+    ...(process.env.VIDEO ? { recordVideo: { dir: process.env.VIDEO } } : {}),
+  });
+  page.setDefaultTimeout(4500);
+  await page.route("**/*", (r) =>
+    r.request().url().startsWith(url) ? r.continue() : r.abort(),
+  );
+  if (process.env.VIDEO) {
+    const c = await page.context().newCDPSession(page);
+    await c.send("Network.enable");
+    await c.send("Network.setCacheDisabled", { cacheDisabled: true });
+    await c.send("Network.emulateNetworkConditions", {
+      offline: false,
+      latency: 150,
+      downloadThroughput: 200000,
+      uploadThroughput: 95000,
+    });
+  }
+  const button = (name) =>
+    page.getByRole("button", { name, exact: true }).last();
+  const tap = (name) => button(name).click();
+  const field = (name) => page.getByLabel(name, { exact: true });
+  await page.clock.setFixedTime(new Date("2026-04-08T02:00:00Z"));
+  await page.goto(url, { timeout: 30000 });
+  await reveal(page);
+  await tap("设置");
+  await tap("周期扣费");
+  return { page, button, tap, field };
+}
+async function visual(width, height) {
+  const { page, tap, button, field } = await start(width, height);
+  const failures = [];
+  await page.evaluate(() => (document.documentElement.style.fontSize = "32px"));
+  const add = button("新增");
+  const shot = async (name) => {
+    if (process.env.SCREENSHOTS) {
+      await page.waitForFunction(() =>
+        [...document.querySelectorAll(".detail")].every(
+          (e) => getComputedStyle(e).opacity === "1",
+        ),
+      );
+      await page.screenshot({
+        path: process.env.SCREENSHOTS + "/" + width + "-" + name + ".png",
+      });
+    }
+  };
+  const header = await add.boundingBox();
+  if (header.width < header.height || header.height > 70)
+    failures.push("新增竖排");
+  await shot("header");
+  await add.click();
+  await field("原币金额").fill("12345.67");
+  await field("原币金额").blur();
+  if (
+    await field("原币金额").evaluate((e) => e.scrollWidth > e.clientWidth + 1)
+  )
+    failures.push("小数裁切");
+  await field("原币金额").scrollIntoViewIfNeeded();
+  await shot("amount");
+  await page.evaluate(() => (document.documentElement.style.fontSize = ""));
+  for (const [name, date] of [
+    ["房租", "2026-05-08"],
+    ["会员", "2026-04-10"],
+    ["影音", "2026-04-09"],
+  ]) {
+    if (name !== "房租") await tap("新增");
+    await field("计划名称").fill(name);
+    await field("原币金额").fill("300");
+    await field("首扣日").fill(date);
+    await tap("保存计划");
+    await page.locator(".chargeTicket .ticketHead").getByText(name).waitFor();
+  }
+  const stub = page.locator(".ticketStub button").filter({ hasText: "房租" });
+  await stub.scrollIntoViewIfNeeded();
+  await page.evaluate(() => {
+    window.framesSeen = [];
+    const start = performance.now();
+    function observe() {
+      const front = document.querySelector(".chargeTicket");
+      const box = front.querySelector(".contract").getBoundingClientRect();
+      const heads = [...document.querySelectorAll(".ticketHead")].map((e) =>
+        e.getBoundingClientRect(),
+      );
+      window.framesSeen.push({
+        y: heads[0].top,
+        overlap: heads.some(
+          (h) => h.top < box.bottom - 1 && h.bottom > box.top + 1,
+        ),
+      });
+      if (performance.now() - start < 700) requestAnimationFrame(observe);
+    }
+    requestAnimationFrame(observe);
+  });
+  await stub.click();
+  await page.waitForTimeout(70);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.evaluate(
+    () =>
+      new Promise((r) =>
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            window.cut = window.framesSeen.length;
+            r();
+          }),
+        ),
+      ),
+  );
+  await page.waitForTimeout(420);
+  const samples = await page.evaluate(() => ({
+    overlap: window.framesSeen.some((f) => f.overlap),
+    positions: window.framesSeen.slice(window.cut).map((f) => f.y),
+  }));
+  assert(samples.positions.length > 1);
+  if (samples.overlap) failures.push("卡头覆盖金额");
+  if (Math.max(...samples.positions) - Math.min(...samples.positions) > 1)
+    failures.push("减弱后仍移动");
+  await button("跳过 2026-05-08").focus();
+  await page.keyboard.press("Enter");
+  await button("确认跳过").focus();
+  await page.keyboard.press("Enter");
+  await button("跳过 2026-06-08").waitFor();
+  const undo = button("撤销");
+  await undo.waitFor();
+  if ((await undo.boundingBox()).height < 48) failures.push("撤销热区不足");
+  await page.waitForTimeout(200);
+  for (let i = 0; i < 22; i++) {
+    if (await undo.evaluate((e) => e === document.activeElement)) break;
+    if (
+      await page.evaluate(() => {
+        const e = document.activeElement,
+          b = e.getBoundingClientRect();
+        return (
+          e.tagName === "BUTTON" &&
+          !e.contains(
+            document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2),
+          )
+        );
+      })
+    )
+      failures.push("焦点被挡");
+    await page.keyboard.press("Tab");
+  }
+  if (!(await undo.evaluate((e) => e === document.activeElement)))
+    failures.push("撤销无法聚焦");
+  await shot("keyboard");
+  console.log(width, failures);
+  assert.deepEqual(failures, []);
+  await page.keyboard.press("Enter");
+  await button("跳过 2026-05-08").waitFor();
+  await tap("跳过 2026-05-08");
+  await tap("确认跳过");
+  await undo.waitFor();
+  await page.reload();
+  await reveal(page);
+  await tap("设置");
+  await tap("周期扣费");
+  const rent = page.locator(".ticketStub button").filter({ hasText: "房租" });
+  await rent.click();
+  assert.equal(
+    await page
+      .locator(".chargeTicket")
+      .evaluate((e) => getComputedStyle(e).animationName),
+    "none",
+  );
+  await tap("恢复 2026-05-08");
+  await button("跳过 2026-05-08").waitFor();
+  await page.close();
+}
+async function settlement() {
+  const { page, tap, field } = await start(390, 844);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await tap("记房租");
+  await field("原币金额").fill("600");
+  await field("本人承担（%）").fill("50");
+  await field("标签").fill("合租");
+  await field("首扣日").fill("2026-04-08");
+  await field("到期自动记账").check();
+  await tap("保存计划");
+  await page.getByText("撤销入账", { exact: true }).waitFor();
+  await page.reload();
+  await reveal(page);
+  await tap("账本");
+  await tap("极速记一笔");
+  await tap("午餐");
+  await tap("1");
+  await tap("8");
+  await tap("记一笔");
+  await page.locator(".entry").filter({ hasText: "午餐" }).waitFor();
+  await tap("统计");
+  await tap("总账视角");
+  await checkCash(page, "¥318.00");
+  const total = page.locator(".startup-total .sr-only");
+  assert.equal(await total.textContent(), "¥28.00");
+  const living = page.locator(".living");
+  await living.getByRole("button", { name: /周期扣费 · 94.34%/ }).click();
+  await checkCash(page, "¥318.00", "¥300.00");
+  await living.getByText(/房租/).first().click();
+  await page.getByText(/已锁定 · 1 CNY/).waitFor();
+  await tap("完成");
+  await tap("2026-04-08");
+  assert.equal(await living.getByText(/房租/).count(), 2);
+  assert.equal(await living.getByText("午餐").count(), 0);
+  await tap("清除分类筛选");
+  await tap("统计筛选");
+  await tap("#合租");
+  await tap("应用");
+  await checkCash(page, "¥300.00");
+  assert.equal(await total.textContent(), "¥28.00");
+  await tap("统计筛选");
+  await tap("送女朋友");
+  await tap("应用");
+  await checkCash(page, "¥0.00");
+  assert.equal(await total.count(), 0);
+  await page.close();
+  console.log("mixed cash, category, date, tag and owner passed");
+}
+async function periods() {
+  const { page, tap, field, button } = await start(390, 844);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await tap("记房租");
+  await field("原币金额").fill("300");
+  await field("首扣日").fill("2026-01-08");
+  await page.getByText(/历史未记 3 期 · 已选 0 期/).waitFor();
+  await field("补记 2026-02-08").check();
+  await tap("保存计划");
+  const history = page.locator(".ticketHistory");
+  await history.getByText(/2026-02-08/).waitFor();
+  assert.doesNotMatch(await history.innerText(), /2026-0[13]-08/);
+  await tap("编辑计划");
+  await field("改价生效期").selectOption("2026-05-08");
+  await field("原币金额").fill("600");
+  await tap("保存计划");
+  await tap("记这一期");
+  await history.getByText(/2026-04-08/).waitFor();
+  assert.doesNotMatch(await history.innerText(), /600\.00/);
+  assert.match(await page.locator(".contract").innerText(), /600\.00/);
+  await tap("返回");
+  await page.locator(".payLink:visible").click();
+  await field("税后到手").fill("12000");
+  await tap("保存工资方案");
+  await page.getByText("工资方案已保存").waitFor();
+  await tap("返回");
+  await tap("周期扣费");
+  await tap("新增");
+  await field("计划名称").fill("五月");
+  await field("原币金额").fill("310");
+  await field("首扣日").fill("2026-05-01");
+  await field("到期自动记账").check();
+  await tap("保存计划");
+  await button("跳过 2026-05-01").waitFor();
+  await tap("返回");
+  await tap("统计");
+  await tap("总账视角");
+  const summary = page.locator(".sunrise");
+  await page
+    .locator(".living")
+    .getByText(/2026-04-01 — 2026-04-08/)
+    .waitFor();
+  await checkCash(page, "¥300.00");
+  await tap("统计筛选");
+  await tap("本年");
+  await tap("应用");
+  await checkCash(page, "¥600.00");
+  await tap("2026-02");
+  await page
+    .locator(".living")
+    .getByText(/2026-02-08 · 本人实付/)
+    .waitFor();
+  await tap("统计筛选");
+  await tap("本月");
+  await tap("应用");
+  await page.clock.setFixedTime(new Date("2026-04-30T16:01:00Z"));
+  await background(page);
+  await reveal(page);
+  await page
+    .locator(".living")
+    .getByText(/2026-05-01 — 2026-05-01/)
+    .waitFor();
+  await page
+    .getByText(/已记五月/)
+    .first()
+    .waitFor();
+  await summary
+    .locator(".display")
+    .getByText(/20\.00/)
+    .first()
+    .waitFor();
+  await checkCash(page, "¥310.00");
+  await tap("物品");
+  await tap("账本");
+  assert.equal(
+    await page
+      .locator(".flowTotals div")
+      .filter({ hasText: "生活支出" })
+      .locator(".sr-only")
+      .textContent(),
+    "¥310.00",
+  );
+  await tap("统计");
+  await page.getByRole("button", { name: /用本人估算看今日回本/ }).click();
+  await page
+    .locator(".earnings-result")
+    .getByText(/20\.00/)
+    .first()
+    .waitFor();
+  await page.close();
+  console.log(
+    "Shanghai month rollover, resume receipt, price schedule and backfill passed",
+  );
+}
+try {
+  if (!process.env.WIDTH) {
+    await settlement();
+    await periods();
+  }
+  for (const [w, h] of [
+    [320, 480],
+    [360, 780],
+    [390, 844],
+    [412, 915],
+  ])
+    if (!process.env.WIDTH || +process.env.WIDTH === w) await visual(w, h);
+} finally {
+  await browser.close();
+  await server.close();
+}

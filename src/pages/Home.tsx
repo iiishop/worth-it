@@ -1,5 +1,10 @@
+import { startupReader } from "./startup";
+import { suggestFinish } from "../graphics/materialImage";
+import { WalletPage, WalletRoute } from "./WalletPage";
+import { UnavailableBalance } from "../data/wallet";
+import { paymentSlots, type Slot } from "../components/AccountPicker";
 import { PrivateSurface } from "../components/PrivateSurface";
-import { Privacy, Masked, usePrivacyState } from "./pay/Privacy";
+import { Privacy, usePrivacyState } from "./pay/Privacy";
 import { Salary } from "./pay/Salary";
 import { useInvestments } from "./useInvestments";
 import { currencies, type FxRecord } from "../domain/currency";
@@ -11,8 +16,9 @@ import { Add, Quick, quickDraft, type QuickDraft, type Kind } from "./Quick";
 import type { BatchAction } from "./Journal";
 import { sameItem } from "../domain/model";
 import { currencyPrefix, formatCurrency } from "../domain/currency";
-import { cost } from "../domain/cost";
+import { naturalCost } from "../domain/cost";
 
+import { scanFailure } from "../services/photo";
 import { recordPrice } from "../services/priceTracker";
 import { Updates } from "./Updates";
 import { SaveGuard, useSaveGuard } from "../components/SaveGuard";
@@ -23,6 +29,7 @@ import {
 } from "../services/nativeScreenshot";
 import {
   useCallback,
+  useMemo,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -30,8 +37,12 @@ import {
 } from "react";
 import { liveQuery } from "dexie";
 import { AnimatePresence, MotionConfig } from "motion/react";
-import { ChartPie, LayoutGrid, Settings } from "lucide-react";
-import { scanDue } from "../data/posting";
+import { WalletCards, ChartPie, LayoutGrid, Settings } from "lucide-react";
+import { Finance, Today } from "./pay/Today";
+import { Tickets } from "./pay/Tickets";
+import { writePlan } from "./pay/tickets";
+import { periodKey } from "../domain/recurring";
+import { scanDue, reverseCharge } from "../data/posting";
 import { shanghaiDate } from "../domain/civil";
 import { library } from "../data/library";
 import { localDay } from "../domain/cost";
@@ -50,14 +61,20 @@ import {
 } from "./Gallery";
 import { Grid, matches } from "./Grid";
 import { Detail } from "./Detail";
+import { PoolLayer } from "./PoolLayer";
+import type { PoolDraft } from "./poolDraft";
+import { CreateMenu } from "./CreateMenu";
+import { editDraftKey, newDraftKey, type DraftKey } from "./createEntries";
 import { Editor } from "./Editor";
 import { commit, Conflict, startDraft, type Draft } from "./workflow";
 
 export type Snapshot = {
+  slots?: Slot[];
   profile?: import("../domain/payroll").PayrollProfile;
   holdings: import("../domain/holdings").HoldingRecord[];
   cache: FxRecord[];
   charges: import("../domain/recurring").RecurringChargeRecord[];
+  pools?: import("../domain/burnPool").BurnPool[];
   postings: import("../domain/recurring").Posting[];
   flows: CashFlowRecord[];
   items: ItemRecord[];
@@ -65,7 +82,19 @@ export type Snapshot = {
   categories: CategoryRecord[];
   settings: import("../domain/model").AppSettings;
 };
-function useLibrary() {
+function useLibrary(posted: (keys: string[]) => void) {
+  const revision = useRef(0);
+  function applyEdit(row: ItemRecord) {
+    // Only called after the outer write transaction has committed.
+    revision.current++;
+    set(
+      (current) =>
+        current && {
+          ...current,
+          items: current.items.map((item) => (item.id === row.id ? row : item)),
+        },
+    );
+  }
   const [data, set] = useState<Snapshot>(),
     [failed, fail] = useState(false),
     [attempt, retry] = useState(0);
@@ -80,11 +109,19 @@ function useLibrary() {
           : [],
         cache: await library.fxCache.toArray(),
         charges: await library.charges.toArray(),
+        pools: await library.pools.toArray(),
         postings: await library.postings
           .filter((p) => p.kind === "charge")
           .toArray(),
+        slots: paymentSlots(
+          await library.accounts.toArray(),
+          await library.pots.toArray(),
+          await library.potBalances.toArray(),
+        ),
         flows: await library.cashFlows.toArray(),
         items: await library.items.toArray(),
+        // Sample inside the read transaction, while item writes are excluded.
+        readRevision: revision.current,
         categories: await library.categories.orderBy("order").toArray(),
         settings: await library.preferences(),
       })),
@@ -97,13 +134,16 @@ function useLibrary() {
     };
     let subscription: ReturnType<typeof query.subscribe> | undefined;
     library
-      .initialize()
+      .initializeWithReport()
+      .then(({ chargeKeys }) => {
+        if (alive) posted(chargeKeys);
+      })
       .then(recoverPreferences)
       .then(() => {
         if (alive)
           subscription = query.subscribe({
-            next: (value) => {
-              if (!alive) return;
+            next: ({ readRevision, ...value }) => {
+              if (!alive || readRevision !== revision.current) return;
 
               set(value);
               fail(false);
@@ -116,9 +156,10 @@ function useLibrary() {
       subscription?.unsubscribe();
       setHaptics(false);
     };
-  }, [attempt]);
+  }, [attempt, posted]);
   return {
     data,
+    applyEdit,
     failed,
     reload: () => {
       fail(false);
@@ -177,11 +218,54 @@ export function Home() {
   );
 }
 function Workspace({ broadcast }: { broadcast: () => void }) {
-  const { data: stored, failed, reload } = useLibrary();
+  const [wall, openWall] = useState<string>();
+  const [earnings, showEarnings] = useState(false);
+  const [keys, setKeys] = useState<string[]>([]);
+  const posted = useCallback((added: string[]) => {
+    if (added.length) setKeys((old) => [...new Set([...old, ...added])]);
+  }, []);
+  const { data: stored, applyEdit, failed, reload } = useLibrary(posted);
+  const [dayShanghai, setShanghai] = useState(() => shanghaiDate(Date.now()));
+  useEffect(() => {
+    let timer: number;
+    function tick() {
+      clearTimeout(timer);
+      const now = Date.now();
+      setShanghai(shanghaiDate(now));
+      timer = window.setTimeout(
+        tick,
+        86400000 - ((now + 28800000) % 86400000) + 10,
+      );
+    }
+    tick();
+    document.addEventListener("visibilitychange", tick);
+    window.addEventListener("focus", tick);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", tick);
+      window.removeEventListener("focus", tick);
+    };
+  }, []);
   const privacy = usePrivacyState(stored?.profile);
+  const [wallet, openWallet] = useState(false);
+  const [addingAccount, setAddingAccount] = useState(false);
+  const walletOrigin = useRef<HTMLElement | null>(null);
+  function showWallet() {
+    walletOrigin.current = document.activeElement as HTMLElement;
+    pulse();
+    openWallet(true);
+  }
+  function closeWallet() {
+    openWallet(false);
+    setAddingAccount(false);
+    requestAnimationFrame(() =>
+      walletOrigin.current?.focus({ preventScroll: true }),
+    );
+  }
   const [restoredCount, setRestoredCount] = useState<number>();
   const prefs = usePreferences(stored?.settings);
-  const data = stored && { ...stored, settings: prefs.settings! };
+  const data = useMemo(() => stored && { ...stored, settings: prefs.settings! }, [stored, prefs.settings]);
+  const startup = useMemo(() => data && startupReader(data, dayShanghai), [data, dayShanghai]);
   const [tab, switchTo] = useState("物品"),
     [filter, update] = useState({
       category: "",
@@ -192,9 +276,18 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     });
   const [kind, choose] = useState<Kind>("durable");
   const filters = useRef(new Map<Kind, import("./Grid").Filter>());
+  const poolDrafts = useRef(new Map<string, PoolDraft>());
+  const [poolId, selectPool] = useState<string | null>();
+  function openPool(id: string | null = null) {
+    setCreating(false);
+    selectPool(id);
+    pulse("Medium");
+  }
+  const [creating, setCreating] = useState(false);
   const [quick, showQuick] = useState(false),
     [savedQuick, remember] = useState<QuickDraft>();
   function startQuick() {
+    setShanghai(shanghaiDate(Date.now()));
     report("");
     remember(
       savedQuick ?? quickDraft(data!.items, data!.settings.baseCurrency),
@@ -221,9 +314,10 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     restorePosition(anchors.current.get("grid-" + kind));
   }, [kind]);
   const [session, newSession] = useState(0);
+  const [sourceOwner, setSourceOwner] = useState<string>();
   const [id, select] = useState<string>(),
     [draft, show] = useState<Draft>(),
-    drafts = useRef(new Map<string, Draft>());
+    drafts = useRef(new Map<DraftKey, Draft>());
   const [busy, setBusy] = useState(false),
     [error, report] = useState(""),
     lock = useRef(false);
@@ -261,9 +355,20 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     let active = true;
     function reconcile() {
       if (!active || document.hidden) return;
-      void scanDue(library, shanghaiDate(Date.now())).catch(() => {
-        if (active) notify({ message: "自动记账失败，请重新打开重试" });
-      });
+      // The new Shanghai day owns its scan. A retiring visibility listener
+      // must not consume the only report before its replacement subscribes.
+      const current = shanghaiDate(Date.now());
+      if (current !== dayShanghai) {
+        setShanghai(current);
+        return;
+      }
+      void scanDue(library, current)
+        .then(({ chargeKeys }) => {
+          if (active) posted(chargeKeys);
+        })
+        .catch(() => {
+          if (active) notify({ message: "自动记账失败，请重新打开重试" });
+        });
     }
     document.addEventListener("visibilitychange", reconcile);
     // Listen only to inputs, never our own receipt or cash-flow writes.
@@ -296,7 +401,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       input.unsubscribe();
       document.removeEventListener("visibilitychange", reconcile);
     };
-  }, [base, today]);
+  }, [base, dayShanghai, posted]);
   const cache = stored?.cache.filter((r) => r.baseCurrency === base) ?? [];
   const item = data?.items.find((i) => i.id === id);
   const [restored, focusRestored] = useState<string>();
@@ -330,10 +435,23 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     if (flowId && !flow) selectFlow(undefined);
   }, [flowId, flow]);
   function openFlow(id: string) {
+    const linked = data?.flows.find((row) => row.id === id);
+    if (linked?.direction === "non_living_outflow" && linked.poolId)
+      return openPool(linked.poolId);
     selectFlow(id);
     pulse("Medium");
   }
-  const modal = assetLayer || !!flow || quick || !!draft || !!item || updating;
+  const modal =
+    poolId !== undefined ||
+    creating ||
+    wall !== undefined ||
+    earnings ||
+    assetLayer ||
+    !!flow ||
+    quick ||
+    !!draft ||
+    !!item ||
+    updating;
   useLayoutEffect(() => {
     if (!modal || item || privacy.workspacePaused) return;
     const saved = document.body.style.overflow;
@@ -369,6 +487,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       const undo = old.filter(
         (t) =>
           t.flow ||
+          (t.charge && t.charge.key !== r.charge?.key) ||
           ((t.removed || t.change) &&
             (!changedId ||
               (t.removed?.id ?? t.change?.after.id) !== changedId)),
@@ -376,13 +495,14 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       const normal = old.filter(
         (t) =>
           !t.flow &&
+          !t.charge &&
           !t.removed &&
           !t.change &&
           (!changedId || t.view !== changedId) &&
           t.message !== r.message &&
           (!r.removed || t.view !== r.removed.id),
       );
-      if (r.flow || r.change) undo.unshift(r);
+      if (r.flow || r.change || r.charge) undo.unshift(r);
       else if (r.removed) {
         // Keep deletes FIFO, ahead of unrelated creation receipts.
         const next = undo.findIndex((t) => t.change || t.flow);
@@ -391,6 +511,27 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       return [...undo, ...normal.slice(0, Math.max(0, 3 - undo.length))];
     });
   }
+  useLayoutEffect(() => {
+    if (!stored || !keys.length) return;
+    const ready = new Set<string>();
+    for (const p of stored.postings) {
+      if (p.kind !== "charge" || !keys.includes(p.periodKey)) continue;
+      ready.add(p.periodKey);
+      if (p.reversed || p.skipped) continue;
+      const name =
+        stored.charges.find((c) => c.id === p.sourceId)?.name ?? "周期扣费";
+      notify({
+        message: "已记" + name + " · " + p.date,
+        charge: {
+          key: p.periodKey,
+          restore: async () => {
+            await reverseCharge(library, p.periodKey);
+          },
+        },
+      });
+    }
+    if (ready.size) setKeys((old) => old.filter((k) => !ready.has(k)));
+  }, [keys, stored]);
   // Drop obsolete cross-window actions when the live library changes.
   useLayoutEffect(() => {
     if (!stored) return;
@@ -398,13 +539,26 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     const flows = new Map(stored.flows.map((f) => [f.id, f]));
     queue((old) =>
       old.filter((r) =>
-        r.flow
-          ? sameFlow(flows.get(r.flow.id), r.flow)
-          : r.change
-            ? sameItem(rows.get(r.change.after.id), r.change.after)
-            : !r.removed ||
-              (r.removed.baseCurrency === stored.settings.baseCurrency &&
-                !rows.has(r.removed.id)),
+        r.charge
+          ? r.charge.skip
+            ? stored.charges.some((c) =>
+                c.skip.some(
+                  (date) => periodKey("charge", c.id, date) === r.charge?.key,
+                ),
+              )
+            : stored.postings.some(
+                (p) =>
+                  p.kind === "charge" &&
+                  p.periodKey === r.charge?.key &&
+                  !p.reversed,
+              )
+          : r.flow
+            ? sameFlow(flows.get(r.flow.id), r.flow)
+            : r.change
+              ? sameItem(rows.get(r.change.after.id), r.change.after)
+              : !r.removed ||
+                (r.removed.baseCurrency === stored.settings.baseCurrency &&
+                  !rows.has(r.removed.id)),
       ),
     );
   }, [stored]);
@@ -412,9 +566,9 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     (r: Receipt) => queue((old) => old.filter((t) => t !== r)),
     [],
   );
-  async function transact(
-    action: () => Promise<unknown>,
-    success: () => void,
+  async function transact<T>(
+    action: () => Promise<T>,
+    success: (result: T) => void,
     deleting = false,
     undoing = false,
   ) {
@@ -423,8 +577,8 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     setBusy(true);
     report("");
     try {
-      await action();
-      success();
+      const result = await action();
+      success(result);
       pulse(deleting ? "Warning" : "Success");
       return true;
     } catch (e) {
@@ -433,7 +587,9 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
           ? undoing
             ? "记录已更新，无法撤销，请查看"
             : "记录已改变，请放弃旧草稿并重新打开"
-          : "未保存，内容已保留，请重试",
+          : e instanceof UnavailableBalance
+            ? e.message + "，请重新选择账户"
+            : "未保存，内容已保留，请重试",
       );
       pulse("Warning");
       return false;
@@ -443,12 +599,13 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     }
   }
   function open(id: string) {
+    setSourceOwner(undefined);
     select(id);
     report("");
     pulse("Medium");
   }
-  function editor(base?: ItemRecord) {
-    const key = base?.id ?? "";
+  function editor(base?: ItemRecord, entry = kind) {
+    const key = base ? editDraftKey(base.id) : newDraftKey(entry);
     if (drafts.current.has(key))
       queue((old) => old.filter((r) => r.draftKey !== key));
     newSession((n) => n + 1);
@@ -457,8 +614,8 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
         startDraft(
           today,
           base,
-          filter.category || "other",
-          kind,
+          entry === kind ? filter.category || "other" : "other",
+          entry,
           data!.settings.baseCurrency,
         ),
     );
@@ -466,7 +623,10 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     pulse("Medium");
   }
   function dismiss(saved?: Draft) {
-    const key = draft?.base?.id ?? "";
+    if (!draft) return;
+    const key = draft.base
+      ? editDraftKey(draft.base.id)
+      : newDraftKey(draft.initialKind);
     if (saved) {
       drafts.current.set(key, saved);
       notify({ message: "草稿仅本次保留，刷新后失效", draftKey: key });
@@ -509,7 +669,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
               data!.settings.currencySymbol,
             ) +
             formatCurrency(
-              finish ? cost(after, today).daily : after.purchasePrice,
+              finish ? naturalCost(after, today).daily : after.purchasePrice,
               finish ? data!.settings.baseCurrency : after.currency,
             ) +
             (finish ? "/天" : ""),
@@ -526,21 +686,17 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     return !!current && JSON.stringify(current) === JSON.stringify(expected);
   }
   function saveFlow(row: CashFlowRecord, rect: DOMRect) {
-    void transact(
+    return transact(
       () =>
-        library.transaction(
-          "rw",
-          [library.cashFlows, library.items, library.settings, library.owners],
-          async () => {
-            if (
-              row.baseCurrency !== (await library.preferences()).baseCurrency ||
-              (await library.cashFlows.get(row.id)) ||
-              (await library.items.get(row.id))
-            )
-              throw new Conflict();
-            await library.saveCashFlow(row);
-          },
-        ),
+        library.transaction("rw", library.flowTables, async () => {
+          if (
+            row.baseCurrency !== (await library.preferences()).baseCurrency ||
+            (await library.cashFlows.get(row.id)) ||
+            (await library.items.get(row.id))
+          )
+            throw new Conflict();
+          await library.saveCashFlow(row);
+        }),
       () => {
         protect(rect);
         if (quick) {
@@ -558,10 +714,10 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   function undoFlow(row: CashFlowRecord) {
     return transact(
       () =>
-        library.transaction("rw", library.cashFlows, async () => {
+        library.transaction("rw", library.flowTables, async () => {
           if (!sameFlow(await library.cashFlows.get(row.id), row))
             throw new Conflict();
-          await library.cashFlows.delete(row.id);
+          await library.removeCashFlow(row.id);
         }),
       () => notify({ message: "已撤销" }),
       false,
@@ -569,7 +725,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     );
   }
   function saveQuick(row: ItemRecord, rect: DOMRect) {
-    void transact(
+    return transact(
       () => commit(library, undefined, row),
       () => {
         protect(rect);
@@ -588,7 +744,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
             " · " +
             data!.owners.find((o) => o.id === row.ownerId)?.name +
             ((filter.owner && filter.owner !== row.ownerId) ||
-            (kind === "instant" && !matches(row, filter))
+            (kind === "instant" && !matches(row, filter, today))
               ? " · 不在当前筛选中"
               : ""),
           view: row.id,
@@ -599,8 +755,20 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   }
   function save(row: ItemRecord, rect: DOMRect) {
     return transact(
-      () => commit(library, draft?.base, row),
-      () => {
+      async () => {
+        const image = row.imageDataUrl;
+        if (
+          row.itemKind === "durable" &&
+          image?.startsWith("data:") &&
+          image !== draft?.base?.imageDataUrl
+        ) {
+          const cardFinish = await suggestFinish(image);
+          return commit(library, draft?.base, { ...row, cardFinish });
+        }
+        return commit(library, draft?.base, row);
+      },
+      (saved) => {
+        if (draft?.base && saved) applyEdit(saved);
         protect(rect);
         dismiss();
         notify({
@@ -610,7 +778,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                 { instant: "账本", consumable: "消耗", durable: "好物" }[
                   row.itemKind
                 ]
-              : matches(row, filter)
+              : matches(row, filter, today)
                 ? "已保存"
                 : "已保存到「" +
                   data?.owners.find((o) => o.id === row.ownerId)?.name +
@@ -622,6 +790,41 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
           view: row.id,
         });
       },
+    );
+  }
+  function updateUsage(
+    before: ItemRecord,
+    periods: ItemRecord["infrequentPeriods"],
+    undoing = false,
+  ) {
+    return transact(
+      async () => {
+        try {
+          return await commit(library, before, {
+            ...before,
+            infrequentPeriods: periods,
+            updatedAt: Math.max(Date.now(), before.updatedAt + 1),
+          });
+        } catch (error) {
+          if (error instanceof Conflict) {
+            const latest = await library.items.get(before.id);
+            if (latest) applyEdit(latest);
+            else select(undefined);
+          }
+          throw error;
+        }
+      },
+      (saved) => {
+        if (!saved) return;
+        applyEdit(saved);
+        notify({
+          message: undoing ? "已撤销" : "已更新不常用时段",
+          view: saved.id,
+          change: undoing ? undefined : { before, after: saved, usage: true },
+        });
+      },
+      false,
+      undoing,
     );
   }
   function write(
@@ -639,28 +842,33 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
             after.currentPriceUpdatedAt,
           );
           if (result.status === "stale") throw new Conflict();
-        } else await commit(library, before, after);
+          return result.item;
+        }
+        return commit(library, before, after);
       },
-      () => {
+      (saved) => {
+        if (saved) applyEdit(saved);
         if (
-          after &&
-          after.purchasePrice > 0 &&
-          after.currentPrice !== undefined &&
-          after.currentPrice >= after.purchasePrice &&
+          saved &&
+          saved.purchasePrice > 0 &&
+          saved.currentPrice !== undefined &&
+          saved.currentPrice >= saved.purchasePrice &&
           (before.currentPrice === undefined ||
             before.currentPrice < before.purchasePrice)
         ) {
-          celebrate({ id: after.id, stamp: after.updatedAt });
-        } else if (after)
+          celebrate({ id: saved.id, stamp: saved.updatedAt });
+        } else if (saved)
           notify({
-            message: matches(after, filter)
+            message: matches(saved, filter, today)
               ? "已更新"
               : "状态已更新，不在当前筛选中",
-            view: after.id,
+            view: saved.id,
           });
         else {
           select(undefined);
-          drafts.current.delete(before.id);
+          const key = editDraftKey(before.id);
+          if (drafts.current.delete(key))
+            queue((old) => old.filter((r) => r.draftKey !== key));
           notify({ message: "已删除「" + before.name + "」", removed: before });
         }
       },
@@ -669,11 +877,11 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   }
   const [{ images, shareError }, enqueue] = useState<{
       images: SharedScreenshot[];
-      shareError: boolean;
+      shareError: boolean | string;
     }>({ images: [], shareError: false }),
     [initial, begin] = useState<SharedScreenshot>(),
     [deferred, defer] = useState(false);
-  function setShareError(shareError: boolean) {
+  function setShareError(shareError: boolean | string) {
     enqueue((q) => ({ ...q, shareError }));
   }
   useEffect(
@@ -685,7 +893,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
               ? { ...q, shareError: true }
               : { ...q, images: [...q.images, img] },
           ),
-        () => setShareError(true),
+        (code) => setShareError(code ? scanFailure({ code }) : true),
       ),
     [],
   );
@@ -718,13 +926,15 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       !updating &&
       !managing &&
       !assetLayer &&
+      !modal &&
       !deferred &&
-      !drafts.current.has("")
+      !drafts.current.has(newDraftKey(kind))
     )
       useImage();
   }, [
     data,
     images,
+    kind,
     privacy.workspacePaused,
     draft,
     flow,
@@ -734,6 +944,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
     updating,
     managing,
     assetLayer,
+    modal,
     deferred,
   ]);
   useLayoutEffect(() => {
@@ -772,399 +983,600 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
         </div>
       </main>
     );
+  const notices = receipts.filter((r) => r.charge);
   const tabs = [
     ["物品", LayoutGrid],
     ["统计", ChartPie],
     ["设置", Settings],
   ] as const;
   return (
-    <Privacy.Provider value={privacy}>
-      <Display.Provider
-        value={{
-          owners: data.owners,
-          rates: Object.fromEntries(
-            cache.map((r) => [r.currency, r.rateToBase]),
-          ),
-          dates: Object.fromEntries(cache.map((r) => [r.currency, r.date])),
-          baseCurrency: data.settings.baseCurrency,
-          currencySymbol: data.settings.currencySymbol,
-          categories: data.categories,
-        }}
-      >
-        <MotionConfig reducedMotion={quiet ? "always" : "never"}>
-          <main
-            inert={privacy.salaryActive || (!privacy.masked && modal)}
-            data-rose={
-              data.owners.find((o) => o.id === filter.owner)?.colorToken ===
-              "rose"
-            }
-          >
-            {privacy.masked && (
-              <Masked
-                tab={tab}
-                ledger={kind === "instant"}
-                choose={(ledger) => changeKind(ledger ? "instant" : "durable")}
-              />
-            )}
-            <PrivateSurface key={privacy.generation}>
-              {receipts[0] && (
-                <Receipts
-                  key={receipts[0].key}
-                  queue={receipts}
-                  remove={remove}
-                  paused={
-                    privacy.workspacePaused || modal || busy || tab === "设置"
-                  }
-                  view={receipts[0].flow ? openFlow : open}
-                  undoFlow={undoFlow}
-                  undo={(row, change) => {
-                    if (change)
-                      return transact(
-                        () => commit(library, change.after, change.before),
-                        () => {
-                          notify({ message: "已撤销" });
-                        },
-                        false,
-                        true,
-                      );
+    <Finance.Provider
+      value={{
+        data,
+        today: dayShanghai,
+        startup: startup!,
+        routes: {
+          item: (id, scope) => {
+            open(id);
+            setSourceOwner(scope);
+          },
+          flow: openFlow,
+          pool: openPool,
+          charge: openWall,
+        },
+        open: (id = "") => {
+          pulse();
+          openWall(id);
+        },
+        earnings: () => {
+          pulse();
+          showEarnings(true);
+        },
+      }}
+    >
+      <Privacy.Provider value={privacy}>
+        <Display.Provider
+          value={{
+            owners: data.owners,
+            rates: Object.fromEntries(
+              cache.map((r) => [r.currency, r.rateToBase]),
+            ),
+            dates: Object.fromEntries(cache.map((r) => [r.currency, r.date])),
+            baseCurrency: data.settings.baseCurrency,
+            currencySymbol: data.settings.currencySymbol,
+            categories: data.categories,
+          }}
+        >
+          <MotionConfig reducedMotion={quiet ? "always" : "never"}>
+            <WalletRoute.Provider value={showWallet}>
+            <main
+              hidden={wallet}
+              inert={wallet || privacy.salaryActive || modal}
+              data-rose={
+                data.owners.find((o) => o.id === filter.owner)?.colorToken ===
+                "rose"
+              }
+            >
+              <PrivateSurface key={privacy.generation}>
+                {wall === undefined && receipts[0] && (
+                  <Receipts
+                    key={receipts[0].key}
+                    queue={receipts}
+                    remove={remove}
+                    paused={
+                        privacy.workspacePaused ||
+                        modal ||
+                        busy ||
+                        tab === "设置"
+                    }
+                    view={receipts[0].flow ? openFlow : open}
+                    undoFlow={undoFlow}
+                    undo={(row, change) => {
+                      if (change?.usage)
+                        return updateUsage(
+                          change.after,
+                          change.before?.infrequentPeriods,
+                          true,
+                        );
+                      if (change)
+                        return transact(
+                          () => commit(library, change.after, change.before),
+                          () => {
+                            notify({ message: "已撤销" });
+                          },
+                          false,
+                          true,
+                        );
 
-                    const missing = !data.categories.some(
-                      (c) => c.id === row.categoryId,
-                    );
-                    const lost = !data.owners.some((o) => o.id === row.ownerId);
-                    return transact(
-                      () =>
-                        commit(library, undefined, {
-                          ...row,
-                          categoryId: missing ? "other" : row.categoryId,
-                          ownerId: lost ? "self" : row.ownerId,
-                        }),
-                      () => {
-                        focusRestored(row.id);
-                        notify({
-                          message: lost
-                            ? "原归属已删除，已恢复到我的"
-                            : missing
-                              ? "原分类已删除，已恢复到其他"
-                              : "已恢复",
-                          view: row.id,
-                        });
-                      },
-                    );
-                  }}
-                />
-              )}
-              {shareError && (
-                <div className="hint" role="alert">
-                  部分图片未接收，请处理待办后逐张重选
-                  <button
-                    onClick={() => {
-                      setShareError(false);
-                      editor();
+                      const missing = !data.categories.some(
+                        (c) => c.id === row.categoryId,
+                      );
+                      const lost = !data.owners.some(
+                        (o) => o.id === row.ownerId,
+                      );
+                      return transact(
+                        () =>
+                          commit(library, undefined, {
+                            ...row,
+                            categoryId: missing ? "other" : row.categoryId,
+                            ownerId: lost ? "self" : row.ownerId,
+                          }),
+                        () => {
+                          focusRestored(row.id);
+                          notify({
+                            message: lost
+                              ? "原归属已删除，已恢复到我的"
+                              : missing
+                                ? "原分类已删除，已恢复到其他"
+                                : "已恢复",
+                            view: row.id,
+                          });
+                        },
+                      );
                     }}
-                  >
-                    重选或手填
-                  </button>
-                  <button onClick={() => setShareError(false)}>忽略</button>
-                </div>
-              )}
-              {images.length > 0 && !draft && !managing && (
-                <div className="hint">
-                  <button onClick={useImage}>
-                    {drafts.current.has("")
-                      ? "用于当前草稿"
-                      : "用收到的图片记一物"}
-                  </button>
-                  <button onClick={() => take()}>忽略</button>
-                </div>
-              )}
-              <section hidden={tab !== "物品"}>
-                {error && !modal && <em role="alert">{error}</em>}
-                {slice ? (
-                  <>
-                    <div className="between">
-                      <span>{slice.label}</span>
-                      <button
-                        className="soft"
-                        onClick={() => {
-                          pulse();
-                          navigate("统计");
+                  />
+                )}
+                {shareError && (
+                  <div className="hint" role="alert">
+                    部分图片未接收，
+                    {typeof shareError === "string"
+                      ? shareError
+                      : "请处理待办后逐张重选"}
+                    <button
+                      onClick={() => {
+                        setShareError(false);
+                        editor();
+                      }}
+                    >
+                      重选或手填
+                    </button>
+                    <button onClick={() => setShareError(false)}>忽略</button>
+                  </div>
+                )}
+                {images.length > 0 && !draft && !managing && (
+                  <div className="hint">
+                    <button onClick={useImage}>
+                      {drafts.current.has(newDraftKey(kind))
+                        ? "用于当前草稿"
+                        : "用收到的图片记一物"}
+                    </button>
+                    <button onClick={() => take()}>忽略</button>
+                  </div>
+                )}
+                <section hidden={tab !== "物品"} className={!slice && kind === "durable" ? "goods" : undefined}>
+                  {error && !modal && <em role="alert">{error}</em>}
+                  {slice ? (
+                    <>
+                      <div className="between">
+                        <span>{slice.label}</span>
+                        <button
+                          className="soft"
+                          onClick={() => {
+                            pulse();
+                            navigate("统计");
+                          }}
+                        >
+                          返回统计
+                        </button>
+                      </div>
+                      <Grid
+                        items={data.items.filter(
+                          (i) => slice.matches(i) && i.purchaseDate <= today,
+                        )}
+                        categories={data.categories}
+                        today={today}
+                        open={open}
+                        filter={{
+                          owner: "",
+                          tag: "",
+                          category: "",
+                          status: "",
+                          sort: filter.sort,
                         }}
-                      >
-                        返回统计
-                      </button>
-                    </div>
-                    <Grid
-                      items={data.items.filter(
-                        (i) => slice.matches(i) && i.purchaseDate <= today,
-                      )}
-                      categories={data.categories}
+                        update={update}
+                        temporary
+                      />
+                    </>
+                  ) : (
+                    <>
+                      <Grid
+                        key={kind}
+                          pools={data.pools}
+                          openPool={openPool}
+                        flows={data.flows}
+                        openFlow={openFlow}
+                        kind={kind}
+                        changeKind={changeKind}
+                        quick={startQuick}
+                        continued={!!savedQuick}
+                        action={batch}
+                        busy={busy}
+                        items={data.items}
+                        categories={data.categories}
+                        today={today}
+                        open={open}
+                        filter={filter}
+                        update={update}
+                      />
+                    </>
+                  )}
+                </section>
+                <section hidden={tab !== "统计"}>
+                  {visited && (
+                    <Insights
+                      openFlow={openFlow}
+                      active={tab === "统计"}
+                      assets={assets}
+                      layer={setAssetLayer}
+                        tell={(message) =>
+                          notify({ message, investment: true })
+                        }
+                      owner={filter.owner}
+                        selectOwner={(owner) =>
+                          update((f) => ({ ...f, owner }))
+                        }
+                      data={data}
                       today={today}
                       open={open}
-                      filter={{
-                        owner: "",
-                        tag: "",
+                      add={() => {
+                        navigate("物品");
+                        editor();
+                      }}
+                      show={(v) => {
+                        drill(v);
+                        navigate("物品");
+                        pulse();
+                      }}
+                    />
+                  )}
+                </section>
+                {tab === "设置" && (
+                  <Preferences
+                    openUpdate={() => updates(true)}
+                    prefs={prefs}
+                    ownerRemoved={(id) => {
+                      remember((q) =>
+                        q?.ownerId === id ? { ...q, ownerId: "self" } : q,
+                      );
+                      for (const [key, d] of drafts.current) {
+                        drafts.current.set(key, {
+                          ...d,
+                          base:
+                            d.base?.ownerId === id
+                              ? { ...d.base, ownerId: "self" }
+                              : d.base,
+                          ownerId: d.ownerId === id ? "self" : d.ownerId,
+                        });
+                      }
+                      notify({
+                        message: "归属已删除，相关物品和草稿已转入我的",
+                      });
+                    }}
+                    data={data}
+                    manage={manage}
+                    drafts={drafts.current.size + poolDrafts.current.size + Number(!!savedQuick)}
+                      undo={receipts.some(
+                        (r) => r.flow || r.removed || r.change,
+                      )}
+                    removed={(id) => {
+                      for (const [key, d] of drafts.current) {
+                        const base =
+                          d.base?.categoryId === id
+                            ? { ...d.base, categoryId: "other" }
+                            : d.base;
+                        drafts.current.set(key, {
+                          ...d,
+                          base,
+                          category: d.category === id ? "other" : d.category,
+                        });
+                      }
+                    }}
+                    restoredCount={restoredCount}
+                    restored={(count) => {
+                      setRestoredCount(count);
+                      privacy.restored();
+                      setKeys([]);
+                      openWall(undefined);
+                      showEarnings(false);
+                      broadcast();
+                        selectPool(undefined);
+                        poolDrafts.current.clear();
+                      drafts.current.clear();
+                      remember(undefined);
+                      filters.current.clear();
+                      choose("durable");
+                      queue([]);
+                      select(undefined);
+                      show(undefined);
+                      focusRestored(undefined);
+                      anchors.current.clear();
+                      visit(false);
+
+                      update({
                         category: "",
                         status: "",
-                        sort: filter.sort,
-                      }}
-                      update={update}
-                      temporary
-                    />
-                  </>
-                ) : (
-                  <>
-                    <Grid
-                      key={kind}
-                      flows={data.flows}
-                      openFlow={openFlow}
-                      kind={kind}
-                      changeKind={changeKind}
-                      quick={startQuick}
-                      continued={!!savedQuick}
-                      action={batch}
-                      busy={busy}
-                      items={data.items}
-                      categories={data.categories}
-                      today={today}
-                      open={open}
-                      filter={filter}
-                      update={update}
-                    />
-                  </>
-                )}
-              </section>
-              <section hidden={tab !== "统计"}>
-                {visited && (
-                  <Insights
-                    active={tab === "统计"}
-                    assets={assets}
-                    layer={setAssetLayer}
-                    tell={(message) => notify({ message, investment: true })}
-                    owner={filter.owner}
-                    selectOwner={(owner) => update((f) => ({ ...f, owner }))}
-                    data={data}
-                    today={today}
-                    open={open}
-                    add={() => {
-                      navigate("物品");
-                      editor();
-                    }}
-                    show={(v) => {
-                      drill(v);
-                      navigate("物品");
-                      pulse();
-                    }}
-                  />
-                )}
-              </section>
-              {tab === "设置" && (
-                <Preferences
-                  openUpdate={() => updates(true)}
-                  prefs={prefs}
-                  ownerRemoved={(id) => {
-                    remember((q) =>
-                      q?.ownerId === id ? { ...q, ownerId: "self" } : q,
-                    );
-                    for (const [key, d] of drafts.current) {
-                      drafts.current.set(key, {
-                        ...d,
-                        base:
-                          d.base?.ownerId === id
-                            ? { ...d.base, ownerId: "self" }
-                            : d.base,
-                        ownerId: d.ownerId === id ? "self" : d.ownerId,
+                        sort: "new",
+                        owner: "",
+                        tag: "",
                       });
-                    }
-                    notify({
-                      message: "归属已删除，相关物品和草稿已转入我的",
-                    });
-                  }}
-                  data={data}
-                  manage={manage}
-                  drafts={drafts.current.size + Number(!!savedQuick)}
-                  undo={receipts.some((r) => r.flow || r.removed || r.change)}
-                  removed={(id) => {
-                    for (const [key, d] of drafts.current) {
-                      const base =
-                        d.base?.categoryId === id
-                          ? { ...d.base, categoryId: "other" }
-                          : d.base;
-                      drafts.current.set(key, {
-                        ...d,
-                        base,
-                        category: d.category === id ? "other" : d.category,
-                      });
-                    }
-                  }}
-                  restoredCount={restoredCount}
-                  restored={(count) => {
-                    setRestoredCount(count);
-                    privacy.restored();
-                    broadcast();
-                    drafts.current.clear();
-                    remember(undefined);
-                    filters.current.clear();
-                    choose("durable");
-                    queue([]);
-                    select(undefined);
-                    show(undefined);
-                    focusRestored(undefined);
-                    anchors.current.clear();
-                    visit(false);
-
-                    update({
-                      category: "",
-                      status: "",
-                      sort: "new",
-                      owner: "",
-                      tag: "",
-                    });
-                    report("");
-                  }}
-                  view={() => navigate("物品")}
-                />
-              )}
-            </PrivateSurface>
-            <div className="dock" inert={!privacy.masked && (managing || busy)}>
-              <Choice
-                label="底部导航"
-                style="nav"
-                value={tab}
-                select={navigate}
-                options={tabs.map(([name, Icon]) => [
-                  name,
-                  <>
-                    <Icon size={22} />
-                    {name}
-                  </>,
-                ])}
-              />
-              <AnimatePresence initial={false}>
-                {privacy.workspaceVisible && tab === "物品" && !slice && (
-                  <Add
-                    key="add"
-                    label={drafts.current.has("") ? "继续填写" : "记一物"}
-                    short={() => editor()}
-                    long={startQuick}
-                  />
-                )}
-              </AnimatePresence>
-            </div>
-          </main>
-          <Salary key={privacy.generation} />
-          <PrivateSurface key={"layers-" + privacy.generation}>
-            {item && gain?.id === item.id && !draft && (
-              <GainReceipt key={gain.stamp} />
-            )}
-            <div inert={!!draft}>
-              <AnimatePresence>
-                {item && (
-                  <Detail
-                    source={
-                      tab !== "物品"
-                        ? "stats"
-                        : slice
-                          ? "slice"
-                          : kind === "consumable"
-                            ? "batches"
-                            : "home"
-                    }
-                    key={item.id}
-                    items={data.items}
-                    action={batch}
-                    item={item}
-                    category={
-                      data.categories.find((c) => c.id === item.categoryId)
-                        ?.name ?? "其他"
-                    }
-                    today={today}
-                    close={() => {
-                      select(undefined);
                       report("");
                     }}
-                    openEditor={() => editor(item)}
-                    write={write}
-                    busy={busy}
-                    error={error}
-                    hasDraft={!!draft || drafts.current.has(item.id)}
+                    view={() => navigate("物品")}
+                  />
+                )}
+              </PrivateSurface>
+              <div
+                className="dock"
+                inert={managing || busy}
+              >
+                <Choice
+                  label="底部导航"
+                  style="nav"
+                  value={tab}
+                  select={navigate}
+                  options={tabs.map(([name, Icon]) => [
+                    name,
+                    <>
+                      <Icon size={22} />
+                      {name}
+                    </>,
+                  ])}
+                />
+                <AnimatePresence initial={false}>
+                  {privacy.workspaceVisible && tab === "物品" && !slice && (
+                    <Add
+                      key="add"
+                      label={
+                        drafts.current.has(newDraftKey(kind))
+                          ? "继续填写"
+                          : "新增记录"
+                      }
+                      short={() => {
+                        pulse("Medium");
+                        newSession((n) => n + 1);
+                          if (kind === "consumable") selectPool(null);
+                          else setCreating(true);
+                      }}
+                      long={startQuick}
+                    />
+                  )}
+                </AnimatePresence>
+              </div>
+            </main>
+            {wallet && (
+                <PrivateSurface key={"wallet-" + privacy.generation}>
+                  <WalletPage
+                    close={closeWallet}
+                    adding={addingAccount}
+                    materialEnabled={data.settings.cardMaterialEnabled}
+                  />
+                </PrivateSurface>
+            )}
+            </WalletRoute.Provider>
+            <Salary key={privacy.generation} />
+            <PrivateSurface key={"layers-" + privacy.generation}>
+              <AnimatePresence>
+                {poolId !== undefined && (
+                  <PoolLayer
+                    key="pool"
+                    id={poolId}
+                    data={data}
+                    today={today}
+                    owner={filter.owner}
+                    category={kind === "consumable" ? filter.category : ""}
+                    drafts={poolDrafts.current}
+                    close={() => selectPool(undefined)}
+                    created={(id) => {
+                      changeKind("consumable");
+                      selectPool(id);
+                    }}
+                    ordinary={() => {
+                      selectPool(undefined);
+                      editor(undefined, "consumable");
+                    }}
                   />
                 )}
               </AnimatePresence>
-            </div>
-            <AnimatePresence>
-              {draft && (
-                <Editor
-                  key={session}
-                  inbox={{
-                    initial,
-                    release: () => begin(undefined),
-                    failed: shareError,
-                    clearError: () => setShareError(false),
-                    waiting: deferred ? undefined : images[0],
-                    take,
+              {/* Hand off directly to Editor without stacking two bottom sheets. */}
+              {!draft && (
+                <AnimatePresence>
+                  {creating && (
+                    <CreateMenu
+                      openPool={openPool}
+                      extra={{
+                        label: "添加账户",
+                        icon: WalletCards,
+                        open: () => {
+                          setAddingAccount(true);
+                          showWallet();
+                        },
+                      }}
+                      key={session}
+                      data={data}
+                      today={dayShanghai}
+                      refreshDay={() => setShanghai(shanghaiDate(Date.now()))}
+                      posted={posted}
+                      enable={() => prefs.save({ investmentsEnabled: true })}
+                      hasDraft={(entry) =>
+                        drafts.current.has(newDraftKey(entry))
+                      }
+                      edit={(entry) => {
+                        setCreating(false);
+                        editor(undefined, entry);
+                      }}
+                      close={(message) => {
+                        setCreating(false);
+                        if (message) notify({ message });
+                      }}
+                    />
+                  )}
+                </AnimatePresence>
+              )}
+              {earnings && (
+                <div inert={wall !== undefined} hidden={!!item || !!draft || !!flow || poolId !== undefined}>
+                  <Today
+                    active={!privacy.workspacePaused && wall === undefined}
+                    close={() => showEarnings(false)}
+                  />
+                </div>
+              )}
+              {wall !== undefined && (
+                <Tickets
+                  selected={wall}
+                  close={() => openWall(undefined)}
+                  posted={posted}
+                  skipped={(rule, date) => {
+                    const key = periodKey("charge", rule.id, date);
+                    notify({
+                      message: "已跳过 " + date,
+                      charge: {
+                        key,
+                        skip: true,
+                        restore: async () => {
+                          await writePlan(
+                            {
+                              ...rule,
+                              skip: rule.skip.filter((d) => d !== date),
+                            },
+                            rule,
+                            dayShanghai,
+                            date,
+                          );
+                        },
+                      },
+                    });
                   }}
-                  draft={draft}
-                  categories={data.categories}
-                  today={today}
-                  close={dismiss}
-                  saveFlow={saveFlow}
-                  save={save}
-                  busy={busy}
-                  error={error}
+                  islands={
+                    notices[0] && (
+                      <Receipts
+                        key={notices[0].key}
+                        queue={notices}
+                        remove={remove}
+                        paused={privacy.workspacePaused}
+                        view={openFlow}
+                        undoFlow={undoFlow}
+                        undo={async () => false}
+                      />
+                    )
+                  }
                 />
               )}
-            </AnimatePresence>
-            <AnimatePresence>
-              {quick && savedQuick && (
-                <Quick
-                  key={savedQuick.id}
-                  initial={savedQuick}
-                  today={today}
-                  busy={busy}
-                  error={error}
-                  waiting={!!images.length}
-                  close={(d) => {
-                    showQuick(false);
-                    remember(d);
-                    report("");
-                    if (images.length) defer(true);
-                  }}
-                  saveFlow={saveFlow}
-                  save={saveQuick}
-                />
+              {item && gain?.id === item.id && !draft && (
+                <GainReceipt key={gain.stamp} />
               )}
-            </AnimatePresence>
-            <AnimatePresence>
-              {flow && (
-                <FlowDetail
-                  row={flow}
-                  close={() => selectFlow(undefined)}
-                  open={(id) => {
-                    selectFlow(undefined);
-                    open(id);
-                  }}
-                />
-              )}
-            </AnimatePresence>
-            <Updates
-              show={updating}
-              open={() => updates(true)}
-              close={() => updates(false)}
-              drafts={!!drafts.current.size}
-              idle={
-                !modal &&
-                !savedQuick &&
-                !busy &&
-                !managing &&
-                !receipts.length &&
-                tab !== "设置"
-              }
-            />
-            {guard && <SaveGuard rect={guard} clear={clear} />}
-          </PrivateSurface>
-        </MotionConfig>
-      </Display.Provider>
-    </Privacy.Provider>
+              <div inert={!!draft}>
+                <AnimatePresence>
+                  {item && (
+                    <Detail
+                      sourceOwner={sourceOwner}
+                      refund={(row, action) =>
+                        transact(
+                          async () => {
+                            if ("undo" in action)
+                              await library.undoItemRefund(row.id, action.undo);
+                            else await library.refundItem(row, action);
+                          },
+                          () => notify({ message: "undo" in action ? "已撤销退款" : "已记录退款" }),
+                        )
+                      }
+                      materialEnabled={
+                        !draft && data.settings.cardMaterialEnabled
+                      }
+                      source={
+                        tab !== "物品"
+                          ? "stats"
+                          : slice
+                            ? "slice"
+                            : kind === "consumable"
+                              ? "batches"
+                              : "home"
+                      }
+                      key={item.id}
+                      items={data.items}
+                      action={batch}
+                      item={item}
+                      category={
+                        data.categories.find((c) => c.id === item.categoryId)
+                          ?.name ?? "其他"
+                      }
+                      today={today}
+                      close={() => {
+                        select(undefined);
+                        report("");
+                      }}
+                      openEditor={() => editor(item)}
+                      write={write}
+                      updateUsage={updateUsage}
+                      usageUndo={
+                        receipts.find(
+                          (r) => r.change?.usage && sameItem(item, r.change.after),
+                        )?.change?.before
+                      }
+                      busy={busy}
+                      error={error}
+                      hasDraft={
+                        !!draft || drafts.current.has(editDraftKey(item.id))
+                      }
+                    />
+                  )}
+                </AnimatePresence>
+              </div>
+              <AnimatePresence>
+                {draft && (
+                  <Editor
+                    openPool={openPool}
+                    key={session}
+                    inbox={{
+                      initial,
+                      release: () => begin(undefined),
+                      failed: shareError,
+                      clearError: () => setShareError(false),
+                      waiting: deferred ? undefined : images[0],
+                      take,
+                    }}
+                    draft={draft}
+                    categories={data.categories}
+                    today={today}
+                    close={dismiss}
+                    saveFlow={saveFlow}
+                    save={save}
+                    busy={busy}
+                    error={error}
+                  />
+                )}
+              </AnimatePresence>
+              <AnimatePresence>
+                {quick && savedQuick && (
+                  <Quick
+                    key={savedQuick.id}
+                    initial={savedQuick}
+                    today={dayShanghai}
+                    refreshDay={setShanghai}
+                    busy={busy}
+                    error={error}
+                    waiting={!!images.length}
+                    close={(d) => {
+                      showQuick(false);
+                      remember(d);
+                      report("");
+                      if (images.length) defer(true);
+                    }}
+                    saveFlow={saveFlow}
+                    save={saveQuick}
+                  />
+                )}
+              </AnimatePresence>
+              <AnimatePresence>
+                {flow && (
+                  <FlowDetail
+                    row={flow}
+                    close={() => selectFlow(undefined)}
+                    open={(id) => {
+                      selectFlow(undefined);
+                      open(id);
+                    }}
+                  />
+                )}
+              </AnimatePresence>
+              <Updates
+                show={updating}
+                open={() => updates(true)}
+                close={() => updates(false)}
+                drafts={!!drafts.current.size || !!poolDrafts.current.size}
+                idle={
+                  !modal &&
+                  !savedQuick &&
+                  !busy &&
+                  !managing &&
+                  !receipts.length &&
+                  tab !== "设置"
+                }
+              />
+              {guard && <SaveGuard rect={guard} clear={clear} />}
+            </PrivateSurface>
+          </MotionConfig>
+        </Display.Provider>
+      </Privacy.Provider>
+    </Finance.Provider>
   );
 }

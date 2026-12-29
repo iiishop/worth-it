@@ -16,6 +16,7 @@ export function unpriced(
     (row.missingCloseCount ?? 0) +
     (row.missingRateCount ?? 0);
   return (
+    row.cashSource !== "wallet" &&
     missing > 0 &&
     missing ===
       data.items.filter(
@@ -77,6 +78,7 @@ export function useInvestments(data: Snapshot | undefined, today: string) {
           db.cashFlows,
           db.fxCache,
           db.holdings,
+          ...db.balanceTables,
           db.netWorthSnapshots,
         ],
         async () => {
@@ -98,7 +100,8 @@ export function useInvestments(data: Snapshot | undefined, today: string) {
             !data.items.length &&
             !data.flows.length &&
             !data.holdings.length &&
-            !history.length
+            !history.length &&
+            !(await db.accounts.filter((a) => !a.archived).count())
           ) {
             await db.netWorthSnapshots.delete(today);
             return [];

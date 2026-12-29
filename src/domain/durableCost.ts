@@ -1,7 +1,8 @@
+import { applyRefundToBasis } from "./itemRefund";
 import { saleId, type CashFlowRecord } from "./cashflow";
-import { daysBetween } from "./civil";
+import { day, daysBetween } from "./civil";
 import { resaleLock, tryConvert, validLock, type Locked } from "./currency";
-import { day, type ItemRecord } from "./model";
+import type { ItemRecord } from "./model";
 import {
   alignMinor,
   roundMinor,
@@ -31,7 +32,44 @@ export type DurableSource = CostSource & {
   remainingMinor: number;
   refunds: Refund[];
 };
-const dailyFraction = -Math.expm1(-Math.LN2 / 365);
+const halfLife = 365;
+const dailyFraction = -Math.expm1(-Math.LN2 / halfLife);
+
+function decayed(principal: number, days: number) {
+  const whole = Math.floor(days / halfLife);
+  return principal * 2 ** -whole * 2 ** (-(days % halfLife) / halfLife);
+}
+
+// Every 365 days halves the principal exactly. For age = 365*q + d,
+// sum P / 2^q in integer units of 2^-maxYears before applying the
+// shared fractional decay for d. This also nets split purchases exactly.
+function dailyTotal(sources: readonly DurableSource[]) {
+  const terms = sources.map(({ interval, principalMinor }) => {
+    const days = daysBetween(interval.from, interval.to);
+    return {
+      years: Math.floor(days / halfLife),
+      phase: days % halfLife,
+      principalMinor,
+    };
+  });
+  const maxYears = terms.reduce((max, t) => Math.max(max, t.years), 0);
+  const balances = new Map<number, bigint>();
+  for (const { years, phase, principalMinor } of terms) {
+    const units = BigInt(principalMinor) << BigInt(maxYears - years);
+    balances.set(phase, (balances.get(phase) ?? 0n) + units);
+  }
+  return sumMinor(
+    Array.from(balances, ([phase, units]) => {
+      // Limit the conversion to significant bits even for dates millennia apart.
+      const magnitude = units < 0n ? -units : units;
+      const shift = Math.max(0, magnitude.toString(2).length - 64);
+      const leading = Number(magnitude >> BigInt(shift));
+      const principal =
+        (units < 0n ? -leading : leading) * 2 ** (shift - maxYears);
+      return { rawMinor: decayed(principal, phase) * dailyFraction };
+    }),
+  );
+}
 
 function contribution(
   item: ItemRecord,
@@ -42,7 +80,7 @@ function contribution(
   refunds: Refund[] = [],
 ): DurableSource {
   const age = daysBetween(from, to);
-  const remainingMinor = principalMinor * 2 ** (-(age + 1) / 365);
+  const remainingMinor = decayed(principalMinor, age + 1);
   return {
     id: reason + ":" + item.id,
     itemId: item.id,
@@ -51,7 +89,7 @@ function contribution(
     interval: { from, to },
     principalMinor,
     refunds,
-    rawMinor: principalMinor * dailyFraction * 2 ** (-age / 365),
+    rawMinor: decayed(principalMinor, age) * dailyFraction,
     accruedMinor: principalMinor - remainingMinor,
     remainingMinor,
   };
@@ -85,7 +123,10 @@ export function durableCost(
     ownerScope === "all" || ownerScope.ownerId === id;
   const byId = new Map(items.map((i) => [i.id, i]));
   const gaps: { id: string; reason: GapReason }[] = [];
-  const refunds = new Map<string, Refund[]>();
+  const refunds = new Map<
+    string,
+    { flow: CashFlowRecord; amountMinor: number }[]
+  >();
   const sources: DurableSource[] = [];
   for (const f of new Map(flows.map((f) => [f.id, f])).values()) {
     if (
@@ -132,40 +173,34 @@ export function durableCost(
       continue;
     }
     const list = refunds.get(item.id) ?? [];
-    list.push({ id: f.id, date: f.date, amountMinor: value });
+    list.push({ flow: f, amountMinor: value });
     refunds.set(item.id, list);
   }
-  let from: string | undefined;
   for (const item of byId.values()) {
-    if (
-      item.itemKind !== "durable" ||
-      !includes(item.ownerId) ||
-      item.purchaseDate > to
-    )
-      continue;
-    if (!day.safeParse(item.purchaseDate).success) {
-      gaps.push({ id: item.id, reason: "invalid_date" });
-      continue;
-    }
-    if (!from || item.purchaseDate < from) from = item.purchaseDate;
-    const paid = amount(
-      item,
-      item.isReceivedGift ? 0 : item.purchasePrice,
-      query,
-    );
+    if (item.itemKind !== "durable" || !includes(item.ownerId)) continue;
+    // A missing purchase date invalidates the purchase curve only.
+    const dated = day.safeParse(item.purchaseDate).success;
+    if (dated && item.purchaseDate > to) continue;
+    const paid = dated
+      ? amount(item, item.isReceivedGift ? 0 : item.purchasePrice, query)
+      : "invalid_date";
     if (typeof paid === "string") gaps.push({ id: item.id, reason: paid });
     else {
-      let principal = paid;
+      const balance = {
+        item,
+        remainingCents: item.isReceivedGift ? 0 : item.purchasePrice,
+        minor: paid,
+      };
       const applied: Refund[] = [];
-      for (const r of (refunds.get(item.id) ?? []).sort(
-        (a, b) => compare(a.date, b.date) || compare(a.id, b.id),
+      for (const { flow, amountMinor } of (refunds.get(item.id) ?? []).sort(
+        (a, b) =>
+          compare(a.flow.date, b.flow.date) || compare(a.flow.id, b.flow.id),
       )) {
-        if (r.amountMinor > principal) {
-          gaps.push({ id: r.id, reason: "over_refund" });
+        if (!applyRefundToBasis(balance, flow, amountMinor)) {
+          gaps.push({ id: flow.id, reason: "over_refund" });
           continue;
         }
-        principal -= r.amountMinor;
-        applied.push(r);
+        applied.push({ id: flow.id, date: flow.date, amountMinor });
       }
       sources.push(
         contribution(
@@ -173,20 +208,21 @@ export function durableCost(
           item.isReceivedGift ? "gift" : "purchase",
           item.purchaseDate,
           to,
-          principal,
+          balance.minor,
           applied,
         ),
       );
     }
-    if (item.status !== "sold" || item.soldDate > to) continue;
+    if (item.status !== "sold") continue;
     const id = saleId(item.id);
     if (
       !day.safeParse(item.soldDate).success ||
-      item.soldDate < item.purchaseDate
+      (dated && item.soldDate < item.purchaseDate)
     ) {
       gaps.push({ id, reason: "invalid_date" });
       continue;
     }
+    if (item.soldDate > to) continue;
     if (item.resalePrice === undefined) {
       gaps.push({ id, reason: "unknown_sale" });
       continue;
@@ -206,7 +242,10 @@ export function durableCost(
   }
   sources.sort((a, b) => compare(a.id, b.id));
   gaps.sort((a, b) => compare(a.id, b.id));
-  const rawMinor = sumMinor(sources);
+  let from: string | undefined;
+  for (const { interval } of sources)
+    if (!from || interval.from < from) from = interval.from;
+  const rawMinor = dailyTotal(sources);
   const displayMinor = roundMinor(rawMinor);
   return {
     kind: "durable",

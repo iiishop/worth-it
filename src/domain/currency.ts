@@ -49,12 +49,6 @@ export function resaleLock(
 function scale(c: Currency) {
   return c === "JPY" ? 1n : 100n;
 }
-// Input expressions and OCR amounts use hundredths. A whole-yen
-// posting must be exactly representable, never rounded from a fraction.
-export function fromHundredths(amount: number | undefined, c: Currency) {
-  if (c !== "JPY" || amount === undefined) return amount;
-  return amount % 100 === 0 ? amount / 100 : undefined;
-}
 export function currencyPrefix(c: Currency, symbol: string) {
   return c === "CNY" ? symbol : c + " ";
 }

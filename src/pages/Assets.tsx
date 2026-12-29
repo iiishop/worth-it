@@ -1,4 +1,8 @@
-import { useLayoutEffect, useState, useRef } from "react";
+import { WalletRoute } from "./WalletPage";
+import { useContext, useLayoutEffect, useState, useRef } from "react";
+import { AccountPortal } from "../components/AccountPicker";
+import { TransferSheet } from "../components/TransferSheet";
+import { BalanceCalibrationSheet } from "../components/BalanceCalibrationSheet";
 import { motion, AnimatePresence } from "motion/react";
 import {
   Plus,
@@ -63,6 +67,23 @@ export function Assets({
   layer,
 }: AssetProps & { data: Snapshot; today: string }) {
   const quiet = useQuiet();
+  const wallet = useContext(WalletRoute);
+  const slots = data.slots ?? [];
+  const [movement, move] = useState<{ from: string; to?: string }>();
+  const from = slots.find((s) => s.id === movement?.from),
+    to = slots.find((s) => s.id === movement?.to);
+  function rate(a: string, b: string) {
+    const r = data.cache.find(
+      (q) => q.currency === a && q.baseCurrency === b && q.date <= today,
+    );
+    return r && { rate: r.rateToBase, source: "本机缓存", date: r.date };
+  }
+  useLayoutEffect(() => {
+    if (movement && (!from || (movement.to && !to))) {
+      move(undefined);
+      tell("账户已变更，请重新选择");
+    }
+  }, [movement, from, to, tell]);
   const saving = useRef(false);
   const [panel, show] = useState<{ title: string; h?: Holding }>();
   const [busy, setBusy] = useState(false),
@@ -71,9 +92,9 @@ export function Assets({
   const [issues, mark] = useState<string[]>([]);
   const job = useRef<AbortController | null>(null);
   useLayoutEffect(() => {
-    layer(!!panel);
+    layer(!!panel || !!movement);
     return () => layer(false);
-  }, [!!panel, layer]);
+  }, [!!panel, !!movement, layer]);
   useLayoutEffect(
     () => () => {
       job.current?.abort();
@@ -187,10 +208,14 @@ export function Assets({
   }
   const parts = [
     {
-      label: "累计现金结余",
+      label: now?.cashSource === "wallet" ? "卡包余额" : "累计现金结余",
       amount: now?.cashFlowNetCents,
       Icon: Wallet,
-      count: "",
+      count: wallet
+        ? now?.cashSource === "wallet"
+          ? "查看构成"
+          : "添加账户"
+        : "",
     },
     {
       label: "在役好物现价",
@@ -284,6 +309,12 @@ export function Assets({
             按已记流水和估值计算，未记录的余额、负债和买卖资金不会自动补入。持仓不扣现金，浮盈不重复计入。收盘价取自腾讯或东方财富，查询仅发送市场与代码。缺价、缺汇率的持仓不计入，缺现价的好物不计入。
           </p>
         );
+      case "卡包余额":
+        return (
+          <p>
+            按当前汇率折算全部活动账户，含信用欠款。未关联的流水不改变余额。
+          </p>
+        );
       case "累计现金结余": {
         const cash = cashFlowSummary(
           data.items,
@@ -324,7 +355,21 @@ export function Assets({
         return history
           ?.slice()
           .reverse()
-          .map((row) => <Breakdown row={row} key={row.date} />);
+          .map((row) => (
+            <div key={row.date}>
+              <Breakdown row={row} />
+              {row.cashSource === "wallet" && wallet && (
+                <button
+                  onClick={() => {
+                    show(undefined);
+                    wallet();
+                  }}
+                >
+                  卡包 · 查看当前余额
+                </button>
+              )}
+            </div>
+          ));
       case "持仓详情":
         return (
           <>
@@ -387,7 +432,11 @@ export function Assets({
           </small>
         )}
         {parts.map(({ label, amount, Icon, count }) => (
-          <button className="assetPart" key={label} onClick={() => open(label)}>
+          <button
+            className="assetPart"
+            key={label}
+            onClick={() => (Icon === Wallet && wallet ? wallet() : open(label))}
+          >
             <Icon size={18} />
             <span>
               {label}
@@ -396,6 +445,28 @@ export function Assets({
             <Money value={amount ?? (assets ? 0 : undefined)} />
           </button>
         ))}
+        {slots.length > 0 && (
+          <div className="between">
+            <button
+              disabled={slots.length < 2}
+              onClick={() => {
+                pulse();
+                move({ from: slots[0].id, to: slots[1].id });
+              }}
+            >
+              账户互转
+            </button>
+            <button
+              onClick={() => {
+                pulse();
+                move({ from: slots[0].id });
+              }}
+            >
+              校准余额
+            </button>
+          </div>
+        )}
+        {slots.length === 1 && <small>添加另一个口袋或币种后即可互转</small>}
       </section>
       {history?.length ? (
         <section className="paper worthChart">
@@ -405,7 +476,11 @@ export function Assets({
               <time className="whitespace-nowrap">{history.at(-1)!.date}</time>
             </small>
           )}
-          <WorthTrend rows={history} details={() => open("每日明细")} />
+          <WorthTrend
+            wallet={wallet}
+            rows={history}
+            details={() => open("每日明细")}
+          />
         </section>
       ) : (
         <small>有每日记录后显示走势</small>
@@ -427,9 +502,9 @@ export function Assets({
           <Plus size={18} />
           手动添加
         </button>
-        <button className="soft" onClick={() => open("截图离线识别")}>
+        <button className="soft" onClick={() => open("持仓截图识别")}>
           <ScanLine size={18} />
-          截图离线识别
+          持仓截图识别
         </button>
       </div>
       {!list.length && (
@@ -478,6 +553,26 @@ export function Assets({
         );
       })}
       <AnimatePresence>
+        {movement && from && (
+          <AccountPortal key="movement">
+            {to ? (
+              <TransferSheet
+                from={from}
+                to={to}
+                reference={rate(from.currency, to.currency)}
+                reverseReference={rate(to.currency, from.currency)}
+                select={(side, id) => move({ ...movement, [side]: id })}
+                close={() => move(undefined)}
+              />
+            ) : (
+              <BalanceCalibrationSheet
+                slot={from}
+                select={(id) => move({ from: id })}
+                close={() => move(undefined)}
+              />
+            )}
+          </AccountPortal>
+        )}
         {panel && (
           <Sheet label={panel.title} close={close}>
             {body()}

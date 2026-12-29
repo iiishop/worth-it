@@ -1,10 +1,5 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { onBackground } from "./onBackground";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
 // A successful write can outlive the gesture that submitted it. Invalidate
 // only its hit shield, leaving the transaction and receipt intact.
@@ -14,7 +9,10 @@ export function useSaveGuard(paused: boolean) {
     rect?: DOMRect;
   }>({ session: 0 });
   useLayoutEffect(() => {
-    if (paused) set((current) => ({ session: current.session + 1 }));
+    const invalidate = () =>
+      set((current) => ({ session: current.session + 1 }));
+    if (paused) invalidate();
+    else return onBackground(invalidate);
   }, [paused]);
   function protect(rect: DOMRect) {
     if (!paused)
@@ -38,14 +36,42 @@ export function SaveGuard({
   rect: DOMRect;
   clear: () => void;
 }) {
-  const held = useRef(false);
-  const expired = useRef(false);
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      expired.current = true;
-      if (!held.current) clear();
-    }, 320);
-    return () => clearTimeout(timer);
+  const node = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const guard = node.current!;
+    const held = new Set<number>();
+    let timer = window.setTimeout(clear, 520);
+    function consume(event: Event) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    function down(event: PointerEvent) {
+      consume(event);
+      held.add(event.pointerId);
+      window.clearTimeout(timer);
+      guard.setPointerCapture(event.pointerId);
+    }
+    function release(event: PointerEvent) {
+      consume(event);
+      if (held.delete(event.pointerId) && !held.size)
+        timer = window.setTimeout(clear, 520);
+    }
+    // React delegates touchstart passively. Cancel compatibility clicks at source.
+    guard.addEventListener("touchstart", consume, { passive: false });
+    guard.addEventListener("pointerdown", down);
+    guard.addEventListener("pointerup", release);
+    guard.addEventListener("pointercancel", release);
+    guard.addEventListener("lostpointercapture", release);
+    guard.addEventListener("click", consume);
+    return () => {
+      window.clearTimeout(timer);
+      guard.removeEventListener("touchstart", consume);
+      guard.removeEventListener("pointerdown", down);
+      guard.removeEventListener("pointerup", release);
+      guard.removeEventListener("pointercancel", release);
+      guard.removeEventListener("lostpointercapture", release);
+      guard.removeEventListener("click", consume);
+    };
   }, [clear]);
   return (
     <div
@@ -57,14 +83,7 @@ export function SaveGuard({
         width: rect.width + 24,
         height: rect.height + 24,
       }}
-      onPointerDown={(e) => {
-        e.currentTarget.setPointerCapture(e.pointerId);
-        held.current = true;
-      }}
-      onLostPointerCapture={() => {
-        if (expired.current) clear();
-        else held.current = false;
-      }}
+      ref={node}
     />
   );
 }

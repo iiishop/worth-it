@@ -3,13 +3,6 @@ import {
   registerPlugin,
   type PluginListenerHandle,
 } from "@capacitor/core";
-import type { OcrResult } from "./orderScreenshotTypes";
-
-export type ScreenshotInput =
-  { dataUrl: string; uri?: never } | { uri: string; dataUrl?: never };
-export interface ScreenshotEngine {
-  recognizeText(input: ScreenshotInput): Promise<OcrResult>;
-}
 export interface SharedScreenshot {
   id: string;
   dataUrl: string;
@@ -19,29 +12,22 @@ export interface ScreenshotInbox {
     event: "screenshotAvailable",
     wake: () => void,
   ): Promise<PluginListenerHandle>;
-  peekScreenshot(): Promise<Partial<SharedScreenshot>>;
+  peekScreenshot(): Promise<Partial<SharedScreenshot> & { code?: string }>;
   acknowledgeScreenshot(input: { id: string }): Promise<void>;
 }
 
 const native =
   Capacitor.getPlatform() === "android"
     ? registerPlugin<
-        ScreenshotEngine &
-          ScreenshotInbox & { capturePhoto(): Promise<{ dataUrl?: string }> }
+        ScreenshotInbox & {
+          capturePhoto(): Promise<{ dataUrl?: string }>;
+        }
       >("OrderScreenshot")
     : undefined;
 
 export async function capturePhoto() {
   if (!native) throw new Error("Camera unavailable");
   return (await native.capturePhoto()).dataUrl;
-}
-
-export async function recognizeText(
-  input: ScreenshotInput,
-  engine: ScreenshotEngine | undefined = native,
-) {
-  if (!engine) return null;
-  return engine.recognizeText(input);
 }
 
 // Serialize startup and event reads across remounts. Keep only the last ID
@@ -51,7 +37,7 @@ let reads = Promise.resolve();
 
 export function listenForScreenshots(
   receive: (image: SharedScreenshot) => void,
-  onError: () => void,
+  onError: (code?: string) => void,
   inbox: ScreenshotInbox | undefined = native,
 ) {
   if (!inbox) return () => {};
@@ -63,11 +49,11 @@ export function listenForScreenshots(
     reads = reads
       .then(async () => {
         while (active) {
-          const { id, dataUrl } = await inbox.peekScreenshot();
+          const { id, dataUrl, code } = await inbox.peekScreenshot();
           if (!active || !id) return;
           if (delivered.get(inbox) !== id) {
             if (dataUrl) receive({ id, dataUrl });
-            else fail();
+            else onError(code);
             delivered.set(inbox, id);
           }
           await inbox.acknowledgeScreenshot({ id });

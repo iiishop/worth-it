@@ -13,11 +13,16 @@ import java.io.IOException;
 import java.io.InputStream;
 
 final class ScreenshotImage {
+    static final class TooLarge extends IOException {}
     private static final int MAX_BYTES = 12 * 1024 * 1024;
     final Bitmap bitmap;
+    private final byte[] source;
+    private final String mime;
     final int width, height;
 
-    private ScreenshotImage(Bitmap bitmap, int width, int height) {
+    private ScreenshotImage(Bitmap bitmap, int width, int height, byte[] source, String mime) {
+        this.source = source;
+        this.mime = mime;
         this.bitmap = bitmap;
         this.width = width;
         this.height = height;
@@ -32,27 +37,14 @@ final class ScreenshotImage {
         return sample;
     }
 
-    static ScreenshotImage read(Context context, Uri uri, String dataUrl) throws IOException {
-        if ((uri == null) == (dataUrl == null)) throw new IOException();
-        byte[] bytes;
-        if (uri != null) {
-            if (!"content".equals(uri.getScheme()) || uri.getHost() == null ||
-                (context.getPackageName() + ".fileprovider").equalsIgnoreCase(uri.getHost())) {
-                throw new IOException();
-            }
-            try (InputStream input = context.getContentResolver().openInputStream(uri)) {
-                return read(input);
-            }
-        } else {
-            int comma = dataUrl.indexOf(',');
-            if (comma < 0 || comma > 40 || dataUrl.length() - comma - 1 > MAX_BYTES * 4 / 3 ||
-                !dataUrl.substring(0, comma).matches("data:image/(jpeg|png|webp);base64")) {
-                throw new IOException();
-            }
-            bytes = Base64.decode(dataUrl.substring(comma + 1), Base64.DEFAULT);
+    static ScreenshotImage read(Context context, Uri uri) throws IOException {
+        if (!"content".equals(uri.getScheme()) || uri.getHost() == null ||
+            (context.getPackageName() + ".fileprovider").equalsIgnoreCase(uri.getHost())) {
+            throw new IOException();
         }
-
-        return decode(bytes);
+        try (InputStream input = context.getContentResolver().openInputStream(uri)) {
+            return read(input);
+        }
     }
 
     static ScreenshotImage read(InputStream input) throws IOException {
@@ -61,7 +53,7 @@ final class ScreenshotImage {
         byte[] chunk = new byte[16384];
         int count;
         while ((count = input.read(chunk)) > 0) {
-            if (output.size() + count > MAX_BYTES) throw new IOException();
+            if (output.size() + count > MAX_BYTES) throw new TooLarge();
             output.write(chunk, 0, count);
         }
         return decode(output.toByteArray());
@@ -78,6 +70,13 @@ final class ScreenshotImage {
             .getAttributeInt(ExifInterface.TAG_ORIENTATION, 1);
         Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
         if (bitmap == null) throw new IOException();
+        bitmap = orient(bitmap, orientation);
+        return orientation >= 5 && orientation <= 8
+            ? new ScreenshotImage(bitmap, h, w, bytes, options.outMimeType) : new ScreenshotImage(bitmap, w, h, bytes, options.outMimeType);
+    }
+
+
+    private static Bitmap orient(Bitmap bitmap, int orientation) {
         Matrix matrix = new Matrix();
         switch (orientation) {
             case 2 -> matrix.setScale(-1, 1);
@@ -93,32 +92,12 @@ final class ScreenshotImage {
             if (rotated != bitmap) bitmap.recycle();
             bitmap = rotated;
         }
-        return orientation >= 5 && orientation <= 8
-            ? new ScreenshotImage(bitmap, h, w) : new ScreenshotImage(bitmap, w, h);
+        return bitmap;
     }
 
-    String cameraJpeg() throws IOException {
-        int w = bitmap.getWidth(), h = bitmap.getHeight();
-        float scale = 1440f / Math.max(w, h);
-        if (scale >= 1) return jpeg();
-        Bitmap small = Bitmap.createScaledBitmap(bitmap, Math.max(1, Math.round(w * scale)),
-            Math.max(1, Math.round(h * scale)), true);
-        try {
-            return jpeg(small);
-        } finally {
-            small.recycle();
-        }
+    String dataUrl() throws IOException {
+        if (mime == null || !mime.matches("image/(jpeg|png|webp|gif|heif|heic|avif|bmp)")) throw new IOException();
+        return "data:" + mime + ";base64," + Base64.encodeToString(source, Base64.NO_WRAP);
     }
 
-    String jpeg() throws IOException {
-        return jpeg(bitmap);
-    }
-
-    private static String jpeg(Bitmap bitmap) throws IOException {
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-        if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output) || output.size() > 3 * 1024 * 1024) {
-            throw new IOException();
-        }
-        return "data:image/jpeg;base64," + Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP);
-    }
 }

@@ -1,0 +1,271 @@
+import { checkSlot } from "./plan";
+import { library } from "../../data/library";
+import { trialDue } from "../../data/posting";
+import {
+  dueDate,
+  chargeSchema,
+  periodKey,
+  periods,
+  share,
+  type RecurringChargeRecord as Rule,
+  type Posting,
+} from "../../domain/recurring";
+import { nominalIndex } from "../../domain/chargeDates";
+import { daysBetween, plusDays, shanghaiDate } from "../../domain/civil";
+import { tryConvert, decimal } from "../../domain/currency";
+import { pairLedger } from "../../domain/settlement";
+import type { Snapshot } from "../Home";
+export type { Rule };
+export type Charge = Extract<Posting, { kind: "charge" }>;
+export function nextPeriod(rule: Rule, today: string, posted: Charge[]) {
+  if (!rule.active || !chargeSchema.safeParse(rule).success) return;
+  const seen = new Set(posted.map((p) => p.date));
+  try {
+    const index = nominalIndex(rule, today) ?? 0;
+    const through = dueDate(rule, index + rule.skip.length + 1);
+    for (const p of periods(rule, through, today))
+      if (!p.skipped && !seen.has(p.date)) return p;
+  } catch {
+    return;
+  }
+}
+export type Period = NonNullable<ReturnType<typeof nextPeriod>>;
+export function quote(data: Snapshot, rule: Rule, p: Period, rate?: string) {
+  const { currency, shareBps } = rule;
+  const baseCurrency = data.settings.baseCurrency;
+  const cache = data.cache.find(
+    (r) =>
+      r.currency === currency &&
+      r.baseCurrency === baseCurrency &&
+      r.date <= p.date,
+  );
+  const fxRateToBase =
+    currency === baseCurrency ? "1" : rate || cache?.rateToBase;
+  if (!fxRateToBase) return;
+  const amount = tryConvert(p.amountMinor, {
+    currency,
+    baseCurrency,
+    fxRateToBase,
+  });
+  if (amount === undefined) return;
+  const mine = share(amount, shareBps);
+  return {
+    amount,
+    mine,
+    daily: Math.round(mine / daysBetween(p.date, p.end)),
+    source:
+      currency === baseCurrency
+        ? "同币"
+        : rate
+          ? "手动汇率"
+          : "ECB · " + cache?.date,
+  };
+}
+export function plans(data: Snapshot, today: string) {
+  return data.charges
+    .map((rule) => {
+      const history = data.postings
+        .filter(
+          (p): p is Charge => p.kind === "charge" && p.sourceId === rule.id,
+        )
+        .sort((a, b) => b.date.localeCompare(a.date));
+      const next = nextPeriod(rule, today, history);
+      const order = rule.active ? (next?.date ?? "y") : "z";
+      return { rule, history, next, order };
+    })
+    .sort((a, b) => a.order.localeCompare(b.order));
+}
+export class Changed extends Error {}
+async function check(previous: Rule | undefined, id: string, today: string) {
+  const current = await library.charges.get(id);
+  const snapshot = (r?: Rule) => r && JSON.stringify(chargeSchema.parse(r));
+  if (
+    shanghaiDate(Date.now()) !== today ||
+    snapshot(current) !== snapshot(previous)
+  )
+    throw new Changed();
+}
+export function writePlan(
+  rule: Rule,
+  previous: Rule | undefined,
+  today: string,
+  skipDate?: string,
+  priceFrom?: string,
+) {
+  return library.transaction(
+    "rw",
+    [
+      library.charges,
+      library.postings,
+      library.categories,
+      library.owners,
+      ...library.balanceTables,
+    ],
+    async () => {
+      await check(previous, rule.id, today);
+      if (rule.potBalanceId)
+        await checkSlot(library, rule.potBalanceId, rule.currency);
+      if (
+        !(await library.owners.get(rule.ownerId)) ||
+        (rule.categoryId && !(await library.categories.get(rule.categoryId)))
+      )
+        throw new Changed();
+      if (
+        priceFrom &&
+        (await library.postings.get(periodKey("charge", rule.id, priceFrom)))
+      )
+        throw new Changed();
+      if (skipDate) {
+        const key = periodKey("charge", rule.id, skipDate);
+        const posted = await library.postings.get(key);
+        if (posted) {
+          if (
+            posted.kind !== "charge" ||
+            !posted.skipped ||
+            rule.skip.includes(skipDate)
+          )
+            throw new Changed();
+          await library.postings.delete(key);
+        }
+      }
+      await library.charges.put(chargeSchema.parse(rule));
+    },
+  );
+}
+// Ask the engine to price only the selected period. Never enable recurring
+// permission as a side effect of confirming one bill.
+export function recordOne(
+  rule: Rule,
+  p: Period,
+  today: string,
+  base: Rule["currency"],
+  rate: string,
+  payment: Pick<Rule, "potBalanceId"> = rule,
+) {
+  return library.transaction(
+    "rw",
+    [
+      library.charges,
+      library.cashFlows,
+      ...library.balanceTables,
+      library.postings,
+      library.fxCache,
+      library.settings,
+    ],
+    async () => {
+      await check(rule, rule.id, today);
+      if ((await library.preferences()).baseCurrency !== base)
+        throw new Changed();
+      const key = periodKey("charge", rule.id, p.date);
+      const ledger = pairLedger(
+        await library.postings.toArray(),
+        await library.cashFlows.toArray(),
+        await library.charges.toArray(),
+      );
+      const result = trialDue(
+        p.date,
+        base,
+        await library.fxCache.toArray(),
+        [{ ...rule, potBalanceId: payment.potBalanceId, autoPost: true }],
+        [],
+        ledger,
+        rate
+          ? () => ({
+              baseCurrency: base,
+              fxRateToBase: decimal.parse(rate),
+              source: "手动",
+              manual: true,
+              date: p.date,
+            })
+          : undefined,
+      );
+      const row = result.rows.find((r) => r.periodKey === key),
+        flow = result.flows.find((f) => f.periodKey === key);
+      if (!row || !flow) throw new Changed();
+      await library.postings.add(row);
+      await library.addPostedFlows([
+        { ...flow, note: rule.name + " · 本期确认" },
+      ]);
+      return key;
+    },
+  );
+}
+
+// Historical dates are opt-in. Compact the unselected ranges into the
+// engine's half-open pauses without changing the original monthly anchor.
+export function backfillRule(rule: Rule, today: string, chosen: string[]) {
+  const pauses: NonNullable<Rule["pauses"]> = [];
+  let from = rule.firstDue;
+  for (const date of [...chosen].sort()) {
+    if (date < from || date >= today) throw new Changed();
+    if (from < date) pauses.push({ from, until: date });
+    from = plusDays(date, 1);
+  }
+  if (from < today) pauses.push({ from, until: today });
+  return { ...rule, pauses };
+}
+
+export function priceDates(rule: Rule, history: Charge[], today: string) {
+  const settled = new Set(history.map((h) => h.date));
+  const dates: string[] = [];
+  try {
+    const last = dueDate(
+      rule,
+      (nominalIndex(rule, today) ?? 0) + 12 + rule.skip.length,
+    );
+    for (const p of periods(rule, last, today)) {
+      if (!p.skipped && !settled.has(p.date)) dates.push(p.date);
+    }
+  } catch {
+    /* the last service period must end on a representable day */
+  }
+  return dates;
+}
+export function reprice(rule: Rule, from: string, amountMinor: number): Rule {
+  const prices = rule.prices?.filter((p) => p.from < from) ?? [];
+  if (from === rule.firstDue) return { ...rule, amountMinor, prices };
+  return { ...rule, prices: [...prices, { from, amountMinor }] };
+}
+
+export function saveWithHistory(
+  rule: Rule,
+  today: string,
+  base: Rule["currency"],
+) {
+  return library.transaction(
+    "rw",
+    [
+      library.charges,
+      library.categories,
+      library.owners,
+      library.postings,
+      library.cashFlows,
+      ...library.balanceTables,
+      library.fxCache,
+      library.settings,
+    ],
+    async () => {
+      await writePlan(rule, undefined, today);
+      if ((await library.preferences()).baseCurrency !== base)
+        throw new Changed();
+      const ledger = pairLedger(
+        await library.postings.toArray(),
+        await library.cashFlows.toArray(),
+        await library.charges.toArray(),
+      );
+      const { rows, flows } = trialDue(
+        plusDays(today, -1),
+        base,
+        await library.fxCache.toArray(),
+        [{ ...rule, autoPost: true }],
+        [],
+        ledger,
+      );
+      await library.postings.bulkAdd(rows);
+      await library.addPostedFlows(
+        flows.map((f) => ({ ...f, note: rule.name + " · 历史补记" })),
+      );
+      return flows.map((f) => f.periodKey!);
+    },
+  );
+}

@@ -1,6 +1,8 @@
 import { expect, it } from "vitest";
 import {
   computeDailyLivingCost,
+  additionsToday,
+  contributesToday,
   cost,
   summary,
   formatMoney,
@@ -179,4 +181,42 @@ it("excludes even a profitable sale from active daily costs", () => {
       today,
     ).daily,
   ).toBe(0);
+});
+
+it("counts local creations in active daily costs and rounds once", () => {
+  const createdAt = new Date(2024, 2, 1).getTime();
+  const added = { ...item, createdAt };
+  const rows = [
+    added,
+    { ...added, id: "b" },
+    { ...added, id: "old", createdAt: createdAt - 1 },
+    { ...added, id: "future", purchaseDate: "2024-03-02" },
+    { ...added, id: "sold", status: "sold", soldDate: today } as const,
+    { ...added, id: "retired", status: "retired", retiredDate: today } as const,
+    { ...added, id: "other", itemKind: "instant" } as const,
+  ];
+  expect(additionsToday(rows, today)).toEqual({ count: 2, daily: 101 });
+  expect(summary(rows, today).daily).toBe(152);
+  const period = {
+    id: "one",
+    startDate: added.purchaseDate,
+    endDate: null,
+    mode: "pause" as const,
+  };
+  const paused = { ...added, infrequentPeriods: [period] };
+  expect(additionsToday([paused], today)).toEqual({ count: 0, daily: 0 });
+  expect(contributesToday(paused, today)).toBe(false);
+  const weighted = {
+    ...added,
+    infrequentPeriods: [{ ...period, mode: "log" as const }],
+  };
+  expect(contributesToday(weighted, today)).toBe(true);
+  expect(additionsToday([weighted], today).daily).toBe(
+    summary([weighted], today).daily,
+  );
+  expect(additionsToday([], today)).toEqual({ count: 0, daily: 0 });
+  expect(additionsToday([{ ...added, purchasePrice: 0 }], today)).toEqual({
+    count: 1,
+    daily: 0,
+  });
 });

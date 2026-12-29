@@ -6,14 +6,14 @@ const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const browser = await chromium.launch();
 const failures = [];
 try {
-  for (const source of ["peer", "background"]) {
+  for (const source of ["salary", "background"]) {
     for (const mode of [
       "hold",
       "keyboard",
       "escape",
       "repeat",
       "portal",
-      "lockedBack",
+      "earlyBack",
       "drag",
     ]) {
       const context = await browser.newContext({
@@ -26,12 +26,11 @@ try {
       const open = async () => {
         const p = await context.newPage();
         await p.goto(server.resolvedUrls.local[0]);
-        await button(p, "显示薪资").click();
+        await p.locator("main").waitFor();
         return p;
       };
       try {
-        const b = await open(),
-          a = await open();
+        const a = await open();
         const tap = async (...ns) => {
           for (const n of ns) await button(a, n).click();
         };
@@ -64,11 +63,16 @@ try {
           start = await a.evaluate(() => performance.now());
           await a.mouse.down();
         }
-        if (source === "peer") await button(b, "隐藏薪资").click();
-        else await background(a);
-        await a.getByText("金额已隐藏").waitFor();
+        if (source === "salary") {
+          // Simulate a queued salary request while a draft owns the modal.
+          await a.locator("main .payLink").evaluate((el) => el.click());
+          await a.locator(".payPage").waitFor();
+          if (["drag", "repeat", "hold"].includes(mode)) {
+            await a.keyboard.press("Escape");
+            await a.locator(".payPage").waitFor({ state: "detached" });
+          }
+        } else await background(a);
         if (mode === "drag") {
-          await button(a, "显示薪资").evaluate((el) => el.click());
           await amount.waitFor();
           await a.mouse.move(196, 780);
           await a.mouse.up();
@@ -86,7 +90,6 @@ try {
         } else if (mode === "repeat") {
           const frozen = await original.textContent();
           assert.match(frozen, /^5(4(3)?)?$/);
-          await button(a, "显示薪资").evaluate((el) => el.click());
           await a.waitForTimeout(550);
           await a.mouse.up();
           assert.equal(await amount.textContent(), frozen);
@@ -107,23 +110,19 @@ try {
           const elapsed = (await a.evaluate(() => performance.now())) - start;
           assert.ok(elapsed < 450);
           await a.waitForTimeout(950);
-          await tap("显示薪资");
           const value = await amount.textContent();
           console.log({ source, mode, elapsed, value });
           assert.equal(value, "5432");
         } else {
-          await a.locator(".payLink:visible").click();
-          if (mode === "lockedBack") {
+          if (source === "background")
+            await a.locator("main .payLink").evaluate((el) => el.click());
+          if (mode === "earlyBack") {
             await a.keyboard.press("Escape");
             await a.locator(".payPage").waitFor({ state: "detached" });
-            await a.keyboard.press("8");
-            assert.equal(await amount.count(), 0);
-            await tap("显示薪资");
             assert.equal(await amount.textContent(), "5432");
-            console.log(source, mode, "hidden until reveal");
+            console.log(source, mode, "draft resumed");
             continue;
           }
-          await tap("显示薪资");
           const field = a.getByLabel("税后到手");
           await field.waitFor();
           const hit = await field.evaluate((el) => {

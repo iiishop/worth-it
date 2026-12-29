@@ -14,6 +14,7 @@ const id = z
   .min(1)
   .refine((s) => !!s.trim());
 const fields = {
+  potBalanceId: z.string().trim().min(1).optional(),
   ...lockedFields,
   id,
   ownerId: id,
@@ -45,11 +46,14 @@ export const cashFlowSchema = z
       direction: z.literal("living"),
       category: z.literal("recurring"),
       periodKey: id,
+      reversalOf: id.optional(),
       shareBps: z.int().min(0).max(10000),
     }),
     z.strictObject({
       ...fields,
       direction: z.literal("non_living_outflow"),
+      feeForTransferId: id.optional(),
+      poolId: id.optional(),
       category: z.enum([
         "investment_loss",
         "transfer_out",
@@ -85,7 +89,9 @@ export function sale(item: ItemRecord): CashFlowRecord | undefined {
 }
 export function flowAmount(f: CashFlowRecord) {
   const full = convert(f.amountCents, f);
-  return f.direction === "living" ? share(full, f.shareBps) : full;
+  if (f.direction !== "living") return full;
+  const amount = share(full, f.shareBps);
+  return f.reversalOf && amount ? -amount : amount;
 }
 export function cashFlowSummary(
   items: readonly ItemRecord[],
