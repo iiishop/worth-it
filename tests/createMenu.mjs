@@ -240,6 +240,12 @@ try {
   await tap("创建额度池");
   await button("记一笔充值").waitFor();
   // Reopen while the saved pool detail can still be exiting.
+  for (const name of ["返回", "新增记录"])
+    await button(name).evaluate((el) => el.click());
+  assert.equal(await poolName.inputValue(), "");
+  for (const name of ["返回", /合成地铁卡/])
+    await button(name).evaluate((el) => el.click());
+  await button("记一笔充值").waitFor();
   for (const name of ["返回", "好物", "新增记录", "储值额度池"])
     await button(name).evaluate((el) => el.click());
   assert.equal(await poolName.inputValue(), "");

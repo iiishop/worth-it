@@ -295,11 +295,8 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   const [poolId, selectPool] = useState<string | null>();
   // A closing layer may still be mounted when the next pool opens.
   const [poolSession, nextPoolSession] = useState(0);
-  function closePool() {
-    selectPool(undefined);
-    nextPoolSession((n) => n + 1);
-  }
   function openPool(id: string | null = null) {
+    nextPoolSession((n) => n + 1);
     setCreating(false);
     selectPool(id);
     pulse("Medium");
@@ -1352,10 +1349,10 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                           : "新增记录"
                       }
                       short={() => {
-                        pulse("Medium");
                         newSession((n) => n + 1);
-                          if (kind === "consumable") selectPool(null);
-                          else setCreating(true);
+                        if (kind === "consumable") return openPool();
+                        pulse("Medium");
+                        setCreating(true);
                       }}
                       long={startQuick}
                     />
@@ -1401,13 +1398,13 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                     owner={filter.owner}
                     category={kind === "consumable" ? filter.category : ""}
                     drafts={poolDrafts.current}
-                    close={closePool}
+                    close={() => selectPool(undefined)}
                     created={(id) => {
                       changeKind("consumable");
                       selectPool(id);
                     }}
                     ordinary={() => {
-                      closePool();
+                      selectPool(undefined);
                       editor(undefined, "consumable");
                     }}
                   />
