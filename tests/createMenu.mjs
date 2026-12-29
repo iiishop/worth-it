@@ -103,6 +103,7 @@ try {
   await tap("午餐", "1", "8", "收起");
   await menu();
   await tap("房租", "返回");
+  await page.locator(".chargeForm").waitFor({ state: "detached" });
   assert.deepEqual(await read("charges"), []);
   await menu();
   await tap("储值额度池");
@@ -134,6 +135,7 @@ try {
   await tap("自定义");
   assert.equal(await field("计划名称").inputValue(), "");
   await tap("返回");
+  await page.locator(".chargeForm").waitFor({ state: "detached" });
   assert.deepEqual(await read("charges"), []);
   for (const [seed, date, amount] of [
     ["房租", "2026-04-07", "2000"],
