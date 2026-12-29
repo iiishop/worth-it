@@ -173,9 +173,62 @@ try {
   assert.equal(await button("总账视角").getAttribute("aria-pressed"), "true");
   await tap("统计筛选");
   assert.equal(await button("本年").getAttribute("aria-pressed"), "true");
+  // Direction and type affect the rows, not the monthly summary.
+  await page.reload();
+  await add.click({ delay: 700 });
+  await tap("午餐", "1", "8", "记一笔");
+  await button("撤销").waitFor();
+  await page.reload();
+  const rows = page.locator(".journal .entry");
+  const lunch = rows.filter({ hasText: "午餐" });
+  await tap("账本");
+  await lunch.waitFor();
+  await tap("入账");
+  await page.getByText("没有匹配的流水").waitFor();
+  await shot("income-before");
+  await tap("财务", "账本");
+  await shot("income-return");
+  assert.equal(await button("入账").getAttribute("aria-pressed"), "true");
+  assert.equal(await rows.count(), 0);
+  await tap(
+    "支出",
+    "全部类型",
+    "即时消费",
+    "财务",
+    "币种与汇率",
+    "返回财务",
+    "账本",
+  );
+  assert.equal(await button("支出").getAttribute("aria-pressed"), "true");
+  await button("即时消费").waitFor();
+  assert.equal(await rows.count(), 1);
+  assert.match(await lunch.innerText(), /18\.00/);
+  await shot("expense-return");
+  await tap("搜索物品");
+  await field("搜索名称、渠道或标签").fill("不存在的午餐");
+  await tap("完成", "消耗", "账本");
+  assert.equal(await rows.count(), 0);
+  await tap("清除筛选", "财务", "账本");
+  assert.equal(await button("全部").getAttribute("aria-pressed"), "true");
+  await button("全部类型").waitFor();
+  await lunch.waitFor();
+  await rows.filter({ hasText: "合成耳机" }).waitFor();
+  await shot("cleared-return");
+  await tap("新增记录", "记好物");
+  await page.locator("input[name=name]").fill("上月背包");
+  await page.locator("input[name=paid]").fill("80");
+  await page.locator("input[name=date]").fill(due(-1));
+  await tap("保存");
+  await button("选择月份").waitFor();
+  const lastMonth = due(-1).slice(0, 7);
+  await tap("选择月份", lastMonth, "财务", "账本");
+  assert.match(await button("选择月份").innerText(), new RegExp(lastMonth));
+  await rows.filter({ hasText: "上月背包" }).waitFor();
+  assert.equal(await lunch.count(), 0);
+  await shot("month-return");
   assert.deepEqual(errors, []);
   console.log(
-    "PASS finance: empty, saved, skipped, reload, FX, investments, ledger/stats return, + and N24",
+    "PASS finance: empty, saved, skipped, reload, FX, investments, ledger/stats return, +, N24, cross-section ledger filters and month",
   );
 } finally {
   await page.close();

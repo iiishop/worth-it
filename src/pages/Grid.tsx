@@ -32,6 +32,12 @@ import { Display, Choice, Count, Mark, Money } from "../components/Parts";
 export type Filter = {
   added?: boolean;
   scene?: string;
+  ledger?: {
+    month?: string;
+    direction?: CashFlowRecord["direction"];
+    type?: string;
+  };
+  ledgerKeyword?: string;
   owner: string;
   tag: string;
   category: string;
@@ -119,7 +125,12 @@ export function Grid({
   const home = kind === "durable" && !temporary;
   const [masked, mask] = useState(false);
   const [menu, setMenu] = useState(""),
-    [keyword, find] = useState("");
+    [localKeyword, setLocalKeyword] = useState("");
+  const keyword = kind === "instant" ? f.ledgerKeyword ?? "" : localKeyword;
+  function find(value: string) {
+    if (kind === "instant") update({ ...f, ledgerKeyword: value });
+    else setLocalKeyword(value);
+  }
   const { owners } = useContext(Display);
   const owner = owners.find((o) => o.id === f.owner);
   const openPanel = (id: string) => {
@@ -516,7 +527,7 @@ export function Grid({
               <div className="between">
                 <button
                   onClick={() => {
-                    stage(clear);
+                    stage({ ...clear, ledger: f.ledger, ledgerKeyword: f.ledgerKeyword });
                     search("");
                     pulse();
                   }}
@@ -543,8 +554,8 @@ export function Grid({
           <span>{summaryText}</span>
           <button
             onClick={() => {
-              find("");
-              update(clear);
+              setLocalKeyword("");
+              update({ ...clear, ledger: f.ledger });
               pulse();
             }}
           >
@@ -619,17 +630,8 @@ export function Grid({
           open={open}
           openFlow={openFlow!}
           filter={f}
-          keyword={keyword}
-          clear={(scope) => {
-            find("");
-            update(
-              scope
-                ? { ...f, tag: "", scene: "", owner: "" }
-                : { ...f, scene: "" },
-            );
-          }}
+          update={update}
           quick={quick}
-          clearScene={() => update({ ...f, scene: "" })}
         />
       )}
       {kind === "consumable" && action && (
