@@ -1,4 +1,4 @@
-import { useContext } from "react";
+import { useContext, useMemo, type ReactNode } from "react";
 import { daysBetween, plusDays } from "../domain/civil";
 import {
   countWorkdays,
@@ -6,8 +6,9 @@ import {
   resolveDay,
   computeDailyBreakEven,
 } from "../domain/cnCalendar";
+import { bundled } from "../domain/holidayData";
 import { roundMinor } from "../domain/startupCost";
-import type { startupSummary } from "../domain/startupSummary";
+import { startupState, type StartupResult as Summary } from "../pages/startup";
 import {
   clock,
   type EarningsFrame,
@@ -16,12 +17,11 @@ import {
 import { Display, groupedAmount } from "./Parts";
 import "./salaryTargets.css";
 
-type Summary = ReturnType<typeof startupSummary>;
 type Props = {
   summary: Summary | null;
   // Same observation and schedule as the salary hero, never a second timer.
   salary: { frame: EarningsFrame; schedule: EarningsSchedule } | null;
-  masked: boolean;
+  horizon?: ReactNode;
   expanded: boolean;
   recalculated?: boolean;
   onExpandedChange: (expanded: boolean) => void;
@@ -30,7 +30,7 @@ type Props = {
   onConfigure: () => void;
 };
 
-function estimateIssue(summary: Summary | null, date: string) {
+function estimateIssue(summary: Summary | null, date: string, base: string) {
   if (
     !summary ||
     summary.query.asOfDate !== date ||
@@ -38,11 +38,11 @@ function estimateIssue(summary: Summary | null, date: string) {
     summary.query.ownerScope.ownerId !== "self"
   )
     return "等待本人今日估算";
-  if (summary.query.baseCurrency !== "CNY") return "缺少同币种估算";
+  if (summary.query.baseCurrency !== base) return "缺少同币种估算";
   return null;
 }
 
-function estimateNotes(summary: Summary) {
+export function estimateNotes(summary: Summary) {
   const labels = {
     durable: "耐用品",
     consumable: "消耗品",
@@ -50,6 +50,8 @@ function estimateNotes(summary: Summary) {
     instant: "日常消费",
   };
   const notes = new Set<string>();
+  if (summary.buckets.instant.sources.some((source) => source.days90 === 1))
+    notes.add("日常消费仅有一天记录");
   for (const row of Object.values(summary.buckets)) {
     for (const gap of row.gaps) {
       switch (gap.reason) {
@@ -62,8 +64,8 @@ function estimateNotes(summary: Summary) {
         case "review_pool":
           notes.add("储值余额待核实");
           break;
-        case "isolated":
-          notes.add("日常消费仅有一天记录");
+        case "stale":
+          notes.add("日常消费近期无记录");
           break;
         default:
           notes.add(labels[row.kind] + "有待核对项");
@@ -73,10 +75,11 @@ function estimateNotes(summary: Summary) {
   return [...notes].join(" · ");
 }
 
-function unavailable(summary: Summary) {
+function unavailable(summary: Summary, cost: number | null) {
   if (summary.rawMinor < 0) return "净抵减，今天无需覆盖";
-  if (!summary.rawMinor) return "今天无需覆盖";
-  if (!summary.displayMinor) return "不足一分，暂不计算回本";
+  if (!summary.rawMinor) return "今天无需回本";
+  if (cost === null) return "缺人民币汇率，暂不比较";
+  if (!cost) return "不足一分，暂不计算回本";
   return null;
 }
 
@@ -84,18 +87,43 @@ function money(minor: number) {
   return "¥" + groupedAmount(minor, "CNY");
 }
 
+function attendance(date: string, { calendar, cutoff }: EarningsSchedule) {
+  const period = periodFor(date, cutoff);
+  const days = daysBetween(period.start, period.end);
+  const work = countWorkdays(period, calendar);
+  const changes: string[] = [];
+  const overrides = {
+    leave: "请假",
+    paidLeave: "带薪休假",
+    overtime: "加班",
+    rest: "休息",
+    work: "出勤",
+  };
+  for (let d = period.start; d < period.end; d = plusDays(d, 1)) {
+    const year = Number(d.slice(0, 4));
+    const holiday = calendar.years?.[year] ?? bundled[year];
+    const override = calendar.overrides?.[d];
+    if (override) changes.push(d.slice(5) + " " + overrides[override]);
+    else if (holiday?.work.includes(d)) changes.push(d.slice(5) + " 调休补班");
+    else if (holiday?.off.includes(d)) changes.push(d.slice(5) + " 放假");
+  }
+  return { period, days, work, changes };
+}
+
 function Target({
-  live,
+  frame,
   cost,
   label,
   partial,
 }: {
-  live: EarningsFrame["live"];
+  frame: EarningsFrame;
   cost: number;
   label: string;
   partial: boolean;
 }) {
-  const result = computeDailyBreakEven(live, cost);
+  const { live } = frame;
+  const result =
+    frame.cost === cost ? frame.result : computeDailyBreakEven(live, cost);
   if (result.progress === null) return null;
   const time =
     result.at === null ? null : clock((result.at - live.midnight) / 1000);
@@ -129,7 +157,7 @@ function Target({
 export function SalaryTargets({
   summary,
   salary,
-  masked,
+  horizon,
   expanded,
   recalculated,
   onExpandedChange,
@@ -138,8 +166,18 @@ export function SalaryTargets({
   onConfigure,
 }: Props) {
   const { baseCurrency } = useContext(Display);
-  if (masked) return null;
-  if (!salary)
+
+  const date = salary?.frame.live.date;
+  const plan = salary?.schedule;
+  const cycle = useMemo(
+    () => (date && plan ? attendance(date, plan) : null),
+    [date, plan],
+  );
+  const notes = useMemo(
+    () => (summary ? estimateNotes(summary) : ""),
+    [summary],
+  );
+  if (!salary || !cycle)
     return (
       <button type="button" onClick={onConfigure}>
         设置工资
@@ -147,37 +185,32 @@ export function SalaryTargets({
     );
   const { frame, schedule } = salary;
   const { live } = frame;
-  const issue =
-    baseCurrency === "CNY"
-      ? estimateIssue(summary, live.date)
-      : "缺少同币种估算";
+  const issue = estimateIssue(summary, live.date, baseCurrency);
   if (issue || !summary)
     return (
       <button type="button" onClick={onEstimate}>
         {issue} · 核对本人估算
       </button>
     );
-  const notes = estimateNotes(summary);
-  const hasBasis = Object.values(summary.buckets).some(
-    (row) => row.sources.length || row.state === "known_zero",
-  );
+
+  const { known: hasBasis } = startupState(summary);
+  // Today converts foreign totals once using the same quote as the clock.
+  const cost = baseCurrency === "CNY" ? summary.displayMinor : frame.cost;
   const reason = hasBasis
-    ? unavailable(summary)
+    ? unavailable(summary, cost)
     : notes
       ? "成本待估"
       : "暂无记录";
   const scope = notes ? "仅按已知和估算部分" : "";
-  if (reason)
+  if (reason || cost === null)
     return (
       <button type="button" onClick={onEstimate}>
         {notes && <small>{notes} · </small>}
         {hasBasis && scope && scope + "，"}
-        {reason} · 核对本人估算
+        <span>{reason}</span> · 核对本人估算
       </button>
     );
-  const period = periodFor(live.date, schedule.cutoff);
-  const days = daysBetween(period.start, period.end);
-  const work = countWorkdays(period, schedule.calendar);
+  const { period, days, work, changes } = cycle;
   const day = resolveDay(live.date, schedule.calendar);
   const override = schedule.calendar.overrides?.[live.date];
   const pause = !work
@@ -191,19 +224,29 @@ export function SalaryTargets({
       : !live.parts.length
         ? "未设置班段"
         : null;
-  const cost = summary.displayMinor;
-  const scaled = pause || !live.known ? null : (summary.rawMinor * days) / work;
+  const basis = baseCurrency === "CNY" ? summary.rawMinor : cost;
+  const scaled = pause || !live.known ? null : (basis * days) / work;
   const shared =
     scaled !== null && scaled <= Number.MAX_SAFE_INTEGER
       ? roundMinor(scaled)
       : null;
   const merged = shared === cost;
+  // A rounded first line can differ by a cent after scaling. Show the operand
+  // at higher precision when that would make the displayed math misleading.
+  const operand =
+    shared !== null && Math.round((cost * days) / work) !== shared
+      ? "¥" + (basis / 100).toFixed(4)
+      : money(cost);
   function toggle() {
     onExpandedChange(!expanded);
   }
   return (
-    <section className="salary-targets" aria-label="本人今日回本">
+    <section
+      className="salary-targets earnings-result"
+      aria-label="本人今日回本"
+    >
       <button type="button" onClick={onEstimate}>
+        {!pause && horizon}
         {notes && (
           <small>
             {scope} · {notes}
@@ -215,7 +258,7 @@ export function SalaryTargets({
           <Target
             partial={!!notes}
             label="本人今日估算"
-            live={live}
+            frame={frame}
             cost={cost}
           />
         )}
@@ -242,13 +285,15 @@ export function SalaryTargets({
                       <Target
                         partial={!!notes}
                         label="含休息日的工作日目标"
-                        live={live}
+                        frame={frame}
                         cost={shared}
                       />
                     )}
                     <small>
-                      {money(cost)} × {days} ÷ {work} ≈ {money(shared)}
-                      （按未舍入估算折算）
+                      {operand} × {days} ÷ {work} ≈ {money(shared)}
+                      {baseCurrency === "CNY"
+                        ? "（按未舍入估算折算）"
+                        : "（按折回人民币的目标分摊）"}
                     </small>
                   </>
                 ))}
@@ -261,6 +306,8 @@ export function SalaryTargets({
         <button type="button" onClick={onAttendance}>
           考勤依据 · {period.start} 至 {plusDays(period.end, -1)}
           {live.known && " · " + days + " 个自然日，" + work + " 个应出勤日"}
+          {changes.length > 0 && <small>{changes.join("、")}</small>}
+          <span>查看工资与班段 ›</span>
         </button>
       )}
     </section>

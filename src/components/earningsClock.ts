@@ -84,6 +84,7 @@ export function useEarningsClock(
   schedule: EarningsSchedule,
   cost: number | null,
   active: boolean,
+  costDate?: string,
 ) {
   const ref = useRef<HTMLElement>(null);
   const [visible, setVisible] = useState(!document.hidden);
@@ -107,7 +108,7 @@ export function useEarningsClock(
   }, []);
   const running = visible && active && inView;
   // Parents may recreate equivalent profile objects on every render.
-  const key = JSON.stringify([schedule, cost, running]);
+  const key = JSON.stringify([schedule, cost, costDate, running]);
   const [sample, setSample] = useState({ key, now: Date.now(), previous: 0 });
   useLayoutEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
@@ -140,6 +141,8 @@ export function useEarningsClock(
   const crossing =
     continuous &&
     live.known &&
+    (!costDate || costDate === live.date) &&
+    resolveDay(live.date, schedule.calendar).work &&
     result.at !== null &&
     previous < result.at &&
     now >= result.at;

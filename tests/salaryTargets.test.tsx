@@ -9,7 +9,13 @@ import {
   type EarningsSchedule,
 } from "../src/components/earningsClock";
 import { startupSummary } from "../src/domain/startupSummary";
-import { itemSchema } from "../src/domain/model";
+import { LiveEarningsHero } from "../src/components/LiveEarningsHero";
+import { Display } from "../src/components/Parts";
+import { pulse } from "../src/services/haptics";
+import { salaryEstimate } from "../src/pages/pay/Today";
+import { startupReader } from "../src/pages/startup";
+import type { Snapshot } from "../src/pages/Home";
+import { itemSchema, settingsSchema } from "../src/domain/model";
 import { plusDays } from "../src/domain/civil";
 
 import {
@@ -19,8 +25,9 @@ import {
 } from "../src/domain/recurring";
 import { cashFlowSchema } from "../src/domain/cashflow";
 import { automaticId } from "../src/domain/settlement";
-import type { PoolObservation } from "../src/domain/startupUsage";
+import type { BurnPool } from "../src/domain/burnPool";
 
+vi.mock("../src/services/haptics", () => ({ pulse: vi.fn() }));
 const date = "2026-04-07";
 function item(n: number, amount: number, patch = {}) {
   return itemSchema.parse({
@@ -78,6 +85,8 @@ const host = document.createElement("div");
 let root = createRoot(host);
 afterEach(() => {
   root.unmount();
+  vi.useRealTimers();
+  vi.clearAllMocks();
   root = createRoot(host);
 });
 const bars = () =>
@@ -87,7 +96,7 @@ function render(patch: Partial<ComponentProps<typeof SalaryTargets>> = {}) {
     salary: observation(),
     summary: estimate(),
     expanded: true,
-    masked: false,
+
     onExpandedChange: vi.fn(),
     onEstimate: vi.fn(),
     onAttendance: vi.fn(),
@@ -112,7 +121,7 @@ it("uses the personal estimate and a single live observation for both targets", 
   expect(host.textContent).toContain("预估余量 ¥181.35");
   expect(host.textContent).toContain("实际结余请看账本");
 });
-it("replaces covered states on edit, hides all derived values and restores only current inputs", () => {
+it("replaces covered states on edit, clears stale values and restores only current inputs", () => {
   render();
   const summary = estimate([item(-1, 50000), item(0, 50000)]);
   render({ summary, recalculated: true });
@@ -121,8 +130,8 @@ it("replaces covered states on edit, hides all derived values and restores only 
   expect(host.textContent).toContain("今天工时不够");
   expect(host.textContent).toContain("还差 ¥73.20");
   expect(host.textContent).not.toMatch(/已覆盖|预估余量/);
-  render({ masked: true });
-  expect(host.innerHTML).toBe("");
+  render({ summary: null });
+  expect(host.innerHTML).not.toMatch(/¥|progress|预估余量/);
   render();
   expect(bars()).toEqual([100, 100]);
   expect(host.querySelector("[aria-live]")).toBeNull();
@@ -176,7 +185,7 @@ it("keeps known zero and resale credits out of progress", () => {
       item(0, 0, { isReceivedGift: true, itemKind: "durable" }),
     ]),
   });
-  expect(host.textContent).toContain("今天无需覆盖");
+  expect(host.textContent).toContain("今天无需回本");
   expect(bars()).toEqual([]);
   render({
     summary: estimate([
@@ -225,19 +234,29 @@ it("does not show a foreign estimate or another person's target", () => {
   expect(bars()).toEqual([]);
 });
 
-const pool: PoolObservation = {
+const pool: BurnPool = {
+  name: "合成储值卡",
+  categoryId: "c",
+  currency: "CNY",
   id: "card",
   ownerId: "self",
   startDate: plusDays(date, -10),
   status: "active",
   baseCurrency: "CNY",
-  asOfDate: date,
-  through: date,
-  mode: "pending",
-  needsReview: false,
-  overall: null,
+  topUps: [
+    {
+      id: "first",
+      date: plusDays(date, -10),
+      sequence: 1,
+      amount: 5000,
+      primaryAmountCents: 5000,
+      currency: "CNY",
+      lockedRate: "1",
+    },
+  ],
+  checkpoints: [],
 };
-function mixed(pools: PoolObservation[], withCosts = true) {
+function mixed(burnPools: BurnPool[], withCosts = true) {
   const payment = {
     currency: "CNY",
     shareBps: 10000,
@@ -290,7 +309,7 @@ function mixed(pools: PoolObservation[], withCosts = true) {
   return startupSummary(
     { asOfDate: date, ownerScope: { ownerId: "self" }, baseCurrency: "CNY" },
     {
-      pools,
+      burnPools,
       items: withCosts
         ? [item(0, 3990, { itemKind: "consumable", name: "洗发水" })]
         : [],
@@ -323,8 +342,15 @@ it("counts first use and rent while a pool is pending, then updates without remo
     summary: mixed([
       {
         ...pool,
-        mode: "checkpoint",
-        overall: { days: 10, primaryConsumed: 1000 },
+        checkpoints: [
+          {
+            id: "balance",
+            date,
+            sequence: 2,
+            balance: 4000,
+            primaryAmountCents: 4000,
+          },
+        ],
       },
     ]),
   });
@@ -361,4 +387,155 @@ it("keeps the daily line when the attendance period is unconfirmed", () => {
   expect(host.textContent).toContain("分摊待估");
   expect(bars()).toEqual([0]);
   expect(host.textContent).toContain("预计");
+});
+
+it("uses one salary clock for an afternoon purchase, undo, remount and day rollover", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(Date.parse(date + "T14:29:59+08:00"));
+  const schedule = observation({}, "09:00", 32000 * 22).schedule;
+  const base = [item(-1, 18000), item(0, 18000)];
+  const pc = item(0, 1000000, { id: "pc", name: "电脑", itemKind: "durable" });
+  function draw(items = base) {
+    const summary = estimate(items);
+    const targets = {
+      summary,
+      expanded: true,
+      onEstimate: vi.fn(),
+      onAttendance: vi.fn(),
+      onExpandedChange: vi.fn(),
+    };
+    flushSync(() =>
+      root.render(
+        <LiveEarningsHero
+          schedule={schedule}
+          cost={summary.displayMinor}
+          onConfigure={vi.fn()}
+          targets={targets}
+        />,
+      ),
+    );
+  }
+  draw();
+  expect(host.textContent).toContain("预计 14:30");
+  flushSync(() => vi.advanceTimersByTime(1000));
+  expect(bars()[0]).toBe(100);
+  expect(pulse).toHaveBeenCalledWith("Success", "earnings");
+  draw([...base, pc]);
+  expect(host.textContent).toContain("还差 ¥18.97");
+  expect(host.textContent).toContain("按新成本重算");
+  expect(bars()[0]).toBeLessThan(100);
+  draw();
+  expect(bars()[0]).toBe(100);
+  flushSync(() => root.render(null));
+  draw();
+  expect(host.querySelector("[role=status]")?.textContent).toBe("");
+  vi.setSystemTime(Date.parse(date + "T23:59:59+08:00"));
+  flushSync(() => vi.advanceTimersByTime(1000));
+  expect(host.textContent).toContain("等待本人今日估算");
+  expect(bars()).toEqual([]);
+  expect(pulse).toHaveBeenCalledTimes(1);
+});
+it("does not count weekend rest or celebrate paid leave while earnings continue", () => {
+  const weekend = "2026-04-11";
+  const summary = startupSummary(
+    { asOfDate: weekend, ownerScope: { ownerId: "self" }, baseCurrency: "CNY" },
+    { items: [item(0, 18000)], flows: [], postings: [], charges: [] },
+  );
+  render({ summary, salary: observation({}, "12:00", 100000, weekend) });
+  expect(host.textContent).toContain("今天休息");
+  expect(bars()).toEqual([]);
+  vi.useFakeTimers();
+  vi.setSystemTime(Date.parse(date + "T14:29:59+08:00"));
+  const schedule = observation(
+    { overrides: { [date]: "paidLeave" } },
+    "09:00",
+    32000 * 22,
+  ).schedule;
+  const targets = {
+    summary: estimate(),
+    expanded: true,
+    onEstimate: vi.fn(),
+    onAttendance: vi.fn(),
+    onExpandedChange: vi.fn(),
+  };
+  flushSync(() =>
+    root.render(
+      <LiveEarningsHero
+        schedule={schedule}
+        cost={18000}
+        onConfigure={vi.fn()}
+        targets={targets}
+      />,
+    ),
+  );
+  flushSync(() => vi.advanceTimersByTime(1000));
+  expect(host.textContent).toContain("04-07 带薪休假");
+  expect(host.textContent).toContain("21 个应出勤日");
+  expect(bars()).toEqual([]);
+  expect(pulse).not.toHaveBeenCalled();
+});
+it("uses the same salary conversion for both lines and drops unavailable FX", () => {
+  const data: Snapshot = {
+    items: [
+      item(-1, 1800, { baseCurrency: "USD", currency: "USD" }),
+      item(0, 1800, { baseCurrency: "USD", currency: "USD" }),
+    ],
+    settings: settingsSchema.parse({
+      baseCurrency: "USD",
+      currencySymbol: "¥",
+      hapticsEnabled: false,
+    }),
+    cache: [
+      {
+        currency: "CNY",
+        baseCurrency: "USD",
+        date,
+        checkedOn: date,
+        rateToBase: "0.1",
+      },
+    ],
+    holdings: [],
+    charges: [],
+    postings: [],
+    owners: [],
+    categories: [],
+    flows: [],
+  };
+  const schedule = observation().schedule;
+  vi.useFakeTimers();
+  vi.setSystemTime(observation().frame.now);
+  function draw(data: Snapshot) {
+    const { cost, summary } = salaryEstimate(data, startupReader(data, date));
+    const targets = {
+      summary,
+      expanded: true,
+      onEstimate: vi.fn(),
+      onAttendance: vi.fn(),
+      onExpandedChange: vi.fn(),
+    };
+    flushSync(() =>
+      root.render(
+        <Display.Provider
+          value={{
+            baseCurrency: "USD",
+            currencySymbol: "¥",
+            owners: [],
+            categories: [],
+          }}
+        >
+          <LiveEarningsHero
+            schedule={schedule}
+            cost={cost}
+            onConfigure={vi.fn()}
+            targets={targets}
+          />
+        </Display.Provider>,
+      ),
+    );
+  }
+  draw(data);
+  expect(host.textContent).toContain("¥180.00 × 30 ÷ 22 ≈ ¥245.45");
+  draw({ ...data, cache: [] });
+  expect(host.textContent).toContain("缺人民币汇率");
+  expect(bars()).toEqual([]);
 });
