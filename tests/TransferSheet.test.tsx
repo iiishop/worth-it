@@ -180,6 +180,28 @@ it("guards discard, stale confirmations, same-slot selection and changed identit
   click("放弃填写");
   expect(props.close).toHaveBeenCalledTimes(1);
 });
+it("keeps the transfer layer but clears confirmed amounts on a new destination", () => {
+  open();
+  const sheet = document.querySelector('[role="dialog"]')!;
+  const mask = sheet.parentElement!;
+  fill(0, "100");
+  click("确认到账额");
+  open({
+    to: { ...props.to, id: "usd", currency: "USD" },
+    reference: undefined,
+  });
+  expect(document.querySelector('[role="dialog"]') === sheet).toBe(true);
+  expect(sheet.parentElement === mask).toBe(true);
+  expect(field(0).value).toBe("");
+  expect(field(1).value).toBe("");
+  shows("确认到账额", "USD");
+  expect(sheet.textContent).not.toContain("记录互转");
+  fill(0, "12");
+  flushSync(() => mask.click());
+  expect(props.close).not.toHaveBeenCalled();
+  click("放弃填写");
+  expect(props.close).toHaveBeenCalledTimes(1);
+});
 // The pinned contract has no independent destination-currency charge.
 it("does not silently accept an unsupported fee currency on the transfer input", () => {
   const request = {
@@ -234,11 +256,11 @@ it("requires fresh review after a concurrent calibration and retains the typed a
       },
     ],
   );
-  const render = (balanceCents: number) =>
+  const render = (balanceCents: number, id = slot.id) =>
     flushSync(() =>
       mounted.render(
         <BalanceCalibrationSheet
-          slot={{ ...slot, balanceCents }}
+          slot={{ ...slot, id, balanceCents }}
           close={props.close}
         />,
       ),
@@ -255,4 +277,16 @@ it("requires fresh review after a concurrent calibration and retains the typed a
     "+10.00 CNY",
   );
   expect(document.body.textContent).toContain("确认校准");
+  const sheet = document.querySelector('[role="dialog"]')!;
+  const mask = sheet.parentElement!;
+  fill(1, "旧口袋");
+  render(3000, "other");
+  expect(document.querySelector('[role="dialog"]') === sheet).toBe(true);
+  expect(sheet.parentElement === mask).toBe(true);
+  expect(field(0).value).toBe("");
+  expect(field(1).value).toBe("");
+  expect(sheet.textContent).toContain("30.00 CNY");
+  expect(document.querySelector("[role=alert]")).toBeNull();
+  flushSync(() => mask.click());
+  expect(props.close).toHaveBeenCalledTimes(1);
 });

@@ -1,4 +1,10 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import {
+  type Ref,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { ArrowUpDown, Check } from "lucide-react";
 import { motion } from "motion/react";
 import { library } from "../data/library";
@@ -107,23 +113,32 @@ function preview(
 // Mount only while amounts are visible. A new pair starts a fresh editing session.
 export function TransferSheet(props: Props) {
   const [reverse, setReverse] = useState(false);
+  // A new pair resets the editor, while the sheet keeps its position and back registration.
+  const editorClose = useRef<() => void>(null);
   return (
-    <Editor
-      reverse={reverse}
-      setReverse={setReverse}
-      key={JSON.stringify([
-        props.from.id,
-        props.from.currency,
-        props.to.id,
-        props.to.currency,
-      ])}
-      {...props}
-    />
+    <Layer close={() => editorClose.current?.()} label="账户互转">
+      <Editor
+        ref={editorClose}
+        reverse={reverse}
+        setReverse={setReverse}
+        key={JSON.stringify([
+          props.from.id,
+          props.from.currency,
+          props.to.id,
+          props.to.currency,
+        ])}
+        {...props}
+      />
+    </Layer>
   );
 }
 
 function Editor(
-  props: Props & { reverse: boolean; setReverse: (value: boolean) => void },
+  props: Props & {
+    ref: Ref<() => void>;
+    reverse: boolean;
+    setReverse: (value: boolean) => void;
+  },
 ) {
   const movement = useMovement(props.close);
   const submission = useRef<{ key: string; id: string } | undefined>(undefined);
@@ -177,11 +192,48 @@ function Editor(
       submission.current = { key, id: crypto.randomUUID() };
     const { id } = submission.current;
     void movement.run(async () => {
-      const row = await library.transfer({ ...request, id });
+      const row = await library.transaction(
+        "rw",
+        [
+          ...library.balanceTables,
+          library.transfers,
+          library.adjustments,
+          library.settings,
+          library.cashFlows,
+          library.fxCache,
+        ],
+        async () => {
+          if (!(await library.transfers.get(id))) {
+            const [a, b] = await library.potBalances.bulkGet([from.id, to.id]);
+            if (
+              a?.balanceCents !== from.balanceCents ||
+              b?.balanceCents !== to.balanceCents ||
+              a.currency !== from.currency ||
+              b.currency !== to.currency
+            )
+              throw Error("余额已改变，请重新核对");
+          }
+          return library.transfer({ ...request, id });
+        },
+      );
       return {
         id: row.id,
         message:
           "互转已记录 · " + out(row.debit) + " → " + incoming(row.received),
+        legs: [
+          {
+            id: from.id,
+            label: "转出 · " + from.path,
+            before: out(from.balanceCents),
+            after: out(from.balanceCents - row.debit),
+          },
+          {
+            id: to.id,
+            label: "转入 · " + to.path,
+            before: incoming(to.balanceCents),
+            after: incoming(to.balanceCents + row.received),
+          },
+        ],
         reversed: "reversedAt" in row && row.reversedAt !== undefined,
       };
     });
@@ -208,11 +260,12 @@ function Editor(
     else if (dirty) navigate("discard");
     else props.close();
   }
+  useImperativeHandle(props.ref, () => close);
   function swap() {
     pulse();
     setReverse(!reverse);
     setAmount(receivedText);
-    setManual(amount);
+    setManual(amount || undefined);
     setSaved(undefined);
     setConfirmed(undefined);
   }
@@ -283,7 +336,7 @@ function Editor(
   const out = (n: number) => display(n, from.currency) + " " + from.currency;
   const incoming = (n: number) => display(n, to.currency) + " " + to.currency;
   return (
-    <Layer close={close} label="账户互转">
+    <>
       <div className="handle" />
       {movement.summary ?? (
         <div ref={body} className="body transfer" inert={movement.busy}>
@@ -293,27 +346,31 @@ function Editor(
               <button onClick={close}>取消</button>
             </header>
             <small>仅记录已完成的转账，不会转出资金</small>
-            {path("转出", from)}
-            {field("实际转出", from.currency, amount, setAmount)}
-            {fee.mode === "outside" && <small>不含另付手续费</small>}
-            <button className="swap" onClick={swap}>
-              <motion.span
-                animate={{ rotate: reverse ? 180 : 0 }}
-                transition={{ duration: quiet ? 0 : 0.18 }}
-              >
-                <ArrowUpDown size={18} />
-              </motion.span>
-              对调账户
-            </button>
-            {path("转入", to)}
-            {field(
-              manual === undefined && !checked && receivedText
-                ? "参考到账 · 待核对"
-                : "实际到账",
-              to.currency,
-              receivedText,
-              setManual,
-            )}
+            <div className="transferPair">
+              {path("转出", from)}
+              {path("转入", to)}
+              <button className="swap" onClick={swap}>
+                <motion.span
+                  animate={{ rotate: reverse ? 180 : 0 }}
+                  transition={{ duration: quiet ? 0 : 0.18 }}
+                >
+                  <ArrowUpDown size={18} />
+                </motion.span>
+                对调账户
+              </button>
+            </div>
+            <div className="transferFields">
+              {field("实际转出", from.currency, amount, setAmount)}
+              {field(
+                manual === undefined && !checked && receivedText
+                  ? "参考到账 · 待核对"
+                  : "实际到账",
+                to.currency,
+                receivedText,
+                setManual,
+              )}
+            </div>
+            {fee.mode === "outside" && <small>转出额不含另付手续费</small>}
             {fx && (
               <small>
                 {ref
@@ -358,12 +415,6 @@ function Editor(
             <div role="status">
               {q && (
                 <>
-                  <div className="transferAmounts">
-                    {line("实扣", out(q.debit))}
-                    {line("转出余", out(result.left))}
-                    {line("实增", incoming(q.received))}
-                    {line("转入余", incoming(result.right))}
-                  </div>
                   {fx && (
                     <>
                       {line(
@@ -398,6 +449,12 @@ function Editor(
                       )}
                     </>
                   )}
+                  <div className="transferAmounts">
+                    {line("实扣", out(q.debit))}
+                    {line("转出余", out(result.left))}
+                    {line("实增", incoming(q.received))}
+                    {line("转入余", incoming(result.right))}
+                  </div>
                 </>
               )}
               <p>
@@ -476,6 +533,6 @@ function Editor(
           )}
         </div>
       )}
-    </Layer>
+    </>
   );
 }
