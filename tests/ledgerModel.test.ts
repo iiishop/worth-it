@@ -1,6 +1,11 @@
 import { expect, it } from "vitest";
 import { item } from "./item";
-import { ledgerMonth, todaySpending } from "../src/pages/ledgerModel";
+import {
+  ledgerMonth,
+  todaySpending,
+  ledgerAccounts,
+  accountLabel,
+} from "../src/pages/ledgerModel";
 import { makeFlow, defaultSelection } from "../src/pages/flowDraft";
 import { computeDailyLivingCost, summary } from "../src/domain/cost";
 
@@ -102,4 +107,26 @@ it("traces today's scoped purchases and signed recurring shares only", () => {
   expect(todaySpending([lunch], [charge, refund], date, scope).amount).toBe(
     1800,
   );
+});
+
+it("only resolves a complete same-currency ledger account path", () => {
+  const cards = [{ id: "bank", name: "远山", last4: "0311", archived: true }];
+  const pots = [{ id: "p", name: "日常", accountId: "bank" }];
+  const balances = [{ id: "b", potId: "p", currency: "CNY" as const }];
+  const row = { potBalanceId: "b", currency: "CNY" as const };
+  const index = ledgerAccounts(cards, pots, balances);
+  expect(accountLabel(row, index)).toBe("远山 ••0311 · 日常 · CNY");
+  expect(accountLabel({ ...row, potBalanceId: undefined }, index)).toBe(
+    "只记账 · 未关联账户",
+  );
+  expect(accountLabel({ ...row, currency: "USD" }, index)).toBe(
+    "关联账户不可用",
+  );
+  for (const broken of [
+    ledgerAccounts([], pots, balances),
+    ledgerAccounts(cards, [], balances),
+    ledgerAccounts(cards, pots, []),
+  ]) {
+    expect(accountLabel(row, broken)).toBe("关联账户不可用");
+  }
 });

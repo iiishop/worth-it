@@ -71,7 +71,7 @@ async function seed() {
       id: name,
       potId: name,
       currency: "CNY",
-      balanceCents: order ? 7600 : 100000,
+      balanceCents: 0, // Cleared, so the account can be archived with its history.
       updatedAt: 1,
     });
   }
@@ -165,6 +165,7 @@ export async function ledgerTrace(page) {
     ["¥827.00", "¥1,000.00", "¥168.00"],
   );
   await row("工资").tap();
+  await detail.getByText(/0311.*主余额.*CNY/).waitFor();
   await shot("income");
   assert.match(await detail.innerText(), /收款账户[\s\S]*0311.*主余额.*CNY/);
   await tap("完成");
@@ -193,6 +194,7 @@ export async function ledgerTrace(page) {
     assert.match(await page.locator(".summaryLine").innerText(), /会员/);
   };
   await row("会员").tap();
+  await detail.getByText(/0311.*日常.*CNY/).waitFor();
   await shot("fee");
   assert.match(await detail.innerText(), /付款账户[\s\S]*0311.*日常.*CNY/);
   await tap("完成", "管理周期扣费", "返回");
@@ -205,7 +207,28 @@ export async function ledgerTrace(page) {
     await list.locator(".entry").filter({ hasText: "午餐" }).innerText(),
     /0311.*日常.*CNY/,
   );
+  // The first frame after the sheet leaves must already cover the prior month.
+  await page.evaluate(() => {
+    window.ledgerFrames = [];
+    function sample() {
+      if (
+        !document.querySelector('[aria-label="今天实际支出"][role="dialog"]')
+      ) {
+        const panel = document.querySelector('[data-detail-id="audio"]');
+        window.ledgerFrames.push(
+          panel ? getComputedStyle(panel.parentElement).opacity : "ledger",
+        );
+        if (panel) return;
+      }
+      requestAnimationFrame(sample);
+    }
+    sample();
+  });
   await list.locator(".entry").filter({ hasText: "耳机" }).tap();
+  await page.waitForFunction(() =>
+    window.ledgerFrames.some((f) => f !== "ledger"),
+  );
+  assert.deepEqual(await page.evaluate(() => window.ledgerFrames), ["1"]);
   await button("返回").waitFor();
   await shot("item");
   await tap("返回");
@@ -217,4 +240,36 @@ export async function ledgerTrace(page) {
   await row("退款").waitFor();
   assert.equal(await button("入账").getAttribute("aria-pressed"), "true");
   assert.match(await button("选择月份").innerText(), new RegExp(month));
+
+  await tap("卡包", "管理", "归档", "确认归档");
+  await page.locator(".wi-empty").waitFor();
+  await shot("archived");
+  await page.reload();
+  await tap("账本");
+  await row("午餐")
+    .getByText(/0311.*日常.*CNY/)
+    .waitFor();
+  await shot("archived-item");
+  await tap("选择月份", month);
+  await row("会员").tap();
+  await detail.getByText(/0311.*日常.*CNY/).waitFor();
+  await shot("archived-fee");
+  await tap("完成", "极速记一笔", "午餐");
+  await page
+    .locator(".quickCard")
+    .getByText(/只记账/)
+    .waitFor();
+  assert.equal(
+    await page.locator(".quickCard").getAttribute("aria-hidden"),
+    "false",
+  );
+  await shot("archived-payment");
+  await page.reload();
+  await tap("账本", "卡包", "管理", "恢复账户");
+  await page.locator(".wi-management section", { hasText: "默认" }).waitFor();
+  await page.reload();
+  await tap("账本", "选择月份", month);
+  await row("会员").tap();
+  await detail.getByText(/0311.*日常.*CNY/).waitFor();
+  await shot("restored-fee");
 }

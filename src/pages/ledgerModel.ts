@@ -1,3 +1,8 @@
+import type {
+  AccountRecord,
+  PotRecord,
+  PotBalanceRecord,
+} from "../domain/accountModel";
 import {
   flowAmount,
   cashFlowSummary,
@@ -100,4 +105,42 @@ export function todaySpending(
     rows: [...charges, ...purchases],
     amount: cashFlowSummary(purchases, charges, today, today).livingCents,
   };
+}
+
+// A card can leave the payment picker without losing its historical postings.
+export function ledgerAccounts(
+  accounts: Pick<AccountRecord, "id" | "name" | "last4">[],
+  pots: Pick<PotRecord, "id" | "name" | "accountId">[],
+  balances: Pick<PotBalanceRecord, "id" | "potId" | "currency">[],
+) {
+  const cards = new Map(accounts.map((card) => [card.id, card]));
+  const pockets = new Map(pots.map((pot) => [pot.id, pot]));
+  const labels = new Map<
+    string,
+    { currency: PotBalanceRecord["currency"]; path: string }
+  >();
+  for (const balance of balances) {
+    const pot = pockets.get(balance.potId);
+    const card = pot && cards.get(pot.accountId);
+    if (!pot || !card) continue;
+    const suffix = card.last4 ? " ••" + card.last4 : "";
+    labels.set(balance.id, {
+      currency: balance.currency,
+      path: card.name + suffix + " · " + pot.name + " · " + balance.currency,
+    });
+  }
+  return labels;
+}
+
+export function accountLabel(
+  row: Pick<Entry, "potBalanceId" | "currency">,
+  accounts: ReturnType<typeof ledgerAccounts> | null | undefined,
+) {
+  if (!row.potBalanceId) return "只记账 · 未关联账户";
+  if (accounts === undefined) return "正在读取账户";
+  if (accounts === null) return "账户读取失败";
+  const slot = accounts.get(row.potBalanceId);
+  return slot && slot.currency === (row.currency ?? "CNY")
+    ? slot.path
+    : "关联账户不可用";
 }

@@ -52,3 +52,13 @@
   gap: 4px;
   overflow-wrap: anywhere;
 }
+
+/* Ledger has no gallery anchor. Cover the underlying month immediately when
+   replacing a sheet, while leaving the return animation to detailFlight. */
+main:has(.ledgerLinks)
+  ~ .privateSlot
+  .layer[aria-hidden="false"]:has(
+    > .detail[data-detail-id][data-source="home"]
+  ) {
+  opacity: 1 !important;
+}

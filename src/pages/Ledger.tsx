@@ -1,10 +1,11 @@
 import "./Ledger.css";
-import { useSlots, type Slot } from "../components/AccountPicker";
+import { liveQuery } from "dexie";
+import { library } from "../data/library";
 import { currencyPrefix } from "../domain/currency";
 import { WalletLink } from "./WalletPage";
 import { Finance, TodayLink, Reminder } from "./pay/Today";
 import { Privacy } from "./pay/Privacy";
-import { useContext, useState, useMemo } from "react";
+import { useContext, useState, useMemo, useEffect } from "react";
 import { motion } from "motion/react";
 import {
   ArrowDownLeft,
@@ -25,6 +26,8 @@ import { Layer } from "../components/Layer";
 import { Money, groupedAmount, Choice, Display } from "../components/Parts";
 import { flowNames, incomeTypes, expenses } from "./flowDraft";
 import {
+  accountLabel,
+  ledgerAccounts,
   entryInfo,
   itemTypes,
   ledgerMonth,
@@ -49,12 +52,24 @@ function Net({ value }: { value: number }) {
     </span>
   );
 }
-function accountLabel(row: ItemRecord | CashFlowRecord, slots: Slot[]) {
-  if (!row.potBalanceId) return "只记账 · 未关联账户";
-  const slot = slots.find(
-    (s) => s.id === row.potBalanceId && s.currency === (row.currency ?? "CNY"),
-  );
-  return slot ? slot.path + " · " + slot.currency : "关联账户不可用";
+function useLedgerAccounts() {
+  const [accounts, setAccounts] = useState<ReturnType<
+    typeof ledgerAccounts
+  > | null>();
+  useEffect(() => {
+    const { accounts, pots, potBalances } = library;
+    const sub = liveQuery(() =>
+      library.transaction("r", accounts, pots, potBalances, async () =>
+        ledgerAccounts(
+          await accounts.toArray(),
+          await pots.toArray(),
+          await potBalances.toArray(),
+        ),
+      ),
+    ).subscribe({ next: setAccounts, error: () => setAccounts(null) });
+    return () => sub.unsubscribe();
+  }, []);
+  return accounts;
 }
 export function FlowDetail({
   row,
@@ -66,7 +81,7 @@ export function FlowDetail({
   open: (id: string) => void;
 }) {
   const { owners } = useContext(Display);
-  const account = accountLabel(row, useSlots());
+  const account = accountLabel(row, useLedgerAccounts());
   const incoming =
     row.direction === "income" ||
     (row.direction === "living" && !!row.reversalOf);
@@ -131,7 +146,7 @@ export function Ledger({
   openFlow,
   quick,
 }: Props) {
-  const slots = useSlots();
+  const accounts = useLedgerAccounts();
   const finance = useContext(Finance);
   const payroll = useContext(Privacy);
   const today = finance?.today ?? deviceDay;
@@ -254,7 +269,7 @@ export function Ledger({
             {flow
               ? labels[row.direction]
               : trace || row.potBalanceId
-                ? accountLabel(row, slots)
+                ? accountLabel(row, accounts)
                 : itemTypes[row.itemKind]}
             {!flow && row.occurredTime ? " · " + row.occurredTime : ""}
             {flow && row.linkedItemId ? " · 已关联" : ""}
