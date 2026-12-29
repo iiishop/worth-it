@@ -2,7 +2,7 @@
 import { it, expect, vi, afterEach } from "vitest";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { SaveGuard } from "../src/components/SaveGuard";
+import { SaveGuard, useSaveGuard } from "../src/components/SaveGuard";
 import { Add, Quick, quickDraft } from "../src/pages/Quick";
 import { Display } from "../src/components/Parts";
 
@@ -151,4 +151,93 @@ it("consumes the long press release but lets a new touch reach the note", () => 
   expect(short).not.toHaveBeenCalled();
   root.unmount();
   node.remove();
+});
+
+it("expires a burst relative to its first press, even with another pointer held", () => {
+  vi.useFakeTimers();
+  const clear = vi.fn();
+  const node = document.createElement("div");
+  const root = createRoot(node);
+  flushSync(() =>
+    root.render(<SaveGuard clear={clear} rect={new DOMRect()} />),
+  );
+  const guard = node.querySelector<HTMLElement>(".saveGuard")!;
+  guard.setPointerCapture = vi.fn();
+  vi.advanceTimersByTime(441);
+  guard.dispatchEvent(new Event("pointerdown"));
+  guard.dispatchEvent(new Event("pointerup"));
+  vi.advanceTimersByTime(314);
+  guard.dispatchEvent(new Event("pointerdown"));
+  vi.advanceTimersByTime(85);
+  expect(clear).not.toHaveBeenCalled();
+  expect(guard.style.pointerEvents).toBe("");
+  vi.advanceTimersByTime(1);
+  expect(guard.style.pointerEvents).toBe("none");
+  expect(clear).not.toHaveBeenCalled();
+  guard.dispatchEvent(new Event("pointercancel"));
+  expect(clear).toHaveBeenCalledOnce();
+  root.unmount();
+});
+
+it("blocks only the opening tap's footprint until the original menu deadline", () => {
+  vi.useFakeTimers();
+  const node = document.createElement("div");
+  document.body.append(node);
+  const root = createRoot(node);
+  function Fixture() {
+    const { guard, protect, clear } = useSaveGuard(false);
+    return (
+      <>
+        <button onClick={() => protect(new DOMRect())}>save</button>
+        {guard && <SaveGuard rect={guard} clear={clear} />}
+        <div className="dock">
+          <button className="add" />
+        </div>
+        <div className="layer">
+          <button>cancel</button>
+          <div className="createMenu">
+            <button />
+          </div>
+        </div>
+      </>
+    );
+  }
+  flushSync(() => root.render(<Fixture />));
+  const add = node.querySelector<HTMLElement>(".add")!;
+  add.getBoundingClientRect = () => new DOMRect(300, 800, 56, 56);
+  const choice = node.querySelector(".createMenu button")!;
+  const click = (el: Element, x = 328, detail = 1) =>
+    el.dispatchEvent(
+      new MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        detail,
+        clientX: x,
+        clientY: 828,
+      }),
+    );
+  const open = () => {
+    flushSync(() => node.querySelector("button")!.click());
+    flushSync(() => vi.advanceTimersByTime(520));
+    expect(click(add)).toBe(true);
+  };
+  try {
+    open();
+    expect(click(node.querySelector(".layer")!)).toBe(false);
+    expect(click(node.querySelector(".layer > button")!)).toBe(false);
+    vi.advanceTimersByTime(450);
+    expect(click(choice, 331)).toBe(false);
+    vi.advanceTimersByTime(70);
+    expect(click(choice)).toBe(true);
+    open();
+    expect(click(choice, 120)).toBe(true);
+    open();
+    expect(click(choice, 328, 0)).toBe(true);
+    open();
+    flushSync(() => window.dispatchEvent(new Event("pagehide")));
+    expect(click(choice)).toBe(true);
+  } finally {
+    root.unmount();
+    node.remove();
+  }
 });

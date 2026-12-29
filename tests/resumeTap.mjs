@@ -1,3 +1,4 @@
+import { saveDock } from "./saveDock.mjs";
 import { chromium } from "playwright";
 import { preview } from "vite";
 import assert from "node:assert/strict";
@@ -126,6 +127,19 @@ async function delayed(page, tap, mode) {
   console.log(mode, "delayed write completed without stale guard");
 }
 try {
+  const url = server.resolvedUrls.local[0];
+  for (const motion of ["no-preference", "reduce"]) {
+    for (const times of [
+      [441, 755, 1005],
+      [290, 755, 1005],
+      [300, 550, 800, 1050],
+      [210, 680, 830],
+      [680, 705],
+      [750],
+    ])
+      await saveDock(browser, url, "新增记录", times, motion);
+    await saveDock(browser, url, "设置", [441, 755, 1005], motion);
+  }
   for (const mode of [
     "normal",
     "peer",
