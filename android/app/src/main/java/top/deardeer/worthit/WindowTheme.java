@@ -17,7 +17,7 @@ public class WindowTheme extends Plugin {
             if (call.getBoolean("confirmed", false)) {
                 activity.getPreferences(0).edit().putString("appearance", mode).apply();
             }
-            call.resolve(new JSObject().put("light", light));
+            call.resolve(new JSObject().put("light", light).put("gestureBottom", activity.refreshGestureInset()));
         });
     }
 }

@@ -1,3 +1,4 @@
+import { usageProjection } from "./infrequentWeight";
 import { purchase, convert, resaleLock } from "./currency";
 import { day, type ItemRecord } from "./model";
 
@@ -18,7 +19,7 @@ export function formatMoney(cents: number) {
   const digits = Math.abs(cents).toString().padStart(3, "0");
   return (cents < 0 ? "-" : "") + digits.slice(0, -2) + "." + digits.slice(-2);
 }
-export function cost(item: ItemRecord, today: string) {
+export function naturalCost(item: ItemRecord, today: string) {
   if (item.itemKind === "instant")
     return { days: 0, net: purchase(item), daily: 0 };
   const end =
@@ -47,6 +48,41 @@ export function cost(item: ItemRecord, today: string) {
     ? roundRatio(BigInt(Math.abs(net)), divisor) * Math.sign(net)
     : 0;
   return { days, net, daily: daily || 0 };
+}
+// Keep days as the calendar duration for existing callers. Only the
+// personal-use projection changes its denominator and can be pending.
+export function cost(
+  item: ItemRecord,
+  today: string,
+): {
+  days: number;
+  net: number;
+  daily: number | null;
+  effectiveDays?: number;
+  currentWeight?: number;
+} {
+  const value = naturalCost(item, today);
+  if (!item.infrequentPeriods?.length || !value.days) return value;
+  const endedOn =
+    item.status === "sold"
+      ? item.soldDate
+      : item.status === "retired"
+        ? item.retiredDate
+        : undefined;
+  const { effectiveDays, currentWeight, dailyCents } = usageProjection(
+    {
+      purchaseDate: item.purchaseDate,
+      today,
+      endedOn,
+      netCents: value.net,
+    },
+    item.infrequentPeriods,
+  );
+  const daily =
+    dailyCents === null
+      ? null
+      : Math.sign(dailyCents) * Math.round(Math.abs(dailyCents)) || 0;
+  return { ...value, effectiveDays, currentWeight, daily };
 }
 export function add(a: number, b: number) {
   if (!Number.isSafeInteger(a + b))
@@ -104,6 +140,18 @@ export function addDaily(
   days: number,
   amount: bigint,
 ) {
+  // Store fractional-day contributions as binary fractions of a cent.
+  // This keeps the number of distinct denominators bounded in large libraries.
+  if (!Number.isInteger(days)) {
+    let value = Number(amount) / days;
+    if (!Number.isFinite(value)) throw RangeError("日均超出范围");
+    days = 1;
+    while (!Number.isInteger(value)) {
+      value *= 2;
+      days *= 2;
+    }
+    amount = BigInt(value);
+  }
   totals.set(days, (totals.get(days) ?? 0n) + amount);
 }
 export function roundedDaily(totals: Map<number, bigint>, windowDays = 1) {
@@ -120,6 +168,34 @@ export function roundedDaily(totals: Map<number, bigint>, windowDays = 1) {
   const rounded = (2n * magnitude + denominator) / (2n * denominator);
   return Number(numerator < 0n ? -rounded : rounded);
 }
+function newContribution(item: ItemRecord, today: string) {
+  if (
+    item.itemKind !== "durable" ||
+    item.status !== "active" ||
+    item.purchaseDate > today ||
+    localDay(new Date(item.createdAt)) !== today
+  )
+    return;
+  const value = cost(item, today);
+  if (value.daily !== null) return value;
+}
+
+export function contributesToday(item: ItemRecord, today: string) {
+  return !!newContribution(item, today);
+}
+
+export function additionsToday(items: readonly ItemRecord[], today: string) {
+  const totals = new Map<number, bigint>();
+  let count = 0;
+  for (const item of items) {
+    const value = newContribution(item, today);
+    if (!value) continue;
+    count++;
+    addDaily(totals, value.effectiveDays ?? value.days, BigInt(value.net));
+  }
+  return { count, daily: roundedDaily(totals) };
+}
+
 export function summary(
   items: readonly ItemRecord[],
   today: string,
@@ -150,7 +226,8 @@ export function summary(
     resale = add(resale, price - c.net);
     if (item.status === "active") {
       active++;
-      addDaily(dailyByDays, c.days, BigInt(c.net));
+      if (c.daily !== null)
+        addDaily(dailyByDays, c.effectiveDays ?? c.days, BigInt(c.net));
     }
     accumulate(groups, item.categoryId, price);
     accumulate(periods, item.purchaseDate.slice(0, 7), price);
@@ -188,11 +265,15 @@ export function summary(
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([month, amount]) => ({ month, amount })),
     cheapestDaily: entries
+      .filter((c) => c.daily !== null)
       .sort(
         (a, b) =>
-          Number(
-            BigInt(a.net) * BigInt(b.days) - BigInt(b.net) * BigInt(a.days),
-          ) || a.id.localeCompare(b.id),
+          (a.effectiveDays !== undefined || b.effectiveDays !== undefined
+            ? a.net / (a.effectiveDays ?? a.days) -
+              b.net / (b.effectiveDays ?? b.days)
+            : Number(
+                BigInt(a.net) * BigInt(b.days) - BigInt(b.net) * BigInt(a.days),
+              )) || a.id.localeCompare(b.id),
       )
       .map((e) => e.id),
     expensive: entries
@@ -202,7 +283,10 @@ export function summary(
 }
 
 type Filter = { ownerId?: string; tag?: string };
-function selected(items: readonly ItemRecord[], filter: Filter) {
+function selected<T extends Pick<ItemRecord, "id" | "tags" | "ownerId">>(
+  items: readonly T[],
+  filter: Filter,
+) {
   const seen = new Set<string>();
   return items.filter((row) => {
     if (
@@ -251,6 +335,10 @@ export function spendingSummary(
   items: readonly ItemRecord[],
   today: string,
   filter: Filter & { range?: "month" | "30d" | "year" | "all" } = {},
+  payments: readonly (Pick<
+    ItemRecord,
+    "id" | "tags" | "ownerId" | "categoryId"
+  > & { date: string; amount: number })[] = [],
 ) {
   const end = ordinal(today);
   const start =
@@ -265,15 +353,23 @@ export function spendingSummary(
     months = new Map<string, number>(),
     days = new Map<string, number>();
   let totalCents = 0;
-  for (const item of selected(items, filter)) {
-    const date = ordinal(item.purchaseDate);
-    if (item.isReceivedGift || date < start || date > end) continue;
-    const price = purchase(item);
-    totalCents = add(totalCents, price);
-    accumulate(categories, item.categoryId, price);
-    accumulate(months, item.purchaseDate.slice(0, 7), price);
-    accumulate(days, item.purchaseDate, price);
+  function within(date: string) {
+    const n = ordinal(date);
+    return n >= start && n <= end;
   }
+  function include(date: string, categoryId: string, amount: number) {
+    totalCents = add(totalCents, amount);
+    accumulate(categories, categoryId, amount);
+    accumulate(months, date.slice(0, 7), amount);
+    accumulate(days, date, amount);
+  }
+  for (const item of selected(items, filter)) {
+    if (!item.isReceivedGift && within(item.purchaseDate))
+      include(item.purchaseDate, item.categoryId, purchase(item));
+  }
+  for (const payment of selected(payments, filter))
+    if (within(payment.date))
+      include(payment.date, payment.categoryId, payment.amount);
   return {
     totalCents,
     categories: shares(categories, totalCents),
@@ -327,8 +423,12 @@ export function computeDailyLivingCost(
         BigInt(purchase(row)) * BigInt(overlap),
       );
     } else if (row.status === "active") {
-      contributions.push({ row, days: cost(row, today).days, overlap: 1 });
-      addDaily(durable, cost(row, today).days, BigInt(purchase(row)));
+      contributions.push({
+        row,
+        days: naturalCost(row, today).days,
+        overlap: 1,
+      });
+      addDaily(durable, naturalCost(row, today).days, BigInt(purchase(row)));
     }
   }
   const days = end - Math.max(first, start) + 1;

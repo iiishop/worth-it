@@ -43,7 +43,8 @@ try {
     };
     await page.goto(server.resolvedUrls.local[0]);
     await reveal(page);
-    await tap("记一物");
+    await tap("新增记录");
+    await tap("记好物");
     await shot("create");
     await page.locator(".extra summary").tap();
     const channel = get("购买渠道 · 其他");
@@ -79,10 +80,10 @@ try {
     await shot("gift");
     const amounts = page.locator(".overview .money");
     assert.equal(
-      await amounts.last().locator(".sr-only").innerText(),
+      await amounts.first().locator(".sr-only").innerText(),
       "¥7,703.15",
     );
-    assert.equal(await amounts.count(), 2);
+    assert.equal(await amounts.count(), 3);
     for (const amount of await amounts.all()) {
       assert(
         await amount.evaluate((el) => {

@@ -45,19 +45,16 @@ export async function reviewShares(browser, url) {
         await click("净资产视角");
         const png = await page.evaluate((scale) => {
           document.documentElement.style.fontSize = scale + "%";
-          window.holdingLines = [
-            "我的持仓",
-            "600002合成甲持有100股",
-            "600003 合成乙持有200股",
-          ];
+          window.incomplete = true;
           return document.createElement("canvas").toDataURL().split(",")[1];
         }, scale);
-        await click("截图离线识别");
+        await click("持仓截图识别");
         await form.locator("input[type=file]").setInputFiles({
           name: "mock2.png",
           mimeType: "image/png",
           buffer: Buffer.from(png, "base64"),
         });
+        await click("发送并识别");
         await boxes.nth(1).waitFor();
         const count = path === "single" ? 1 : 2;
         await boxes.first().check();

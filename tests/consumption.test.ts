@@ -58,6 +58,12 @@ it("upgrades v2 records without changing owner and tags", async () => {
 it("imports v3 and rejects corrupt v4 without changing stored rows", async () => {
   await db.initialize();
   const {
+    accounts,
+    pots,
+    potBalances,
+    transfers,
+    adjustments,
+    pools,
     engine,
     cashFlows,
     holdings,
@@ -117,7 +123,7 @@ it("freezes once and serializes competing reorders across connections", async ()
     expect(await db.items.count()).toBe(2);
     await db.saveItem(meal);
     const json = await db.exportBackup();
-    expect(JSON.parse(json).version).toBe(6);
+    expect(JSON.parse(json).version).toBe(9);
     await db.removeItem(meal.id);
     await db.importBackup(json);
     expect(await db.items.get(meal.id)).toEqual(meal);
@@ -335,6 +341,12 @@ it("keeps received gifts distinct from legacy free purchases across edits and ba
   expect(await db.items.get(gift.id)).toEqual(edited);
   await expect(db.saveItem({ ...gift, purchasePrice: 1 })).rejects.toThrow();
   const {
+    accounts,
+    pots,
+    potBalances,
+    transfers,
+    adjustments,
+    pools,
     engine,
     cashFlows,
     holdings,
@@ -455,7 +467,7 @@ it("migrates a populated v3 custom category and rebuilds both caches on repeated
     .add({ key: "category:custom", tag: "摄影", count: 1 });
   old.close();
   await db.initialize();
-  expect(db.verno).toBe(6);
+  expect(db.verno).toBe(9);
   expect(await db.items.get(item.id)).toMatchObject({
     ...row,
     itemKind: "durable",
@@ -463,6 +475,12 @@ it("migrates a populated v3 custom category and rebuilds both caches on repeated
   expect(await db.categoryAffinity.toArray()).toEqual([aff]);
   expect(await db.tagAffinity.count()).toBe(1);
   const {
+    accounts,
+    pots,
+    potBalances,
+    transfers,
+    adjustments,
+    pools,
     engine,
     cashFlows,
     holdings,

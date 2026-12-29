@@ -35,7 +35,8 @@ function useSurfaceHost() {
     else node.removeAttribute("aria-hidden");
   }, [node, paused]);
   const attach = useCallback(
-    (parent: HTMLElement) => {
+    (parent: HTMLElement | null) => {
+      if (!parent) return;
       parent.append(node);
       return () => {
         const current = document.activeElement;
@@ -55,39 +56,25 @@ function host() {
   return node;
 }
 
-// A lock is not an edit-session boundary. Keep the same React owner (including
-// pending async work), but disconnect the whole surface before the next paint.
-// Workspace changes the key on restore. Never instantiate private UI on cold start.
+// Keep drafts mounted while the salary layer owns input. Restore changes the key.
 export function PrivateSurface({ children }: { children: ReactNode }) {
   const { node, attach, visible, paused } = useSurfaceHost();
-  const [started, start] = useState(false);
-  // Place the host before descendant layout effects, including the first
-  // reveal from a cold salary page. Focus can then return in this commit.
-  const mount = useCallback(
-    (slot: HTMLDivElement | null) => {
-      if (!slot) return;
-      start(true);
-      return attach(slot);
-    },
-    [attach],
-  );
   return (
     <>
       <div
-        ref={visible ? mount : null}
+        ref={visible ? attach : null}
         className="privateSlot"
         style={{ display: "contents" }}
       />
-      {(started || visible) &&
-        createPortal(
-          <Suspended.Provider value={paused}>{children}</Suspended.Provider>,
-          node,
-        )}
+      {createPortal(
+        <Suspended.Provider value={paused}>{children}</Suspended.Provider>,
+        node,
+      )}
     </>
   );
 }
 
-// Body portals must follow the same lock even while Motion retains an exit.
+// Body portals follow the workspace through the salary exit.
 export function usePrivatePortal() {
   const { node, attach, visible } = useSurfaceHost();
   useInsertionEffect(() => {

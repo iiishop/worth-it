@@ -39,14 +39,14 @@ function mount(dayOffset = 0) {
   vi.setSystemTime(at("14:29:59") + dayOffset * 86400000);
   const node = document.createElement("div"),
     root = createRoot(node);
-  const render = (cost: number, masked = false) =>
+  const render = (cost: number, active = true) =>
     flushSync(() =>
       root.render(
         <StrictMode>
           <LiveEarningsHero
             schedule={{ ...schedule }}
             cost={cost}
-            masked={masked}
+            active={active}
             onConfigure={vi.fn()}
           />
         </StrictMode>,
@@ -55,11 +55,11 @@ function mount(dayOffset = 0) {
   const tick = () => flushSync(() => vi.advanceTimersByTime(1000));
   return { node, root, render, tick };
 }
-it("never catches up on reveal, foreground or a price edit", () => {
+it("never catches up on activation, foreground or a price edit", () => {
   const { node, root, render, tick } = mount();
-  render(40000, true);
+  render(40000, false);
   tick();
-  expect(node.innerHTML).not.toMatch(/¥|earnings-land|14:30|earnings-digit/);
+  expect(node.textContent).toContain("¥");
   render(40000);
   expect(node.textContent).toContain("已覆盖");
   render(40002);
@@ -83,7 +83,7 @@ it("celebrates a real crossing just once even after raising the target", () => {
   expect(node.querySelector("[role=status]")?.textContent).toBe(
     "14:30 已覆盖今日成本",
   );
-  render(40000, true);
+  render(40000, false);
   expect(node.innerHTML).not.toContain("earnings-flash");
   render(40002);
   tick();
@@ -110,7 +110,7 @@ it("keeps the same exact second before and after crossing", () => {
   expect(result()).toContain("14:30:01 已覆盖今日成本");
   root.unmount();
 });
-it("explains a changed same-day cost until masked", () => {
+it("explains a changed same-day cost across pauses", () => {
   const { node, root, render, tick } = mount(3);
   render(40000);
   expect(node.textContent).not.toContain("按新成本重算");
@@ -119,9 +119,9 @@ it("explains a changed same-day cost until masked", () => {
   expect(node.textContent).toContain("按新成本重算");
   tick();
   expect(node.textContent).toContain("按新成本重算");
-  render(42000, true);
-  expect(node.innerHTML).not.toContain("按新成本重算");
+  render(42000, false);
+  expect(node.textContent).toContain("按新成本重算");
   render(42000);
-  expect(node.textContent).not.toContain("按新成本重算");
+  expect(node.textContent).toContain("按新成本重算");
   root.unmount();
 });

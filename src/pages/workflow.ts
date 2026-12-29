@@ -1,7 +1,7 @@
 import { defaultSelection } from "./flowDraft";
-import { screenshotPrice } from "../services/screenshotPrice";
+import type { EntryResult } from "../services/visionTasks/entryTask";
 import { recommendItemKind } from "../domain/itemKind";
-import { objectClass } from "../data/categoryStats";
+
 import type { Library } from "../data/library";
 import { initializePrice, priceFields } from "../services/priceTracker";
 import { historyForItem } from "../domain/priceHistory";
@@ -47,6 +47,9 @@ export function startDraft(
   const currency = base?.currency ?? baseCurrency;
   return {
     base,
+    potBalanceId: base?.isReceivedGift ? undefined : base?.potBalanceId,
+    resalePotId: base?.status === "sold" ? base.resalePotId : undefined,
+    paymentChoices: {} as Record<string, string | null>,
     baseCurrency,
     currency,
     manualRate: undefined as string | undefined,
@@ -78,9 +81,11 @@ export function startDraft(
       channel: "其他",
       paid: "",
       name: "",
+      skuSpec: "",
       image: "",
     },
     id: base?.id ?? crypto.randomUUID(),
+    skuSpec: base?.skuSpec ?? "",
     name: base?.name ?? "",
     category: base?.categoryId ?? category,
     channel: base?.channel ?? "其他",
@@ -120,6 +125,7 @@ export type Draft = ReturnType<typeof startDraft>;
 export function hasItemContent(d: Draft) {
   return Boolean(
     d.name ||
+    d.skuSpec ||
     d.share ||
     d.scan ||
     d.image ||
@@ -144,10 +150,15 @@ export function hasItemContent(d: Draft) {
   );
 }
 export function edit(d: Draft, patch: Partial<Draft>): Draft {
+  if (patch.gift)
+    patch = { ...patch, potBalanceId: undefined, paymentChoices: {} };
   if (patch.currency && patch.currency !== d.currency) {
     patch = {
       manualRate: undefined,
-      ...(!d.resaleCurrency ? { manualSale: undefined } : {}),
+      ...(!d.resaleCurrency
+        ? { manualSale: undefined, resalePotId: undefined }
+        : {}),
+      potBalanceId: undefined,
       ...patch,
     };
   }
@@ -155,7 +166,7 @@ export function edit(d: Draft, patch: Partial<Draft>): Draft {
     patch.resaleCurrency &&
     patch.resaleCurrency !== (d.resaleCurrency ?? d.currency)
   )
-    patch = { manualSale: undefined, ...patch };
+    patch = { manualSale: undefined, resalePotId: undefined, ...patch };
   if (patch.kind && patch.kind !== d.kind) {
     patch = {
       status: "active",
@@ -193,6 +204,7 @@ export function selectCurrency(d: Draft, currency: Currency): Draft {
       ...d.scan,
       fields,
       orderTotalCents: undefined,
+      paymentCandidates: [],
       applied: d.scan.applied.filter((key) => key !== "paid"),
     };
   }
@@ -450,6 +462,7 @@ export function validate(
     priorRates: existing.purchase?.priorRates,
     baseCurrency: d.base?.baseCurrency ?? d.baseCurrency,
     itemKind: d.kind,
+    potBalanceId: durable && d.gift ? undefined : d.potBalanceId,
     isReceivedGift: durable && d.gift,
     giftFrom: durable && d.gift ? d.from.trim() || undefined : undefined,
     quantity:
@@ -460,15 +473,20 @@ export function validate(
     id: d.id,
     ownerId: d.ownerId,
     tags: d.tags,
-    objectClass: d.base ? d.base.objectClass : d.scan && objectClass(d.scan),
+    objectClass: d.base?.objectClass,
     storeName: d.base ? d.base.storeName : d.scan?.storeName,
-    skuSpec: d.base ? d.base.skuSpec : d.scan?.skuSpec,
+    skuSpec: d.skuSpec.trim() || undefined,
     name: d.name.trim(),
     categoryId: d.category,
     channel: d.channel,
     purchaseDate: d.date,
     purchasePrice: price ?? 0,
     sourceUrl: durable ? d.url || undefined : undefined,
+    infrequentPeriods: durable ? d.base?.infrequentPeriods : undefined,
+    cardFinish:
+      durable && d.image === d.base?.imageDataUrl
+        ? d.base?.cardFinish
+        : undefined,
     imageDataUrl: instant ? undefined : d.image || undefined,
     note: d.note || undefined,
     currentPrice: current,
@@ -486,6 +504,7 @@ export function validate(
           soldDate: d.end,
           resalePrice: d.unknown ? undefined : refund,
           resaleCurrency: d.resaleCurrency,
+          resalePotId: d.unknown ? undefined : d.resalePotId,
           priorResaleRates: d.unknown
             ? undefined
             : existing.sale?.priorResaleRates,
@@ -571,12 +590,14 @@ export function commit(
       (after && after.baseCurrency !== (await db.preferences()).baseCurrency)
     )
       throw new Conflict();
-    if (after) await db.saveItem(after);
-    else await db.removeItem(id);
+    if (after) return db.saveItem(after);
+    await db.removeItem(id);
   });
 }
-type ScanKey = "name" | "paid" | "date" | "category" | "channel" | "image";
+type ScanKey =
+  "skuSpec" | "name" | "paid" | "date" | "category" | "channel" | "image";
 type Scan = {
+  paymentCandidates?: string[];
   orderTotalCents?: number;
   payment?: boolean;
   suggestedTags?: string[];
@@ -584,8 +605,7 @@ type Scan = {
   applied: ScanKey[];
   storeName?: string;
   skuSpec?: string;
-  imageLabels: import("../services/orderScreenshotTypes").ImageLabel[];
-  modelHints: string[];
+
   truncated: boolean;
   photo: boolean;
 };
@@ -606,27 +626,25 @@ export function clearScan(d: Draft): Draft {
 
 export function applyScan(
   d: Draft,
-  result: import("../services/orderScreenshotTypes").OrderScreenshotParseResult,
+  result: EntryResult,
   image?: string,
-  priceMinor = screenshotPrice(result, d.currency),
+  paymentCandidates: string[] = [],
 ): Draft {
+  const priceMinor = result.purchasePriceCents;
   const fields: Scan["fields"] = {};
+  if (result.skuSpec) fields.skuSpec = result.skuSpec;
   if (result.name) fields.name = result.name;
   const currency = d.currency;
   if (priceMinor !== null && result.priceCurrency === currency)
     fields.paid = amount(priceMinor, currency);
   if (result.purchaseDate) fields.date = result.purchaseDate;
   if (result.channel) fields.channel = result.channel;
-  if (result.suggestedCategoryId && result.suggestedCategoryId !== "other")
-    fields.category = result.suggestedCategoryId;
+  if (result.suggestedCategoryId) fields.category = result.suggestedCategoryId;
   if (image) fields.image = image;
   const next = clearScan(d);
   const applied: ScanKey[] = [];
   for (const key of Object.keys(fields) as ScanKey[]) {
     if (
-      (key !== "image" &&
-        result.recognitionMode === "product_photo" &&
-        result.confidence < 0.8) ||
       d.manual.has(key) ||
       d.base ||
       next[key] !== d.initial[key] ||
@@ -638,12 +656,16 @@ export function applyScan(
   }
   if (!next.base) {
     if (!next.manual.has("kind") && next.status === "active" && !next.gift) {
-      next.kind =
+      const suggested =
         result.itemKind ??
         recommendItemKind({
           ...result,
           categoryId: result.suggestedCategoryId,
         });
+      // A merchandise card outranks name-only suggestions for expenses.
+      // Instant entries discard covers on save.
+      next.kind =
+        suggested === "instant" && !result.itemKind ? "durable" : suggested;
     }
     if (!next.manual.has("time")) next.time = result.occurredTime ?? "";
     if (!next.manual.has("scene")) next.scene = result.quickPreset;
@@ -653,14 +675,17 @@ export function applyScan(
       currency === "CNY" && result.priceCurrency === currency
         ? result.orderTotalCents
         : undefined,
+    paymentCandidates:
+      result.priceCurrency && result.priceCurrency !== currency
+        ? []
+        : paymentCandidates,
     payment: !!result.itemKind,
     suggestedTags: result.suggestedTags,
     fields,
     applied,
     storeName: result.storeName ?? undefined,
     skuSpec: result.skuSpec ?? undefined,
-    imageLabels: result.imageLabels,
-    modelHints: result.modelHints,
+
     truncated: result.titleTruncated,
     photo: result.recognitionMode === "product_photo",
   };

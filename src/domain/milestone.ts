@@ -1,3 +1,4 @@
+import { weightedUsage } from "./infrequentWeight";
 import { isDurable, type ItemRecord } from "./model";
 import { cost } from "./cost";
 
@@ -11,14 +12,13 @@ function stage(
   net: number,
   days: number,
   targets: number[],
-  elapsedDays: number,
+  item: ItemRecord,
+  today: string,
 ) {
-  const total = BigInt(net),
-    elapsed = BigInt(days);
-  const index = targets.findIndex((target) => BigInt(target) * elapsed < total);
+  const index = targets.findIndex((target) => target * days < net);
   const badgeCents =
     index === 0 ? null : targets[index < 0 ? targets.length - 1 : index - 1];
-  const base = { net, daily: net / days, badgeCents };
+  const base = { net, daily: days ? net / days : null, badgeCents };
   if (index < 0)
     return {
       ...base,
@@ -32,20 +32,28 @@ function stage(
     } as const;
   const nextTargetCents = targets[index];
   const target = BigInt(nextTargetCents);
-  const requiredDays = Number((total + target - 1n) / target);
-  // Only the visual fraction is approximate. Compare unrounded daily costs.
+  const requiredDays = Number((BigInt(net) + target - 1n) / target);
   const progress =
     badgeCents === null
       ? days / requiredDays
-      : Number(BigInt(badgeCents) * elapsed - total) /
-        Number(BigInt(badgeCents - nextTargetCents) * elapsed);
+      : (badgeCents * days - net) / ((badgeCents - nextTargetCents) * days);
+  const next = { ...base, nextTargetCents, requiredDays, progress };
+  if (item.status === "active" && item.infrequentPeriods?.length) {
+    const { milestone: prediction } = weightedUsage(
+      {
+        purchaseDate: item.purchaseDate,
+        today,
+        netCents: net,
+        targetCents: nextTargetCents,
+      },
+      item.infrequentPeriods,
+    );
+    return { ...next, ...prediction! } as const;
+  }
   return {
-    ...base,
+    ...next,
     status: "tracking",
-    nextTargetCents,
-    requiredDays,
-    daysRemaining: requiredDays - elapsedDays,
-    progress,
+    daysRemaining: requiredDays - (today === item.purchaseDate ? 0 : days),
   } as const;
 }
 
@@ -56,14 +64,19 @@ export function milestone(
 ) {
   if (!isDurable(item) || ("isReceivedGift" in item && item.isReceivedGift))
     return null;
-  const { net, days } = cost(item, today);
-  if (!days || item.status === "retired" || (item.status === "active" && !net))
+  const {
+    net,
+    days: naturalDays,
+    effectiveDays: days = naturalDays,
+  } = cost(item, today);
+  if (
+    !naturalDays ||
+    item.status === "retired" ||
+    (item.status === "active" && !net)
+  )
     return null;
   const targets = fractionDigits === 0 ? whole : ladder;
-  // cost uses one as the divisor on both the purchase date and the next
-  // day. The countdown measures calendar days from the actual purchase.
-  const elapsedDays = today === item.purchaseDate ? 0 : days;
-  const current = stage(net, days, targets, elapsedDays);
+  const current = stage(net, days, targets, item, today);
   if (item.status === "sold")
     return {
       kind: "sold",
@@ -76,12 +89,10 @@ export function milestone(
     } as const;
   const quote = item.currentPrice;
   const depreciation =
-    quote === undefined ? null : stage(net - quote, days, targets, elapsedDays);
+    quote === undefined ? null : stage(net - quote, days, targets, item, today);
   const base = { kind: "active", days, depreciation, ...current } as const;
   if (base.status !== "tracking") return base;
-  const targetResaleCents = Number(
-    BigInt(net) - BigInt(base.nextTargetCents) * BigInt(days),
-  );
+  const targetResaleCents = Math.ceil(net - base.nextTargetCents * days);
   const date = new Date(today);
   date.setUTCDate(date.getUTCDate() + base.daysRemaining);
   return {

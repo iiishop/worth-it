@@ -6,7 +6,9 @@ import {
   StartupCard,
   type StartupReference,
 } from "../src/components/StartupCard";
-import { itemSchema } from "../src/domain/model";
+import { startupReader } from "../src/pages/startup";
+import { salaryEstimate } from "../src/pages/pay/Today";
+import { itemSchema, settingsSchema } from "../src/domain/model";
 import { plusDays } from "../src/domain/civil";
 import { cashFlowSchema } from "../src/domain/cashflow";
 import {
@@ -107,13 +109,12 @@ let root: ReturnType<typeof createRoot>;
 const open = vi.fn();
 const describe = (ref: StartupReference) =>
   "source" in ref ? "合成来源 " + ref.source.id : "核对原单";
-function render(summary: ReturnType<typeof startupSummary>, masked = false) {
+function render(summary: ReturnType<typeof startupSummary>) {
   act(() =>
     root.render(
       <StartupCard
         summary={summary}
         ownerName="本人"
-        masked={masked}
         describe={describe}
         onOpen={open}
       />,
@@ -133,6 +134,21 @@ function click(text: string) {
 const dialog = () => document.querySelector("[role=dialog]");
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
   document.body.append(host);
   root = createRoot(host);
   open.mockClear();
@@ -164,7 +180,9 @@ it("traces all four aligned amounts to the original evidence and returns", () =>
   );
   render(summary);
   expect(host.textContent).toContain("本人 · CNY");
-  expect(host.querySelector(".startup-total")?.textContent).toBe("¥59.97");
+  expect(host.querySelector(".startup-total .sr-only")?.textContent).toBe(
+    "¥59.97",
+  );
   expect(host.querySelector(".startup-chart")).toBeTruthy();
   for (const [title, amount, reason, kind] of [
     ["耐用品", "+¥18.97", "购入基数 ¥10,000.00", "durable"],
@@ -197,7 +215,9 @@ it("distinguishes no records, known zero, stale history and partial estimates", 
   click("耐用品");
   expect(dialog()?.textContent).toContain("收到礼物");
   click("返回总账");
-  render(at(15, { items: [item("a", 0)] }));
+  render(at(89, { items: [item("a", 0)] }));
+  expect(host.textContent).toContain("¥0.25");
+  render(at(90, { items: [item("a", 0)] }));
   expect(host.textContent).toContain("资料不足");
   expect(host.textContent).not.toContain("¥0.00");
   click("日常消费");
@@ -211,11 +231,11 @@ it("distinguishes no records, known zero, stale history and partial estimates", 
   render(
     at(4, { items: [pc, item("new", 4, 3000, { itemKind: "consumable" })] }),
   );
-  expect(host.textContent).toContain("仅已知部分");
+  expect(host.textContent).toContain("含可估部分");
   click("消耗品");
   expect(dialog()?.textContent).toContain("首次估算");
 });
-it("keeps resale negative and removes the entire portal and accessible amounts on lock", () => {
+it("keeps resale negative and invalidates sources on owner change", () => {
   const summary = at(1460, {
     items: [
       item("old", 0, 800000, {
@@ -231,8 +251,7 @@ it("keeps resale negative and removes the entire portal and accessible amounts o
   expect(host.querySelector(".startup-chart")).toBeNull();
   click("耐用品");
   expect(dialog()?.textContent).toContain("回血抵减 −¥2,000.00");
-  render(summary, true);
-  expect(document.body.innerHTML).not.toMatch(/¥|合成来源|净抵减|dialog|2024/);
+  click("返回总账");
   render(at(4, { items: [pc] }));
   click("耐用品");
   expect(dialog()?.textContent).toContain("¥10,000.00");
@@ -270,4 +289,53 @@ it("routes refund evidence separately from the service and preserves both amount
   click("到账 ¥160.00 · 抵扣 ¥150.00");
   expect(open).toHaveBeenCalledWith({ kind: "fixed", refundId: "credit" });
   expect(dialog()).toBeTruthy();
+});
+
+it("uses self on the same day for partial, estimated-only, complete, zero and unavailable salary costs", () => {
+  const base = {
+    items: [pc, item("other", 4, 250000, { ownerId: "other" })],
+    settings: settingsSchema.parse({
+      currencySymbol: "¥",
+      hapticsEnabled: false,
+    }),
+    cache: [],
+    owners: [],
+    categories: [],
+    holdings: [],
+    flows: [],
+    postings: [],
+    charges: [],
+  };
+  const first = item("new", 4, 3000, { itemKind: "consumable" });
+  const stale = item("stale", -100, 200);
+  for (const [items, expected, partial] of [
+    [[pc, stale], 1897, true],
+    [[first], 100, true],
+    [[pc], 1897, false],
+    [[item("zero", 4, 0)], 0, false],
+    [[stale], null, true],
+    [[], null, false],
+    [
+      [
+        item("sold", -1460, 800000, {
+          itemKind: "durable",
+          status: "sold",
+          soldDate: d(4),
+          resalePrice: 200000,
+        }),
+      ],
+      0,
+      false,
+    ],
+  ] as const) {
+    const data = { ...base, items: [...items, base.items[1]] };
+    const reader = startupReader(data, d(4));
+    const salary = salaryEstimate(data, reader);
+    expect(salary.summary).toBe(reader("self"));
+    expect(salary.cost).toBe(expected);
+    expect(salary.partial).toBe(partial);
+    expect(reader("").displayMinor).toBeGreaterThan(
+      salary.summary.displayMinor,
+    );
+  }
 });

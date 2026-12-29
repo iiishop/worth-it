@@ -12,7 +12,7 @@ import {
   quoteKey,
 } from "../domain/holdings";
 import { manualClose, lastClose } from "../services/eodQuotes";
-import type { HoldingCandidate } from "../services/holdingScreenshotParser";
+import type { HoldingCandidate } from "../services/visionTasks/holdingsTask";
 import { day } from "../domain/model";
 
 export const markets = {

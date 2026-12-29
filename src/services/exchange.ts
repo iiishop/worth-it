@@ -1,3 +1,5 @@
+import { fundingId } from "../data/poolLedger";
+import { burnPoolSchema, type BurnPool } from "../domain/burnPool";
 import type { Library } from "../data/library";
 import { sale, cashFlowSchema } from "../domain/cashflow";
 import {
@@ -48,6 +50,7 @@ async function snapshot(db: Library) {
     base: (await db.preferences()).baseCurrency,
     items: await db.items.toArray(),
     flows: await db.cashFlows.toArray(),
+    pools: await db.pools.toArray(),
   };
 }
 // Freeze direct original-to-target rates. Never chain a previously rounded conversion.
@@ -57,7 +60,13 @@ export async function planBase(
   read = quote,
   signal?: AbortSignal,
 ) {
-  const tables = [db.settings, db.items, db.cashFlows, db.netWorthSnapshots];
+  const tables = [
+    db.settings,
+    db.pools,
+    db.items,
+    db.cashFlows,
+    db.netWorthSnapshots,
+  ];
   const before = await db.transaction("r", tables, () => snapshot(db));
   if (before.base === target) throw Error("主币种已变更");
   const sources = new Map<string, number>();
@@ -168,6 +177,48 @@ export async function planBase(
         }),
       ),
   );
+  const locks = new Map(flows.map((f) => [f.id, f]));
+  const pools = await Promise.all(
+    before.pools.map(async (pool) => {
+      const currency = pool.currency;
+      async function translate<T extends NonNullable<BurnPool["opening"]>>(
+        row: T,
+        date: string,
+      ) {
+        const lock = await project(
+          currency,
+          row.lockedRate ?? "1",
+          row.priorRates,
+          date,
+          row.balance,
+        );
+        return {
+          ...row,
+          priorRates: lock.priorRates,
+          lockedRate: lock.fxRateToBase,
+          primaryAmountCents: convert(row.balance, { currency, ...lock }),
+        };
+      }
+      return burnPoolSchema.parse({
+        ...pool,
+        baseCurrency: target,
+        opening:
+          pool.opening && (await translate(pool.opening, pool.startDate)),
+        checkpoints: await Promise.all(
+          pool.checkpoints.map((c) => translate(c, c.date)),
+        ),
+        topUps: pool.topUps.map((t) => {
+          const flow = locks.get(fundingId(pool.id, t.id));
+          if (!flow) throw Error("缺少充值流水");
+          return {
+            ...t,
+            lockedRate: flow.fxRateToBase,
+            primaryAmountCents: convert(t.amount, flow),
+          };
+        }),
+      });
+    }),
+  );
   for (const i of items) {
     const row = sale(i);
     if (row) flows.push(row);
@@ -187,6 +238,7 @@ export async function planBase(
         await db.netWorthSnapshots
           .filter((s) => !s.baseCurrency)
           .modify({ baseCurrency: before.base });
+        await db.pools.bulkPut(pools);
         await db.items.bulkPut(items);
         await db.cashFlows.bulkPut(flows);
         await db.settings.put(

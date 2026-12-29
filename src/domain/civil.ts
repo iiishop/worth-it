@@ -1,6 +1,13 @@
-import { day } from "./model";
+import { z } from "zod";
+export const day = z.iso.date();
+function shanghaiStamp(now: number) {
+  return new Date(now + 28800000).toISOString();
+}
+export function shanghaiTime(now: number) {
+  return shanghaiStamp(now).slice(11, 16);
+}
 export function shanghaiDate(now: number) {
-  return new Date(now + 28800000).toISOString().slice(0, 10);
+  return shanghaiStamp(now).slice(0, 10);
 }
 export function daysBetween(a: string, b: string) {
   return (Date.parse(day.parse(b)) - Date.parse(day.parse(a))) / 86400000;

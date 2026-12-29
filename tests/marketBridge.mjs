@@ -9,6 +9,14 @@ export const preceding = (date) =>
 export async function installMarketBridge(page) {
   await page.addInitScript(
     ({ close, usClose }) => {
+      localStorage.setItem(
+        "worthit.vision.v1",
+        JSON.stringify({
+          baseUrl: "https://example.org/v1",
+          model: "test",
+          apiKey: "synthetic",
+        }),
+      );
       window.androidBridge = {};
       window.requests = 0;
       window.keys = [];
@@ -17,6 +25,7 @@ export async function installMarketBridge(page) {
         PluginHeaders: [
           "App",
           "OrderScreenshot",
+          "VisionHttp",
           "Haptics",
           "AppUpdater",
           "CapacitorHttp",
@@ -27,7 +36,7 @@ export async function installMarketBridge(page) {
             "addListener",
             "removeListener",
             "peekScreenshot",
-            "recognizeText",
+            "request",
             "notification",
             "impact",
             "getInstalledVersion",
@@ -45,20 +54,36 @@ export async function installMarketBridge(page) {
           if (method === "apply") return { light: opts.mode === "light" };
           if (method === "getInstalledVersion")
             return { versionName: "1.3.0", versionCode: 4 };
-          if (method === "recognizeText")
-            return {
-              lines: (
-                window.holdingLines ?? [
-                  "资金账号 12345678",
-                  "证券代码证券名称 持仓数量 咸本价 最新价",
-                  "600002 合成乙 100 10.00 11.00",
-                  "600003 合成丙 10 -- 8.00",
+          if (method === "request") {
+            const holdings = window.incomplete
+              ? [
+                  { market: "CN_A", symbol: "600002", name: "合成甲" },
+                  { market: "CN_A", symbol: "600003", name: "合成乙" },
                 ]
-              ).map((text, i) => ({
-                text,
-                box: { x: 0, y: 40 * i, width: 300, height: 20 },
-              })),
+              : [
+                  {
+                    market: "CN_A",
+                    symbol: "600002",
+                    name: "合成乙",
+                    shares: "100",
+                    avgCost: "10.00",
+                  },
+                  {
+                    market: "CN_A",
+                    symbol: "600003",
+                    name: "合成丙",
+                    shares: "10",
+                  },
+                ];
+            return {
+              status: 200,
+              body: JSON.stringify({
+                choices: [
+                  { message: { content: JSON.stringify({ holdings }) } },
+                ],
+              }),
             };
+          }
           if (method === "get" && opts.url.includes("gtimg.cn")) {
             window.requests++;
             const key = opts.url.split("param=")[1].split(",")[0];

@@ -54,7 +54,7 @@ export async function layout(browser, url, width, height) {
   );
   await page.goto(url, { timeout: 30000 });
   await reveal(page);
-  await button("记一物").waitFor();
+  await button("新增记录").waitFor();
   await page.evaluate(async () => {
     const db = await new Promise((resolve) => {
       const r = indexedDB.open("WorthIt");

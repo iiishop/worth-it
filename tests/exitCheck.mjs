@@ -37,7 +37,7 @@ async function paintOrder(cdp, selector) {
   return layers;
 }
 
-async function check(route, selector, relock) {
+async function check(route, selector, pageHide) {
   const page = await browser.newPage({
     viewport: { width: 390, height: 844 },
     reducedMotion: "no-preference",
@@ -49,14 +49,15 @@ async function check(route, selector, relock) {
       await page.getByRole("button", { name, exact: true }).last().click();
   };
   await page.goto(server.resolvedUrls.local[0]);
-  await tap("显示薪资", "账本");
+  await tap("账本");
   if (route !== "ledger") {
     await tap("极速记一笔", "午餐", "5", "4", "3", "2");
     if (route === "currency") await tap("记账币种 CNY");
     await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
   }
-  await page.locator("main .payLink:visible").click();
-  if (route !== "ledger") await tap("显示薪资");
+  const link = page.locator("main .payLink:visible");
+  if (route === "ledger") await link.click();
+  else await link.evaluate((el) => el.click());
   await page.getByLabel("税后到手").fill("1234.56");
   await page.waitForFunction(
     () =>
@@ -64,7 +65,7 @@ async function check(route, selector, relock) {
         .opacity === "1",
   );
   await page.getByRole("button", { name: "返回", exact: true }).evaluate(
-    (button, { selector, relock }) =>
+    (button, { selector, pageHide }) =>
       new Promise((resolve) => {
         window.samples = [];
         const start = performance.now();
@@ -105,35 +106,23 @@ async function check(route, selector, relock) {
             );
             resolve();
           }
-          if (relock && window.samples.length === 2)
+          if (pageHide && window.samples.length === 2)
             window.dispatchEvent(new Event("pagehide"));
-          if (relock && window.samples.length >= 2)
-            frame.redacted =
-              !document.querySelector(
-                ".flowSummary,.quick,.fxPortal,.payPage input,.payChart,.payRail",
-              ) && !/1234\.56|5432|¥/.test(document.body.innerHTML);
           requestAnimationFrame(read);
         }
         requestAnimationFrame(read);
       }),
-    { selector, relock },
+    { selector, pageHide },
   );
-  const paint = relock ? null : await paintOrder(cdp, selector);
+  const paint = await paintOrder(cdp, selector);
   await page.locator(".payPage").waitFor({ state: "detached" });
   const frames = await page.evaluate(() => window.samples);
-  console.log(JSON.stringify({ route, relock, paint, frames }));
+  console.log(JSON.stringify({ route, pageHide, paint, frames }));
   assert(frames.some((f) => f.opacity < 0.05));
-  const visible = relock ? frames.slice(0, 2) : frames;
+  if (pageHide) assert(frames.length >= 2);
   assert(
-    visible.every(
-      (f) => f.visible && f.inert && f.hidden && !f.focus && !f.hit,
-    ),
+    frames.every((f) => f.visible && f.inert && f.hidden && !f.focus && !f.hit),
   );
-  if (relock) {
-    assert(frames.length >= 2 && frames.slice(1).every((f) => f.redacted));
-    assert.equal(await page.locator(selector).count(), 0);
-    await tap("显示薪资");
-  }
   await page.locator(selector).waitFor();
   assert(await page.locator(selector).evaluate((el) => !el.closest("[inert]")));
   if (route !== "ledger")
@@ -144,9 +133,9 @@ async function check(route, selector, relock) {
   await page.close();
 }
 try {
-  for (const relock of [false, true])
+  for (const pageHide of [false, true])
     for (const [route, selector] of Object.entries(routes))
-      await check(route, selector, relock);
+      await check(route, selector, pageHide);
 } finally {
   await browser.close();
   await server.close();

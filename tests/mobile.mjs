@@ -1,4 +1,4 @@
-import { reveal, pickWhileLocked } from "./reveal.mjs";
+import { reveal, pickAcrossBackground } from "./reveal.mjs";
 import { priceWindows } from "./priceWindows.mjs";
 import { layout } from "./layout.mjs";
 import { recovery } from "./recovery.mjs";
@@ -92,11 +92,13 @@ async function scenario(width, height, quiet) {
   });
   await page.goto(server.resolvedUrls.local[0]);
   await reveal(page);
-  await click("记一物");
+  await click("新增记录");
+  await click("记好物");
   if (width === 390) {
     await paste("旧 https://item.jd.com/slow");
     await click("关闭");
     await click("继续填写");
+    await click("记好物 继续填写");
     assert.equal(
       await find(".layer:not([inert])").getByText("正在读取公开信息").count(),
       0,
@@ -115,6 +117,7 @@ async function scenario(width, height, quiet) {
   await click("数码");
   await click("关闭");
   await click("继续填写");
+  await click("记好物 继续填写");
   assert.equal(await input("paid").inputValue(), "320");
   await button("保存").evaluate((b) => {
     b.click();
@@ -122,7 +125,8 @@ async function scenario(width, height, quiet) {
   });
   await card.waitFor();
   assert.equal(await find(".card").count(), 1);
-  await click("记一物");
+  await click("新增记录");
+  await click("记好物");
   await paste("【京东】台灯 ¥68 https://item.jd.com/blocked");
   await page.getByText(/平台需要登录或验证/).waitFor();
   await capture("blocked");
@@ -145,7 +149,7 @@ async function scenario(width, height, quiet) {
     ctx.fill();
     return canvas.toDataURL().split(",")[1];
   });
-  await pickWhileLocked(page, find(".layer:not([inert]) input[type=file]"), {
+  await pickAcrossBackground(page, find(".layer:not([inert]) input[type=file]"), {
     name: "sample.png",
     mimeType: "image/png",
     buffer: Buffer.from(file, "base64"),
@@ -176,8 +180,7 @@ async function scenario(width, height, quiet) {
   await button("应用").click();
   assert.equal(await find(".card").count(), 1);
   assert.deepEqual(await find(".overview .sr-only").allTextContents(), [
-    "¥388.00",
-    "¥320.00",
+    "¥320.00", "¥388.00", "¥388.00",
   ]);
   await card.click();
   await capture("detail");

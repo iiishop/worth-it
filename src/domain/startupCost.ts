@@ -24,6 +24,7 @@ export type StartupBucket<
 > = {
   kind: K;
   query: StartupQuery;
+  /** With gaps, sources still contribute. An empty partial sum is not known zero. */
   state: Availability;
   interval: Interval | null;
   gaps: CostGap[];

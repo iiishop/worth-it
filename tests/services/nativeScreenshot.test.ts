@@ -1,24 +1,8 @@
 import { expect, it, vi } from "vitest";
 import {
   listenForScreenshots,
-  recognizeText,
   type ScreenshotInbox,
 } from "../../src/services/nativeScreenshot";
-
-it("supports web previews and an injected offline photo engine", async () => {
-  const input = { dataUrl: "data:image/png;base64,AA==" };
-  expect(await recognizeText(input)).toBeNull();
-  const result = {
-    imageWidth: 80,
-    imageHeight: 80,
-    lines: [],
-    imageLabels: [{ label: "Camera", confidence: 0.9 }],
-  };
-  const engine = { recognizeText: vi.fn(async () => result) };
-  expect(await recognizeText(input, engine)).toEqual(result);
-  expect(engine.recognizeText).toHaveBeenCalledWith(input);
-  listenForScreenshots(vi.fn(), vi.fn())();
-});
 
 function fixture() {
   const queue = [{ id: "cold", dataUrl: "synthetic" }];
@@ -81,39 +65,4 @@ it("retains an unconsumed share across unmount and retries failed ACK without re
   expect(stale).not.toHaveBeenCalled();
   expect(receive).toHaveBeenCalledOnce();
   close();
-});
-
-it("uses only the local Android plugin, including on recognition failure", async () => {
-  const http = vi.fn();
-  const native = vi
-    .fn()
-    .mockResolvedValueOnce({
-      imageWidth: 80,
-      imageHeight: 80,
-      lines: [],
-      imageLabels: [],
-    })
-    .mockRejectedValueOnce(new Error("offline"));
-  vi.stubGlobal("fetch", http);
-  vi.doMock("@capacitor/core", () => ({
-    Capacitor: { getPlatform: () => "android" },
-    CapacitorHttp: { request: http, post: http, get: http },
-    registerPlugin: (name: string) =>
-      name === "OrderScreenshot"
-        ? { recognizeText: native }
-        : { request: http, post: http, get: http },
-  }));
-  try {
-    vi.resetModules();
-    const bridge = await import("../../src/services/nativeScreenshot");
-    const input = { uri: "content://synthetic/photo" };
-    expect(await bridge.recognizeText(input)).toMatchObject({ lines: [] });
-    await expect(bridge.recognizeText(input)).rejects.toThrow("offline");
-    expect(native).toHaveBeenCalledTimes(2);
-    expect(http).not.toHaveBeenCalled();
-  } finally {
-    vi.doUnmock("@capacitor/core");
-    vi.unstubAllGlobals();
-    vi.resetModules();
-  }
 });

@@ -111,7 +111,7 @@ export async function recurringRecovery(browser, url) {
   const days = new Date(
     Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)), 0),
   ).getUTCDate();
-  const expected = (Math.ceil(217000 / days) / 100).toFixed(2);
+  const expected = (Math.round(217000 / days) / 100).toFixed(2);
   await amount.getByText(expected, { exact: false }).first().waitFor();
   assert.ok((await amount.innerText()).includes(expected));
   // Simulate a rule accepted by a previous release. The library and the
@@ -149,11 +149,9 @@ export async function recurringRecovery(browser, url) {
     { rule, pay, orphan },
   );
   await page.reload();
-  await button("显示薪资").click();
   await button("设置").click();
   await restore(backup);
   await page.reload();
-  await button("显示薪资").click();
   await (await cost()).getByText(expected, { exact: false }).first().waitFor();
   await page.close();
   console.log("offline recurring restore and FX recovery passed");

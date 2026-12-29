@@ -59,7 +59,7 @@ try {
       );
       await click("统计", "总账视角");
       await page.locator(".sunrise .display").waitFor();
-      assert.deepEqual(await amounts(".sunrise .display"), ["¥20.00"]);
+      assert.deepEqual(await amounts(".sunrise .display"), ["¥0.04"]);
       await click("物品", "账本");
     }
     async function balance(net, amount = "¥1,000.00") {
@@ -71,12 +71,14 @@ try {
     }
     await page.goto(server.resolvedUrls.local[0]);
     await reveal(page);
-    await click("记一物");
+    await click("新增记录");
+    await click("记好物");
     await field("name").fill("合成耳机");
     await field("paid").fill("20");
     await click("保存");
     await checkCosts();
-    await click("好物", "记一物");
+    await click("好物", "新增记录");
+    await click("记好物");
     await field("name").fill("未保存的物品");
     await field("current").fill("25");
     await click("入账");
@@ -135,7 +137,6 @@ try {
     await balance("¥930.00");
     await click("清除筛选");
     await page.reload();
-    await click("显示薪资");
     await click("账本");
     await balance("¥930.00");
     assert.equal(await page.locator(".entry").count(), 3);
@@ -221,7 +222,6 @@ async function staleUndo() {
   assert.deepEqual(await update(false), [1000]);
   console.log("stale undo rejected after second page changed amount");
   await page.reload();
-  await click("显示薪资");
   await click("账本");
   await page.locator(".entry").waitFor();
   assert.equal(await page.locator(".balance .sr-only").innerText(), "¥10.00");

@@ -9,7 +9,7 @@ const native =
         apply(options: {
           mode: string;
           confirmed: boolean;
-        }): Promise<{ light: boolean }>;
+        }): Promise<{ light: boolean; gestureBottom?: number }>;
       }>("WindowTheme")
     : undefined;
 function paint(light: boolean) {
@@ -36,7 +36,13 @@ function useTheme(mode?: AppSettings["themeMode"], confirmed = false) {
       paint(mode === "system" ? query.matches : mode === "light");
       void native?.apply({ mode: mode!, confirmed }).then(
         (result) => {
-          if (id === version && result) paint(result.light);
+          if (id !== version || !result) return;
+          paint(result.light);
+          if (result.gestureBottom !== undefined)
+            document.documentElement.style.setProperty(
+              "--gesture-bottom",
+              result.gestureBottom + "px",
+            );
         },
         () => {},
       );
@@ -60,6 +66,7 @@ const journal = "worthit-pending-preferences";
 const choices = settingsSchema
   .pick({
     themeMode: true,
+    cardMaterialEnabled: true,
     hapticsEnabled: true,
     investmentsEnabled: true,
     currencySymbol: true,
@@ -110,7 +117,7 @@ export function usePreferences(stored?: AppSettings) {
   const [failed, fail] = useState<Patch>();
   const uncommitted = useRef<Patch>({});
   const latest = useRef<Patch>({}),
-    writing = useRef(false);
+    writing = useRef<Promise<void> | undefined>(undefined);
   const settings = stored && { ...stored, ...pending };
   useTheme(settings?.themeMode, pending.themeMode === undefined);
   useLayoutEffect(() => {
@@ -134,8 +141,10 @@ export function usePreferences(stored?: AppSettings) {
     fail(undefined);
     if (change.hapticsEnabled !== undefined) setHaptics(change.hapticsEnabled);
     if (change.investmentsEnabled !== false) pulse("Light", "preferences");
-    if (writing.current) return;
-    writing.current = true;
+    // Callers that depend on a committed preference must also await a queued patch.
+    return (writing.current ??= flush());
+  }
+  async function flush() {
     while (Object.keys(latest.current).length) {
       const patch = latest.current;
       latest.current = {};
@@ -154,7 +163,7 @@ export function usePreferences(stored?: AppSettings) {
     }
     checkpoint();
     uncommitted.current = {};
-    writing.current = false;
+    writing.current = undefined;
     show((old) => ({ ...old }));
   }
   return { settings, save, failed };

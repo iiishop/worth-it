@@ -191,3 +191,33 @@ it("inherits the purchase currency when the resale unit is unset", () => {
     }),
   ).toContain("回血 USD 1.00");
 });
+
+it("renders pending, recovery, and frozen fractional usage without a false completion date", () => {
+  const paused = {
+    ...active,
+    infrequentPeriods: [
+      {
+        id: "p",
+        startDate: item.purchaseDate,
+        endDate: null,
+        mode: "pause" as const,
+      },
+    ],
+  };
+  expect(render({ ...paused, currentPrice: 50 })).toContain(
+    "恢复常用后还需 1 天",
+  );
+  expect(render({ ...paused, currentPrice: 50 })).toContain("待计算");
+  const log = {
+    ...paused,
+    infrequentPeriods: [
+      { ...paused.infrequentPeriods[0], mode: "log" as const, scaleDays: 1 },
+    ],
+  };
+  expect(
+    render({ ...log, status: "sold", soldDate: today, resalePrice: 1 }),
+  ).toContain("定格 ¥0.91/天");
+  expect(
+    render({ ...log, purchasePrice: 1000000, currentPrice: 10 }),
+  ).toContain("恢复常用后还需");
+});

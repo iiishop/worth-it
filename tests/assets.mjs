@@ -1,4 +1,4 @@
-import { reveal, pickWhileLocked } from "./reveal.mjs";
+import { reveal, pickAcrossBackground } from "./reveal.mjs";
 import { reviewShares } from "./positionReview.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
@@ -131,15 +131,20 @@ try {
       await field("交易日", close);
       await click("保存收盘价");
       await amount("¥120.00");
-      await click("截图离线识别");
+      await click("持仓截图识别");
       const png = await page.evaluate(
         () => document.createElement("canvas").toDataURL().split(",")[1],
       );
-      await pickWhileLocked(page, page.locator(".fxBody input[type=file]"), {
-        name: "synthetic.png",
-        mimeType: "image/png",
-        buffer: Buffer.from(png, "base64"),
-      });
+      await pickAcrossBackground(
+        page,
+        page.locator(".fxBody input[type=file]"),
+        {
+          name: "synthetic.png",
+          mimeType: "image/png",
+          buffer: Buffer.from(png, "base64"),
+        },
+      );
+      await click("发送并识别");
       await page.getByText(/核对 2/).waitFor();
       assert(!(await page.locator(".fxBody").innerText()).includes("12345678"));
       assert.equal(await page.evaluate(() => window.requests), 2);
@@ -220,18 +225,15 @@ try {
       await click("确认删除");
       await amount("¥120.00");
       await page.evaluate(() => {
-        window.holdingLines = [
-          "我的持仓",
-          "600002合成甲持有100股",
-          "600003 合成乙持有200股",
-        ];
+        window.incomplete = true;
       });
-      await click("截图离线识别");
+      await click("持仓截图识别");
       await form.locator("input[type=file]").setInputFiles({
         name: "synthetic.png",
         mimeType: "image/png",
         buffer: Buffer.from(png, "base64"),
       });
+      await click("发送并识别");
       await page.getByText(/核对 2/).waitFor();
       const boxes = form.getByRole("checkbox");
       const inputs = form.getByLabel("份额", { exact: true });

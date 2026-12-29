@@ -1,6 +1,8 @@
+import { VisionSettings } from "./Vision";
+import { WalletLink } from "./WalletPage";
+import { ChargeLink } from "./pay/Today";
 import { SessionFile, useWorkspacePaused } from "../components/PrivateSurface";
 import { PayLink } from "./pay/Privacy";
-import { EyeButton } from "./pay/Privacy";
 import { ExchangeSettings } from "./ExchangeSettings";
 import { UpdateSettings } from "./Updates";
 import { Owners } from "./Owners";
@@ -410,12 +412,13 @@ export function Preferences({
     <>
       <div inert={active || !!busy}>
         <header>
-          <h1>设置</h1>
-          <EyeButton />
-          <small className="versionSeal">记物 · 1.3.0</small>
+          <h1 tabIndex={-1}>设置</h1>
+          <small className="versionSeal">记物 · 1.7.1</small>
         </header>
         <div className="stack preferences">
           <PayLink />
+          <ChargeLink />
+          <WalletLink settings />
           <ExchangeSettings
             key={settings.baseCurrency}
             base={settings.baseCurrency}
@@ -531,6 +534,28 @@ export function Preferences({
                 试震一下
               </button>
             </div>
+            <button
+              className="between feedbackToggle"
+              role="switch"
+              aria-label="卡面工艺"
+              aria-checked={settings.cardMaterialEnabled}
+              onClick={() =>
+                preference({
+                  cardMaterialEnabled: !settings.cardMaterialEnabled,
+                })
+              }
+            >
+              卡面工艺
+              <span className="toggle">
+                <motion.span
+                  transition={controlSpring}
+                  animate={{ x: settings.cardMaterialEnabled ? 22 : 0 }}
+                />
+              </span>
+            </button>
+            <small>
+              关闭后，卡包与好物详情使用原始封面，保留每张卡的设置。
+            </small>
             <b>货币符号</b>
             <small>
               仅自定义人民币 CNY 的显示符号 · {settings.currencySymbol}128.00
@@ -658,6 +683,7 @@ export function Preferences({
               </button>
             )}
           </section>
+          <VisionSettings />
           <section className="paper stack">
             <h2 className="row">
               <ShieldCheck size={20} />
@@ -671,8 +697,8 @@ export function Preferences({
               />
             </div>
             <p>
-              截图在本机离线识别。Android 会联网检查 GitHub
-              正式版本。物品记录与本地照片保存在本机，不上传到云端。粘贴解析或手动刷新时读取公开商品信息。打开带链接的在役物品时会自动查价，间隔至少
+              确认识图后图片会发往所配置的服务。Android 会联网检查 GitHub
+              正式版本。普通封面、卡面和手工记录保存在本机。粘贴解析或手动刷新时读取公开商品信息。打开带链接的在役物品时会自动查价，间隔至少
               12
               小时。网络封面会向图片来源请求，原链接由浏览器打开。备份去向由你选择。
             </p>
@@ -803,7 +829,7 @@ export function Preferences({
                   settings={panel.file.settings}
                 />
                 <p>
-                  将覆盖本机物品、流水、汇率、持仓、快照和设置。备份含明文个人数据，请妥善保管。
+                  将覆盖本机物品、额度池、账户、流水、汇率、持仓、快照和设置。备份含明文个人数据，请妥善保管。
                 </p>
                 {(drafts > 0 || undo) && (
                   <em>

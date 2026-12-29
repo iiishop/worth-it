@@ -16,7 +16,7 @@ async function detailTransition(browser, url, theme) {
     button = (name) => page.getByRole("button", { name, exact: true });
   await page.goto(url);
   await reveal(page);
-  await button("记一物").waitFor();
+  await button("新增记录").waitFor();
   await page.evaluate(async (large) => {
     const db = await new Promise((resolve) => {
       const req = indexedDB.open("WorthIt");
@@ -189,7 +189,8 @@ async function detailTransition(browser, url, theme) {
   await page.addStyleTag({ content: "html{font-size:200%}" });
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 480 });
-    await button("记一物").click();
+    await button("新增记录").click();
+    await button("记好物").click();
     await button("导入链接或图片").click();
     await button("粘贴商品链接").click();
     const label = find(".layer:not([inert]) .pasteLabel");
@@ -212,7 +213,7 @@ async function detailTransition(browser, url, theme) {
     await button("关闭").click();
     if (width === 390) await right.click();
     const money = find(
-      width === 390 ? ".detail .display .money" : ".overview .money",
+      width === 390 ? ".detail .display .money" : ".overview > .money",
     ).first();
     await money.waitFor();
     await page.waitForTimeout(520);
@@ -273,7 +274,8 @@ export async function sources(browser, url) {
     await click("完成");
     await page.getByText(/已读取公开信息/).waitFor();
   };
-  await click("记一物");
+  await click("新增记录");
+  await click("记好物");
   await field("name").fill("甲商品");
   await field("paid").fill("14");
   await field("url").fill(first);
@@ -297,7 +299,8 @@ export async function sources(browser, url) {
   await click("放弃草稿");
   await click("确认放弃");
   await click("返回");
-  await click("记一物");
+  await click("新增记录");
+  await click("记好物");
   await identify();
   await field("paid").fill("25");
   blocked = true;
@@ -360,7 +363,8 @@ export async function sourceEdits(browser, url) {
   });
   await page.goto(url);
   await reveal(page);
-  await click("记一物");
+  await click("新增记录");
+  await click("记好物");
   await field("name").fill("台灯");
   await field("paid").fill("25");
   await field("current").fill("19");

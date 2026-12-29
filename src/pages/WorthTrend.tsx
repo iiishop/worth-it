@@ -30,9 +30,11 @@ const day = (r: Point) => Date.parse(r.date) / 86400000;
 export function WorthTrend({
   rows,
   details,
+  wallet,
 }: {
   rows: Point[];
   details: () => void;
+  wallet?: () => void;
 }) {
   const [span, range] = useState("30"),
     [date, select] = useState("");
@@ -206,6 +208,9 @@ export function WorthTrend({
       </div>
       <div aria-live="polite">
         <Breakdown row={current} />
+        {wallet && current.cashSource === "wallet" && date && (
+          <button onClick={wallet}>卡包 · 查看当前余额</button>
+        )}
       </div>
       <button onClick={details}>
         查看每日明细

@@ -63,8 +63,9 @@ export function recordPrice(
     const item = await library.items.get(id);
     if (!item || !sameItem(item, expected) || !isDurable(item))
       return { status: "stale" } as const;
-    await library.items.update(id, priceFields(item, cents, source, now));
-    return { status: "success" } as const;
+    const fields = priceFields(item, cents, source, now);
+    await library.items.update(id, fields);
+    return { status: "success", item: { ...item, ...fields } } as const;
   });
 }
 

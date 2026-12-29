@@ -1,3 +1,5 @@
+import { onBackground } from "../components/onBackground";
+import { AccountPicker, usePayment } from "../components/AccountPicker";
 import { Rate, Unit, useQuote } from "../components/Exchange";
 import { converted } from "./workflow";
 import { FlowChoice } from "./FlowChoice";
@@ -23,7 +25,7 @@ import { Choice, Money, Display } from "../components/Parts";
 import { useWorkspacePaused } from "../components/PrivateSurface";
 import { Layer, useBack } from "../components/Layer";
 import { OwnerChoice } from "./Labels";
-import { localDay } from "../domain/cost";
+import { shanghaiDate, shanghaiTime } from "../domain/civil";
 import { itemSchema, type ItemRecord, type QuickPreset } from "../domain/model";
 import { parseAmount } from "../services/shareText";
 import { pulse } from "../services/haptics";
@@ -56,6 +58,40 @@ export function Scenes({
       value={value ?? ""}
       select={(s) => select(s as QuickPreset)}
     />
+  );
+}
+
+// The sheet mounts under the held pointer. Chromium can retarget its
+// compatibility click to a field even when the button captured pointerup.
+function consumeRelease(pointerId: number) {
+  const controller = new AbortController();
+  const options = { capture: true, signal: controller.signal };
+  const clear = () => controller.abort();
+  window.addEventListener("pointerdown", clear, options);
+  window.addEventListener("pointercancel", clear, options);
+  window.addEventListener("blur", clear, options);
+  window.addEventListener("touchend", (e) => e.preventDefault(), {
+    ...options,
+    passive: false,
+    once: true,
+  });
+  window.addEventListener(
+    "pointerup",
+    (e) => {
+      if (e.pointerId !== pointerId) return;
+      window.addEventListener(
+        "click",
+        (click) => {
+          if (!click.detail) return;
+          click.preventDefault();
+          click.stopPropagation();
+          clear();
+        },
+        options,
+      );
+      window.setTimeout(clear, 350);
+    },
+    options,
   );
 }
 
@@ -131,6 +167,7 @@ export function Add({
           y: e.clientY,
           timer: window.setTimeout(() => {
             cancel();
+            consumeRelease(e.pointerId);
             long();
           }, 400),
         };
@@ -189,12 +226,13 @@ export function quickDraft(
   );
   return {
     order,
+    paymentChoices: {} as Record<string, string | null>,
     selection: defaultSelection,
     baseCurrency,
     currency: baseCurrency,
     manualRate: undefined as string | undefined,
     id: crypto.randomUUID(),
-    date: localDay(new Date()),
+    date: shanghaiDate(Date.now()),
     scene: undefined as QuickPreset | undefined,
     expression: "",
     note: "",
@@ -205,6 +243,7 @@ export type QuickDraft = ReturnType<typeof quickDraft>;
 export function Quick({
   initial,
   today,
+  refreshDay,
   busy,
   error,
   close,
@@ -214,12 +253,13 @@ export function Quick({
 }: {
   initial: QuickDraft;
   today: string;
+  refreshDay: (day: string) => void;
   busy: boolean;
   error: string;
   waiting: boolean;
   close: (d?: QuickDraft) => void;
-  saveFlow: (row: CashFlowRecord, rect: DOMRect) => void;
-  save: (row: ItemRecord, rect: DOMRect) => void;
+  saveFlow: (row: CashFlowRecord, rect: DOMRect) => Promise<boolean>;
+  save: (row: ItemRecord, rect: DOMRect) => Promise<boolean>;
 }) {
   const [d, set] = useState(initial),
     [warn, report] = useState(""),
@@ -235,11 +275,21 @@ export function Quick({
   const living = direction === "living";
   const label = actionLabel(d.selection);
   const { currency } = d;
+  const side = direction === "income" ? "收款账户" : "付款账户";
+  const keyForSlot = side + currency;
+  const potBalanceId = usePayment(currency, d.paymentChoices[keyForSlot]);
   const amount = calculate(d.expression, currency);
   const reference = useQuote(currency, baseCurrency, d.date);
   const rate =
     currency === baseCurrency ? "1" : (d.manualRate ?? reference?.rate);
   const old = d.date !== today && confirmed !== today;
+  const destination =
+    (currency === "JPY" ? "日元不使用小数 · " : "") +
+    (direction === "living"
+      ? "将记入账本"
+      : flowNames[d.selection[direction]]) +
+    " · 上海 " +
+    d.date;
   const problem = old
     ? "请选择入账日期"
     : currency === "JPY" && d.expression.includes(".")
@@ -310,13 +360,16 @@ export function Quick({
   }
   useLayoutEffect(() => {
     if (paused) return;
-    window.addEventListener("blur", stop);
-    document.addEventListener("visibilitychange", stop);
-    return () => {
+    function interrupt() {
       if (repeat.current) erased.current = true;
       stop();
-      window.removeEventListener("blur", stop);
-      document.removeEventListener("visibilitychange", stop);
+    }
+    window.addEventListener("blur", interrupt);
+    const remove = onBackground(interrupt);
+    return () => {
+      interrupt();
+      window.removeEventListener("blur", interrupt);
+      remove();
     };
   }, [paused]);
   function back() {
@@ -331,48 +384,64 @@ export function Quick({
         d.expression ||
         d.scene ||
         d.note ||
+        Object.keys(d.paymentChoices).length > 0 ||
         d.ownerId !== "self"
         ? d
         : undefined,
     );
   }
-  function submit(rect: DOMRect) {
+  const submitting = useRef(false);
+  async function submit(rect: DOMRect) {
     if (
+      submitting.current ||
+      paused ||
       problem ||
-      busy ||
       amount === undefined ||
-      !rate ||
-      localDay(new Date()) !== today
+      !rate
     )
       return;
+    const now = Date.now();
+    const current = shanghaiDate(now);
+    if (current !== today) {
+      refreshDay(current);
+      return;
+    }
     const lock = { currency, baseCurrency, fxRateToBase: rate };
-    if (!living) return saveFlow(makeFlow(d, amount, lock), rect);
-    if (!d.scene) return;
-    const now = new Date();
-    save(
-      itemSchema.parse({
-        ...lock,
-        id: d.id,
-        itemKind: "instant",
-        name: presets[d.scene],
-        quickPreset: d.scene,
-        ownerId: d.ownerId,
-        purchaseDate: d.date,
-        occurredTime: now.toTimeString().slice(0, 5),
-        purchasePrice: amount,
-        channel: "其他",
-        categoryId:
-          d.scene === "daily" && categories.some((c) => c.id === "daily")
-            ? "daily"
-            : "other",
-        note: d.note || undefined,
-        status: "active",
-        tags: [],
-        createdAt: +now,
-        updatedAt: +now,
-      }),
-      rect,
-    );
+    if (living && !d.scene) return;
+    submitting.current = true;
+    let saved = false;
+    try {
+      saved = !living
+        ? await saveFlow(makeFlow({ ...d, potBalanceId }, amount, lock), rect)
+        : await save(
+            itemSchema.parse({
+              ...lock,
+              potBalanceId,
+              id: d.id,
+              itemKind: "instant",
+              name: presets[d.scene!],
+              quickPreset: d.scene,
+              ownerId: d.ownerId,
+              purchaseDate: d.date,
+              occurredTime: shanghaiTime(now),
+              purchasePrice: amount,
+              channel: "其他",
+              categoryId:
+                d.scene === "daily" && categories.some((c) => c.id === "daily")
+                  ? "daily"
+                  : "other",
+              note: d.note || undefined,
+              status: "active",
+              tags: [],
+              createdAt: now,
+              updatedAt: now,
+            }),
+            rect,
+          );
+    } finally {
+      // A successful sheet may still receive input during its exit.
+      if (!saved) submitting.current = false;
+    }
   }
   return (
     <Layer label="极速记一笔" close={back} blocked={busy}>
@@ -381,92 +450,101 @@ export function Quick({
         className={currency === "CNY" ? "quick" : "quick quickIso"}
         inert={busy}
       >
-        <header>
-          <h2>极速记一笔</h2>
-          <button
-            onClick={() => {
-              pulse();
-              close();
-            }}
-          >
-            放弃草稿
-          </button>
-          <button
-            onClick={() => {
-              pulse();
-              back();
-            }}
-          >
-            收起
-          </button>
-        </header>
-        {waiting && <small>收到图片 · 稍后处理</small>}
-        {old && (
-          <div className="row">
-            <button onClick={() => confirm(today)}>记到 {d.date}</button>
-            <button onClick={() => set({ ...d, date: today })}>今天</button>
-          </div>
-        )}
-        <FlowChoice
-          value={d.selection}
-          select={(selection) => set({ ...d, selection })}
-        >
-          <Scenes
-            value={d.scene}
-            select={(scene) => set({ ...d, scene })}
-            order={d.order}
-          />
-        </FlowChoice>
-        <div className="between fxReadout">
-          <Unit
-            currency={currency}
-            label="记账币种"
-            select={(currency) => {
-              report("");
-              set({ ...d, currency, manualRate: undefined });
-            }}
-          />
-          <div className="readout">
-            <button aria-label="清空金额" onClick={() => key("清空")}>
-              {d.expression || "输入金额"}
+        <div className="quickFields">
+          <header>
+            <h2>极速记一笔</h2>
+            <button
+              onClick={() => {
+                pulse();
+                close();
+              }}
+            >
+              放弃草稿
             </button>
-            <Money currency={currency} value={amount} />
+            <button
+              onClick={() => {
+                pulse();
+                back();
+              }}
+            >
+              收起
+            </button>
+          </header>
+          {waiting && <small>收到图片 · 稍后处理</small>}
+          {old && (
+            <div className="row">
+              <button onClick={() => confirm(today)}>记到 {d.date}</button>
+              <button onClick={() => set({ ...d, date: today })}>今天</button>
+            </div>
+          )}
+          <FlowChoice
+            value={d.selection}
+            select={(selection) => set({ ...d, selection })}
+          >
+            <Scenes
+              value={d.scene}
+              select={(scene) => set({ ...d, scene })}
+              order={d.order}
+            />
+          </FlowChoice>
+          <div className="between fxReadout">
+            <Unit
+              currency={currency}
+              label="记账币种"
+              select={(currency) => {
+                report("");
+                set({ ...d, currency, manualRate: undefined });
+              }}
+            />
+            <div className="readout">
+              <button aria-label="清空金额" onClick={() => key("清空")}>
+                {d.expression || "输入金额"}
+              </button>
+              <Money currency={currency} value={amount} />
+            </div>
           </div>
-        </div>
-        <Rate
-          currency={currency}
-          base={baseCurrency}
-          amount={amount}
-          reference={reference}
-          manual={d.manualRate}
-          apply={(manualRate) => set({ ...d, manualRate })}
-        />
-        <div className="quickOwner">
-          <OwnerChoice
-            value={d.ownerId}
-            select={(ownerId) => set({ ...d, ownerId })}
+          <Rate
+            currency={currency}
+            base={baseCurrency}
+            amount={amount}
+            reference={reference}
+            manual={d.manualRate}
+            apply={(manualRate) => set({ ...d, manualRate })}
           />
-          <input
-            ref={note}
-            aria-label="快捷备注"
-            placeholder="备注"
-            value={d.note}
-            onFocus={() => write(true)}
-            onBlur={() => write(false)}
-            onChange={(e) => set({ ...d, note: e.target.value })}
+          <AccountPicker
+            currency={currency}
+            label={side}
+            value={potBalanceId}
+            select={(id) =>
+              set({
+                ...d,
+                paymentChoices: {
+                  ...d.paymentChoices,
+                  [keyForSlot]: id ?? null,
+                },
+              })
+            }
           />
+          <div className="quickOwner">
+            <OwnerChoice
+              value={d.ownerId}
+              select={(ownerId) => set({ ...d, ownerId })}
+            />
+            <input
+              ref={note}
+              aria-label="快捷备注"
+              placeholder="备注"
+              value={d.note}
+              onFocus={() => write(true)}
+              onBlur={() => write(false)}
+              onChange={(e) => set({ ...d, note: e.target.value })}
+            />
+          </div>
+          <small role="status" className="quickStatus">
+            <span aria-hidden="true">{destination}</span>
+            <span>{error || warn || problem || destination}</span>
+          </small>
         </div>
-        <small role="status">
-          {error ||
-            warn ||
-            problem ||
-            (currency === "JPY" ? "日元不使用小数 · " : "") +
-              (direction === "living"
-                ? "将记入账本"
-                : flowNames[d.selection[direction]]) +
-              " · " +
-              d.date}
-        </small>
         {writing ? (
           <button
             className="soft"

@@ -38,7 +38,8 @@ try {
   await fx.goto(s.resolvedUrls.local[0]);
   await reveal(fx);
   await fx.evaluate(() => (document.documentElement.style.fontSize = "200%"));
-  await tap("记一物");
+  await tap("新增记录");
+  await tap("记好物");
   const unit = fx.getByRole("button", { name: /^购入币种 / });
   async function choose(code) {
     await unit.click();
@@ -65,6 +66,7 @@ try {
   await tap("关闭");
   await fx.locator(".editorHeader").waitFor({ state: "detached" });
   await tap("继续填写");
+  await tap("记好物 继续填写");
   assert.equal(await unit.getAttribute("aria-label"), "购入币种 JPY");
   await fx.getByText(/1 JPY = 0.05 CNY/).waitFor();
   await fx.waitForTimeout(200);
@@ -299,11 +301,24 @@ try {
     ["JPY 620", "JPY 20", "USD 2.00", "USD 2.00"].sort(),
   );
   await categories.getByRole("button", { pressed: true }).click();
-  await press("消耗品");
-  assert.deepEqual(await amounts(".sunrise .display"), ["JPY 310"]);
-  assert.deepEqual(await amounts(".sunrise .line"), ["JPY 150", "JPY 150"]);
-  await press("餐饮与日常");
-  assert.deepEqual(await amounts(".sunrise .line"), ["JPY 20", "USD 2.00"]);
+  // JPY 300 / 30 initial cycle + (JPY 300 + JPY 20) / two days.
+  assert.deepEqual(await amounts(".sunrise .display"), ["JPY 170"]);
+  const bucket = (name) =>
+    page.locator(".startup-row").filter({ hasText: name });
+  await bucket("消耗品").click();
+  const sources = page.locator(".startup-link");
+  assert.match(await sources.innerText(), /首次估算.*JPY 300 ÷ 30 天/);
+  assert.match(await sources.innerText(), /\+JPY 10/);
+  await press("返回总账");
+  await bucket("日常消费").click();
+  assert.deepEqual(await sources.locator(".startup-value").allTextContents(), [
+    "+JPY 150",
+    "+JPY 10",
+  ]);
+  await sources.filter({ hasText: "合成餐费" }).click();
+  assert.deepEqual(await amounts(".purchase-record h2"), ["USD 2.00"]);
+  await press("返回");
+  await press("返回总账");
   await press("2026-05-01");
   const period = ".living .histogram + div";
   assert.deepEqual(await amounts(period), ["JPY 600", "USD 2.00", "USD 2.00"]);

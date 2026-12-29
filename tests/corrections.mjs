@@ -26,7 +26,7 @@ async function scenario(
     await p.clock.setFixedTime(new Date(2026, 5, 10, 14));
     await p.goto(server.resolvedUrls.local[0]);
     await reveal(p);
-    await button("记一物").waitFor();
+    await button("新增记录").waitFor();
     await run(p, click, button);
     console.log(name, "passed");
   } catch (e) {
@@ -111,7 +111,8 @@ try {
   await scenario(
     "detail enters and exits once without hiding the card",
     async (p, click) => {
-      await click("记一物");
+      await click("新增记录");
+      await click("记好物");
       await p.locator("input[name=name]").fill("合成耳机");
       await p.locator("input[name=paid]").fill("68");
       await click("保存");
@@ -279,11 +280,15 @@ try {
         ["好物", "耳机", "2026-05-01", "400", "保存"],
         ["消耗", "洗手液", "2026-06-06", "10", "保存消耗品"],
       ]) {
-        await click(kind, "记一物");
+        await click(kind, "新增记录");
+        await click(kind === "消耗" ? "消耗品" : "记好物");
+        if (kind === "消耗")
+          await p.locator('.sheet[aria-label="新建储值额度池"]').waitFor({ state: "detached" });
         for (const [key, value] of Object.entries({ name, date, paid: amount }))
           await p.locator("input[name=" + key + "]").fill(value);
         await click(save);
-        await p.locator(".sheet").waitFor({ state: "detached" });
+        // The pool chooser and editor may both be exiting at this point.
+        await p.waitForFunction(() => !document.querySelector(".sheet"));
       }
       await click("统计");
       await p.emulateMedia({ reducedMotion: "no-preference" });
@@ -291,7 +296,7 @@ try {
       await p.emulateMedia({ reducedMotion: "reduce" });
       const sample = () =>
         p.evaluate(() =>
-          [...document.querySelectorAll(".livingBar i,.histogram i")].map(
+          [...document.querySelectorAll(".startup-chart i,.histogram i")].map(
             (el) => [
               el.getBoundingClientRect().width,
               el.getBoundingClientRect().height,
@@ -307,12 +312,13 @@ try {
       const frame = await sample();
       await p.waitForTimeout(450);
       assert.deepEqual(await sample(), frame);
-      await click("消耗品");
-      const row = p.locator(".sunrise .line");
-      assert.match(await row.innerText(), /2\.00/);
-      assert.match(await row.innerText(), /1\.00/);
+      await p.locator(".startup-row").filter({ hasText: "消耗品" }).click();
+      const row = p.locator(".startup-sources article");
+      assert.match(await row.innerText(), /首次估算.*10\.00 ÷ 30 天/);
+      assert.match(await row.innerText(), /0\.33/);
+      await click("返回总账");
       const daily = p.locator(".sunrise .display .sr-only");
-      assert.equal(await daily.textContent(), "¥11.00");
+      assert.equal(await daily.textContent(), "¥1.04");
       await click("统计筛选", "本年", "应用");
       const category = p
         .locator(".living button.line")

@@ -308,3 +308,41 @@ it("reconciles finite daily sums with the balance after a partial refund", () =>
   expect(sumMinor(series)).toBeCloseTo(source.accruedMinor, 7);
   expect(sumMinor(series) + source.remainingMinor).toBeCloseTo(600000, 7);
 });
+
+it("keeps independently dated proceeds when the purchase date is missing", () => {
+  const legacy = { ...old, purchaseDate: undefined } as unknown as ItemRecord;
+  expect(at(1459, [legacy])).toMatchObject({
+    state: "insufficient_history",
+    sources: [],
+    gaps: [{ id: "pc", reason: "invalid_date" }],
+  });
+  const result = at(1460, [legacy], [sale(old)!]);
+  expect(result.rawMinor).toBeCloseTo(-200000 * k, 9);
+  expect(result).toMatchObject({
+    state: "insufficient_history",
+    interval: { from: date(1460), to: date(1460) },
+    sources: [{ reason: "sale", principalMinor: -200000 }],
+    gaps: [{ id: "pc", reason: "invalid_date" }],
+  });
+});
+
+it("retains independently locked cash while netting original-currency refunds", () => {
+  const usd = { currency: "USD", fxRateToBase: "7.25" };
+  const result = at(365, [buy({ ...usd, purchasePrice: 18000 })], [
+    refund({ id: "a", amountCents: 100 }),
+    refund({ id: "b", ...usd, amountCents: 3002 }),
+    refund({ id: "c", ...usd, amountCents: 14998 }),
+    refund({ id: "d", amountCents: 108637 }),
+  ]);
+  expect(result.sources[0]).toMatchObject({
+    principalMinor: 108636,
+    refunds: [
+      { id: "a", amountMinor: 100 },
+      { id: "b", amountMinor: 21765 },
+    ],
+  });
+  expect(result.gaps).toEqual([
+    { id: "c", reason: "over_refund" },
+    { id: "d", reason: "over_refund" },
+  ]);
+});

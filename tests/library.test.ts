@@ -26,6 +26,7 @@ it("seeds once, persists edits and protects category references across connectio
   expect(await db.preferences()).toEqual({
     baseCurrency: "CNY",
     investmentsEnabled: true,
+    cardMaterialEnabled: true,
     currencySymbol: "¥",
     hapticsEnabled: true,
     downloadLanes: 16,
@@ -59,7 +60,8 @@ it("restores a complete snapshot and rejects damaged or inconsistent input", asy
   for (const bad of [
     "{",
     null,
-    { version: 7 },
+    { version: 10 },
+    { pools: undefined },
     { engine: undefined },
     { version: 1 },
     { exportedAt: undefined },
@@ -153,10 +155,16 @@ it("previews v6, v3 and legacy v1/v2 without writing, then restores each", async
     holdings,
     netWorthSnapshots,
     fxCache,
+    accounts,
+    pots,
+    potBalances,
+    transfers,
+    adjustments,
+    pools,
     engine,
     ...snapshot
   } = JSON.parse(current);
-  expect(snapshot.version).toBe(6);
+  expect(snapshot.version).toBe(9);
   const v3 = JSON.stringify({
     ...snapshot,
     owners,
@@ -179,6 +187,10 @@ it("previews v6, v3 and legacy v1/v2 without writing, then restores each", async
       containsSalary: false,
       redacted: false,
       itemCount: 1,
+      cashFlowCount: 0,
+      chargeCount: 0,
+      poolCount: 0,
+      holdingCount: 0,
       categoryCount: 8,
       ownerCount: 2,
       tagCount: 0,
@@ -283,10 +295,17 @@ it("upgrades legacy preferences and all three backup formats without losing upda
     ...legacy,
     baseCurrency: "CNY" as const,
     investmentsEnabled: true,
+    cardMaterialEnabled: true,
     downloadLanes: 16,
     themeMode: "dark",
   });
   const {
+    accounts,
+    pots,
+    potBalances,
+    transfers,
+    adjustments,
+    pools,
     engine,
     cashFlows,
     holdings,
@@ -309,6 +328,7 @@ it("upgrades legacy preferences and all three backup formats without losing upda
     ...legacy,
     baseCurrency: "CNY" as const,
     investmentsEnabled: true,
+    cardMaterialEnabled: true,
     downloadLanes: 4 as const,
     themeMode: "system" as const,
     ignoredUpdateVersion: "1.2.0",

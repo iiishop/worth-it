@@ -1,3 +1,4 @@
+import { currencies } from "./currency";
 import { dueDate, nominalIndex } from "./chargeDates";
 import type { CashFlowRecord } from "./cashflow";
 import type { PayRun, Posting, RecurringChargeRecord } from "./recurring";
@@ -26,6 +27,7 @@ function matchesFlow(p: Posting, f: CashFlowRecord | undefined) {
   if (
     !p.fx ||
     f.direction !== "living" ||
+    f.reversalOf !== undefined ||
     f.amountCents !== p.amountMinor ||
     f.currency !== p.currency ||
     f.shareBps !== p.shareBps
@@ -36,6 +38,28 @@ function matchesFlow(p: Posting, f: CashFlowRecord | undefined) {
       ? f.fxRateToBase
       : f.priorRates?.[p.fx.baseCurrency];
   return originalRate === p.fx.fxRateToBase;
+}
+
+function matchesReversal(
+  original: CashFlowRecord | undefined,
+  mirror: CashFlowRecord | undefined,
+) {
+  return (
+    original?.direction === "living" &&
+    mirror?.direction === "living" &&
+    mirror.reversalOf === original.periodKey &&
+    !mirror.linkedItemId &&
+    mirror.date === original.date &&
+    mirror.ownerId === original.ownerId &&
+    mirror.potBalanceId === original.potBalanceId &&
+    mirror.amountCents === original.amountCents &&
+    mirror.shareBps === original.shareBps &&
+    mirror.currency === original.currency &&
+    mirror.baseCurrency === original.baseCurrency &&
+    mirror.fxRateToBase === original.fxRateToBase &&
+    JSON.stringify(mirror.tags) === JSON.stringify(original.tags) &&
+    currencies.every((c) => mirror.priorRates?.[c] === original.priorRates?.[c])
+  );
 }
 
 // Price, share, and renewal state may change after payment. Only the
@@ -70,11 +94,20 @@ export function pairLedger(
   const conflicts = new Set<string>(),
     seen = new Set<string>();
   const paired = new Map<string, CashFlowRecord>();
+  const manualIds = new Map<string, string>();
+  for (const p of postings) {
+    if (p.kind === "salary" && p.manualFlowId)
+      manualIds.set(p.periodKey, p.manualFlowId);
+  }
   const flows = new Map<string, CashFlowRecord>();
   for (const f of cash) {
     if (!isAutomatic(f)) continue;
     const key = f.periodKey;
-    if (!key || f.id !== automaticId(key) || flows.has(key)) {
+    if (
+      !key ||
+      f.id !== (manualIds.get(key) ?? automaticId(key)) ||
+      flows.has(key)
+    ) {
       if (f.id.startsWith(prefix)) conflicts.add(f.id.slice(prefix.length));
       if (key) conflicts.add(key);
       continue;
@@ -92,6 +125,16 @@ export function pairLedger(
     if (expected !== key || seen.has(key) || !matchesFlow(p, flow)) {
       conflicts.add(key);
       conflicts.add(expected);
+    }
+    if (p.kind === "charge") {
+      const reverseKey = periodKey("reversal", key);
+      const mirror = flows.get(reverseKey);
+      if (
+        conflicts.has(reverseKey) ||
+        (p.reversed ? !matchesReversal(flow, mirror) : !!mirror)
+      )
+        conflicts.add(key);
+      flows.delete(reverseKey);
     }
     if (rules && p.kind === "charge") {
       const rule = rules.get(p.sourceId);

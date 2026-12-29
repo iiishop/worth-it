@@ -172,8 +172,11 @@ try {
       }
       for (const id of scale === 200 ? [22, 23, 14, 24] : [22, 23, 14]) {
         const card = page.locator('.card[data-item-id="' + id + '"]');
-        await card.evaluate((el) =>
-          scrollBy(0, el.getBoundingClientRect().top - 320),
+        // Start the shorter landscape card low enough to exercise upward travel.
+        const top = id === 22 && scale === 100 ? 390 : 320;
+        await card.evaluate(
+          (el, y) => scrollBy(0, el.getBoundingClientRect().top - y),
+          top,
         );
         await page.waitForTimeout(400);
         const original = await card.boundingBox();
@@ -276,7 +279,7 @@ try {
           [],
         );
         const end = samples[mid - 1];
-        if (id === 22) assert.ok(Math.abs(original.y - 320) < 1);
+        if (id === 22) assert.ok(Math.abs(original.y - top) < 1);
         assert.ok(Math.abs((await card.boundingBox()).y - original.y) < 1);
         for (const k of [1, 2, 3]) {
           if (k === 3 && id === 14) {
@@ -302,6 +305,7 @@ try {
             );
             assert.ok(
               run.every((p, i) => !i || sign * (p - run[i - 1]) >= -0.04),
+              JSON.stringify({ scale, id, k, from, to, sign, run }),
             );
           }
           assert.ok(progress.at(-1) < 0.05);
