@@ -18,7 +18,7 @@ type Gap = {
   id?: string;
   source?: Source;
 };
-type Reason =
+export type ChangeReason =
   | "purchase"
   | "sale"
   | "decay"
@@ -37,7 +37,7 @@ type Change = {
   id: string;
   before?: Source;
   after?: Source;
-  reasons: Reason[];
+  reasons: ChangeReason[];
   rawMinor: number;
 };
 const kinds = ["durable", "consumable", "fixed", "instant"] as const;
@@ -53,10 +53,7 @@ function evidence(before: Summary, after: Summary, missing: Gap[]) {
       gaps.push({ date, reason: "no_records" });
     for (const kind of kinds) {
       for (const gap of summary.buckets[kind].gaps) {
-        const warning =
-          gap.reason === "no_cycle" ||
-          gap.reason === "isolated" ||
-          gap.reason === "recording_gap";
+        const warning = gap.reason === "no_cycle";
         (warning ? estimates : gaps).push({ ...gap, kind, date });
       }
     }
@@ -103,7 +100,7 @@ function explain(
   current: Source | undefined,
   date: string,
   received: ReadonlySet<string>,
-): Reason[] {
+): ChangeReason[] {
   if (!current)
     return [
       kind === "instant"
@@ -112,7 +109,7 @@ function explain(
           ? "service_end"
           : "usage_end",
     ];
-  const reasons: Reason[] = [];
+  const reasons: ChangeReason[] = [];
   if (!prior) {
     reasons.push(
       kind === "fixed"
@@ -131,7 +128,10 @@ function explain(
       reasons.push("window_span");
   } else if ("sampleIds" in current && "sampleIds" in prior) {
     if (current.openingBasis === "pool") reasons.push("pool_update");
-    else if (current.sampleIds.length !== prior.sampleIds.length)
+    else if (
+      current.sampleIds.length !== prior.sampleIds.length ||
+      current.sampleIds.some((id, i) => id !== prior.sampleIds[i])
+    )
       reasons.push("cycle_change");
   }
   // A newly completed sample can carry a refund predating the baseline.
@@ -326,9 +326,13 @@ function reconcile(rows: Change[], target: number) {
   };
 }
 
-// Pass the same complete, unfiltered ledger used for the card. Pool observations
-// are date-specific projections and must be supplied for both observation dates.
-export function startupComparison(query: StartupQuery, s: StartupSnapshot) {
+// Pass the same immutable, unfiltered ledger as the card. The live ledger
+// supplies today's existing summary. Raw pools replay at both dates.
+export function startupComparison(
+  today: StartupQuery | Summary,
+  s: StartupSnapshot,
+) {
+  const query = "query" in today ? today.query : today;
   const date = plusDays(query.asOfDate, -30);
   const missing: Gap[] = [];
   const replay = (asOfDate: string) => {
@@ -354,7 +358,7 @@ export function startupComparison(query: StartupQuery, s: StartupSnapshot) {
     return startupSummary({ ...query, asOfDate }, { ...s, pools });
   };
   const before = replay(date),
-    after = replay(query.asOfDate);
+    after = "query" in today ? today : replay(query.asOfDate);
   const { gaps, estimates } = evidence(before, after, missing);
   const result = changes(before, after, s, gaps);
   if (!result)

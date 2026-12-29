@@ -1,9 +1,11 @@
-import { useMemo, type ReactNode } from "react";
+import { useMemo } from "react";
 import { StartupCard, type StartupReference } from "../components/StartupCard";
 import { saleId } from "../domain/cashflow";
 import { currentDue, periodKey } from "../domain/recurring";
 import type { Snapshot } from "./Home";
-import type { StartupResult } from "./startup";
+import { StartupChanges } from "../components/StartupChanges";
+import { startupComparison } from "../domain/startupComparison";
+import { startupSnapshot, type StartupResult } from "./startup";
 
 export type StartupRoutes = {
   item: (id: string, scope: string) => void;
@@ -93,13 +95,13 @@ export function StartupLedger({
   summary,
   routes,
   onSalary,
-  comparison,
+  showComparison,
 }: {
   data: Snapshot;
   summary: StartupResult;
   routes: StartupRoutes;
   onSalary?: () => void;
-  comparison?: ReactNode;
+  showComparison?: boolean;
 }) {
   const { asOfDate, ownerScope } = summary.query;
   const lookup = useMemo(() => indexRecords(data, asOfDate), [data, asOfDate]);
@@ -110,27 +112,49 @@ export function StartupLedger({
         ? "本人"
         : (data.owners.find((o) => o.id === ownerScope.ownerId)?.name ??
           "所选归属");
+  const comparison = useMemo(() => {
+    if (!showComparison) return;
+    try {
+      return startupComparison(summary, startupSnapshot(data));
+    } catch (error) {
+      if (error instanceof RangeError) return null;
+      throw error;
+    }
+  }, [showComparison, data, summary]);
+  const describe = (ref: StartupReference) =>
+    lookup(ref)?.label ?? "原记录已移出当前范围";
+  function onOpen(ref: StartupReference) {
+    const target = lookup(ref);
+    if (!target) return;
+    if (target.route === "item")
+      routes.item(target.id, ownerScope === "all" ? "" : ownerScope.ownerId);
+    else routes[target.route](target.id);
+  }
   return (
     <StartupCard
       summary={summary}
       ownerName={ownerName}
-      describe={(ref) => lookup(ref)?.label ?? "原记录已移出当前范围"}
-      onOpen={(ref) => {
-        const target = lookup(ref);
-        if (!target) return;
-        if (target.route === "item")
-          routes.item(
-            target.id,
-            ownerScope === "all" ? "" : ownerScope.ownerId,
-          );
-        else routes[target.route](target.id);
-      }}
+      describe={describe}
+      onOpen={onOpen}
       onPlan={(key) => {
         const posting = data.postings.find((p) => p.periodKey === key);
         if (posting) routes.charge(posting.sourceId);
       }}
       onSalary={onSalary}
-      comparison={comparison}
+      comparison={
+        comparison === null ? (
+          <p>历史估算超出范围，请核对原记录</p>
+        ) : (
+          comparison && (
+            <StartupChanges
+              result={comparison}
+              describe={describe}
+              onOpen={onOpen}
+              ownerName={ownerName}
+            />
+          )
+        )
+      }
       returnLabel={onSalary ? "返回总账" : "返回本人估算"}
     />
   );

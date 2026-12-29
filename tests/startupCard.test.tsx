@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { StartupLedger } from "../src/pages/StartupLedger";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
@@ -338,4 +339,61 @@ it("uses self on the same day for partial, estimated-only, complete, zero and un
       salary.summary.displayMinor,
     );
   }
+});
+
+it("opens only the requested comparison rows, routes originals and resets on a scope switch", () => {
+  const data = {
+    items: Array.from({ length: 45 }, (_, n) =>
+      item("pc" + n, -100, 100000, { itemKind: "durable", name: "电脑" + n }),
+    ),
+    settings: settingsSchema.parse({
+      currencySymbol: "¥",
+      hapticsEnabled: false,
+    }),
+    cache: [],
+    owners: [],
+    categories: [],
+    holdings: [],
+    flows: [],
+    postings: [],
+    charges: [],
+  };
+  const routes = {
+    item: vi.fn(),
+    flow: vi.fn(),
+    pool: vi.fn(),
+    charge: vi.fn(),
+  };
+  function show(owner: string, items = data.items) {
+    const library = { ...data, items };
+    act(() =>
+      root.render(
+        <StartupLedger
+          data={library}
+          routes={routes}
+          summary={startupReader(library, d(30))(owner)}
+          showComparison
+        />,
+      ),
+    );
+  }
+  show("self");
+  expect(dialog()).toBeNull();
+  click("比 30 天前");
+  expect(dialog()?.textContent).toContain("自然衰减");
+  expect(dialog()?.textContent).toContain(d(0));
+  expect(dialog()?.querySelectorAll("article").length).toBeLessThan(45);
+  click("展开其余");
+  click("展开其余");
+  expect(dialog()?.querySelectorAll("article")).toHaveLength(45);
+  click("电脑9 ·");
+  expect(routes.item).toHaveBeenCalledWith("pc9", "self");
+  show("self", [...data.items, item("lunch", 30)]);
+  expect(dialog()?.textContent).toContain("可比部分");
+  expect(dialog()?.textContent).toContain("未纳入对比");
+  show("other");
+  expect(dialog()).toBeNull();
+  click("暂无可比数据");
+  expect(dialog()?.textContent).toContain("没有记录");
+  expect(dialog()?.textContent).not.toContain("电脑");
 });

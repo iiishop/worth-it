@@ -251,21 +251,12 @@ it("separates 30 and 90 day exits from a recording break", () => {
     "decay",
   ]);
   // A gap cannot make an in-window purchase appear to age past day 90.
-  const retained = broken.after.buckets.instant.sources.some(
-    (s) => s.id === "0",
-  );
-  if (retained)
-    expect(broken.rows.find((r) => r.id === "0")?.reasons).toContain("exit_30");
-  else {
-    expect(broken.rows.some((r) => r.id === "0")).toBe(false);
-    expect(broken.gaps).toContainEqual(
-      expect.objectContaining({
-        id: "0",
-        reason: "coverage_changed",
-        date: day(30),
-      }),
-    );
-  }
+  expect(broken.scope).toBe("full");
+  expect(broken.rows.find((r) => r.id === "0")).toMatchObject({
+    reasons: ["exit_30"],
+    rawMinor: -7,
+    after: { days30: 30, days90: 90 },
+  });
 });
 it("keeps completed cycle samples separate from the active source", () => {
   const bottle = (id: string, n: number, end?: number) =>

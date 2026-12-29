@@ -22,11 +22,11 @@ async function launch() {
 }
 let context = await launch();
 const errors = [];
-async function start() {
+async function start(date = "2026-04-08") {
   const p = await context.newPage();
   p.setDefaultTimeout(5000);
   p.on("pageerror", (e) => errors.push(e.message));
-  await p.clock.setFixedTime(new Date("2026-04-08T05:00:00Z"));
+  await p.clock.setFixedTime(new Date(date + "T05:00:00Z"));
   await p.goto(url);
   await reveal(p);
   return p;
@@ -87,8 +87,36 @@ try {
   assert.equal(new Set(rows.map((f) => f.id)).size, 2);
   await context.close();
   context = await launch();
+  // Cold start exactly 30 civil days after the purchase and two refunds.
+  page = await start("2026-05-08");
+  await tap("统计", "总账视角");
+  const change = page.locator(".living .startup-change");
+  assert.match(await change.innerText(), /比 30 天前.*−¥0.01/s);
+  await change.click();
+  const sheet = page.getByRole("dialog", { name: "近 30 天成本变化" });
+  assert.match(await sheet.innerText(), /¥0.19 → ¥0.18/);
+  assert.match(await sheet.innerText(), /自然衰减/);
+  const credits = sheet
+    .locator(".startup-link")
+    .filter({ hasText: "关联退款" });
+  assert.equal(await credits.count(), 2);
+  await credits.first().click();
+  const flow = page.getByRole("dialog", { name: "流水详情" });
+  await flow.getByText("查看关联物品").waitFor();
+  await flow.getByRole("button", { name: "完成" }).click();
+  await flow.waitFor({ state: "detached" });
+  await sheet.locator(".startup-link").filter({ hasText: "合成耳机" }).click();
+  await page.getByRole("dialog", { name: "物品详情" }).waitFor();
+  await tap("返回");
+  await sheet.waitFor();
+  await tap("返回总账");
+  await page.close();
   page = await start();
   await tap("统计", "总账视角");
+  await page
+    .locator(".living .startup-change")
+    .filter({ hasText: "暂无可比数据" })
+    .waitFor();
   assert.equal(await total(), "¥0.19");
   await detail();
   const undo = page
