@@ -28,6 +28,7 @@ export function CreateMenu({
   openPool,
   quick,
   quickDraft,
+  poolDraft,
   hasDraft,
   extra,
 }: {
@@ -40,6 +41,7 @@ export function CreateMenu({
   openPool: () => void;
   quick: () => void;
   quickDraft: boolean;
+  poolDraft: boolean;
   edit: (kind: Kind) => void;
   hasDraft: (kind: Kind) => boolean;
   extra?: Extension;
@@ -180,9 +182,9 @@ export function CreateMenu({
               {group.entries.map((entry) => {
                 const Icon = entry.icon;
                 const resume =
-                  entry.type === "quick"
-                    ? quickDraft
-                    : entry.type === "item" && hasDraft(entry.kind);
+                  (entry.type === "quick" && quickDraft) ||
+                  (entry.type === "pool" && poolDraft) ||
+                  (entry.type === "item" && hasDraft(entry.kind));
                 return (
                   <button
                     aria-label={

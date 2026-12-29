@@ -63,7 +63,7 @@ import {
 import { Grid, HomeTabs, matches } from "./Grid";
 import { Detail } from "./Detail";
 import { PoolLayer } from "./PoolLayer";
-import type { PoolDraft } from "./poolDraft";
+import { newPoolDraftKey, type PoolDraft } from "./poolDraft";
 import { CreateMenu } from "./CreateMenu";
 import { editDraftKey, newDraftKey, type DraftKey } from "./createEntries";
 import { Editor } from "./Editor";
@@ -293,6 +293,12 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   const filters = useRef(new Map<Kind, import("./Grid").Filter>());
   const poolDrafts = useRef(new Map<string, PoolDraft>());
   const [poolId, selectPool] = useState<string | null>();
+  // A closing layer may still be mounted when the next pool opens.
+  const [poolSession, nextPoolSession] = useState(0);
+  function closePool() {
+    selectPool(undefined);
+    nextPoolSession((n) => n + 1);
+  }
   function openPool(id: string | null = null) {
     setCreating(false);
     selectPool(id);
@@ -1388,20 +1394,20 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
               <AnimatePresence>
                 {poolId !== undefined && (
                   <PoolLayer
-                    key="pool"
+                    key={poolSession}
                     id={poolId}
                     data={data}
                     today={today}
                     owner={filter.owner}
                     category={kind === "consumable" ? filter.category : ""}
                     drafts={poolDrafts.current}
-                    close={() => selectPool(undefined)}
+                    close={closePool}
                     created={(id) => {
                       changeKind("consumable");
                       selectPool(id);
                     }}
                     ordinary={() => {
-                      selectPool(undefined);
+                      closePool();
                       editor(undefined, "consumable");
                     }}
                   />
@@ -1415,6 +1421,9 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                       openPool={openPool}
                       quick={startQuick}
                       quickDraft={!!savedQuick}
+                      poolDraft={poolDrafts.current.has(
+                        newPoolDraftKey(data.settings.baseCurrency),
+                      )}
                       extra={{
                         label: "添加账户",
                         icon: WalletCards,

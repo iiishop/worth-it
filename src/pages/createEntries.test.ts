@@ -1,8 +1,30 @@
 import { describe, expect, it, vi } from "vitest";
 import { Wallet } from "lucide-react";
+import type { BurnPool } from "../domain/burnPool";
 import { createGroups, editDraftKey, newDraftKey } from "./createEntries";
+import { draftKey, newPoolDraftKey } from "./poolDraft";
 
 describe("create menu", () => {
+  it("only resumes a new pool in its original base currency", () => {
+    const pool: BurnPool = {
+      id: "p",
+      name: "合成",
+      categoryId: "other",
+      ownerId: "self",
+      status: "active",
+      currency: "USD",
+      baseCurrency: "CNY",
+      startDate: "2026-04-08",
+      topUps: [],
+      checkpoints: [],
+    };
+    const drafts = new Set([draftKey({ action: "create", pool })]);
+    expect(newPoolDraftKey("CNY")).toBe('["create","CNY",null,null]');
+    for (const action of ["edit", "top", "check"] as const)
+      expect(drafts.has(draftKey({ action, pool }))).toBe(false);
+    expect(drafts.has(newPoolDraftKey("CNY"))).toBe(true);
+    expect(drafts.has(newPoolDraftKey("USD"))).toBe(false);
+  });
   it("routes each initial kind to its own draft and every template to its seed", () => {
     const entries = createGroups().flatMap((g) => g.entries);
     expect(
