@@ -1,7 +1,7 @@
 import { AccountPicker, usePayment } from "../../components/AccountPicker";
 import { Finance } from "./Today";
-import { library } from "../../data/library";
-import { useContext, useMemo, useState } from "react";
+import { useIsPresent } from "motion/react";
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import { Layer } from "../../components/Layer";
 import { Money } from "../../components/Parts";
@@ -16,6 +16,7 @@ import {
   quote,
   backfillRule,
   priceDates,
+  pricePeriod,
   reprice,
   type Rule,
   type Charge,
@@ -55,6 +56,18 @@ export function PlanForm({
 }) {
   const finance = useContext(Finance);
   const [id] = useState(() => initial?.id ?? crypto.randomUUID());
+  // CreateMenu exits only on a successful save. A failed write leaves the
+  // draft mounted, and a subsequent cancel must not open a ticket.
+  const present = useIsPresent();
+  const [viewAfterSave, setViewAfterSave] = useState(false);
+  const opened = useRef(false);
+  const handoff = !present && viewAfterSave && !error;
+  useLayoutEffect(() => {
+    if (handoff && finance && !opened.current) {
+      opened.current = true;
+      finance.open(id);
+    }
+  }, [handoff, finance, id]);
   const [name, setName] = useState(initial?.name ?? seed);
   const [currency, setCurrency] = useState(
     initial?.currency ?? data.settings.baseCurrency,
@@ -139,18 +152,10 @@ export function PlanForm({
     past = (nominalIndex(rule, through) ?? -1) + 1;
     rule = backfillRule(rule, today, staleHistory ? [] : picked);
   }
-  const index =
-    rule && from && from.length === 10 ? nominalIndex(rule, from) : undefined;
-  const validFrom =
-    !!rule &&
-    !!from &&
-    index !== undefined &&
-    dueDate(rule, index) === from &&
-    (!end || from <= end) &&
-    !history.some((h) => h.date === from) &&
-    !rule.skip.includes(from) &&
-    !rule.pauses?.some((p) => p.from <= from && (!p.until || from < p.until));
-  if (changed && rule && validFrom) rule = reprice(rule, from, minor!);
+  const selectedPeriod =
+    rule && minor ? pricePeriod(rule, from, minor, history) : undefined;
+  if (changed && rule && selectedPeriod)
+    rule = reprice(rule, from, selectedPeriod.amountMinor);
   const start = Math.max(0, past - 12 * (page + 1));
   const pastDates = rule
     ? Array.from({ length: Math.max(0, past - 12 * page - start) }, (_, i) =>
@@ -162,7 +167,8 @@ export function PlanForm({
     showPage(0);
   }
   const next = rule && nextPeriod(rule, today, history);
-  const converted = rule && next && quote(data, rule, next);
+  const preview = initial && datesForPrice.length ? selectedPeriod : next;
+  const converted = rule && preview && quote(data, rule, preview);
   const remindFrom =
     next && remind > 0 && next.date > today
       ? plusDays(next.date, -remind)
@@ -182,7 +188,7 @@ export function PlanForm({
     ? "日期已变，请重新选择首扣日"
     : !name.trim()
       ? "请填写名称"
-      : changed && !validFrom
+      : changed && !selectedPeriod
         ? "请选择未结的名义扣费日"
         : !minor
           ? "请填写正金额，日元只记整数"
@@ -201,21 +207,17 @@ export function PlanForm({
     <Layer label="编辑扣费计划" detail slide blocked={busy} close={back}>
       <form
         className="payPage chargeForm"
+        data-handoff={handoff || undefined}
         onChange={() => touch(true)}
-        onSubmit={async (e) => {
+        onSubmit={(e) => {
           e.preventDefault();
           validate(true);
           if (!rule || invalid || busy) return;
           const view =
             (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") ===
             "view";
-          await save(rule, changed ? from : undefined);
-          // The menu reports write errors itself and resolves in both cases.
-          if (
-            view &&
-            (await library.charges.get(rule.id).catch(() => undefined))
-          )
-            finance?.open(rule.id);
+          setViewAfterSave(view);
+          void save(rule, changed ? from : undefined);
         }}
       >
         <header>
@@ -269,7 +271,8 @@ export function PlanForm({
         </label>
         {converted && (
           <div className="planShare">
-            我付 <Money value={converted.mine} /> · 约{" "}
+            {initial && preview && preview.date + " 起，"}我付{" "}
+            <Money value={converted.mine} /> · 约{" "}
             <Money value={converted.daily} daily />
           </div>
         )}
@@ -472,9 +475,9 @@ export function PlanForm({
           }}
         />
         <section className="paySection">
-          {next && (
+          {preview && (
             <>
-              {next.date} · {auto ? "自动记账" : "手动确认"}
+              {preview.date} · {auto ? "自动记账" : "手动确认"}
               {!converted
                 ? " · 缺汇率，届时需手动确认"
                 : currency !== data.settings.baseCurrency && (
@@ -483,7 +486,7 @@ export function PlanForm({
             </>
           )}
           <small>
-            {changed && validFrom && (
+            {changed && selectedPeriod && (
               <>
                 从 {from} 起每期 <Money currency={currency} value={minor} />。
                 <br />

@@ -178,6 +178,166 @@ async function visual(width, height) {
   await button("跳过 2026-05-08").waitFor();
   await page.close();
 }
+async function restoreAfterPause(paused) {
+  const { page, tap, field, button } = await start(390, 844);
+  await tap("记房租");
+  await field("原币金额").fill("1200");
+  await field("首扣日").fill("2026-04-09");
+  await field("到期自动记账").check();
+  await tap("保存计划");
+  await tap("跳过 2026-04-09");
+  await tap("确认跳过");
+  await button("恢复 2026-04-09").waitFor();
+  const toggle = page.getByRole("switch", { name: "启用计划" });
+  if (paused) {
+    await toggle.click();
+    await tap("确认");
+    await page.getByText("已暂停", { exact: true }).waitFor();
+  }
+  await page.clock.setFixedTime(new Date("2026-04-10T05:00:00Z"));
+  await page.reload();
+  await reveal(page);
+  await tap("设置");
+  await tap("周期扣费");
+  if (paused) {
+    await toggle.click();
+    await tap("确认");
+    await button("跳过 2026-05-09").waitFor();
+  }
+  await tap("恢复 2026-04-09");
+  const dialog = page.getByRole("dialog", { name: "确认操作" });
+  await dialog.waitFor();
+  if (process.env.SHOTS) await page.waitForTimeout(900);
+  if (process.env.SHOTS)
+    await page.screenshot({
+      path: process.env.SHOTS + "/restore-" + paused + ".png",
+      animations: "disabled",
+    });
+  assert.match(
+    await dialog.innerText(),
+    paused ? /暂停期间.*不补记/ : /自动记账/,
+  );
+  await tap("确认恢复");
+  await page
+    .locator('[aria-label="恢复 2026-04-09"]')
+    .waitFor({ state: "detached" });
+  await button("跳过 2026-05-09").waitFor();
+  if (!paused) await button("撤销入账").waitFor();
+  await page.reload();
+  await reveal(page);
+  const counts = await page.evaluate(async () => {
+    const db = await new Promise((resolve) => {
+      const req = indexedDB.open("WorthIt");
+      req.onsuccess = () => resolve(req.result);
+    });
+    const tables = ["cashFlows", "postings", "charges"];
+    const tx = db.transaction(tables);
+    const [flows, posts, rules] = tables.map((t) => tx.objectStore(t).getAll());
+    await new Promise((resolve) => (tx.oncomplete = resolve));
+    db.close();
+    return [flows.result.length, posts.result.length, rules.result[0].skip];
+  });
+  assert.deepEqual(counts, paused ? [0, 0, []] : [1, 1, []]);
+  await page.close();
+}
+
+async function pricePreview() {
+  const { page, field, tap } = await start(412, 892);
+  await tap("记房租");
+  await field("原币金额").fill("60");
+  await field("本人承担（%）").fill("50");
+  await page
+    .getByRole("combobox", { name: "周期", exact: true })
+    .selectOption("double");
+  await field("首扣日").fill("2026-12-31");
+  await tap("保存计划");
+  await tap("编辑计划");
+  const effective = field("改价生效期");
+  await effective.selectOption("2027-02-28");
+  await field("原币金额").fill("120");
+  const preview = page.locator(".planShare");
+  for (const custom of [false, true]) {
+    if (custom) {
+      await effective.selectOption("custom");
+      await field("指定扣费日").fill("2027-02-28");
+    }
+    if (process.env.SHOTS) await page.waitForTimeout(900);
+    if (process.env.SHOTS)
+      await page.screenshot({
+        path: process.env.SHOTS + "/price-" + custom + ".png",
+        animations: "disabled",
+      });
+    const text = await preview.innerText();
+    assert.match(text, /2027-02-28.*我付/s);
+    assert.match(text, /60\.00/);
+    assert.match(text, /0\.98/);
+  }
+  await tap("保存计划");
+  await page.locator(".chargeForm").waitFor({ state: "detached" });
+  assert.match(await page.locator(".contract").innerText(), /30\.00/);
+  await tap("跳过 2026-12-31");
+  await tap("确认跳过");
+  await page.getByRole("button", { name: "跳过 2027-02-28" }).waitFor();
+  assert.match(await page.locator(".contract").innerText(), /60\.00/);
+  await page.close();
+}
+
+async function saveAndView() {
+  const { page, tap, field } = await start(412, 892);
+  await tap("返回");
+  await tap("物品");
+  await page.locator(".dock .add").click();
+  await tap("房租");
+  await field("原币金额").fill("1200");
+  await field("首扣日").fill("2026-12-30");
+  // Abort the first real write. A failed save must keep the form and its draft.
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === "charges") {
+        IDBObjectStore.prototype.put = put;
+        this.transaction.abort();
+      }
+      return put.apply(this, args);
+    };
+  });
+  await tap("保存并查看计划");
+  await page.locator(".chargeForm [role=alert]").waitFor();
+  assert.equal(await field("原币金额").inputValue(), "1200");
+  assert.equal(await page.locator(".chargeWall").count(), 0);
+  await page.waitForFunction(
+    () =>
+      getComputedStyle(document.querySelector(".chargeForm").parentElement)
+        .opacity === "1",
+  );
+  await page.evaluate(() => {
+    window.framesSeen = [];
+    function observe() {
+      const opacity = (selector) => {
+        const panel = document.querySelector(selector)?.closest(".detail");
+        return panel ? Number(getComputedStyle(panel).opacity) : 0;
+      };
+      const form = opacity(".chargeForm"),
+        wall = opacity(".chargeWall");
+      window.framesSeen.push([form, wall]);
+      if (wall < 1) requestAnimationFrame(observe);
+    }
+    requestAnimationFrame(observe);
+  });
+  await tap("保存并查看计划");
+  await page.locator(".chargeTicket .ticketHead").getByText("房租").waitFor();
+  await page.locator(".chargeForm").waitFor({ state: "detached" });
+  await page.waitForFunction(() => window.framesSeen.at(-1)?.[1] === 1);
+  const frames = await page.evaluate(() => window.framesSeen);
+  if (process.env.SHOTS) console.log("handoff", JSON.stringify(frames));
+  assert(frames.length > 0);
+  assert(
+    !frames.some(([form, wall]) => form < 0.95 && wall < 0.95),
+    JSON.stringify(frames),
+  );
+  await page.close();
+}
+
 async function cycleDates() {
   const { page, tap, field } = await start(390, 844);
   page.setDefaultTimeout(12000);
@@ -530,6 +690,10 @@ async function periods() {
 }
 try {
   if (!process.env.WIDTH) {
+    await pricePreview();
+    await saveAndView();
+    await restoreAfterPause(true);
+    await restoreAfterPause(false);
     await cycleDates();
     await keepPlan();
     await settlement();

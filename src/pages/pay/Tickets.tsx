@@ -19,7 +19,7 @@ import { Layer } from "../../components/Layer";
 import { Money } from "../../components/Parts";
 import { pulse } from "../../services/haptics";
 
-import { changeRenewal } from "../../domain/recurring";
+import { changeRenewal, currentDue } from "../../domain/recurring";
 import { daysBetween, plusDays } from "../../domain/civil";
 import { library } from "../../data/library";
 import { cancelChargeShare, reverseCharge } from "../../data/posting";
@@ -215,16 +215,30 @@ export function Tickets({
     );
   }
   function restorePeriod(rule: Rule, date: string) {
+    const restored = { ...rule, skip: rule.skip.filter((d) => d !== date) };
     const restore = async () => {
-      await writePlan(
-        { ...rule, skip: rule.skip.filter((d) => d !== date) },
-        rule,
-        today,
-        date,
-      );
+      await writePlan(restored, rule, today, date);
       top.current?.scrollTo(0, 0);
     };
-    if (date <= today && rule.autoPost && rule.active)
+    if (
+      rule.pauses?.some(
+        ({ from, until }) => from <= date && (!until || date < until),
+      )
+    )
+      confirmAction(
+        "确认恢复",
+        rule.name +
+          " · " +
+          date +
+          " 在暂停期间，恢复只移除跳过标记，不补记、不分摊。",
+        restore,
+      );
+    else if (
+      date <= today &&
+      rule.autoPost &&
+      rule.active &&
+      currentDue(restored, date) === date
+    )
       confirmAction(
         "确认恢复",
         rule.name + " · " + date + " 已到期，恢复后将按计划自动记账。",

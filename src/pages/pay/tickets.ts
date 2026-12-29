@@ -3,6 +3,7 @@ import { library } from "../../data/library";
 import { trialDue } from "../../data/posting";
 import {
   dueDate,
+  currentDue,
   chargeSchema,
   periodKey,
   periods,
@@ -203,6 +204,24 @@ export function backfillRule(rule: Rule, today: string, chosen: string[]) {
   }
   if (from < today) pauses.push({ from, until: today });
   return { ...rule, pauses };
+}
+
+// Price the selected nominal period even when an older bill is still open.
+export function pricePeriod(
+  rule: Rule,
+  date: string,
+  amountMinor: number,
+  history: Charge[],
+): Period | undefined {
+  if (date.length !== 10 || history.some((h) => h.date === date)) return;
+  try {
+    const index = nominalIndex(rule, date);
+    if (index === undefined || currentDue(rule, date) !== date) return;
+    return { date, end: dueDate(rule, index + 1), amountMinor, skipped: false };
+  } catch {
+    // A custom date near the calendar limit may not have a valid service end.
+    return;
+  }
 }
 
 export function priceDates(rule: Rule, history: Charge[], today: string) {
