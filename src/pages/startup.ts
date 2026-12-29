@@ -3,6 +3,16 @@ import type { Snapshot } from "./Home";
 
 export type StartupResult = ReturnType<typeof startupSummary>;
 
+export function startupSnapshot(data: Snapshot) {
+  return {
+    items: data.items,
+    flows: data.flows,
+    charges: data.charges,
+    postings: data.postings,
+    burnPools: data.pools,
+  };
+}
+
 // The observation date comes from Finance, never from a history filter.
 export function readStartup(data: Snapshot, asOfDate: string, owner: string) {
   return startupSummary(
@@ -11,13 +21,7 @@ export function readStartup(data: Snapshot, asOfDate: string, owner: string) {
       ownerScope: owner ? { ownerId: owner } : "all",
       baseCurrency: data.settings.baseCurrency,
     },
-    {
-      items: data.items,
-      flows: data.flows,
-      charges: data.charges,
-      postings: data.postings,
-      burnPools: data.pools,
-    },
+    startupSnapshot(data),
   );
 }
 

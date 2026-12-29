@@ -17,6 +17,7 @@ import {
   alignMinor,
   roundMinor,
   type CostSource,
+  type InactiveSource,
   type CostGap,
   type StartupKind,
   type StartupQuery,
@@ -95,6 +96,7 @@ function fixedUsage(
   s: StartupSnapshot,
   flows: CashFlowRecord[],
   includes: (id: string) => boolean,
+  inactive: InactiveSource[],
 ) {
   const to = query.asOfDate;
   const posts = s.postings.filter((p) => p.date <= to);
@@ -140,7 +142,11 @@ function fixedUsage(
     }
     if (p.reversed) reversals.add(periodKey("reversal", id));
     known = true;
-    if (p.skipped || to >= p.end) continue;
+    if (p.skipped || to >= p.end) {
+      if (p.skipped || f!.baseCurrency === query.baseCurrency)
+        inactive.push({ kind: "period", id, ownerId: owner! });
+      continue;
+    }
     if (f!.baseCurrency !== query.baseCurrency) {
       gaps.push({ id, reason: "base_mismatch" });
       continue;
@@ -196,6 +202,7 @@ function fixedUsage(
         interval: { from: p.date, to: plusDays(end, -1) },
         rawMinor: net / daysBetween(p.date, end),
       });
+    else inactive.push({ kind: "period", id, ownerId: owner! });
   }
   for (const row of flows)
     if (
@@ -215,7 +222,8 @@ export function startupSummary(query: StartupQuery, s: StartupSnapshot) {
   const mirrors = new Set(s.mirrorItemIds);
   const items = unique(s.items).filter((i) => !mirrors.has(i.id));
   const flows = unique(s.flows).filter((f) => f.date <= to);
-  const { fixed, claimed } = fixedUsage(query, s, flows, includes);
+  const inactive: InactiveSource[] = [];
+  const { fixed, claimed } = fixedUsage(query, s, flows, includes, inactive);
   const durable = durableCost(
     query,
     items,
@@ -288,8 +296,14 @@ export function startupSummary(query: StartupQuery, s: StartupSnapshot) {
     "consumable",
     query,
     [
-      ...consumableUsage(ordinary, to, s.opened ?? {}, gaps.consumable),
-      ...poolUsage(pools, query, gaps.consumable),
+      ...consumableUsage(
+        ordinary,
+        to,
+        s.opened ?? {},
+        gaps.consumable,
+        inactive,
+      ),
+      ...poolUsage(pools, query, gaps.consumable, inactive),
     ],
     gaps.consumable,
     !!(ordinary.length || pools.length),
@@ -315,6 +329,7 @@ export function startupSummary(query: StartupQuery, s: StartupSnapshot) {
     rawMinor,
     displayMinor,
     instantPolicy,
+    inactive,
     buckets: {
       durable: {
         ...durable,

@@ -104,6 +104,7 @@ export function Living({
   }
   const estimate = summary ? (
     <StartupLedger
+      showComparison
       data={data}
       summary={summary}
       routes={finance.routes}

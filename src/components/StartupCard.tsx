@@ -61,7 +61,7 @@ const sections = [
     "含今天，近 30 天日均占 70%，近 90 天日均占 30%。初记按实际跨度计算。",
   ],
 ] as const;
-const reasons: Record<string, string> = {
+export const reasons: Record<string, string> = {
   pending_charge: "当期扣费待入账，暂未计入",
   unknown_sale: "缺回血价，回血尚未抵减",
   invalid_lock: "缺有效成交汇率，暂未计入",
@@ -81,10 +81,14 @@ const reasons: Record<string, string> = {
   invalid_opening: "启用日期待核实",
   pending_pool: "待估 · 盘点后再算",
   review_pool: "储值余额待核实",
+  no_records: "当天没有记录",
+  coverage_changed:"缺少同归属的可比记录",
+  missing_pool_observation:"缺少当日储值记录",
+  no_cycle:"还没有完整周期，按 30 天估算",
   stale: "近期缺少日常记录",
 };
 
-function useMoney(currency: Currency) {
+export function useMoney(currency: Currency) {
   const { currencySymbol } = useContext(Display);
   const prefix = currencyPrefix(currency, currencySymbol);
   return (minor: number) =>

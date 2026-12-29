@@ -1,7 +1,12 @@
 import { analyzePool, type BurnPool } from "./burnPool";
 import type { ItemRecord } from "./model";
 import { daysBetween, plusDays } from "./civil";
-import type { CostSource, CostGap, StartupQuery } from "./startupCost";
+import type {
+  CostSource,
+  CostGap,
+  StartupQuery,
+  InactiveSource,
+} from "./startupCost";
 
 export type PurchaseFact = {
   kind: "consumable" | "instant";
@@ -423,6 +428,7 @@ export function consumableUsage(
   to: string,
   opened: Readonly<Record<string, string | null>>,
   gaps: CostGap[],
+  inactive: InactiveSource[],
 ) {
   const byId = new Map(rows.map((r) => [r.item.id, r]));
   const parent = new Map<string, string>();
@@ -459,7 +465,10 @@ export function consumableUsage(
     const from = Object.hasOwn(opened, item.id)
       ? opened[item.id]
       : item.purchaseDate;
-    if (from === null || from > to) continue;
+    if (from === null || from > to) {
+      inactive.push({ kind: "item", id: item.id, ownerId: item.ownerId });
+      continue;
+    }
     if (
       from < item.purchaseDate ||
       (item.status === "finished" && from > item.finishedDate)
@@ -471,6 +480,7 @@ export function consumableUsage(
     const gKey = groupKey(profile);
     if (profile.measures.length) hasSpecByGroup.set(gKey, true);
     if (item.status === "finished" && item.finishedDate <= to) {
+      inactive.push({ kind: "item", id: item.id, ownerId: item.ownerId });
       const sample: Sample = {
         id: item.id,
         minor,
@@ -580,10 +590,18 @@ export function poolUsage(
   pools: PoolObservation[],
   query: StartupQuery,
   gaps: CostGap[],
+  inactive: InactiveSource[],
 ) {
   const sources: UsageSource[] = [];
   for (const p of pools) {
-    if (p.status === "archived") continue;
+    if (p.status === "archived") {
+      if (
+        p.baseCurrency === query.baseCurrency &&
+        p.asOfDate === query.asOfDate
+      )
+        inactive.push({ kind: "pool", id: p.id, ownerId: p.ownerId });
+      continue;
+    }
     if (
       p.asOfDate !== query.asOfDate ||
       p.through > query.asOfDate ||

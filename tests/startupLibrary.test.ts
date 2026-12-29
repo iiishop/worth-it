@@ -1,4 +1,5 @@
 import "fake-indexeddb/auto";
+import { startupComparison } from "../src/domain/startupComparison";
 import { expect, it } from "vitest";
 import { Library } from "../src/data/library";
 import { reverseCharge, cancelChargeShare, scanDue } from "../src/data/posting";
@@ -346,3 +347,145 @@ it.each<[string, string, boolean]>([
     }
   },
 );
+
+const pendingPool = {
+  id: "p",
+  categoryId: "other",
+  ownerId: "self",
+  name: "合成储值",
+  status: "active" as const,
+  currency: "CNY" as const,
+  baseCurrency: "CNY" as const,
+  startDate: leap,
+  topUps: [
+    {
+      id: "one",
+      date: leap,
+      sequence: 0,
+      amount: 50000,
+      currency: "CNY" as const,
+      lockedRate: "1",
+      primaryAmountCents: 50000,
+    },
+  ],
+  checkpoints: [],
+};
+
+it("retains a finished item's zero across a pending pool, reopen, scope switch and removal", async () => {
+  const db = new Library(crypto.randomUUID());
+  async function compare(ownerScope: "all" | { ownerId: string }) {
+    const s = await readStartupSnapshot(db);
+    return startupComparison(
+      { asOfDate: "2024-03-16", ownerScope, baseCurrency: "CNY" },
+      s,
+    );
+  }
+  try {
+    await db.initialize();
+    await db.savePool(pendingPool);
+    expect((await compare("all")).state).toBe("unavailable");
+    await db.removePool(pendingPool);
+    await db.saveItem({
+      ...item,
+      categoryId: "other",
+      name: "合成清洁液",
+      itemKind: "consumable",
+      purchaseDate: "2024-02-01",
+      purchasePrice: 3000,
+      status: "finished",
+      finishedDate: "2024-02-10",
+    });
+    const initial = await compare("all");
+    expect(initial).toMatchObject({
+      state: "ready",
+      scope: "full",
+      displayMinor: 0,
+    });
+    await db.savePool(pendingPool);
+    db.close();
+    await db.open();
+    for (const scope of ["all", { ownerId: "self" }] as const) {
+      expect(await compare(scope)).toMatchObject({
+        state: "ready",
+        scope: "partial",
+        comparable: { beforeMinor: 0, afterMinor: 0 },
+        displayMinor: 0,
+        increaseMinor: 0,
+        decreaseMinor: 0,
+        rows: [],
+        gaps: [{ id: "p", reason: "pending_pool", date: "2024-03-16" }],
+      });
+    }
+    expect((await compare({ ownerId: "other" })).state).toBe("unavailable");
+    await db.removePool(pendingPool);
+    expect(await compare("all")).toEqual(initial);
+  } finally {
+    await db.delete();
+  }
+});
+
+it("replays raw pool checkpoints and a computer after reopen, correction and undo", async () => {
+  const db = new Library(crypto.randomUUID());
+  const query = {
+    asOfDate: "2024-03-16",
+    ownerScope: { ownerId: "self" },
+    baseCurrency: "CNY",
+  } as const;
+  async function compare() {
+    const s = await readStartupSnapshot(db);
+    const today = startupSummary(query, s);
+    const result = startupComparison(today, s);
+    expect(result.after).toBe(today);
+    if (result.state !== "ready") throw Error(JSON.stringify(result.gaps));
+    expect(result.rows.reduce((sum, r) => sum + r.displayMinor, 0)).toBe(
+      result.displayMinor,
+    );
+    return result;
+  }
+  try {
+    await db.initialize();
+    await db.saveItem({
+      ...item,
+      name: "合成电脑",
+      purchaseDate: "2023-02-15",
+      purchasePrice: 1000000,
+    });
+    const pc = await compare();
+    const pool = pendingPool;
+    await db.savePool(pool);
+    db.close();
+    await db.open();
+    const partial = await compare();
+    expect(partial).toMatchObject({
+      scope: "partial",
+      gaps: [{ id: "p", reason: "pending_pool" }],
+      displayMinor: pc.displayMinor,
+      rows: [{ before: { itemId: item.id }, reasons: ["decay"] }],
+    });
+    const checked = {
+      ...pool,
+      checkpoints: [
+        {
+          id: "check",
+          date: "2024-03-10",
+          sequence: 0,
+          balance: 40000,
+          primaryAmountCents: 40000,
+        },
+      ],
+    };
+    await db.savePool(checked, pool);
+    const complete = await compare();
+    expect(complete.scope).toBe("full");
+    expect(complete.before.displayMinor).toBe(pc.before.displayMinor);
+    expect(complete.displayMinor).toBeGreaterThan(partial.displayMinor);
+    expect(complete.rows.find((r) => r.id === "pool:p")).toMatchObject({
+      reasons: ["usage_start"],
+      after: { basisMinor: 10000 },
+    });
+    await db.savePool(pool, checked);
+    expect(await compare()).toEqual(partial);
+  } finally {
+    await db.delete();
+  }
+});
