@@ -113,7 +113,7 @@ async function scenario(width, height, quiet) {
   assert.equal(await input("current").inputValue(), "279.00");
   await capture("parsed");
   await input("paid").fill("320");
-  await page.locator(".selectRow").first().click();
+  await page.getByRole("button", { name: /^分类 / }).click();
   await click("数码");
   await click("关闭");
   await click("继续填写");
@@ -149,18 +149,22 @@ async function scenario(width, height, quiet) {
     ctx.fill();
     return canvas.toDataURL().split(",")[1];
   });
-  await pickAcrossBackground(page, find(".layer:not([inert]) input[type=file]"), {
-    name: "sample.png",
-    mimeType: "image/png",
-    buffer: Buffer.from(file, "base64"),
-  });
+  await pickAcrossBackground(
+    page,
+    find(".layer:not([inert]) input[type=file]"),
+    {
+      name: "sample.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(file, "base64"),
+    },
+  );
   await page.waitForFunction(
     () =>
       document.querySelector(".layer:not([inert]) .preview img")
         ?.naturalWidth === 1440,
   );
   await click("填入购入价");
-  await page.locator(".selectRow").first().click();
+  await page.getByRole("button", { name: /^分类 / }).click();
   await click("家居");
   await click("保存");
   await find(".card").nth(1).waitFor();
@@ -180,7 +184,9 @@ async function scenario(width, height, quiet) {
   await button("应用").click();
   assert.equal(await find(".card").count(), 1);
   assert.deepEqual(await find(".overview .sr-only").allTextContents(), [
-    "¥320.00", "¥388.00", "¥388.00",
+    "¥320.00",
+    "¥388.00",
+    "¥388.00",
   ]);
   await card.click();
   await capture("detail");

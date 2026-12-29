@@ -72,17 +72,19 @@ async function reviewDraft(page, click) {
   await click("新增记录");
   await click("记好物");
   await field("paid").fill("6");
-  await click("入账");
+  await click("更换类型", "入账");
   assert.equal(await warning.count(), 0);
-  await click("支出", "已出闲置");
+  await click("确认切换");
+  await click("更换类型", "支出", "确认切换", "已出闲置");
   await field("refund").fill("356");
-  await click("即时消费");
+  await click("更换类型", "即时消费", "确认切换");
   await field("time").fill("11:23");
-  await click("入账");
+  await click("更换类型", "入账");
   await warning.waitFor();
-  await click("支出");
+  await click("确认切换");
+  await click("更换类型", "支出", "确认切换");
   assert.equal(await field("time").inputValue(), "11:23");
-  await click("耐用品");
+  await click("更换类型", "耐用品", "确认切换");
   assert.equal(await field("refund").inputValue(), "356");
 }
 async function reviewForeign(page, click) {
@@ -92,7 +94,7 @@ async function reviewForeign(page, click) {
   await page.locator(".fxOption").filter({ hasText: "USD" }).click();
   await page.getByText(/1 USD = 7.25 CNY/).waitFor();
   await page.locator("input[name=paid]").fill("10");
-  await click("入账");
+  await click("更换类型", "入账", "确认切换");
   assert.equal(
     await page
       .getByRole("button", { name: "流水币种 USD" })
