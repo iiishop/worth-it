@@ -35,8 +35,8 @@ async function start(width, height) {
   await page.clock.setFixedTime(new Date("2026-04-08T02:00:00Z"));
   await page.goto(url, { timeout: 30000 });
   await reveal(page);
-  await tap("设置");
-  await tap("周期扣费");
+  await tap("财务");
+  await tap("周期账单");
   return { page, button, tap, field };
 }
 async function visual(width, height) {
@@ -164,8 +164,8 @@ async function visual(width, height) {
   await undo.waitFor();
   await page.reload();
   await reveal(page);
-  await tap("设置");
-  await tap("周期扣费");
+  await tap("财务");
+  await tap("周期账单");
   const rent = page.locator(".ticketStub button").filter({ hasText: "房租" });
   await rent.click();
   assert.equal(
@@ -252,7 +252,7 @@ async function periods() {
   await tap("保存工资方案");
   await page.getByText("工资方案已保存").waitFor();
   await tap("返回");
-  await tap("周期扣费");
+  await tap("周期账单");
   await tap("新增");
   await field("计划名称").fill("五月");
   await field("原币金额").fill("310");

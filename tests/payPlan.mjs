@@ -189,7 +189,7 @@ try {
     );
     await page.reload();
     await reveal(page);
-    await tap("设置");
+    await tap("物品", "财务");
     await page.locator(".payLink:visible").click();
     await tap("调整工资", "时间与入账");
     assert.equal(await field("上班时间").inputValue(), "09:30");
@@ -219,7 +219,7 @@ async function concurrentEdits() {
     await reveal(p);
     const click = (name) =>
       p.getByRole("button", { name, exact: true }).last().click();
-    await click("设置");
+    await click("财务");
     await p.locator(".payLink:visible").click();
     return {
       p,
@@ -324,7 +324,7 @@ async function fundReview() {
       await page.getByRole("button", { name, exact: true }).last().click();
   };
   const field = (name) => page.getByLabel(name, { exact: true });
-  await click("设置");
+  await click("财务");
   await page.locator(".payLink:visible").click();
   await click("按税前试算");
   await field("税前月薪").fill("40000");
@@ -366,7 +366,7 @@ async function verifyAuthorization() {
     page.getByRole("button", { name, exact: true }).last().click();
   await page.clock.setFixedTime(new Date("2026-04-16T03:00:00Z"));
   await page.goto(server.resolvedUrls.local[0]);
-  await click("设置");
+  await click("财务");
   await page.locator(".payLink:visible").click();
   await page.getByLabel("税后到手").fill("8100");
   const save = async () => {

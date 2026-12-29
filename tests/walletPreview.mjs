@@ -99,8 +99,8 @@ try {
       const restart = async () => {
         await page.reload();
         await reveal(page);
-        await tap("设置");
-        await tap("账户与卡包");
+        await tap("财务");
+        await tap("卡包与账户");
         await page.locator(".wi-face").first().waitFor();
       };
       await restart();

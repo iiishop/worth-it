@@ -139,8 +139,8 @@ try {
   await button(wallet, "收回卡片").click();
   await wallet.reload();
   await reveal(wallet);
-  await button(wallet, "设置").click();
-  await button(wallet, "账户与卡包").click();
+  await button(wallet, "财务").click();
+  await button(wallet, "卡包与账户").click();
   await wallet.locator(".wi-face").waitFor();
   assert.equal(await wallet.locator(".wi-face").count(), 1);
   assert.match(await wallet.locator(".wi-summary").innerText(), /123\.00/);

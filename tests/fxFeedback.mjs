@@ -48,7 +48,8 @@ try {
     });
     await p.goto(server.resolvedUrls.local[0]);
     await reveal(p);
-    await click("设置");
+    await click("财务");
+    await click("币种与汇率");
     if (large)
       await p.addStyleTag({ content: "html{font-size:200%!important}" });
     const theme = () =>
@@ -114,7 +115,8 @@ try {
     await p.locator(".card").first().waitFor();
     await p.reload();
     await reveal(p);
-    await click("设置");
+    await click("财务");
+    await click("币种与汇率");
     if (large)
       await p.addStyleTag({ content: "html{font-size:200%!important}" });
     for (const [from, to] of [

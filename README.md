@@ -51,7 +51,7 @@
 
 在「物品 → 账本」设置工资，再点「今日回本」。填税后到手，或按税前工资、五险一金与累计预扣试算，查看全年实发曲线。按上海日期与排班估算已赚金额，休息时停表。回到前台按当前时间更新。试算结果仅供参考。
 
-「设置 → 周期扣费」可单独记房租、会员。比如月租 ¥3,000，自己承担一半，覆盖 30 天，每天计入 ¥50。外币按当期汇率折算，缺价先核对。自动记账默认关闭，开启后在打开应用、回前台或跨日时检查到期计划。跳过一期会同时跳过记账与分摊，撤销已记流水只冲正现金，已付服务仍计入日摊。应用不会向商家扣款或取消续费。
+「物品 → 财务 → 周期账单」可单独记房租、会员。比如月租 ¥3,000，自己承担一半，覆盖 30 天，每天计入 ¥50。外币按当期汇率折算，缺价先核对。自动记账默认关闭，开启后在打开应用、回前台或跨日时检查到期计划。跳过一期会同时跳过记账与分摊，撤销已记流水只冲正现金，已付服务仍计入日摊。应用不会向商家扣款或取消续费。
 
 ## 今天的净资产是怎么算的？
 
@@ -170,7 +170,7 @@ Open a wallet card or a durable item's cover to choose from five finishes. Tune 
 
 In the ledger, enter take-home pay or estimate monthly net pay from gross salary, contributions and cumulative withholding. Today’s break-even view follows your shifts in Shanghai time and compares estimated earnings with daily costs. Earnings refresh when you return to the app.
 
-Add rent or subscriptions in Settings. Split a bill, preview service dates and check currency conversions. Automatic posting is opt-in and runs locally at launch, resume and day changes. Skip a renewal to omit its cost or reverse a cash entry while retaining paid coverage. These actions never charge a payment method or cancel a contract.
+Add rent or subscriptions under Finance → Recurring bills. Split a bill, preview service dates and check currency conversions. Automatic posting is opt-in and runs locally at launch, resume and day changes. Skip a renewal to omit its cost or reverse a cash entry while retaining paid coverage. These actions never charge a payment method or cancel a contract.
 
 ### Net worth
 

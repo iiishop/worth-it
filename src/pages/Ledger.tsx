@@ -90,11 +90,9 @@ type Props = {
   flows: CashFlowRecord[];
   today: string;
   filter: Filter;
-  keyword: string;
+  update: (filter: Filter) => void;
   open: (id: string) => void;
   openFlow: (id: string) => void;
-  clear: (scope: boolean) => void;
-  clearScene: () => void;
   quick?: () => void;
 };
 export function Ledger({
@@ -102,21 +100,18 @@ export function Ledger({
   flows,
   today: deviceDay,
   filter,
-  keyword,
+  update,
   open,
   openFlow,
-  clear,
-  clearScene,
   quick,
 }: Props) {
   const today = useContext(Finance)?.today ?? deviceDay;
   const { owners, baseCurrency } = useContext(Display),
     quiet = useQuiet();
   const current = today.slice(0, 7);
-  const [picked, pick] = useState(""),
-    [menu, show] = useState(""),
-    [direction, setDirection] = useState<keyof typeof types | "">(""),
-    [type, choose] = useState("");
+  const [menu, show] = useState("");
+  const { month: picked, direction, type } = filter.ledger ?? {};
+  const keyword = filter.ledgerKeyword ?? "";
   const month = picked || current;
   const months = useMemo(
     () =>
@@ -140,9 +135,11 @@ export function Ledger({
     }
   }, [items, flows, month, today, filter.owner, filter.tag]);
   function select(v: string) {
-    setDirection(v as typeof direction);
-    choose("");
-    clearScene();
+    update({
+      ...filter,
+      scene: "",
+      ledger: { month: picked, direction: (v || undefined) as typeof direction },
+    });
     show("");
   }
   function panel(v: string) {
@@ -150,9 +147,13 @@ export function Ledger({
     show(v);
   }
   function reset() {
-    setDirection("");
-    choose("");
-    clear(!active);
+    update({
+      ...filter,
+      ...(!active && { tag: "", owner: "" }),
+      scene: "",
+      ledgerKeyword: "",
+      ledger: { month: picked },
+    });
     pulse();
   }
   const active = direction || type || keyword || filter.scene;
@@ -254,7 +255,7 @@ export function Ledger({
           ["income", "入账"],
           ["non_living_outflow", "非消费"],
         ]}
-        value={direction}
+        value={direction ?? ""}
         select={select}
       />
       {days?.map((g) => (
@@ -341,7 +342,10 @@ export function Ledger({
               value={month}
               options={months.map((m) => [m, m])}
               select={(m) => {
-                pick(m === current ? "" : m);
+                update({
+                  ...filter,
+                  ledger: { ...filter.ledger, month: m === current ? undefined : m },
+                });
                 show("");
               }}
             />
@@ -349,11 +353,14 @@ export function Ledger({
             <Choice
               style="chips"
               label="明细类型"
-              value={type}
+              value={type ?? ""}
               options={[["", "全部类型"], ...Object.entries(available)]}
               select={(v) => {
-                choose(v);
-                clearScene();
+                update({
+                  ...filter,
+                  scene: "",
+                  ledger: { ...filter.ledger, type: v },
+                });
                 show("");
               }}
             />
