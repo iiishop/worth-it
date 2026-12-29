@@ -744,7 +744,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
             " · " +
             data!.owners.find((o) => o.id === row.ownerId)?.name +
             ((filter.owner && filter.owner !== row.ownerId) ||
-            (kind === "instant" && !matches(row, filter))
+            (kind === "instant" && !matches(row, filter, today))
               ? " · 不在当前筛选中"
               : ""),
           view: row.id,
@@ -778,7 +778,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                 { instant: "账本", consumable: "消耗", durable: "好物" }[
                   row.itemKind
                 ]
-              : matches(row, filter)
+              : matches(row, filter, today)
                 ? "已保存"
                 : "已保存到「" +
                   data?.owners.find((o) => o.id === row.ownerId)?.name +
@@ -859,7 +859,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
           celebrate({ id: saved.id, stamp: saved.updatedAt });
         } else if (saved)
           notify({
-            message: matches(saved, filter)
+            message: matches(saved, filter, today)
               ? "已更新"
               : "状态已更新，不在当前筛选中",
             view: saved.id,
@@ -1123,7 +1123,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                     <button onClick={() => take()}>忽略</button>
                   </div>
                 )}
-                <section hidden={tab !== "物品"}>
+                <section hidden={tab !== "物品"} className={!slice && kind === "durable" ? "goods" : undefined}>
                   {error && !modal && <em role="alert">{error}</em>}
                   {slice ? (
                     <>

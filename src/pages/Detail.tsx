@@ -129,8 +129,9 @@ export function Detail({
   updateUsage,
   usageUndo,
 }: Props) {
+  const hasMaterial = materialEnabled && isDurable(item) && !!item.imageDataUrl;
   const material = useMaterial(
-    materialEnabled && isDurable(item) && !!item.imageDataUrl,
+    hasMaterial,
     item.imageDataUrl,
     undefined,
     item.cardFinish,
@@ -504,7 +505,13 @@ export function Detail({
             <Mark id={item.categoryId} />
             {category} · {statuses[item.status]}
             <Badge {...c} />
-            {material.controls}
+            {/* Image classification starts after measurement and stops on exit.
+                Keep its slot stable in both directions of the home transition. */}
+            {material.controls ?? (source === "home" && hasMaterial && (
+              <button disabled aria-hidden style={{ visibility: "hidden" }}>
+                卡面工艺
+              </button>
+            ))}
           </div>
           <div className="dailyPair">
             {" "}

@@ -1,0 +1,246 @@
+.goods {
+  --goods-bg: #101016;
+  --goods-panel: #242139;
+  --goods-card: #1b1b24;
+  --goods-accent: #b7acff;
+  --goods-track: #494562;
+  --goods-gift: #ff7398;
+  --muted: #c6c4d1;
+  --ink: #fcfbff;
+  color: var(--ink);
+  margin-inline: -5px;
+  background: var(--goods-bg);
+  box-shadow: 0 0 0 100vmax var(--goods-bg);
+  clip-path: inset(-100vmax);
+}
+[data-theme="light"] .goods {
+  --goods-bg: #fcf9fa;
+  --goods-panel: #f0edf8;
+  --goods-card: #fffdfd;
+  --goods-accent: #432ac8;
+  --goods-track: #d0cae5;
+  --goods-gift: #da124c;
+  --muted: #605d64;
+  --ink: #141215;
+}
+.pageHead:has(.textAxis) .textAxis {
+  flex: 1;
+  max-width: 13rem;
+  border: 0;
+}
+.pageHead:has(.textAxis) .row {
+  gap: 0;
+}
+.pageHead .textAxis button {
+  min-width: 0;
+  font-size: clamp(14px, 4vw, 18px);
+  isolation: isolate;
+}
+.pageHead .textAxis [aria-pressed="true"] {
+  font-size: clamp(18px, 5.4vw, 23px);
+  font-weight: 800;
+}
+.pageHead .textAxis .pill {
+  inset: auto 24% 4px;
+  border-radius: 4px;
+  background: var(--goods-accent, var(--accent));
+}
+.goods .pageHead {
+  margin: 0 -4px 4px;
+}
+.goods .pageHead .row button {
+  padding: 0;
+  min-width: 42px;
+}
+.goods .pageHead .row svg {
+  width: 21px;
+  height: 21px;
+  stroke-width: 2.3;
+}
+.goods .overview {
+  padding: 10px 4% 12px;
+  border-radius: 16px;
+  background: var(--goods-panel);
+  gap: 0;
+  color: var(--muted);
+}
+.goods .overview .between {
+  flex-wrap: wrap;
+  gap: 0 6px;
+}
+.goods .overview button {
+  color: inherit;
+  padding: 0;
+  min-height: 26px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  justify-self: start;
+  max-width: 100%;
+  flex-wrap: wrap;
+  gap: 0 4px;
+}
+.goods .overview button:disabled {
+  opacity: 1;
+  background: none;
+}
+.goods .overview .money {
+  font-weight: inherit;
+}
+.goods .overview > .money {
+  color: var(--ink);
+  font-size: 2.125rem;
+  font-weight: 800;
+  line-height: 1.18;
+}
+.goods .overview > .money small {
+  font-size: 0.9375rem;
+}
+.goodsShare {
+  display: flex;
+  align-items: center;
+  margin-top: 3px;
+  gap: 6px;
+  font-size: 0.75rem;
+  line-height: 1.3;
+}
+.goodsShare span,
+.goodsShare i {
+  height: 7px;
+  border-radius: 7px;
+  display: block;
+  background: var(--goods-track);
+}
+.goodsShare span {
+  flex: 1;
+  margin-right: 8px;
+}
+.goodsShare i {
+  background: var(--goods-accent);
+}
+.goodsShare b {
+  color: var(--goods-accent);
+  border-right: 1px solid var(--goods-track);
+  padding-right: 6px;
+}
+.goodsTools {
+  margin: 0 5px 11px;
+  border-bottom: 1px solid var(--hairline);
+}
+.goodsTools button,
+.goodsTools label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 650;
+  font-size: 0.9375rem;
+  color: inherit;
+  padding: 0;
+  min-height: 40px;
+}
+.goodsTools button {
+  min-width: 0;
+}
+.goodsTools button span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.goodsTools label {
+  flex: none;
+}
+.goodsTools select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  opacity: 0;
+}
+.goodsTools label:focus-within {
+  outline: 2px solid var(--goods-accent);
+}
+.goods .gridlist {
+  gap: 10px;
+}
+.goods .cardFace {
+  background: var(--goods-card);
+  border-radius: 12px;
+  box-shadow:
+    0 1px 3px #24182c19,
+    inset 0 0 0 1px #86809512;
+}
+.goods .cardGift {
+  color: var(--goods-gift);
+  grid-area: 2/2;
+  justify-self: end;
+  align-self: center;
+}
+.goods [data-single] .cardGift {
+  grid-area: 1/1;
+  align-self: start;
+  z-index: 1;
+}
+.goods .gridlist:not([data-single]) .card {
+  height: 100%;
+  border-radius: 12px;
+}
+.goods .gridlist:not([data-single]) .cardFace {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  /* Keep row offsets stable until the zoom observer switches to one column. */
+  grid-template-rows: auto 22px 22px auto;
+  padding: 0 10px 6px;
+  align-content: start;
+}
+.goods .gridlist:not([data-single]) .cardPhoto {
+  grid-area: 1/1/2/-1;
+  width: calc(100% + 20px);
+  max-width: none;
+  margin: 0 -10px 4px;
+  aspect-ratio: 1.7;
+}
+.goods .cardPhoto .cover {
+  border-radius: 12px;
+}
+.goods .cardPhoto img {
+  object-fit: cover;
+  border: none;
+}
+.goods .gridlist:not([data-single]) .title {
+  grid-area: 2/1/3/-1;
+  margin: 0;
+  font-weight: 750;
+}
+.goods .cardGift + .title {
+  padding-right: 19px;
+}
+.goods .gridlist:not([data-single]) .metricLine {
+  grid-area: 3/1;
+  margin: 0;
+  align-self: center;
+}
+.goods .gridlist .cardMetric {
+  font-size: 0.9375rem;
+  line-height: 1.375rem;
+  font-weight: 750;
+}
+.goods .cardMetric small {
+  margin-left: 1px;
+  font-size: 0.75rem;
+}
+.goods .gridlist:not([data-single]) .cardSub {
+  grid-area: 3/2;
+  align-self: center;
+  justify-self: stretch;
+  margin-left: 7px;
+  padding-left: 5px;
+  border-left: 1px solid var(--hairline);
+  font-size: 0.6875rem;
+}
+.goods .gridlist:not([data-single]) .cardSub span {
+  margin-left: auto;
+}
+.goods .gridlist:not([data-single]) .cardExchange {
+  grid-row: 4;
+}
