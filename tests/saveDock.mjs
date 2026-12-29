@@ -81,7 +81,7 @@ export async function saveDock(browser, url, target, times, reducedMotion) {
           process.env.SCREENSHOTS +
           "/" +
           target +
-          times.length +
+          times.join("-") +
           reducedMotion +
           ".png",
       });

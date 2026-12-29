@@ -1,12 +1,51 @@
 import { onBackground } from "./onBackground";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
+const transitionGuardMs = 520;
+
+// Once the dock opens the menu, its button can be replaced under the
+// fingertip by a different action. Ignore only repeats at that spot.
+function guardMenuRepeat() {
+  let footprint: DOMRect | undefined;
+  let timer: number | undefined;
+  function stop() {
+    window.clearTimeout(timer);
+    window.removeEventListener("click", click, true);
+  }
+  function click(event: MouseEvent) {
+    const target = event.target;
+    if (!event.detail || !(target instanceof Element)) return stop();
+    const { clientX: x, clientY: y } = event;
+    if (!footprint) {
+      const add = target.closest(".dock .add");
+      if (!add) return stop();
+      footprint = add.getBoundingClientRect();
+      timer = window.setTimeout(stop, transitionGuardMs);
+      return;
+    }
+    if (
+      // Before the sheet settles even the backdrop or Cancel can be here.
+      !target.closest(".layer")?.querySelector(".createMenu") ||
+      x < footprint.left ||
+      x > footprint.right ||
+      y < footprint.top ||
+      y > footprint.bottom
+    )
+      return stop();
+    event.preventDefault();
+    event.stopPropagation();
+  }
+  window.addEventListener("click", click, true);
+  return stop;
+}
+
 // A successful write can outlive the gesture that submitted it. Invalidate
 // only its hit shield, leaving the transaction and receipt intact.
 export function useSaveGuard(paused: boolean) {
-  const [{ session, rect }, set] = useState<{
+  const [{ session, rect, released }, set] = useState<{
     session: number;
     rect?: DOMRect;
+    released?: boolean;
   }>({ session: 0 });
   useLayoutEffect(() => {
     const invalidate = () =>
@@ -14,6 +53,9 @@ export function useSaveGuard(paused: boolean) {
     if (paused) invalidate();
     else return onBackground(invalidate);
   }, [paused]);
+  useLayoutEffect(() => {
+    if (released && !paused) return guardMenuRepeat();
+  }, [released, paused, session]);
   function protect(rect: DOMRect) {
     if (!paused)
       set((current) =>
@@ -22,7 +64,9 @@ export function useSaveGuard(paused: boolean) {
   }
   const clear = useCallback(() => {
     set((current) =>
-      current.rect === rect ? { session: current.session } : current,
+      current.rect === rect
+        ? { session: current.session, released: true }
+        : current,
     );
   }, [rect]);
   return { guard: paused ? undefined : rect, protect, clear };
@@ -43,9 +87,9 @@ export function SaveGuard({
     // Expire once per save. Captured pointers still finish here even when
     // the shield stops participating in hit testing for new gestures.
     let expired = false;
-    const deadline = performance.now() + 520;
+    const deadline = performance.now() + transitionGuardMs;
     let repeated = false;
-    let timer = window.setTimeout(expire, 520);
+    let timer = window.setTimeout(expire, transitionGuardMs);
     function expire() {
       expired = true;
       guard.style.pointerEvents = "none";
