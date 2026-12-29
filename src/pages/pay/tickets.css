@@ -99,7 +99,8 @@
 .chargeTicket {
   position: relative;
   isolation: isolate;
-  overflow: hidden;
+  /* Clip the moving glint without making the ticket a horizontal scrollport. */
+  overflow: clip;
   margin-top: 16px;
   box-shadow:
     inset 0 1px var(--rim),

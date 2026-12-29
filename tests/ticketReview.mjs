@@ -349,6 +349,11 @@ async function keepPlan() {
   });
   await button("撤销入账").waitFor();
   await check(5600, 1);
+  assert.equal(
+    await ticket.evaluate((card) => card.scrollLeft),
+    0,
+    "恢复后票面横移",
+  );
   await shot("paid");
   await reopen();
   await check(5600, 1);
