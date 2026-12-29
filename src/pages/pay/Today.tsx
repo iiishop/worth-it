@@ -3,9 +3,9 @@ import { createContext, useContext, useState, useMemo } from "react";
 import { ChevronRight, ArrowLeft, Ticket, Sunrise } from "lucide-react";
 import { LiveEarningsHero } from "../../components/LiveEarningsHero";
 import { Layer } from "../../components/Layer";
-import { Money } from "../../components/Parts";
-import { withFixedCosts, poolDaily } from "../../data/posting";
-import { computeDailyLivingCost } from "../../domain/cost";
+
+import { StartupLedger, type StartupRoutes } from "../StartupLedger";
+import { type StartupResult, startupState } from "../startup";
 import { periodFor } from "../../domain/cnCalendar";
 import { plusDays, daysBetween } from "../../domain/civil";
 import { projectMonth } from "../../domain/payroll";
@@ -19,6 +19,8 @@ import "./tickets.css";
 
 export const Finance = createContext<{
   data: Snapshot;
+  routes: StartupRoutes;
+  startup: (owner: string) => StartupResult;
   today: string;
   open: (id?: string) => void;
   earnings: () => void;
@@ -46,7 +48,7 @@ export function TodayLink({ stats = false }: { stats?: boolean }) {
     <button className="payLine financeLink" onClick={ctx.earnings}>
       <Sunrise size={20} />
       {stats ? "用今天的成本算回本" : "今日回本"}
-      <small>{stats ? "本月全部记录" : "查看"} ›</small>
+      <small>{stats ? "本人今日估算" : "查看"} ›</small>
     </button>
   );
 }
@@ -113,22 +115,14 @@ export function currentPay(
   if (!event) throw Error();
   return { cutoff, calendar, shifts, payDay, move, net: event.net };
 }
-function calculate(data: Snapshot, today: string) {
-  const daily = computeDailyLivingCost(
-    data.items,
-    Number(today.slice(-2)),
-    today,
-  );
-  const poolCost = poolDaily(data.pools, today);
-  const total = withFixedCosts(
-    daily.totalDailyLivingCents + poolCost,
-    data.postings,
-    data.flows,
-    today,
-    "",
-    "",
-    data.charges,
-  );
+export function salaryEstimate(
+  data: Snapshot,
+  startup: (owner: string) => StartupResult,
+) {
+  const summary = startup("self");
+  const today = summary.query.asOfDate;
+  const { known, gaps } = startupState(summary);
+  const total = known ? summary.displayMinor : null;
   const base = data.settings.baseCurrency;
   const fx = data.cache.find(
     (r) => r.baseCurrency === base && r.currency === "CNY" && r.date <= today,
@@ -147,7 +141,13 @@ function calculate(data: Snapshot, today: string) {
         )
       : null;
   }
-  return { daily, total, cost, fx, poolCost };
+  return {
+    summary,
+    total,
+    cost: cost === null ? null : Math.max(0, cost),
+    fx,
+    partial: gaps.length > 0,
+  };
 }
 export function Today({
   close,
@@ -156,19 +156,19 @@ export function Today({
   close: () => void;
   active: boolean;
 }) {
-  const { data, today } = useContext(Finance)!;
+  const { data, today, routes, startup } = useContext(Finance)!;
   const { openConfig } = usePayroll();
   const [detail, show] = useState(false);
   const result = useMemo(() => {
     try {
-      return { schedule: currentPay(data, today), ...calculate(data, today) };
+      return {
+        schedule: currentPay(data, today),
+        ...salaryEstimate(data, startup),
+      };
     } catch {
       return null;
     }
-  }, [data, today]);
-  const daily = result?.daily;
-  const poolCost = result?.poolCost ?? 0;
-  const total = result?.total;
+  }, [data, today, startup]);
   return (
     <Layer detail slide label="今日回本" close={close}>
       <div className="payPage">
@@ -202,6 +202,16 @@ export function Today({
               : "缺人民币汇率，暂不比较"}
           </small>
         )}
+        {result?.partial && (
+          <small>
+            {result.total === null
+              ? "暂无估算依据"
+              : "按可估部分计算，待核项见本人估算"}
+          </small>
+        )}
+        {result && result.summary.rawMinor < 0 && (
+          <small>净抵减，不计作今日收入</small>
+        )}
         <button
           className="payLine financeLink"
           onClick={() => {
@@ -209,41 +219,21 @@ export function Today({
             show(true);
           }}
         >
-          开机成本 · 本月全部记录
+          开机成本 · 本人今日估算
           <ChevronRight />
         </button>
         <PayLink />
         <ChargeLink />
-        {detail && daily && (
+        {detail && result && (
           <Layer label="开机成本" close={() => show(false)}>
-            <div className="stack">
-              <h2>开机成本</h2>
-              <small>
-                本月截至 {today} · 全部归属 · 有效 {daily.effectiveDays} 天
-              </small>
-              {(
-                [
-                  ["在役好物", daily.durableDailyCents],
-                  ["消耗品", daily.consumableDailyCents],
-                  ["餐饮与日常", daily.instantDailyCents],
-                  ...(poolCost ? [["储值额度池", poolCost] as const] : []),
-                  [
-                    "固定扣费 · 今天",
-                    total == null
-                      ? null
-                      : total - daily.totalDailyLivingCents - poolCost,
-                  ],
-                ] as const
-              ).map(([name, value]) => (
-                <div key={name} className="payLine">
-                  {name}
-                  {value === null ? "待核" : <Money value={value} daily />}
-                </div>
-              ))}
-              <button className="soft" onClick={() => show(false)}>
-                返回
-              </button>
-            </div>
+            <StartupLedger
+              data={data}
+              routes={routes}
+              summary={result.summary}
+            />
+            <button className="soft" onClick={() => show(false)}>
+              返回
+            </button>
           </Layer>
         )}
       </div>

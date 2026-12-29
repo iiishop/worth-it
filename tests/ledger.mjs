@@ -107,9 +107,10 @@ try {
     await shot("timeline");
     await click("统计");
     await click("总账视角");
-    await click("餐饮与日常");
+    await page.locator(".startup-row").filter({hasText:"日常消费"}).click();
     await page.locator(".living").getByText("午餐").first().waitFor();
     await shot("living");
+    await click("返回总账");
     if (!process.env.FOCUS) {
       await click("物品");
       await click("消耗");

@@ -111,7 +111,7 @@ export async function recurringRecovery(browser, url) {
   const days = new Date(
     Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)), 0),
   ).getUTCDate();
-  const expected = (Math.ceil(217000 / days) / 100).toFixed(2);
+  const expected = (Math.round(217000 / days) / 100).toFixed(2);
   await amount.getByText(expected, { exact: false }).first().waitFor();
   assert.ok((await amount.innerText()).includes(expected));
   // Simulate a rule accepted by a previous release. The library and the

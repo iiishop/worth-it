@@ -67,28 +67,27 @@ async function check(zone, stamp, date, time, width, price, light) {
   await tap("统计");
   await tap("总账视角");
   const living = page.locator(".living");
-  const bar = living.locator(".livingBar");
-  async function segment(fraction) {
-    if (fraction !== 1)
-      await page.waitForFunction(() => {
-        const bar = document.querySelector(".livingBar");
-        const meal = bar.querySelector("i").getBoundingClientRect();
-        const fixed = bar.querySelector("span").getBoundingClientRect();
-        return meal.height === 18 && Math.abs(meal.right - fixed.left) < 1;
-      });
-    const fixed = bar.locator(":scope > span");
-    await fixed.scrollIntoViewIfNeeded();
-    const part = await fixed.boundingBox(),
-      box = await bar.boundingBox();
-    assert.equal(part.height, 18);
-    assert.ok(Math.abs(part.width - box.width * fraction) < 1);
-    assert.ok(Math.abs(part.x + part.width - box.x - box.width) < 1);
+  // Incomplete summaries have source rows instead of a percentage bar.
+  async function service(total) {
+    const card = living.locator(".startup-card");
+    assert.equal(await card.locator(".startup-chart").count(), 0);
+    assert.equal(
+      await card.locator(".startup-total .sr-only").textContent(),
+      total,
+    );
+    const fixed = card.locator(".startup-row").filter({ hasText: "固定开支" });
+    assert.equal(
+      await fixed.locator(".startup-value").textContent(),
+      total === "¥10.29" ? "+¥10.29" : "+¥10.00",
+    );
+    await fixed.click();
     assert.match(
-      await living.locator(".sunrise").innerText(),
+      await card.locator(".startup-sources").innerText(),
       /按服务天数分摊/,
     );
+    await tap("返回总账");
   }
-  await segment(1);
+  await service(price === "600" ? "¥10.00" : "¥10.29");
   await shot("fixed");
   if (width === 320) {
     await page.evaluate(
@@ -175,7 +174,7 @@ async function check(zone, stamp, date, time, width, price, light) {
   await tap("统计");
   await tap("总账视角");
   await checkCash(page, "¥318.00");
-  await segment(10 / 28);
+  await service("¥28.00");
   await shot("mixed");
   await tap("物品");
   await tap("极速记一笔");

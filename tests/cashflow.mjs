@@ -59,7 +59,7 @@ try {
       );
       await click("统计", "总账视角");
       await page.locator(".sunrise .display").waitFor();
-      assert.deepEqual(await amounts(".sunrise .display"), ["¥20.00"]);
+      assert.deepEqual(await amounts(".sunrise .display"), ["¥0.04"]);
       await click("物品", "账本");
     }
     async function balance(net, amount = "¥1,000.00") {
