@@ -545,6 +545,7 @@ function nightShift(
   day: string,
   time: string,
   calendar: EarningsSchedule["calendar"] = {},
+  dailyCost = 10000,
 ) {
   const plan: EarningsSchedule = {
     net: 880000,
@@ -554,7 +555,7 @@ function nightShift(
   const summary = startupSummary(
     { asOfDate: day, ownerScope: { ownerId: "self" }, baseCurrency: "CNY" },
     {
-      items: [2, 3, 4, 5].map((n) => item(n, 10000)),
+      items: [2, 3, 4, 5].map((n) => item(n, dailyCost)),
       flows: [],
       postings: [],
       charges: [],
@@ -626,4 +627,59 @@ it("does not treat overnight paid leave as work", () => {
   flushSync(() => vi.advanceTimersByTime(1000));
   expect(bars()).toEqual([]);
   expect(pulse).not.toHaveBeenCalled();
+});
+
+it("retains the morning work result when the evening shift is paid leave", () => {
+  const day = "2026-04-10";
+  const calendar = { overrides: { [day]: "paidLeave" } } as const;
+  const frame = nightShift(day, "03:00:00", calendar);
+  expect(frame.live.today).toBe(15000);
+  expect(frame.label).toBe("工作中");
+  expect(host.textContent).toContain("预估余量 ¥50.00 · 已覆盖于 02:00");
+  expect(bars()).toEqual([100]);
+  expect(host.querySelector("[aria-expanded]")).toBeNull();
+  vi.setSystemTime(Date.parse(day + "T21:59:59+08:00"));
+  flushSync(() => vi.advanceTimersByTime(1000));
+  expect(host.querySelector(".earnings-meta")?.textContent).toContain(
+    "带薪休假",
+  );
+  expect(host.querySelector(".earnings")?.getAttribute("data-working")).toBe(
+    "false",
+  );
+  expect(bars()).toEqual([100]);
+});
+it("does not celebrate a paid crossing before the real evening shift", () => {
+  const day = "2026-04-10";
+  const calendar = { overrides: { "2026-04-09": "paidLeave" } } as const;
+  const frame = nightShift(day, "01:59:59", calendar);
+  expect(frame.label).toBe("带薪休假");
+  expect(frame.working).toBe(false);
+  flushSync(() => vi.advanceTimersByTime(1000));
+  expect(pulse).not.toHaveBeenCalled();
+  expect(host.querySelector("[role=status]")?.textContent).toBe("");
+  expect(host.textContent).not.toMatch(/工作中|已覆盖于/);
+  expect(host.textContent).toContain("02:00（含带薪休假计薪）");
+  vi.setSystemTime(Date.parse(day + "T21:59:59+08:00"));
+  flushSync(() => vi.advanceTimersByTime(1000));
+  expect(host.querySelector(".earnings-meta")?.textContent).toContain("工作中");
+  expect(host.querySelector(".earnings")?.getAttribute("data-working")).toBe(
+    "true",
+  );
+  expect(bars()).toHaveLength(2);
+  expect(pulse).not.toHaveBeenCalled();
+});
+it("attributes a crossing at exactly 06:00 to the segment ending then", () => {
+  const day = "2026-04-10";
+  for (const leave of ["2026-04-09", day]) {
+    const frame = nightShift(
+      day,
+      "05:59:59",
+      { overrides: { [leave]: "paidLeave" } },
+      30000,
+    );
+    expect(frame.breakEvenTime).toBe("06:00");
+    flushSync(() => vi.advanceTimersByTime(1000));
+    expect(pulse).toHaveBeenCalledTimes(leave === day ? 1 : 0);
+    flushSync(() => root.render(null));
+  }
 });

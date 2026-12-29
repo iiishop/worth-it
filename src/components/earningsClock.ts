@@ -7,7 +7,6 @@ import {
   resolveDay,
   type Calendar,
 } from "../domain/cnCalendar";
-import { plusDays } from "../domain/civil";
 import { bundled } from "../domain/holidayData";
 
 export type EarningsSchedule = Parameters<typeof computeLiveEarnings>[0] & {
@@ -31,17 +30,15 @@ export function earningsAt(
   const live = computeLiveEarnings(schedule, calendar, now);
   const { date, parts, midnight } = live;
   const day = resolveDay(date, calendar);
-  // On an unscheduled date the engine can still return the end of
-  // yesterday's shift. Paid leave also creates paid segments, not work.
-  const hasWork =
-    parts.length > 0 &&
-    (day.work ||
-      (!day.paidLeave && resolveDay(plusDays(date, -1), calendar).work));
+  const hasWork = live.workParts.length > 0;
   const year = Number(date.slice(0, 4));
   const makeup = (calendar.years?.[year] ?? bundled[year])?.work.includes(date);
   const seconds = Math.floor((now - midnight) / 1000);
-  const working = parts.some(([s, e]) => s <= seconds && seconds < e);
-  const next = parts.find(([s]) => s > seconds);
+  const active = ([s, e]: [number, number]) => s <= seconds && seconds < e;
+  const working = live.workParts.some(active);
+  const onLeave =
+    !working && (parts.some(active) || (!hasWork && live.paidLeave));
+  const next = live.workParts.find(([s]) => s > seconds);
   const total = parts.reduce((sum, [s, e]) => sum + e - s, 0);
   const elapsed = parts.reduce(
     (sum, [s, e]) => sum + Math.max(0, Math.min(seconds, e) - s),
@@ -55,7 +52,7 @@ export function earningsAt(
       ? "工作中"
       : !next
         ? "已下班"
-        : !elapsed
+        : !live.workParts.some(([s]) => s < seconds)
           ? clock(next[0]) + " 上班"
           : (seconds >= 39600 && seconds < 54000 ? "午休中" : "休息中") +
             " · " +
@@ -71,12 +68,11 @@ export function earningsAt(
     working,
     seconds,
     hasWork,
-    label:
-      live.paidLeave || (parts.length > 0 && !hasWork)
-        ? "带薪休假"
-        : makeup && day.work
-          ? "调休补班 · " + status
-          : status,
+    label: onLeave
+      ? "带薪休假"
+      : makeup && day.work
+        ? "调休补班 · " + status
+        : status,
     hours: total ? elapsed / total : null,
     result,
     breakEvenTime:
@@ -85,6 +81,15 @@ export function earningsAt(
 }
 
 export type EarningsFrame = ReturnType<typeof earningsAt>;
+
+// The final earned second belongs to the interval ending at the crossing,
+// even if the clock has already switched to the next status.
+export function earnedAtWork(live: EarningsFrame["live"], at: number) {
+  const seconds = (at - live.midnight) / 1000;
+  return live.workParts.some(
+    ([start, end]) => start < seconds && seconds <= end,
+  );
+}
 
 // One foreground observation stream. Reopening, editing a target or resuming
 // starts with a baseline, never with a comparison against the last screen.
@@ -151,8 +156,8 @@ export function useEarningsClock(
     continuous &&
     live.known &&
     (!costDate || costDate === live.date) &&
-    frame.hasWork &&
     result.at !== null &&
+    earnedAtWork(live, result.at) &&
     previous < result.at &&
     now >= result.at;
   const [flash, setFlash] = useState(false);

@@ -120,10 +120,13 @@ interface Config {
   cutoff?: number;
   shifts: Shift[];
 }
+// Keep the originating shift's attendance when splitting at midnight.
+// Both kinds accrue salary, but only worked intervals can trigger feedback.
+type PaidSegment = [start: number, end: number, worked: boolean];
 function segments(date: string, c: Calendar, shifts: Shift[]) {
   const current = resolveDay(date, c),
     previous = resolveDay(plusDays(date, -1), c);
-  const result: Shift[] = [];
+  const result: PaidSegment[] = [];
   for (const [start, end] of shifts) {
     if (
       !Number.isInteger(start) ||
@@ -136,16 +139,16 @@ function segments(date: string, c: Calendar, shifts: Shift[]) {
     )
       throw RangeError("无效班段");
     if (current.work || current.paidLeave)
-      result.push([start, end < start ? 86400 : end]);
+      result.push([start, end < start ? 86400 : end, current.work]);
     if (end < start && end && (previous.work || previous.paidLeave))
-      result.push([0, end]);
+      result.push([0, end, previous.work]);
   }
   result.sort((a, b) => a[0] - b[0]);
   if (result.some(([s], i) => i && s < result[i - 1][1]))
     throw RangeError("班段重叠");
   return result;
 }
-function duration(parts: Shift[], until = 86400) {
+function duration(parts: PaidSegment[], until = 86400) {
   return parts.reduce(
     (t, [s, e]) => t + Math.max(0, Math.min(until, e) - s),
     0,
@@ -173,7 +176,10 @@ export function computeLiveEarnings(config: Config, c: Calendar, now: number) {
   return {
     date,
     midnight,
-    parts,
+    parts: parts.map(([s, e]): Shift => [s, e]),
+    workParts: parts
+      .filter(([, , worked]) => worked)
+      .map(([s, e]): Shift => [s, e]),
     net: config.net,
     total,
     known,

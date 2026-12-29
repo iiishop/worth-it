@@ -11,6 +11,7 @@ import { roundMinor } from "../domain/startupCost";
 import { startupState, type StartupResult as Summary } from "../pages/startup";
 import {
   clock,
+  earnedAtWork,
   type EarningsFrame,
   type EarningsSchedule,
 } from "./earningsClock";
@@ -127,6 +128,13 @@ function Target({
   if (result.progress === null) return null;
   const time =
     result.at === null ? null : clock((result.at - live.midnight) / 1000);
+  let timing = "今天工时不够";
+  if (time && result.at !== null) {
+    if (!earnedAtWork(live, result.at))
+      timing = (result.shortfall ? "预计 " : "") + time + "（含带薪休假计薪）";
+    else if (result.shortfall) timing = "预计 " + time;
+    else timing = (partial ? "估算部分达标时间 " : "已覆盖于 ") + time;
+  }
   return (
     <>
       <strong>
@@ -141,14 +149,7 @@ function Target({
         {result.shortfall
           ? "还差 " + money(result.shortfall)
           : "预估余量 " + money(result.surplus)}{" "}
-        ·{" "}
-        {time
-          ? (result.shortfall
-              ? "预计 "
-              : partial
-                ? "估算部分达标时间 "
-                : "已覆盖于 ") + time
-          : "今天工时不够"}
+        · {timing}
       </span>
     </>
   );

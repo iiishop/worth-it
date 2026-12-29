@@ -235,7 +235,7 @@ function Configured({
   const quiet = useQuiet();
   const partial = flash && targets && estimateNotes(targets.summary);
   const animate = continuous && !quiet;
-  const roll = animate && working && frame.hasWork;
+  const roll = animate && working;
   const progress = (
     <BreakEvenProgress
       key={live.date}
@@ -250,7 +250,7 @@ function Configured({
       ref={ref}
       className="earnings"
       data-live={animate}
-      data-working={working && frame.hasWork}
+      data-working={working}
     >
       <div className="earnings-pair">
         <span>今日此时已赚</span>
