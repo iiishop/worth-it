@@ -1,4 +1,10 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import {
+  type Ref,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { ArrowUpDown, Check } from "lucide-react";
 import { motion } from "motion/react";
 import { library } from "../data/library";
@@ -107,23 +113,32 @@ function preview(
 // Mount only while amounts are visible. A new pair starts a fresh editing session.
 export function TransferSheet(props: Props) {
   const [reverse, setReverse] = useState(false);
+  // A new pair resets the editor, while the sheet keeps its position and back registration.
+  const editorClose = useRef<() => void>(null);
   return (
-    <Editor
-      reverse={reverse}
-      setReverse={setReverse}
-      key={JSON.stringify([
-        props.from.id,
-        props.from.currency,
-        props.to.id,
-        props.to.currency,
-      ])}
-      {...props}
-    />
+    <Layer close={() => editorClose.current?.()} label="账户互转">
+      <Editor
+        ref={editorClose}
+        reverse={reverse}
+        setReverse={setReverse}
+        key={JSON.stringify([
+          props.from.id,
+          props.from.currency,
+          props.to.id,
+          props.to.currency,
+        ])}
+        {...props}
+      />
+    </Layer>
   );
 }
 
 function Editor(
-  props: Props & { reverse: boolean; setReverse: (value: boolean) => void },
+  props: Props & {
+    ref: Ref<() => void>;
+    reverse: boolean;
+    setReverse: (value: boolean) => void;
+  },
 ) {
   const movement = useMovement(props.close);
   const submission = useRef<{ key: string; id: string } | undefined>(undefined);
@@ -245,6 +260,7 @@ function Editor(
     else if (dirty) navigate("discard");
     else props.close();
   }
+  useImperativeHandle(props.ref, () => close);
   function swap() {
     pulse();
     setReverse(!reverse);
@@ -320,7 +336,7 @@ function Editor(
   const out = (n: number) => display(n, from.currency) + " " + from.currency;
   const incoming = (n: number) => display(n, to.currency) + " " + to.currency;
   return (
-    <Layer close={close} label="账户互转">
+    <>
       <div className="handle" />
       {movement.summary ?? (
         <div ref={body} className="body transfer" inert={movement.busy}>
@@ -517,6 +533,6 @@ function Editor(
           )}
         </div>
       )}
-    </Layer>
+    </>
   );
 }

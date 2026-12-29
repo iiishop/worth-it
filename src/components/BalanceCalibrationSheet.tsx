@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { type Ref, useImperativeHandle, useRef, useState } from "react";
 import { AccountPicker, type Slot } from "./AccountPicker";
 import { Layer } from "./Layer";
 import { library } from "../data/library";
@@ -102,11 +102,22 @@ export function useMovement(close: () => void) {
 
 type Props = { slot: Slot; select?: (id: string) => void; close: () => void };
 export function BalanceCalibrationSheet(props: Props) {
-  return <Calibration key={props.slot.id} {...props} />;
+  const editorClose = useRef<() => void>(null);
+  return (
+    <Layer label="校准余额" close={() => editorClose.current?.()}>
+      <Calibration ref={editorClose} key={props.slot.id} {...props} />
+    </Layer>
+  );
 }
-function Calibration({ slot, select, close }: Props) {
+function Calibration({
+  slot,
+  select,
+  close,
+  ref,
+}: Props & { ref: Ref<() => void> }) {
   const { currency, balanceCents: current } = slot;
   const movement = useMovement(close);
+  useImperativeHandle(ref, () => movement.done);
   const [expected, review] = useState(current);
   const [value, edit] = useState("");
   const [note, write] = useState("");
@@ -154,7 +165,7 @@ function Calibration({ slot, select, close }: Props) {
     });
   }
   return (
-    <Layer label="校准余额" close={movement.done}>
+    <>
       <div className="handle" />
       {movement.summary ?? (
         <fieldset disabled={movement.busy} className="body transfer">
@@ -222,6 +233,6 @@ function Calibration({ slot, select, close }: Props) {
           </button>
         </fieldset>
       )}
-    </Layer>
+    </>
   );
 }
