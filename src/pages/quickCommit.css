@@ -1,0 +1,88 @@
+.quick .pad > button:last-of-type {
+  grid-column: span 2;
+  font-size: 1rem;
+}
+
+.quickCommit {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 54% 46%;
+  border-radius: 18px;
+  background: var(--selected);
+  min-height: 66px;
+}
+
+.quick .quickCommit .primary {
+  grid-column: auto;
+  flex-direction: column;
+  gap: 2px;
+  border-radius: 0 18px 18px 0;
+  overflow-wrap: anywhere;
+}
+
+.quickCommit small {
+  display: block;
+  font-size: 0.8125rem;
+  color: inherit;
+  max-width: 100%;
+}
+
+.quickPayment {
+  display: grid;
+  color: var(--accent);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.quickPayment .accountChip,
+.quickCard {
+  grid-area: 1 / 1;
+  align-self: stretch;
+  justify-self: stretch;
+  min-width: 0;
+}
+
+.quickPayment .accountChip {
+  justify-content: flex-end;
+  background: transparent;
+  border-radius: 18px 0 0 18px;
+  padding-right: 10px;
+}
+
+/* Keep the picker's full accessible name and focus target under the compact face. */
+.quickPayment .accountChip > span {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+
+.quickCard {
+  pointer-events: none;
+  padding: 8px 30px 8px 11px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.quickCard > span {
+  min-width: 0;
+}
+
+.quickCard :is(b, small) {
+  display: flex;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.quickCard small {
+  margin-top: 2px;
+  font-weight: 500;
+  font-size: 0.75rem;
+}
+
+.quickCard :is(b, small) span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

@@ -1,5 +1,9 @@
 import { onBackground } from "../components/onBackground";
-import { AccountPicker, usePayment } from "../components/AccountPicker";
+import {
+  AccountPicker,
+  usePayment,
+  useSlots,
+} from "../components/AccountPicker";
 import { Rate, Unit, useQuote } from "../components/Exchange";
 import { converted } from "./workflow";
 import { FlowChoice } from "./FlowChoice";
@@ -20,7 +24,8 @@ import {
 } from "react";
 import { motion, useIsPresent } from "motion/react";
 import { cardExpandSpring, useQuiet } from "../theme/motion";
-import { Delete, Plus } from "lucide-react";
+import "./quickCommit.css";
+import { CreditCard, Delete, Plus } from "lucide-react";
 import { Choice, Money, Display } from "../components/Parts";
 import { useWorkspacePaused } from "../components/PrivateSurface";
 import { Layer, useBack } from "../components/Layer";
@@ -278,6 +283,11 @@ export function Quick({
   const side = direction === "income" ? "收款账户" : "付款账户";
   const keyForSlot = side + currency;
   const potBalanceId = usePayment(currency, d.paymentChoices[keyForSlot]);
+  const slots = useSlots();
+  const payment = slots.find(
+    (s) => s.id === potBalanceId && s.currency === currency,
+  );
+  const unavailable = !!potBalanceId && !payment;
   const amount = calculate(d.expression, currency);
   const reference = useQuote(currency, baseCurrency, d.date);
   const rate =
@@ -290,25 +300,27 @@ export function Quick({
       : flowNames[d.selection[direction]]) +
     " · 上海 " +
     d.date;
-  const problem = old
-    ? "请选择入账日期"
-    : currency === "JPY" && d.expression.includes(".")
-      ? "日元不使用小数 · 请改金额或换回原币"
-      : amount === undefined
-        ? d.expression && !/[.+-]$/.test(d.expression)
-          ? "金额超出范围"
-          : "请补全金额"
-        : amount < 0
-          ? "合计不能为负数"
-          : converted(amount, currency, baseCurrency, rate) === undefined
-            ? "请检查汇率与折算金额"
-            : !living && amount === 0
-              ? "金额必须大于零"
-              : living && !d.scene
-                ? "请选择场景"
-                : !owners.some((o) => o.id === d.ownerId)
-                  ? "请重新选择归属"
-                  : "";
+  const problem = unavailable
+    ? "账户不可用，请重选"
+    : old
+      ? "请选择入账日期"
+      : currency === "JPY" && d.expression.includes(".")
+        ? "日元不使用小数 · 请改金额或换回原币"
+        : amount === undefined
+          ? d.expression && !/[.+-]$/.test(d.expression)
+            ? "金额超出范围"
+            : "请补全金额"
+          : amount < 0
+            ? "合计不能为负数"
+            : converted(amount, currency, baseCurrency, rate) === undefined
+              ? "请检查汇率与折算金额"
+              : !living && amount === 0
+                ? "金额必须大于零"
+                : living && !d.scene
+                  ? "请选择场景"
+                  : !owners.some((o) => o.id === d.ownerId)
+                    ? "请重新选择归属"
+                    : "";
   const present = useIsPresent();
   const paused = useWorkspacePaused() || !present || busy;
   function key(k: string) {
@@ -511,20 +523,6 @@ export function Quick({
             manual={d.manualRate}
             apply={(manualRate) => set({ ...d, manualRate })}
           />
-          <AccountPicker
-            currency={currency}
-            label={side}
-            value={potBalanceId}
-            select={(id) =>
-              set({
-                ...d,
-                paymentChoices: {
-                  ...d.paymentChoices,
-                  [keyForSlot]: id ?? null,
-                },
-              })
-            }
-          />
           <div className="quickOwner">
             <OwnerChoice
               value={d.ownerId}
@@ -570,16 +568,13 @@ export function Quick({
               "-",
               ".",
               "0",
-              "记一笔",
+              "清空",
             ].map((k) => (
               <button
                 key={k}
-                aria-label={k === "记一笔" ? label : k}
-                className={k === "记一笔" ? "primary" : "soft"}
-                disabled={
-                  (k === "记一笔" && !!problem) ||
-                  (k === "." && currency === "JPY")
-                }
+                aria-label={k}
+                className="soft"
+                disabled={k === "." && currency === "JPY"}
                 onContextMenu={(e) => e.preventDefault()}
                 onPointerDown={(e) => {
                   if (k !== "退格" || e.button !== 0 || !e.isPrimary) return;
@@ -613,42 +608,84 @@ export function Quick({
                 onPointerCancel={release}
                 onLostPointerCapture={release}
                 onClick={(e) => {
-                  if (k === "记一笔")
-                    submit(e.currentTarget.getBoundingClientRect());
-                  else if (k !== "退格" || !erased.current || !e.detail) key(k);
+                  if (k !== "退格" || !erased.current || !e.detail) key(k);
                 }}
               >
-                {k === "退格" ? (
-                  <Delete />
-                ) : k === "记一笔" ? (
-                  <>
-                    <small className="quickReview">
-                      {direction === "living"
-                        ? d.scene
-                          ? presets[d.scene]
-                          : "支出"
-                        : flowNames[d.selection[direction]]}{" "}
-                      {amount !== undefined && amount >= 0 && (
-                        <Money
-                          currency={currency}
-                          value={amount}
-                          sign={
-                            amount
-                              ? direction === "income"
-                                ? "+"
-                                : "−"
-                              : undefined
-                          }
-                        />
-                      )}
-                    </small>
-                    <span>{busy ? "保存中…" : label}</span>
-                  </>
-                ) : (
-                  k
-                )}
+                {k === "退格" ? <Delete /> : k}
               </button>
             ))}
+            <div className="quickCommit">
+              <div className="quickPayment">
+                <AccountPicker
+                  currency={currency}
+                  label={side}
+                  value={potBalanceId}
+                  select={(id) =>
+                    set({
+                      ...d,
+                      paymentChoices: {
+                        ...d.paymentChoices,
+                        [keyForSlot]: id ?? null,
+                      },
+                    })
+                  }
+                />
+                <span
+                  className="quickCard"
+                  aria-hidden={!!slots.length || !!potBalanceId}
+                >
+                  {payment && <CreditCard size={24} />}
+                  <span>
+                    {payment ? (
+                      <>
+                        <b>
+                          <span>{payment.account.name}</span>
+                          {payment.account.last4 &&
+                            " ••" + payment.account.last4}
+                        </b>
+                        <small>
+                          <span>{payment.pot.name}</span> · {currency}
+                        </small>
+                      </>
+                    ) : unavailable ? (
+                      "请重选账户"
+                    ) : (
+                      <>
+                        只记账<small>不关联账户</small>
+                      </>
+                    )}
+                  </span>
+                </span>
+              </div>
+              <button
+                className="primary"
+                aria-label={label}
+                disabled={!!problem}
+                onClick={(e) => submit(e.currentTarget.getBoundingClientRect())}
+              >
+                <span>{busy ? "保存中…" : label}</span>
+                {amount !== undefined && amount >= 0 && (
+                  <small>
+                    {living
+                      ? d.scene
+                        ? presets[d.scene]
+                        : "支出"
+                      : flowNames[d.selection[direction]]}{" "}
+                    <Money
+                      currency={currency}
+                      value={amount}
+                      sign={
+                        amount
+                          ? direction === "income"
+                            ? "+"
+                            : "−"
+                          : undefined
+                      }
+                    />
+                  </small>
+                )}
+              </button>
+            </div>
           </div>
         )}
       </div>
