@@ -17,6 +17,12 @@
 > 一副 ¥320 的耳机，陪你走过 400 天，最后卖了 ¥120。<br>
 > **这 400 天的音乐，每天花了 ¥0.50。**
 
+## v1.8.0 · 每天的开销变在哪？
+
+打开总账，点开机成本下方的 30 天变化，查看哪些记录推高或拉低了日均，再点进原单。购买退款到账后，在原单记录金额，填错可以撤销。日均估算不会新增支出。
+
+工资时钟并排显示本人今天的回本目标和分摊休息日后的工作日目标。储值卡还算不出日均时，仍能看到其他可算的部分和缺项提示。
+
 ## v1.7.1 · 自选视觉服务
 
 已移除本地 OCR。在「设置 → 视觉服务」填写服务地址、模型和 API 密钥。点「发送并识别」后，整张图片会压缩并发送到所选服务，可能产生费用。请先遮挡敏感信息，保存前核对金额、日期和商品图。
@@ -27,7 +33,7 @@
 
 在好物详情点「转不常用」，或选起始日、补录过去的时段。双曲对数让每天计入的时间逐渐减少，快速指数衰减更快，完全暂停则不计入。保存前可以比较有效天数、日均和目标，保存后可撤销。恢复常用当天就计满一天。
 
-例如，1 月 1 日花 ¥290 买入的耳机，到 30 日仍按 29 天算，每天 ¥10。如果整月选了对数衰减，再把 10–12 日改为暂停，13 日会接着原来的进度算。有效天数为零时显示「待计算」。这些调整只影响好物日均和里程碑，开机成本与账本流水保持不变。
+例如，1 月 1 日花 ¥290 买入的耳机，到 30 日仍按 29 天算，每天 ¥10。如果整月选了对数衰减，再把 10–12 日改为暂停，13 日会接着原来的进度算。有效天数为零时显示「待计算」。调整使用时段不会改写账本流水。
 
 ## v1.6.0 · 这次充值能用多久？
 
@@ -61,7 +67,7 @@
 
 - **好物**　今日只累计仍在服役的日均。收到的礼物自付为零，可另填参考现价。点进详情看价格走势和下一个日均里程碑。
 - **消耗**　洗手液从开用到用完按首尾日计算。点「已用完」定格日均，「再来一单」只新增本地记录。
-- **总账**　每日开机成本合并在役好物日均、窗口内消耗品摊销和餐饮日常日均。点分段核对来源，点日柱或月柱看实际支出。两种口径分开显示。
+- **总账**　每日开机成本合并耐用品、消耗品（含储值）、固定支出和即时消费的日均成本。点分段核对来源，点日柱或月柱看实际支出。两种口径分开显示。
 
 ## 从一张图开始
 
@@ -82,7 +88,7 @@
 | 日常记录 | 看懂投入 | 留在自己手里 |
 | --- | --- | --- |
 | **贴链接** · 从淘宝、京东、拼多多等分享文案取线索，公开页面可用时补充标题、封面和参考价。遇到登录或验证即停，实付由你确认。 | **日均成本** · 按本地日历计天，最少一天。未来购买暂不计入。全库日均先按精确分数相加，再统一四舍五入到分。单品正日均不足一分显示「&lt; ¥0.01」。 | **离线物品库** · 无需账号。可自定义分类与配色，删除分类时物品迁往「其他」。 |
-| **KitesMotion + Haptics** · 卡片原位展开、滚轮数字、弹簧分段和可关闭的 Android 触觉反馈，支持减弱动效。 | **回血与趋势** · 购入减回血得到净成本。环图和趋势按购入额统计，按年、月追溯，比较最值与最贵 Top 5。 | **本地备份** · 导出 v8 JSON，兼读 v1–v7。替换前核对日期、数量和偏好。货币符号只改变显示。 |
+| **KitesMotion + Haptics** · 卡片原位展开、滚轮数字、弹簧分段和可关闭的 Android 触觉反馈，支持减弱动效。 | **回血与趋势** · 购入减回血得到净成本。环图和趋势按购入额统计，按年、月追溯，比较最值与最贵 Top 5。 | **本地备份** · 导出 v9 JSON，兼读 v1–v8。替换前核对日期、数量和偏好。货币符号只改变显示。 |
 
 ### 安装与备份
 
@@ -130,6 +136,12 @@ cd android
 
 **What did a year of daily use really cost?** WorthIt is a local-first Android inventory built with React, TypeScript, Motion and Capacitor. Track purchases, subtract resale proceeds, and compare daily costs. The library total sums exact daily fractions before rounding once. Tap a spending category or a month to see the actual items behind it.
 
+### New in v1.8.0
+
+In the ledger, tap the 30-day change under daily cost to see which records raised or lowered it. Open a purchase to record a refund once it arrives, or undo an incorrect entry. Daily estimates add no transactions.
+
+The salary clock shows your cost for today and a workday target that covers days off. If a prepaid balance lacks history, you can still see the partial estimate and what’s missing.
+
 ### New in v1.7.1
 
 On-device OCR has been removed. Enter your provider URL, model and API key under Settings → Vision service. Confirming recognition sends the entire compressed image to that provider. Fees may apply. Mask sensitive details first and check the amount, date and product crop before saving.
@@ -140,7 +152,7 @@ Manual entry and card art changes still work offline. Card art is cropped and sa
 
 Open a durable item and mark it as rarely used, starting today or on an earlier date. Choose logarithmic decay, faster exponential decay or a full pause. Preview the affected dates and daily cost, then save or undo. A pause from January 10 to 12 leaves January 13 on its original curve. Resuming regular use counts a full day immediately.
 
-A ¥290 purchase on January 1 still costs ¥10 per day on January 30 without adjustments. Zero effective days show a pending amount. Usage changes affect the item's daily cost and milestones only. Your ledger and daily living cost stay unchanged.
+A ¥290 purchase on January 1 still costs ¥10 per day on January 30 without adjustments. Zero effective days show a pending amount. Editing usage periods leaves cash transactions unchanged.
 
 ### New in v1.6.0
 
@@ -172,7 +184,7 @@ Enter positions manually or review suggestions from your configured vision servi
 
 Keep durable assets, consumable batches and daily expenses separate. Received gifts cost you zero and can still carry a market estimate. Check price history and daily milestones in item details. Finish a batch to freeze its cost, then record a repeat purchase with a fresh start date.
 
-The ledger combines active durable costs, overlapping batch costs and everyday spending per observed day. Select a segment to inspect its sources. Daily and monthly bars show actual outflows. Export v8 backups and restore v1–v8. Only a confirmed full backup includes wallet artwork. With salary records present, redaction also excludes wallet accounts and their bindings. A redacted export omits salary data, related flows and net worth snapshots. Keep full plain-text backups private.
+The ledger combines daily costs for durable items, consumables (including prepaid balances), recurring bills and everyday spending. Select a segment to inspect its sources. Daily and monthly bars show actual outflows. Export v9 backups and restore v1–v9. Only a confirmed full backup includes wallet artwork. With salary records present, redaction also excludes wallet accounts and their bindings. A redacted export omits salary data, related flows and net worth snapshots. Keep full plain-text backups private.
 
 ### Vision service and themes
 
