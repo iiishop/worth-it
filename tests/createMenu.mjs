@@ -65,6 +65,54 @@ try {
     await shot("create-" + theme);
     await tap("取消");
   }
+  await menu();
+  const choices = page
+    .getByRole("dialog", { name: "新增记录" })
+    .getByRole("button")
+    .filter({ hasNotText: "取消" });
+  assert.deepEqual(
+    await choices.evaluateAll((els) =>
+      els.map((el) => el.getAttribute("aria-label") ?? el.innerText),
+    ),
+    [
+      "极速记一笔",
+      "记好物",
+      "消耗品",
+      "储值额度池",
+      "日常收支",
+      "房租",
+      "会员",
+      "自定义",
+      "添加持仓",
+      "持仓截图识别",
+      "添加账户",
+    ],
+  );
+  assert.ok(
+    await choices.evaluateAll((els) =>
+      els.every((el) => {
+        const box = el.getBoundingClientRect();
+        return box.top >= 0 && box.bottom <= innerHeight;
+      }),
+    ),
+  );
+  const quickChoice = page
+    .getByRole("dialog", { name: "新增记录" })
+    .getByRole("button", { name: "极速记一笔", exact: true });
+  await quickChoice.tap();
+  await tap("午餐", "1", "8", "收起");
+  await menu();
+  await tap("房租", "返回");
+  assert.deepEqual(await read("charges"), []);
+  await menu();
+  await tap("储值额度池");
+  await field("额度池名称").waitFor();
+  await page.keyboard.press("Escape");
+  await menu();
+  await tap("添加账户");
+  await field("账户名称").waitFor();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
   const title = page.locator(".layer:not([inert]) input[name=name]");
   for (const entry of ["记好物", "消耗品", "日常收支"]) {
     await menu();
@@ -74,6 +122,15 @@ try {
     await tap("关闭");
   }
   await menu();
+  await shot("drafts");
+  await tap("极速记一笔 继续填写");
+  assert.equal(await button("清空金额").innerText(), "18");
+  await tap("放弃草稿");
+  await tap("账本");
+  await menu();
+  await quickChoice.waitFor();
+  assert.deepEqual(await read("items"), []);
+  assert.deepEqual(await read("cashFlows"), []);
   await tap("自定义");
   assert.equal(await field("计划名称").inputValue(), "");
   await tap("返回");
@@ -104,7 +161,7 @@ try {
   await tap("持仓截图识别", "取消", "取消");
   assert.equal((await read("settings"))[0].investmentsEnabled, false);
   await menu();
-  await tap("手动填写");
+  await tap("添加持仓");
   await shot("confirm");
   await twice("启用并继续");
   await field("代码").waitFor();

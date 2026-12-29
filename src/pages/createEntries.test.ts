@@ -27,7 +27,7 @@ describe("create menu", () => {
   it("only offers an account action when supplied", () => {
     const open = vi.fn();
     const groups = createGroups({ label: "钱包", icon: Wallet, open });
-    const action = groups.at(-1)!.entries[0];
+    const action = groups.at(-1)!.entries.at(-1)!;
     if (action.type !== "extension") throw Error();
     action.open();
     expect(open).toHaveBeenCalledOnce();

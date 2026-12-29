@@ -1413,6 +1413,8 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                   {creating && (
                     <CreateMenu
                       openPool={openPool}
+                      quick={startQuick}
+                      quickDraft={!!savedQuick}
                       extra={{
                         label: "添加账户",
                         icon: WalletCards,
