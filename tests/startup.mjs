@@ -1,3 +1,4 @@
+import { checkLiving } from "./startupLiving.mjs";
 import assert from "node:assert/strict";
 import { readFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -57,6 +58,25 @@ async function refund(amount, left) {
     .waitFor();
 }
 try {
+  const browser = await chromium.launch();
+  try {
+    const mobile = await browser.newPage({
+      viewport: { width: 412, height: 892 },
+      timezoneId: "Asia/Shanghai",
+      isMobile: true,
+      hasTouch: true,
+    });
+    mobile.setDefaultTimeout(5000);
+    mobile.on("pageerror", (e) => errors.push(e.message));
+    await mobile.route("**/*", (r) =>
+      r.request().url().startsWith(url) ? r.continue() : r.abort(),
+    );
+    await mobile.clock.setFixedTime(new Date("2026-12-29T05:00:00Z"));
+    await mobile.goto(url);
+    await checkLiving(mobile, "2026-12-29");
+  } finally {
+    await browser.close();
+  }
   page = await start();
   await tap("新增记录", "记好物");
   await page.locator("input[name=name]").fill("合成耳机");
@@ -102,7 +122,12 @@ try {
   assert.equal(await credits.count(), 2);
   await credits.first().click();
   const flow = page.getByRole("dialog", { name: "流水详情" });
-  await flow.getByText("查看关联物品").waitFor();
+  await flow.getByText("查看关联物品").click();
+  await page.getByRole("dialog", { name: "物品详情" }).waitFor();
+  await tap("返回");
+  await sheet.waitFor();
+  assert.equal(await credits.count(), 2);
+  await credits.first().click();
   await flow.getByRole("button", { name: "完成" }).click();
   await flow.waitFor({ state: "detached" });
   await sheet.locator(".startup-link").filter({ hasText: "合成耳机" }).click();
@@ -160,6 +185,7 @@ try {
     await page.locator(".payPage .startup-total .sr-only").textContent(),
     "¥0.28",
   );
+  assert.equal(await page.locator(".payPage .startup-payments").count(), 0);
   await tap("返回", "开机成本 · 本人今日估算");
   await detail(page.locator(".payPage"));
   await button("记录退款").click({ timeout: 2000 });

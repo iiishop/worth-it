@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { StartupCard, type StartupReference } from "../components/StartupCard";
 import { saleId } from "../domain/cashflow";
 import { currentDue, periodKey } from "../domain/recurring";
@@ -96,12 +96,14 @@ export function StartupLedger({
   routes,
   onSalary,
   showComparison,
+  paymentLinks,
 }: {
   data: Snapshot;
   summary: StartupResult;
   routes: StartupRoutes;
   onSalary?: () => void;
   showComparison?: boolean;
+  paymentLinks?: ReactNode;
 }) {
   const { asOfDate, ownerScope } = summary.query;
   const lookup = useMemo(() => indexRecords(data, asOfDate), [data, asOfDate]);
@@ -141,6 +143,7 @@ export function StartupLedger({
         if (posting) routes.charge(posting.sourceId);
       }}
       onSalary={onSalary}
+      paymentLinks={paymentLinks}
       comparison={
         comparison === null ? (
           <p>历史估算超出范围，请核对原记录</p>
