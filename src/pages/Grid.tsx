@@ -79,6 +79,8 @@ type Props = {
   busy?: boolean;
   quick?: () => void;
   continued?: boolean;
+  startConsumable?: () => void;
+  consumableDraft?: boolean;
   startGoods?: () => void;
   goodsDraft?: boolean;
 
@@ -121,6 +123,8 @@ export function Grid({
   busy,
   quick,
   continued,
+  startConsumable,
+  consumableDraft,
   startGoods,
   goodsDraft,
   categories,
@@ -296,6 +300,19 @@ export function Grid({
   const noMatch = home && !!filtered && !results.length;
   const emptyRange = temporary || items.length > 0 ||
     (kind === "consumable" && pools.length > 0);
+  const batchEntry = kind === "consumable" && startConsumable && (
+    <button className="primary" onClick={startConsumable}>
+      {consumableDraft ? "记消耗品 · 续填" : "记消耗品"}
+    </button>
+  );
+  const hasResults = listed.length > 0 || results.length > 0;
+  const batchNoMatch =
+    kind === "consumable" && !hasResults && !!(emptyRange || filtered || f.scene);
+  function resetBatches() {
+    setLocalKeyword("");
+    update(clear);
+    pulse();
+  }
   function resetGoods() {
     update(clear);
     pulse();
@@ -570,7 +587,7 @@ export function Grid({
           )}
         </Actions>
       )}
-      {!home && !temporary && summaryText && (
+      {!home && !temporary && !batchNoMatch && summaryText && (
         <div className="summaryLine">
           <span>{summaryText}</span>
           <button
@@ -660,8 +677,9 @@ export function Grid({
           quick={quick}
         />
       )}
-      {kind === "consumable" && action && (
+      {kind === "consumable" && action && hasResults && (
         <Batches
+          entry={batchEntry}
           pools={listed}
           openPool={openPool}
           items={results}
@@ -672,7 +690,7 @@ export function Grid({
           action={action}
         />
       )}
-      {listed.length || results.length || kind === "instant" ? (
+      {hasResults || kind === "instant" ? (
         kind !== "durable" ? null : (
           <Gallery
             items={results}
@@ -688,7 +706,9 @@ export function Grid({
             <Archive size={52} strokeWidth={1.5} />
             <PackageOpen size={32} />
           </div>
-          {home && !noMatch ? (
+          {kind === "consumable" && !batchNoMatch ? (
+            batchEntry
+          ) : home && !noMatch ? (
             <>
               <button className="primary" onClick={startGoods}>
                 {goodsDraft ? "继续填写好物" : "记下第一件好物"}
@@ -697,33 +717,14 @@ export function Grid({
             </>
           ) : (
             <h2>
-              {noMatch ? "没有符合条件的好物" : emptyRange
-                ? "这个范围还没有物品"
-                : "记录一件正在用的日用品"}
+              {batchNoMatch ? "没有符合条件的消耗记录" : noMatch
+                ? "没有符合条件的好物"
+                : "这个范围还没有物品"}
             </h2>
           )}
-          {noMatch ? (
-            <button className="primary" onClick={resetGoods}>清除筛选</button>
-          ) : !temporary && emptyRange ? (
-            <button
-              className="soft"
-              onClick={() => {
-                find("");
-                update({
-                  ...f,
-                  added: false,
-                  scene: "",
-                  status: "",
-                  category: "",
-                  owner: "",
-                  tag: "",
-                });
-                pulse();
-              }}
-            >
-              清除筛选
-            </button>
-          ) : null}
+          {(noMatch || batchNoMatch) && (
+            <button className="primary" onClick={batchNoMatch ? resetBatches : resetGoods}>清除筛选</button>
+          )}
         </section>
       )}
       {quick && (

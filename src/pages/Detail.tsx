@@ -93,6 +93,7 @@ type Props = {
   error: string;
   hasDraft: boolean;
   close: () => void;
+  open: (id: string) => void;
   openEditor: () => void;
   write: (
     before: ItemRecord,
@@ -124,6 +125,7 @@ export function Detail({
   error,
   hasDraft,
   close,
+  open,
   openEditor,
   write,
   updateUsage,
@@ -500,7 +502,7 @@ export function Detail({
               折合 <Money value={purchase(item)} /> · 已锁定 {item.fxRateToBase}
             </small>
           )}
-          <JournalDetail {...{ item, today, action, items, busy }} />
+          <JournalDetail {...{ item, today, action, items, open, busy }} />
           {purchaseRecord}
           {error && <em>{error}</em>}
         </>

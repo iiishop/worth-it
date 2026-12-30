@@ -36,18 +36,21 @@ export function Cycle({
   action,
   busy,
   open,
+  detail = false,
 }: {
   item: ItemRecord;
   today: string;
   items: ItemRecord[];
   action: BatchAction;
   busy: boolean;
-  open?: (id: string) => void;
+  open: (id: string) => void;
+  detail?: boolean;
 }) {
   const { owners } = useContext(Display);
   const [editing, edit] = useState(false),
-    [price, set] = useState(formatCurrency(item.purchasePrice, item.currency)),
-    [quantity, change] = useState(item.quantity ?? "");
+    [failed, setFailed] = useState(false),
+    [price, set] = useState(""),
+    [quantity, change] = useState("");
   const paid = parseAmount(price, item.currency);
   const c = cost(item, today),
     done = item.status === "finished",
@@ -63,7 +66,7 @@ export function Cycle({
   const summary = (
     <>
       <div className="batchTitle">
-        {open && (
+        {!detail && (
           <Cover
             anchor="photo"
             category={item.categoryId}
@@ -71,9 +74,15 @@ export function Cycle({
           />
         )}
         <div>
-          {open && <b data-anchor="title">{item.name}</b>}
+          {!detail && <b data-anchor="title">{item.name}</b>}
           <small>
             {owner} · {item.quantity || "一批"}
+            {!detail && (
+              <>
+                {" "}
+                · <Money currency={item.currency} value={item.purchasePrice} />
+              </>
+            )}
           </small>
           <motion.strong
             data-anchor={c.days ? "metric" : undefined}
@@ -116,7 +125,7 @@ export function Cycle({
   );
   return (
     <article className="batch">
-      {open ? (
+      {!detail ? (
         <button
           data-item-id={item.id}
           data-anchor="surface"
@@ -135,12 +144,8 @@ export function Cycle({
           {!!c.days && <ItemDaily {...c} />}
         </div>
         {done && successor ? (
-          <button
-            className="soft"
-            onClick={() => open?.(successor.id)}
-            disabled={!open}
-          >
-            已复购
+          <button className="soft" onClick={() => open(successor.id)}>
+            已复购 · 查看下一批
           </button>
         ) : (
           !!c.days && (
@@ -158,15 +163,13 @@ export function Cycle({
       </div>
       {done && !successor && (
         <div className="between">
-          <small>
-            按上次 <Money currency={item.currency} value={item.purchasePrice} />{" "}
-            · 今天 · {owner}
-            <br />
-            只在记物新增记录
-          </small>
+          <small>原价记入今天，仅本机记录</small>
           <button
             onClick={() => {
               pulse();
+              set(formatCurrency(item.purchasePrice, item.currency));
+              change(item.quantity ?? "");
+              setFailed(false);
               edit(true);
             }}
           >
@@ -177,10 +180,12 @@ export function Cycle({
       {editing && (
         <Actions
           title="再来一单"
+          dismissLabel="取消"
           close={() => {
             if (!busy) edit(false);
           }}
         >
+          {failed && <em role="alert">复购未保存，请核对后重试</em>}
           <label>
             本次实付
             <input
@@ -199,8 +204,10 @@ export function Cycle({
             onClick={async (e) => {
               const rect = e.currentTarget.getBoundingClientRect();
               if (paid === undefined) return;
-              edit(false);
-              await action(item, { purchasePrice: paid, quantity }, rect);
+              setFailed(false);
+              if (await action(item, { purchasePrice: paid, quantity }, rect))
+                edit(false);
+              else setFailed(true);
             }}
           >
             确认复购
@@ -211,6 +218,7 @@ export function Cycle({
   );
 }
 export function Batches({
+  entry,
   pools,
   openPool,
   items,
@@ -220,6 +228,7 @@ export function Batches({
   all,
   busy,
 }: {
+  entry: React.ReactNode;
   pools: BurnPool[];
   openPool?: (id: string) => void;
   action: BatchAction;
@@ -247,19 +256,22 @@ export function Batches({
     items.every((i) => i.status === "finished");
   return (
     <div className="cycles">
-      {finishedOnly ? (
-        <small>
-          已用完 {items.length} 件 · 购入合计{" "}
-          <Money value={items.reduce((sum, r) => sum + purchase(r), 0)} />
-        </small>
-      ) : (
-        <small>
-          在用 {active.length + current.length} 件 · 在用日均{" "}
-          <Money value={roundedDaily(totals)} daily /> · 已用完{" "}
-          {items.filter((i) => i.status === "finished").length} 件
-          {pending > 0 && " · " + pending + " 件待估算"}
-        </small>
-      )}
+      <header className="batchHead">
+        {finishedOnly ? (
+          <small>
+            已用完 {items.length} 件 · 购入合计{" "}
+            <Money value={items.reduce((sum, r) => sum + purchase(r), 0)} />
+          </small>
+        ) : (
+          <small>
+            在用 {active.length + current.length} 件 · 在用日均{" "}
+            <Money value={roundedDaily(totals)} daily /> · 已用完{" "}
+            {items.filter((i) => i.status === "finished").length} 件
+            {pending > 0 && " · " + pending + " 件待估算"}
+          </small>
+        )}
+        {entry}
+      </header>
       {openPool &&
         pools.map((pool) => (
           <BurnPoolCard
@@ -282,12 +294,14 @@ export function Batches({
   );
 }
 export function JournalDetail({
+  open,
   item,
   today,
   action,
   items,
   busy,
 }: {
+  open: (id: string) => void;
   item: ItemRecord;
   today: string;
   items: ItemRecord[];
@@ -312,7 +326,7 @@ export function JournalDetail({
       {item.storeName && <p>{item.storeName}</p>}
       <Labels item={item} />
       {item.itemKind === "consumable" && (
-        <Cycle {...{ item, today, action, items, busy }} />
+        <Cycle detail {...{ item, today, action, items, open, busy }} />
       )}
       <div className="row wrap">
         {item.tags.map((t) => (
