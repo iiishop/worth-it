@@ -198,8 +198,8 @@ async function restoreAfterPause(paused) {
   await page.clock.setFixedTime(new Date("2026-04-10T05:00:00Z"));
   await page.reload();
   await reveal(page);
-  await tap("设置");
-  await tap("周期扣费");
+  await tap("财务");
+  await tap("周期账单");
   if (paused) {
     await toggle.click();
     await tap("确认");
@@ -279,8 +279,8 @@ async function restoreAutoPostEligibility() {
     const reopen = async () => {
       await page.reload();
       await reveal(page);
-      await tap("设置");
-      await tap("周期扣费");
+      await tap("财务");
+      await tap("周期账单");
     };
     await reopen();
     await tap("恢复 2026-04-09");
@@ -392,8 +392,8 @@ async function restoreAutoPostEligibility() {
     const reopen = async () => {
       await page.reload();
       await reveal(page);
-      await tap("设置");
-      await tap("周期扣费");
+      await tap("财务");
+      await tap("周期账单");
     };
     await reopen();
     await tap("记房租");
@@ -488,8 +488,8 @@ async function restoreAutoPostEligibility() {
     const reopen = async () => {
       await page.reload();
       await reveal(page);
-      await tap("设置");
-      await tap("周期扣费");
+      await tap("财务");
+      await tap("周期账单");
     };
     const readState = () =>
       page.evaluate(async () => {
@@ -611,8 +611,8 @@ async function restoreAutoPostEligibility() {
     const reopen = async () => {
       await page.reload();
       await reveal(page);
-      await tap("设置");
-      await tap("周期扣费");
+      await tap("财务");
+      await tap("周期账单");
     };
     await reopen();
     await tap("恢复 2026-04-09");
@@ -830,8 +830,8 @@ async function cycleDates() {
   }
   await page.reload();
   await reveal(page);
-  await tap("设置");
-  await tap("周期扣费");
+  await tap("财务");
+  await tap("周期账单");
   assert.equal(await page.locator(".ticketHead").count(), 7);
   await page.close();
 }
@@ -914,8 +914,8 @@ async function keepPlan() {
   const reopen = async () => {
     await page.reload();
     await reveal(page);
-    await tap("设置");
-    await tap("周期扣费");
+    await tap("财务");
+    await tap("周期账单");
   };
   await reopen();
   for (const [name, amount, date] of [
