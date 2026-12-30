@@ -13,10 +13,12 @@
 .salary-targets button {
   min-height: 48px;
   align-content: center;
-  padding-block: 8px;
+  padding: 8px 0;
+  justify-content: stretch;
+  border-radius: 0;
 }
 .salary-targets button[aria-expanded] {
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--hairline);
 }
 .salary-targets small,
 .salary-targets button:last-child {
@@ -26,9 +28,65 @@
 .salary-targets progress {
   width: 100%;
   height: 4px;
-  accent-color: var(--value);
+  appearance: none;
+  accent-color: currentColor;
+  color: inherit;
 }
 .salary-targets button:focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
+}
+.salary-targets .earnings-land {
+  height: 76px;
+  margin: 0;
+}
+.salary-targets button:first-child {
+  padding: 0;
+}
+.salary-targets button[aria-expanded] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-inline: 0;
+  color: var(--accent);
+}
+.salary-targets .targetTrack {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 12px;
+  color: var(--value);
+}
+.salary-targets .targetTrack i {
+  position: absolute;
+  right: 0;
+  width: 3px;
+  height: 100%;
+  background: currentColor;
+  border-radius: 2px;
+}
+.salary-targets .targetResult {
+  font-size: 0.875rem;
+  padding-bottom: 8px;
+}
+.salary-targets > strong {
+  border-top: 1px solid var(--hairline);
+  padding-top: 12px;
+}
+.salary-targets strong {
+  font-size: 1.0625rem;
+}
+.salary-targets > .targetTrack {
+  color: var(--accent);
+}
+.salary-targets progress::-webkit-progress-bar {
+  background: var(--slot);
+  border-radius: 4px;
+}
+.salary-targets progress::-webkit-progress-value {
+  background: currentColor;
+  border-radius: 4px;
+}
+.salary-targets progress::-moz-progress-bar {
+  background: currentColor;
 }

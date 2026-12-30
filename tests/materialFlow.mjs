@@ -36,7 +36,7 @@ try {
   assert.equal(await gpu.count(), 0);
   await page.reload();
   await reveal(page);
-  await tap("设置", "账户与卡包");
+  await tap("财务", "卡包与账户");
   await page.locator(".wi-face").tap();
   await tap("卡面工艺");
   assert.equal(
@@ -73,7 +73,7 @@ try {
       buffer: Buffer.from(data, "base64"),
     });
   await form.locator(".preview img").waitFor();
-  await page.locator(".selectRow").first().click();
+  await page.getByRole("button", { name: /^分类 / }).click();
   await tap("数码", "保存");
   const card = page.locator(".card", { hasText: "合成肖像" });
   await card.click();

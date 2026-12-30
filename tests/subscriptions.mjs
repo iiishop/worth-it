@@ -33,7 +33,9 @@ try {
     const field = (name) => page.getByLabel(name, { exact: true });
     await tap("设置");
     if (width === 412) await tap("浅色");
-    await tap("周期扣费");
+    await tap("物品");
+    await tap("财务");
+    await tap("周期账单");
     await tap("记房租");
     await field("原币金额").fill("3000");
     await field("首扣日").fill("2026-04-08");
@@ -50,8 +52,8 @@ try {
       .waitFor();
     await page.reload();
     await reveal(page);
-    await tap("设置");
-    await tap("周期扣费");
+    await tap("财务");
+    await tap("周期账单");
     await page
       .getByText(/已冲正/)
       .first()
@@ -245,12 +247,14 @@ async function unpaidRent(
   const field = (name) => page.getByLabel(name, { exact: true });
   await tap(page, "设置");
   if (light) await tap(page, "浅色");
+  await tap(page, "物品");
+  await tap(page, "财务");
   await page.locator(".payLink:visible").click();
   await field("税后到手").fill("12000");
   await tap(page, "保存工资方案");
   await page.getByText("工资方案已保存").waitFor();
   await tap(page, "返回");
-  await tap(page, "周期扣费");
+  await tap(page, "周期账单");
   await tap(page, "记房租");
   await field("原币金额").fill("3000");
   await field("本人承担（%）").fill("50");
@@ -269,8 +273,8 @@ async function unpaidRent(
   const cancel = "取消本期分摊";
   await page.getByText(/已冲正 · 保留分摊/).waitFor();
   const peer = await start(28);
-  await tap(peer, "设置");
-  await tap(peer, "周期扣费");
+  await tap(peer, "财务");
+  await tap(peer, "周期账单");
   await peer.getByText(/已冲正 · 保留分摊/).waitFor();
   if (large)
     await page.addStyleTag({ content: "html{font-size:200%!important}" });

@@ -15,8 +15,8 @@ try {
     page.getByRole("button", { name, exact: true }).last().tap();
   const open = async () => {
     await reveal(page);
-    await click("设置");
-    await click("账户与卡包");
+    await click("财务");
+    await click("卡包与账户");
   };
   const fill = (name, value) => page.getByLabel(name).last().fill(value);
   await page.goto(server.resolvedUrls.local[0]);

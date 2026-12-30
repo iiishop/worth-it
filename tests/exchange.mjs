@@ -161,7 +161,8 @@ try {
       await button("恢复服役中").waitFor();
       await p.reload();
       await reveal(p);
-      await click("设置");
+      await click("财务");
+      await click("币种与汇率");
       await click("刷新汇率");
       await p.getByText(/汇率已更新/).waitFor();
       await shot("settings");
@@ -174,12 +175,15 @@ try {
         await button("主币种 " + b).waitFor();
         await p.reload();
         await reveal(p);
-        await click("设置");
+        await click("财务");
+        await click("币种与汇率");
       }
       offline = true;
       await click("刷新汇率");
       await p.getByText(/暂时无法更新/).waitFor();
       const out = p.waitForEvent("download");
+      await click("返回财务");
+      await click("设置");
       await click("导出 JSON");
       const data = JSON.parse(await readFile(await (await out).path(), "utf8"));
       assert.equal(data.settings.baseCurrency, "CNY");

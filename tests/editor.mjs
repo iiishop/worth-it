@@ -1,0 +1,191 @@
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+import { preview } from "vite";
+import { reveal, pickAcrossBackground } from "./reveal.mjs";
+
+const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
+const browser = await chromium.launch();
+const page = await browser.newPage({
+  viewport: { width: 390, height: 844 },
+  isMobile: true,
+  hasTouch: true,
+  timezoneId: "America/Los_Angeles",
+});
+page.setDefaultTimeout(10000);
+const errors = [];
+page.on("pageerror", (e) => errors.push(e.message));
+const button = (name) => page.getByRole("button", { name, exact: true });
+const tap = async (...names) => {
+  for (const name of names) await button(name).click();
+};
+const menu = async () => {
+  await page.locator(".dock .add").tap();
+  await page.getByRole("dialog", { name: "新增记录" }).waitFor();
+};
+const read = (store) =>
+  page.evaluate(async (name) => {
+    const db = await new Promise((resolve) => {
+      const req = indexedDB.open("WorthIt");
+      req.onsuccess = () => resolve(req.result);
+    });
+    const req = db.transaction(name).objectStore(name).getAll();
+    const rows = await new Promise(
+      (resolve) => (req.onsuccess = () => resolve(req.result)),
+    );
+    db.close();
+    return rows;
+  }, store);
+const shot = async (name) => {
+  if (!process.env.SCREENSHOTS) return;
+  await page.waitForTimeout(550);
+  await page.screenshot({
+    path: process.env.SCREENSHOTS + "/" + name + ".png",
+  });
+};
+const reload = async () => {
+  await page.reload();
+  await reveal(page);
+};
+try {
+  const localDate = await page.evaluate(() =>
+    new Date().toLocaleDateString("sv-SE"),
+  );
+  await page.goto(server.resolvedUrls.local[0]);
+  await reveal(page);
+  const editor = page.locator(".editorHeader");
+  const paid = page.locator("input[name=paid]");
+  const name = page.locator("input[name=name]");
+  const open = async (entry) => {
+    await menu();
+    await tap(entry);
+    await editor.waitFor();
+  };
+  await open("日常收支");
+  await shot("daily");
+  const title = await editor.locator("h2").innerText();
+  await tap("关闭");
+  await open("记好物");
+  await shot("goods");
+  assert.equal(title, "日常支出");
+  assert.equal(await editor.locator("h2").innerText(), "记好物");
+  const save = async (label) => {
+    await button(label).evaluate((b) => {
+      b.click();
+      b.click();
+    });
+    await editor.waitFor({ state: "detached" });
+  };
+  const commit = page.locator(".editorFooter");
+  assert.match(await commit.innerText(), /只记账/);
+  await name.fill("合成耳机");
+  await paid.fill("129");
+  const chooser = page.waitForEvent("filechooser");
+  await tap("封面操作");
+  await (await chooser).setFiles([]);
+  assert.equal(await paid.inputValue(), "129");
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#564bd4";
+    ctx.fillRect(0, 0, 300, 150);
+    ctx.font = "80px sans-serif";
+    ctx.fillStyle = "white";
+    ctx.fillText("♫", 115, 100);
+    return canvas.toDataURL().split(",")[1];
+  });
+  await pickAcrossBackground(page, page.getByLabel("从相册选图"), {
+    name: "cover.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(png, "base64"),
+  });
+  await page.locator(".preview img").waitFor();
+  await shot("cover");
+  await tap("关闭");
+  await open("日常收支");
+  assert.equal(await paid.inputValue(), "");
+  await tap("午餐");
+  await paid.fill("18");
+  assert.equal(await name.inputValue(), "午餐");
+  assert.ok((await commit.innerText()).includes("本地 " + localDate));
+  assert.equal(
+    await button("记一笔").locator(".money").getAttribute("aria-label"),
+    "−¥18.00",
+  );
+  assert.equal(await page.getByRole("group", { name: "记账方向" }).count(), 0);
+  const top = (locator) =>
+    locator.evaluate((el) => el.getBoundingClientRect().top);
+  assert((await top(paid)) < (await top(button("午餐"))));
+  assert((await top(button("午餐"))) < (await top(name)));
+  await shot("lunch");
+  await tap("更换类型", "入账");
+  await page.getByText(/保存流水将放弃/).waitFor();
+  await shot("type");
+  await tap("取消");
+  assert.equal(await name.inputValue(), "午餐");
+  assert.deepEqual(await read("cashFlows"), []);
+  await tap("关闭");
+  await open("记好物 继续填写");
+  assert.equal(await paid.inputValue(), "129");
+  await page.locator(".preview img").waitFor();
+  await save("保存");
+  await open("日常收支 继续填写");
+  assert.equal(await paid.inputValue(), "18");
+  await save("记一笔");
+  await reload();
+  const items = (await read("items")).sort(
+    (a, b) => a.purchasePrice - b.purchasePrice,
+  );
+  assert.deepEqual(
+    items.map((i) => [i.name, i.itemKind, i.purchasePrice]),
+    [
+      ["午餐", "instant", 1800],
+      ["合成耳机", "durable", 12900],
+    ],
+  );
+  assert.match(items[1].imageDataUrl, /^data:image\/jpeg/);
+  await page.locator(".card").filter({ hasText: "合成耳机" }).first().waitFor();
+  await tap("账本");
+  await page.locator(".entry").filter({ hasText: "午餐" }).first().waitFor();
+  await shot("ledger");
+  for (const [direction, action, amount] of [
+    ["入账", "记入账", "30"],
+    [/损益与/, "记非消费出账", "5"],
+  ]) {
+    await open("日常收支");
+    await paid.fill(amount);
+    await tap("更换类型");
+    await page
+      .getByRole("dialog", { name: "更换类型" })
+      .getByRole("button", { name: direction, exact: true })
+      .click();
+    await tap("确认切换");
+    assert.equal(await paid.inputValue(), amount);
+    assert.equal(
+      await button(action).locator(".money").getAttribute("aria-label"),
+      action === "记入账" ? "+¥30.00" : "−¥5.00",
+    );
+    await shot(action === "记入账" ? "income" : "loss");
+    await save(action);
+  }
+  await reload();
+  assert.deepEqual(
+    (await read("cashFlows"))
+      .map((f) => [f.direction, f.category, f.amountCents])
+      .sort(),
+    [
+      ["income", "salary", 3000],
+      ["non_living_outflow", "investment_loss", 500],
+    ],
+  );
+  assert.equal((await read("items")).length, 2);
+  assert.deepEqual(errors, []);
+  console.log(
+    "Editor draft isolation, cover, lunch, cancel, signed flows and reload passed",
+  );
+} catch (error) {
+  console.error((await page.locator("body").ariaSnapshot()).slice(-1000));
+  throw error;
+} finally {
+  await browser.close();
+  await server.close();
+}

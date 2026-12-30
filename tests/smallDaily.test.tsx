@@ -77,7 +77,7 @@ it.each([
         >
           <Ledger
             flows={[]}
-            keyword=""
+            update={() => {}}
             filter={{
               owner: "",
               tag: "",
@@ -85,8 +85,6 @@ it.each([
               category: "",
               status: "",
             }}
-            clear={() => {}}
-            clearScene={() => {}}
             openFlow={() => {}}
             items={items}
             today={today}

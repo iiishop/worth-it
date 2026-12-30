@@ -1,5 +1,13 @@
 import { AccountPicker, usePayment } from "../../components/AccountPicker";
-import { useState, useRef, useMemo, useLayoutEffect } from "react";
+import { liveQuery } from "dexie";
+import {
+  useEffect,
+  useContext,
+  useState,
+  useRef,
+  useMemo,
+  useLayoutEffect,
+} from "react";
 import { ArrowLeft } from "lucide-react";
 import { motion, AnimatePresence, useIsPresent } from "motion/react";
 import { Layer } from "../../components/Layer";
@@ -21,6 +29,8 @@ import {
 import { parseAmount } from "../../services/shareText";
 import { formatCurrency } from "../../domain/currency";
 import { recordSalary, clockTime, forecast, savePlan, StalePlan } from "./plan";
+import { Finance, salaryEstimate, scheduleFor } from "./Today";
+import { earningsAt, clock } from "../../components/earningsClock";
 import { Breakdown, yuan } from "./Breakdown";
 
 const days = Object.fromEntries(
@@ -44,6 +54,85 @@ function StepContent({ children }: { children: React.ReactNode }) {
     </div>
   );
 }
+type Month = ReturnType<typeof forecast>[number];
+
+function monthAmount(row?: Month) {
+  return !row ? "待补全" : row.last ? yuan(row.net) : "无发薪";
+}
+
+// Use the active attendance period for today's earnings, even when editing
+// a different payout month or when the period pays out next year.
+function Comparison({
+  before,
+  after,
+  index,
+  original,
+  proposed,
+}: {
+  before?: Month[];
+  after?: Month[];
+  index: number;
+  original?: PayrollProfile;
+  proposed?: PayrollProfile;
+}) {
+  const finance = useContext(Finance);
+  const data = finance?.data,
+    startup = finance?.startup;
+  const cost = useMemo(() => {
+    if (!data || !startup) return null;
+    try {
+      return salaryEstimate(data, startup);
+    } catch {
+      return null;
+    }
+  }, [data, startup]);
+  const now = Date.now();
+  const date = shanghaiDate(now);
+  function observe(plan?: PayrollProfile, rows?: Month[]) {
+    if (!plan) return;
+    try {
+      const schedule = scheduleFor(plan, date, rows);
+      if (!schedule) return;
+      const frame = earningsAt(
+        schedule,
+        cost?.summary.query.asOfDate === date ? cost.cost : null,
+        now,
+      );
+      if (!frame.live.missing) return frame;
+    } catch {
+      return;
+    }
+  }
+  const from = observe(original, before),
+    to = observe(proposed, after);
+  const frame = to ?? from;
+  const showTarget = frame?.cost && from?.hasWork && (!proposed || to?.hasWork);
+  return (
+    <div className="payCompare">
+      <span>{index + 1} 月到手</span>
+      <span>{original && "原方案"}</span>
+      <span>
+        {after?.[index].events.some((e) => e.needsReview)
+          ? "负差待核"
+          : "预计到手"}
+      </span>
+      <span>税后 · 元</span>
+      <span>{original && monthAmount(before?.[index])}</span>
+      <strong>{monthAmount(after?.[index])}</strong>
+      <span>{frame ? clock(frame.seconds).slice(0, 5) : "今日"} 已赚</span>
+      <span>{from && yuan(from.live.today)}</span>
+      <b>{to ? yuan(to.live.today) : "—"}</b>
+      {!!showTarget && (
+        <>
+          <span>{cost?.partial ? "部分回本" : "预估回本"}</span>
+          <span>{from.breakEvenTime ?? "工时不足"}</span>
+          <b>{to ? (to.breakEvenTime ?? "工时不足") : "—"}</b>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function Salary() {
   const {
     profile: stored,
@@ -53,6 +142,10 @@ export function Salary() {
     close,
     exited,
   } = usePayroll();
+  const [previous, setPrevious] = useState<{
+    profile: PayrollProfile;
+    rows: Month[];
+  }>();
   const [receipt, setReceipt] = useState<PayrollProfile>();
   const profile =
     receipt && (!stored || stored.revision < receipt.revision)
@@ -175,6 +268,7 @@ export function Salary() {
     }
     scroll.current = top.current?.closest(".detail")?.scrollTop ?? 0;
     if (!pending) reset();
+    setPrevious(undefined);
     setReceipt(undefined);
     close();
   }
@@ -248,6 +342,9 @@ export function Salary() {
       reset();
       pulse("Success");
       // Keep the transaction receipt until the live query catches up.
+      setPrevious(
+        original && saved ? { profile: original, rows: saved } : undefined,
+      );
       setReceipt(next);
     } catch (e) {
       refresh(e instanceof StalePlan);
@@ -531,6 +628,13 @@ export function Salary() {
                         )}
                       </>
                     )}
+                    <Comparison
+                      before={saved}
+                      after={result.rows}
+                      index={index}
+                      original={profile}
+                      proposed={result.profile}
+                    />
                     <div className="payStage">
                       <AnimatePresence
                         initial={false}
@@ -575,19 +679,9 @@ export function Salary() {
                         </motion.div>
                       </AnimatePresence>
                     </div>
-                    <div className="paySection">
-                      {saved && (
-                        <div className="payLine">
-                          原方案 · {index + 1} 月<b>{yuan(saved[index].net)}</b>
-                        </div>
-                      )}
-                      {result.rows && (
-                        <div className="payLine">
-                          {result.rows[index].events.some((e) => e.needsReview)
-                            ? "负差待核"
-                            : "预计到手"}{" "}
-                          · {index + 1} 月<b>{yuan(result.rows[index].net)}</b>
-                        </div>
+                    <div className="payActions">
+                      {!kind && !next && (
+                        <small>保存只更新估算，确认实发后才入账</small>
                       )}
                       {(result.error || error) && (
                         <p role="alert">{error || result.error}</p>
@@ -638,16 +732,18 @@ export function Salary() {
                   </div>
                 )}
                 {!editing &&
-                  saved &&
-                  profile &&
-                  saved[index].events.map((event) => (
-                    <SalaryReceipt
-                      key={profile.revision + event.start}
-                      event={event}
-                      profile={profile}
-                      today={today}
+                  receipt &&
+                  previous &&
+                  profile?.revision === receipt.revision &&
+                  saved && (
+                    <Comparison
+                      before={previous.rows}
+                      after={saved}
+                      index={index}
+                      original={previous.profile}
+                      proposed={profile}
                     />
-                  ))}
+                  )}
                 {!editing && saved && profile ? (
                   <Breakdown
                     profile={profile}
@@ -655,7 +751,16 @@ export function Salary() {
                     year={year}
                     index={index}
                     select={select}
-                  />
+                  >
+                    {saved[index].events.map((event) => (
+                      <SalaryReceipt
+                        key={profile.revision + event.start}
+                        event={event}
+                        profile={profile}
+                        today={today}
+                      />
+                    ))}
+                  </Breakdown>
                 ) : (
                   result.rows && (
                     <Breakdown
@@ -692,6 +797,35 @@ function SalaryReceipt({
   const [busy, wait] = useState(false);
   const saving = useRef(false);
   const net = parseAmount(value, "CNY");
+  const id = JSON.stringify([profile.id, event.nominal.slice(0, 7)]);
+  const [failed, setFailed] = useState(false);
+  const [confirmed, setConfirmed] = useState<{
+    date: string;
+    net: number;
+  } | null>();
+  useEffect(() => {
+    const subscription = liveQuery(() => library.payRuns.get(id)).subscribe({
+      next(run) {
+        setConfirmed(run?.confirmed ? run : null);
+      },
+      error() {
+        setFailed(true);
+      },
+    });
+    return () => subscription.unsubscribe();
+  }, [id]);
+  if (failed) return <p role="alert">实发记录读取失败，请重新打开核对</p>;
+  if (confirmed === undefined) return null;
+  if (confirmed)
+    return (
+      <div className="payActual">
+        <div className="payLine">
+          已确认实发 · {confirmed.date}
+          <b>{yuan(confirmed.net)}</b>
+        </div>
+        {message && <p role="status">{message}</p>}
+      </div>
+    );
   if (event.date > today) return null;
   async function save() {
     if (!net || saving.current) return;
@@ -723,7 +857,7 @@ function SalaryReceipt({
     }
   }
   return (
-    <section className="paySection">
+    <div className="payActual">
       <button aria-expanded={open} onClick={() => show(!open)}>
         核对到账 · {event.date}
       </button>
@@ -749,6 +883,6 @@ function SalaryReceipt({
         </fieldset>
       )}
       {message && <p role="status">{message}</p>}
-    </section>
+    </div>
   );
 }

@@ -1,9 +1,5 @@
 import { VisionSettings } from "./Vision";
-import { WalletLink } from "./WalletPage";
-import { ChargeLink } from "./pay/Today";
 import { SessionFile, useWorkspacePaused } from "../components/PrivateSurface";
-import { PayLink } from "./pay/Privacy";
-import { ExchangeSettings } from "./ExchangeSettings";
 import { UpdateSettings } from "./Updates";
 import { Owners } from "./Owners";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -416,35 +412,6 @@ export function Preferences({
           <small className="versionSeal">记物 · 1.8.0</small>
         </header>
         <div className="stack preferences">
-          <PayLink />
-          <ChargeLink />
-          <WalletLink settings />
-          <ExchangeSettings
-            key={settings.baseCurrency}
-            base={settings.baseCurrency}
-            cache={data.cache}
-            drafts={drafts}
-            tell={tell}
-          />
-          <section className="paper stack">
-            <button
-              className="between feedbackToggle"
-              role="switch"
-              aria-checked={settings.investmentsEnabled}
-              onClick={() =>
-                preference({ investmentsEnabled: !settings.investmentsEnabled })
-              }
-            >
-              启用投资持仓与净资产视图
-              <span className="toggle">
-                <motion.span
-                  transition={controlSpring}
-                  animate={{ x: settings.investmentsEnabled ? 22 : 0 }}
-                />
-              </span>
-            </button>
-            <small>关闭后隐藏资产与持仓，保留本机数据</small>
-          </section>
           <section className="paper stack">
             <h2>手感与显示</h2>
             <b>
@@ -571,6 +538,23 @@ export function Preferences({
                   preference({ currencySymbol });
               }}
             />
+            <button
+              className="between feedbackToggle"
+              role="switch"
+              aria-checked={settings.investmentsEnabled}
+              onClick={() =>
+                preference({ investmentsEnabled: !settings.investmentsEnabled })
+              }
+            >
+              启用投资持仓与净资产视图
+              <span className="toggle">
+                <motion.span
+                  transition={controlSpring}
+                  animate={{ x: settings.investmentsEnabled ? 22 : 0 }}
+                />
+              </span>
+            </button>
+            <small>关闭后隐藏资产与持仓，保留本机数据</small>
           </section>
           <Owners data={data} removed={ownerRemoved} />
           <section className="paper stack">
