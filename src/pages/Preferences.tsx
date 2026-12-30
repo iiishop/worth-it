@@ -409,7 +409,7 @@ export function Preferences({
       <div inert={active || !!busy}>
         <header>
           <h1 tabIndex={-1}>设置</h1>
-          <small className="versionSeal">记物 · 1.8.0</small>
+          <small className="versionSeal">记物 · 1.9.0</small>
         </header>
         <div className="stack preferences">
           <section className="paper stack">

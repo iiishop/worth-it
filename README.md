@@ -17,6 +17,12 @@
 > 一副 ¥320 的耳机，陪你走过 400 天，最后卖了 ¥120。<br>
 > **这 400 天的音乐，每天花了 ¥0.50。**
 
+## v1.9.0 · 记一笔，再找到它
+
+- **记午餐、买耳机或交房租**　好物、账本和财务页短按＋，选快记、带图记好物或房租。消耗页短按＋直达储值，四个页面长按＋都能快记。记账前可换付款钱包或选「只记账」。
+- **回到原处**　从空库记第一件好物，或搜索已有物品。点卡片原位展开详情，改完价格回到筛选列表。消耗页可直接记日用品，用完后改价复购，从旧批次找到新批次。
+- **查清钱花在哪**　总账分开展示每日估算与今天的实际支出，两边都能追到原单。财务页集中管理卡包、周期账单和工资，能查看跳过一期后的扣费日、对照两道回本目标。储值空池可删除，有记录时可单独撤销充值或盘点。
+
 ## v1.8.0 · 每天的开销变在哪？
 
 打开总账，点开机成本下方的 30 天变化，查看哪些记录推高或拉低了日均，再点进原单。购买退款到账后，在原单记录金额，填错可以撤销。日均估算不会新增支出。
@@ -57,7 +63,7 @@
 
 在「统计 → 净资产」查看全部记录。累计现金结余加上在役好物参考现价和持仓收盘市值，得到当日估算。缺价或缺汇率时会标明未计入项，缺成本时不推算盈亏。持仓不会自动扣减现金，也不会补入未记录的余额和负债。
 
-- **持仓**　手动填代码和份额，或使用视觉服务识别持仓截图，勾选核对后保存。开启时按交易日向腾讯或东方财富查询公开收盘价或基金净值，发送市场和代码，不发送成本、份额或截图。同日替换手改价要先确认。可在设置中关闭，保留本机数据。
+- **持仓**　手动填代码和份额，或使用视觉服务识别持仓截图，勾选核对后保存。开启时按交易日向腾讯或东方财富查询公开收盘价或基金净值，发送市场和代码，不发送成本、份额或截图。同日替换手改价要先确认。可在财务页关闭，保留本机数据。
 - **多币种**　买入和闲置回血可使用不同币种，汇率来自 Frankfurter / ECB，支持手动核对。已记流水保留原币和锁定汇率。
 - **双向现金流**　入账和非消费出账影响结余，单独列示，不混入生活开支。
 
@@ -136,6 +142,12 @@ cd android
 
 **What did a year of daily use really cost?** WorthIt is a local-first Android inventory built with React, TypeScript, Motion and Capacitor. Track purchases, subtract resale proceeds, and compare daily costs. The library total sums exact daily fractions before rounding once. Tap a spending category or a month to see the actual items behind it.
 
+### New in v1.9.0
+
+- **Log lunch, headphones or rent.** Tap + in Goods, Ledger or Finance to pick quick entry, an item with a photo or rent. In Consumables, + opens prepaid balances. Hold + in any of the four tabs for quick entry. Switch wallets or record without charging one.
+- **Pick up where you left off.** Add your first item or search your collection. Expand a card in place, edit the price and return to the filtered list. Log supplies in Consumables, restock at a new price and follow the previous batch to the next.
+- **Trace your spending.** Follow daily estimates and today’s actual expenses back to their sources separately. In Finance, manage wallets, check the next payment after skipping a bill and compare both salary targets. Delete an empty prepaid pool or undo a single top-up or balance check.
+
 ### New in v1.8.0
 
 In the ledger, tap the 30-day change under daily cost to see which records raised or lowered it. Open a purchase to record a refund once it arrives, or undo an incorrect entry. Daily estimates add no transactions.
@@ -176,7 +188,7 @@ Add rent or subscriptions under Finance → Recurring bills. Split a bill, previ
 
 Statistics → Net worth combines recorded cash flow, active items with a reference price and holdings at their latest close. Missing prices and rates are flagged. Holdings do not create ledger entries. Income and non-living outflows affect the balance separately from spending. Purchases and resales can use different currencies with locked rates from Frankfurter / ECB or manual input.
 
-Enter positions manually or review suggestions from your configured vision service before saving. While enabled, daily close lookups send market and symbol to Tencent or Eastmoney. These price lookups exclude quantities, costs and screenshots. Confirm any replacement of a manual price for the same date. Turning the view off in Settings keeps the data. Plain-text backups include holdings and daily snapshots.
+Enter positions manually or review suggestions from your configured vision service before saving. While enabled, daily close lookups send market and symbol to Tencent or Eastmoney. These price lookups exclude quantities, costs and screenshots. Confirm any replacement of a manual price for the same date. Turning the view off in Finance keeps the data. Plain-text backups include holdings and daily snapshots.
 
 ### Everyday spending
 

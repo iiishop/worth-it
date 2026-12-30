@@ -82,17 +82,20 @@ afterEach(async () => {
   await db.delete();
 });
 
-it("offers the signed patch asset with its matching checksum", async () => {
+it.each([
+  ["1.7.0", 8, "1.7.1"],
+  ["1.8.0", 10, "1.9.0"],
+] as const)("offers %s (code %i) the matching %s APK and checksum", async (versionName, versionCode, version) => {
   const { app, native, get } = fixture();
   native.getInstalledVersion.mockResolvedValue({
-    versionName: "1.7.0",
-    versionCode: 8,
+    versionName,
+    versionCode,
   });
-  const fileName = "WorthIt-v1.7.1-release.apk";
-  const base = "https://github.com/iiishop/worth-it/releases/download/v1.7.1/";
+  const fileName = `WorthIt-v${version}-release.apk`;
+  const base = `https://github.com/iiishop/worth-it/releases/download/v${version}/`;
   get.mockResolvedValueOnce({
     ...latest,
-    tag_name: "v1.7.1",
+    tag_name: `v${version}`,
     assets: [
       { name: fileName, browser_download_url: base + fileName, size: 123 },
       { ...sums, browser_download_url: base + sums.name },
@@ -101,7 +104,7 @@ it("offers the signed patch asset with its matching checksum", async () => {
   await app.check();
   expect(app.getSnapshot()).toMatchObject({
     status: "available",
-    release: { version: "1.7.1", fileName, expectedSha256: sha },
+    release: { version, fileName, expectedSha256: sha },
   });
 });
 it("compares stable SemVer exactly", () => {
