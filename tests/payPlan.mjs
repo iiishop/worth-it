@@ -352,6 +352,19 @@ async function fundReview() {
   await page.getByText("工资方案已保存").waitFor();
   assert.match(await page.locator(".paySection").innerText(), /负差待核/);
   assert.equal(await page.locator(".payHero").innerText(), "−¥1000.00");
+  await page.reload();
+  await reveal(page);
+  await click("财务", "今日回本");
+  await page.getByText(/本期工资负差待核/).waitFor();
+  assert.equal(await page.locator(".earnings").count(), 0);
+  await click("返回", "工资与回本");
+  assert.equal(await page.locator(".payHero").innerText(), "−¥1000.00");
+  await click("调整工资", "直接填到手");
+  await field("税后到手").fill("9000");
+  await click("保存工资方案");
+  await page.getByText("工资方案已保存").waitFor();
+  await click("返回");
+  await page.locator(".financeProgress").getByText(/此时已赚/).waitFor();
   console.log("Beijing cap, manual reset and negative review passed");
   await page.close();
 }

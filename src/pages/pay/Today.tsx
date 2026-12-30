@@ -124,6 +124,8 @@ export function scheduleFor(
       .find((e) => e.start === start);
   }
   if (!event) throw Error();
+  // A shortfall stays in payroll for review and cannot fund a live clock.
+  if (event.net < 0) return null;
   return { cutoff, calendar, shifts, payDay, move, net: event.net };
 }
 export function salaryEstimate(
@@ -210,7 +212,9 @@ export function Today({
           <h2>今日回本</h2>
         </header>
         <small>{today} · 上海时间 · 人民币</small>
-        {result ? (
+        {result && data.profile && !result.schedule ? (
+          <em>本期工资负差待核，暂不估算已赚与回本</em>
+        ) : result ? (
           <LiveEarningsHero
             schedule={result.schedule}
             cost={result.cost}
