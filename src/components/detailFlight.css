@@ -63,3 +63,13 @@ html:has(.detail[data-detail-id]) {
   > small:first-child {
   translate: 0 calc(var(--amount-offset) - var(--flight-clearance, 0px));
 }
+.dailyPair [data-anchor="days"] {
+  display: inline-block;
+}
+/* The parent label already cancels stack clearance and follows the amount. */
+.detail[data-flight]
+  > .stack
+  .dailyPair[data-moving-amount]
+  [data-anchor="days"][data-flight-target] {
+  translate: 0 calc(-1 * var(--amount-offset));
+}

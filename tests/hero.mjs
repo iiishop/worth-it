@@ -4,6 +4,72 @@ import { writeFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import { preview } from "vite";
 import { seedGallery } from "./seedGallery.mjs";
+// Only visible days travel. A price in the same slot stays a caption.
+async function checkDays(page, id, reverse) {
+  const card = page.locator(`.card[data-item-id="${id}"]`);
+  await card.evaluate((el) =>
+    scrollBy(0, el.getBoundingClientRect().top - 320),
+  );
+  await page.waitForTimeout(200);
+  const origin = await card
+    .locator(".cardSub span:visible")
+    .first()
+    .boundingBox();
+  await page.evaluate(() => {
+    window.daysRun = [];
+    const sample = () => {
+      const panel = document.querySelector(".detail");
+      if (panel?.hasAttribute("data-flight")) {
+        const days = panel.querySelector(
+          '[data-anchor="days"][data-flight-target]',
+        );
+        const box = days?.getBoundingClientRect();
+        const amount = panel
+          .querySelector('[data-anchor="metric"]')
+          .getBoundingClientRect();
+        window.daysRun.push({
+          x: box?.x,
+          y: box?.y,
+          exit: panel.parentElement.inert,
+          overlap:
+            box && Math.min(box.bottom - amount.top, amount.right - box.left),
+          caption: !!panel.parentElement.querySelector(
+            ".cardSub[data-caption]",
+          ),
+        });
+      }
+      if (panel || !window.daysRun.length) requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
+  await card.tap();
+  const detail = page.locator(".detail");
+  if (reverse) await page.waitForFunction(() => window.daysRun.length >= 5);
+  else await page.waitForTimeout(550);
+  const target = await detail.locator('[data-anchor="days"]').boundingBox();
+  await page.keyboard.press("Escape");
+  await detail.waitFor({ state: "detached" });
+  const rows = await page.evaluate(() => window.daysRun);
+  assert.ok(rows.length && rows.every((r) => !r.caption && r.x != null));
+  assert.ok(
+    rows.every((r) => r.overlap < 1),
+    JSON.stringify(rows),
+  );
+  for (const exit of [false, true]) {
+    const run = rows.filter((r) => r.exit === exit);
+    const endpoint = exit ? run.at(-1) : run[0];
+    assert.ok(Math.hypot(endpoint.x - origin.x, endpoint.y - origin.y) < 1);
+    assert.ok(
+      run.some(
+        (r) => Math.abs(r.x - origin.x) > 1 && Math.abs(r.x - target.x) > 1,
+      ),
+    );
+  }
+  assert.deepEqual(
+    await card.locator(".cardSub span:visible").first().boundingBox(),
+    origin,
+  );
+}
 
 // Sample the painted text, including both the short run and the real amount.
 // Check each direction at the exact list position the user tapped.
@@ -18,6 +84,7 @@ async function handoff(page, scale, id, top, scroll, reverse = false) {
   assert.ok(Math.abs(actualTop - top) < 1);
   await page.evaluate(() => {
     window.handoff = [];
+    window.earlyCanvas = false;
     function sample(t) {
       const el = document.querySelector(".detail");
       const layer = el?.parentElement;
@@ -28,6 +95,7 @@ async function handoff(page, scale, id, top, scroll, reverse = false) {
           return [r.x, r.y, r.right, r.bottom, +getComputedStyle(n).opacity];
         };
         const captions = {};
+        if (el.querySelector("canvas")) window.earlyCanvas = true;
         for (const n of layer.querySelectorAll("[data-caption]")) {
           const key = n.classList[0];
           captions[key] = box(n);
@@ -41,6 +109,9 @@ async function handoff(page, scale, id, top, scroll, reverse = false) {
           scroll: el.scrollTop,
           captions,
           amount: box(amount),
+          days: box(
+            el.querySelector('[data-anchor="days"][data-flight-target]'),
+          ),
           photo: box(el.querySelector("[data-flight-target].cover")),
           fullTitle: box(el.querySelector("h1[data-flight-target] > span")),
           title: box(layer.querySelector("[data-short-title]")),
@@ -84,6 +155,7 @@ async function handoff(page, scale, id, top, scroll, reverse = false) {
   await page.keyboard.press("Escape");
   await page.locator(".detail").waitFor({ state: "detached" });
   const rows = await page.evaluate(() => window.handoff);
+  assert.equal(await page.evaluate(() => window.earlyCanvas), false);
   const returning = rows.filter((r) => r.exit);
   const last = returning.at(-1);
   const label = JSON.stringify({ scale, id, top, scroll, reverse });
@@ -94,7 +166,17 @@ async function handoff(page, scale, id, top, scroll, reverse = false) {
   if (scroll === "touch")
     assert.ok(last.scroll > 375 && last.scroll < 448, label);
   else assert.equal(last.scroll, scroll, label);
-  assert.ok(last.captions.cardSub, label);
+  if (id === 25 && (scale === 100 || last.days)) {
+    assert.ok(last.days && !last.captions.cardSub, label);
+    const days = await card
+      .locator(".cardSub span:visible")
+      .first()
+      .boundingBox();
+    assert.ok(
+      Math.hypot(last.days[0] - days.x, last.days[1] - days.y) < 1,
+      label,
+    );
+  } else assert.ok(last.captions.cardSub, label);
   if (id === 25) assert.ok(last.captions.cardExchange, label);
   for (const [name, rect] of Object.entries(last.captions)) {
     assert.ok(rect[4] > 0.95, label + " late " + name);
@@ -107,7 +189,14 @@ async function handoff(page, scale, id, top, scroll, reverse = false) {
   }
   for (const r of rows)
     for (const [name, c] of Object.entries(r.captions)) {
-      for (const m of [r.amount, r.title, r.target, r.photo, r.fullTitle]) {
+      for (const m of [
+        r.amount,
+        r.title,
+        r.target,
+        r.photo,
+        r.fullTitle,
+        r.days,
+      ]) {
         if (!m || c[4] <= 0 || m[4] <= 0) continue;
         const dx = Math.min(c[2], m[2]) - Math.max(c[0], m[0]);
         const dy = Math.min(c[3], m[3]) - Math.max(c[1], m[1]);
@@ -143,6 +232,11 @@ try {
     const closed = () => detail.waitFor({ state: "detached" });
     const back = () => page.keyboard.press("Escape");
     const frames = [];
+    // Exercise wide amounts beside the days run in both columns.
+    await page.waitForTimeout(600);
+    await checkDays(page, 20, false);
+    await checkDays(page, 23, false);
+    await checkDays(page, 23, true);
     for (const scale of [100, 200]) {
       await page.evaluate(
         ([theme, scale]) => {
