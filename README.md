@@ -17,6 +17,13 @@
 > 一副 ¥320 的耳机，陪你走过 400 天，最后卖了 ¥120。<br>
 > **这 400 天的音乐，每天花了 ¥0.50。**
 
+## v1.9.0 · 记一笔，再找到它
+
+- **记午餐、买耳机或交房租**　好物、账本和财务页短按＋，选快记、带图记好物或房租。消耗页短按＋直达储值，四个页面长按＋都能快记。记账前可换付款钱包或选「只记账」。
+- **先看日均，再保存**　新增好物时，填名称和实付就能记，也可选照片作大封面。改金额或购买日期，预计日均随之更新。保存后，封面、名称和金额落到新卡片上。
+- **回到原处**　从空库记第一件好物，或搜索已有物品。点卡片原位展开详情，改完价格回到筛选列表。消耗页可直接记日用品，用完后改价复购，从旧批次找到新批次。
+- **查清钱花在哪**　总账分开展示每日估算与今天的实际支出，两边都能追到原单。财务页集中管理卡包、周期账单和工资，能查看跳过一期后的扣费日、对照两道回本目标。储值空池可删除，有记录时可单独撤销充值或盘点。
+
 ## v1.8.0 · 每天的开销变在哪？
 
 打开总账，点开机成本下方的 30 天变化，查看哪些记录推高或拉低了日均，再点进原单。购买退款到账后，在原单记录金额，填错可以撤销。日均估算不会新增支出。
@@ -135,6 +142,13 @@ cd android
 ## WorthIt in English
 
 **What did a year of daily use really cost?** WorthIt is a local-first Android inventory built with React, TypeScript, Motion and Capacitor. Track purchases, subtract resale proceeds, and compare daily costs. The library total sums exact daily fractions before rounding once. Tap a spending category or a month to see the actual items behind it.
+
+### New in v1.9.0
+
+- **Log lunch, headphones or rent.** Tap + in Goods, Ledger or Finance to pick quick entry, an item with a photo or rent. In Consumables, + opens prepaid balances. Hold + in any of the four tabs for quick entry. Switch wallets or record without charging one.
+- **Preview daily cost.** Enter a name and price, with an optional large cover photo. Change the price or purchase date to update the estimate. Save to see the cover, name and amount move into the new card.
+- **Pick up where you left off.** Add your first item or search your collection. Expand a card in place, edit the price and return to the filtered list. Log supplies in Consumables, restock at a new price and follow the previous batch to the next.
+- **Trace your spending.** Follow daily estimates and today’s actual expenses back to their sources separately. In Finance, manage wallets, check the next payment after skipping a bill and compare both salary targets. Delete an empty prepaid pool or undo a single top-up or balance check.
 
 ### New in v1.8.0
 
