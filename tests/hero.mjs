@@ -4,6 +4,80 @@ import { writeFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import { preview } from "vite";
 import { seedGallery } from "./seedGallery.mjs";
+
+// Sample effective opacity, including the flight's inherited exit fade.
+async function finishFade(page, id, reverse = false) {
+  const card = page.locator(`.card[data-item-id="${id}"]`);
+  await card.evaluate((el) =>
+    scrollBy(0, el.getBoundingClientRect().top - 380),
+  );
+  await page.waitForTimeout(220);
+  const start = await card.boundingBox();
+  await page.evaluate(() => {
+    window.finishFrames = [];
+    const opacity = (node) => {
+      if (!node || getComputedStyle(node).visibility !== "visible") return 0;
+      let value = 1;
+      for (; node; node = node.parentElement)
+        value *= +getComputedStyle(node).opacity;
+      return value;
+    };
+    function sample(t) {
+      const panel = document.querySelector(".detail");
+      if (panel) {
+        const canvas = panel.querySelector('[aria-label="卡面材质"]');
+        const button = [...panel.querySelectorAll("button")].find(
+          (el) => el.textContent === "卡面工艺",
+        );
+        window.finishFrames.push({
+          t,
+          exit: panel.parentElement.inert,
+          flying: panel.hasAttribute("data-flight"),
+          mounted: !!canvas,
+          material: opacity(canvas),
+          button: opacity(button),
+          photo: opacity(panel.querySelector(".cover img")),
+        });
+      }
+      if (panel || !window.finishFrames.length) requestAnimationFrame(sample);
+    }
+    requestAnimationFrame(sample);
+  });
+  await card.tap();
+  if (reverse)
+    await page.waitForFunction(() => window.finishFrames.length >= 5);
+  else
+    await page.waitForFunction(
+      () => window.finishFrames.at(-1)?.material === 1,
+    );
+  if (reverse) await page.keyboard.press("Escape");
+  else
+    await page.getByRole("button", { name: "返回", exact: true }).last().tap();
+  await page.locator(".detail").waitFor({ state: "detached" });
+  const rows = await page.evaluate(() => window.finishFrames);
+  assert.deepEqual(await card.boundingBox(), start);
+  assert.ok(
+    rows.length &&
+      rows.every((r) => r.photo === 1 && (!r.flying || r.exit || !r.mounted)),
+  );
+  if (reverse) assert.ok(rows.every((r) => !r.mounted && !r.button));
+  else
+    for (const key of ["material", "button"]) {
+      assert.ok(rows.some((r) => !r.exit && r[key] === 1));
+      for (const exit of [false, true]) {
+        const run = rows.filter((r) => r.exit === exit).map((r) => r[key]);
+        assert.ok(
+          run.some((x) => x > 0 && x < 1),
+          JSON.stringify({ key, exit, run }),
+        );
+        assert.ok(
+          run.every((v, i) => !i || (exit ? v <= run[i - 1] : v >= run[i - 1])),
+        );
+      }
+      assert.equal(rows.at(-1)[key], 0);
+    }
+  return rows;
+}
 // Only visible days travel. A price in the same slot stays a caption.
 async function checkDays(page, id, reverse) {
   const card = page.locator(`.card[data-item-id="${id}"]`);
@@ -82,7 +156,7 @@ async function handoff(page, scale, id, top, scroll, reverse = false) {
   await page.waitForTimeout(180);
   const actualTop = (await card.boundingBox()).y;
   assert.ok(Math.abs(actualTop - top) < 1);
-  await page.evaluate(() => {
+  await page.evaluate((reversing) => {
     window.handoff = [];
     window.earlyCanvas = false;
     function sample(t) {
@@ -95,7 +169,8 @@ async function handoff(page, scale, id, top, scroll, reverse = false) {
           return [r.x, r.y, r.right, r.bottom, +getComputedStyle(n).opacity];
         };
         const captions = {};
-        if (el.querySelector("canvas")) window.earlyCanvas = true;
+        if ((!layer.inert || reversing) && el.querySelector("canvas"))
+          window.earlyCanvas = true;
         for (const n of layer.querySelectorAll("[data-caption]")) {
           const key = n.classList[0];
           captions[key] = box(n);
@@ -123,7 +198,7 @@ async function handoff(page, scale, id, top, scroll, reverse = false) {
       if (el || !window.handoff.length) requestAnimationFrame(sample);
     }
     requestAnimationFrame(sample);
-  });
+  }, reverse);
   await card.tap();
   if (reverse)
     await page.waitForFunction(
@@ -232,8 +307,10 @@ try {
     const closed = () => detail.waitFor({ state: "detached" });
     const back = () => page.keyboard.press("Escape");
     const frames = [];
-    // Exercise wide amounts beside the days run in both columns.
     await page.waitForTimeout(600);
+    frames.push(await finishFade(page, 22));
+    frames.push(await finishFade(page, 22, true));
+    // Exercise wide amounts beside the days run in both columns.
     await checkDays(page, 20, false);
     await checkDays(page, 23, false);
     await checkDays(page, 23, true);

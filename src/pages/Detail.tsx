@@ -142,6 +142,7 @@ export function Detail({
         cardFinish,
         updatedAt: Math.max(Date.now(), item.updatedAt + 1),
       }),
+    "detail",
   );
   const [quick, change] = useState<{
     base: ItemRecord;
