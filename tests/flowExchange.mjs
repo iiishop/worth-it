@@ -104,7 +104,9 @@ async function roundTrip(quick, target) {
     } else {
       await click("新增记录");
       await click("记好物");
+      await click("更换类型");
       await click("即时消费");
+      await click("确认切换");
       await page.locator("input[name=name]").fill("合成午餐");
     }
     await click(quick ? "记账币种 CNY" : "购入币种 CNY");
@@ -117,7 +119,9 @@ async function roundTrip(quick, target) {
     await page.locator(".fxBody").waitFor({ state: "detached" });
     await check();
     for (const index of [1, 2, 0, target]) {
+      if (!quick) await click("更换类型");
       await page.locator(".directions button").nth(index).click();
+      if (!quick) await click("确认切换");
       await check();
     }
     if (quick)

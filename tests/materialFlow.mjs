@@ -73,7 +73,7 @@ try {
       buffer: Buffer.from(data, "base64"),
     });
   await form.locator(".preview img").waitFor();
-  await page.locator(".selectRow").first().click();
+  await page.getByRole("button", { name: /^分类 / }).click();
   await tap("数码", "保存");
   const card = page.locator(".card", { hasText: "合成肖像" });
   await card.click();

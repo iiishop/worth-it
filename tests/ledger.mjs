@@ -1,3 +1,4 @@
+import { ledgerTrace } from "./ledgerTrace.mjs";
 import { reveal } from "./reveal.mjs";
 import { recurringRecovery } from "./recurringRecovery.mjs";
 import { dock } from "./dock.mjs";
@@ -10,6 +11,15 @@ const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const url = server.resolvedUrls.local[0];
 const browser = await chromium.launch();
 try {
+  const trace = await browser.newPage({
+    viewport: { width: 412, height: 892 },
+    hasTouch: true,
+    isMobile: true,
+    timezoneId: "Asia/Shanghai",
+  });
+  await trace.goto(url);
+  await ledgerTrace(trace);
+  await trace.close();
   await recurringRecovery(browser, url);
   for (const [width, height] of [
     [320, 480],

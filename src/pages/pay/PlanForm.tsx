@@ -1,5 +1,13 @@
 import { AccountPicker, usePayment } from "../../components/AccountPicker";
-import { useMemo, useState } from "react";
+import { Finance } from "./Today";
+import { usePresence } from "motion/react";
+import {
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useEffectEvent,
+  useState,
+} from "react";
 import { ArrowLeft } from "lucide-react";
 import { Layer } from "../../components/Layer";
 import { Money } from "../../components/Parts";
@@ -14,6 +22,7 @@ import {
   quote,
   backfillRule,
   priceDates,
+  pricePeriod,
   reprice,
   type Rule,
   type Charge,
@@ -34,6 +43,7 @@ export function PlanForm({
   initial,
   history,
   seed,
+  managed = false,
   save,
   close,
   busy,
@@ -44,12 +54,39 @@ export function PlanForm({
   initial?: Rule;
   history: Charge[];
   seed: string;
-  save: (r: Rule, from?: string) => void;
+  managed?: boolean;
+  save: (r: Rule, from?: string) => Promise<void>;
   close: () => void;
   busy: boolean;
   error: string;
 }) {
+  const finance = useContext(Finance);
   const [id] = useState(() => initial?.id ?? crypto.randomUUID());
+  // The menu exits after a successful write, before the live snapshot
+  // necessarily contains the new ticket. Keep the draft underneath until
+  // that exact ID can be displayed. Failed writes leave the menu mounted.
+  const [present, remove] = usePresence();
+  const [viewAfterSave, setViewAfterSave] = useState(false);
+  const handoff = !present && viewAfterSave && !error;
+  const ready = handoff && finance?.data.charges.some((r) => r.id === id);
+  const openSaved = useEffectEvent(() => finance?.open(id));
+  const finishExit = useEffectEvent(() => remove?.());
+  useLayoutEffect(() => {
+    if (present) return;
+    if (!handoff) {
+      finishExit();
+      return;
+    }
+    // A concurrent deletion must not leave an inert form over Home.
+    if (!ready) {
+      const fallback = window.setTimeout(finishExit, 3000);
+      return () => window.clearTimeout(fallback);
+    }
+    openSaved();
+    // Cover the incoming Layer's 280ms slide even on a slow refresh.
+    const cover = window.setTimeout(finishExit, 280);
+    return () => window.clearTimeout(cover);
+  }, [present, handoff, ready]);
   const [name, setName] = useState(initial?.name ?? seed);
   const [currency, setCurrency] = useState(
     initial?.currency ?? data.settings.baseCurrency,
@@ -134,18 +171,10 @@ export function PlanForm({
     past = (nominalIndex(rule, through) ?? -1) + 1;
     rule = backfillRule(rule, today, staleHistory ? [] : picked);
   }
-  const index =
-    rule && from && from.length === 10 ? nominalIndex(rule, from) : undefined;
-  const validFrom =
-    !!rule &&
-    !!from &&
-    index !== undefined &&
-    dueDate(rule, index) === from &&
-    (!end || from <= end) &&
-    !history.some((h) => h.date === from) &&
-    !rule.skip.includes(from) &&
-    !rule.pauses?.some((p) => p.from <= from && (!p.until || from < p.until));
-  if (changed && rule && validFrom) rule = reprice(rule, from, minor!);
+  const selectedPeriod =
+    rule && minor ? pricePeriod(rule, from, minor, history) : undefined;
+  if (changed && rule && selectedPeriod)
+    rule = reprice(rule, from, selectedPeriod.amountMinor);
   const start = Math.max(0, past - 12 * (page + 1));
   const pastDates = rule
     ? Array.from({ length: Math.max(0, past - 12 * page - start) }, (_, i) =>
@@ -157,7 +186,12 @@ export function PlanForm({
     showPage(0);
   }
   const next = rule && nextPeriod(rule, today, history);
-  const converted = rule && next && quote(data, rule, next);
+  const preview = initial && datesForPrice.length ? selectedPeriod : next;
+  const converted = rule && preview && quote(data, rule, preview);
+  const remindFrom =
+    next && remind > 0 && next.date > today
+      ? plusDays(next.date, -remind)
+      : undefined;
   const dates: string[] = [];
   if (rule)
     try {
@@ -173,7 +207,7 @@ export function PlanForm({
     ? "日期已变，请重新选择首扣日"
     : !name.trim()
       ? "请填写名称"
-      : changed && !validFrom
+      : changed && !selectedPeriod
         ? "请选择未结的名义扣费日"
         : !minor
           ? "请填写正金额，日元只记整数"
@@ -192,11 +226,17 @@ export function PlanForm({
     <Layer label="编辑扣费计划" detail slide blocked={busy} close={back}>
       <form
         className="payPage chargeForm"
+        data-handoff={handoff || undefined}
         onChange={() => touch(true)}
         onSubmit={(e) => {
           e.preventDefault();
           validate(true);
-          if (rule && !invalid) save(rule, changed ? from : undefined);
+          if (!rule || invalid || busy) return;
+          const view =
+            (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") ===
+            "view";
+          setViewAfterSave(view);
+          void save(rule, changed ? from : undefined);
         }}
       >
         <header>
@@ -240,14 +280,21 @@ export function PlanForm({
             </select>
           </label>
         </div>
-        <AccountPicker
-          currency={currency}
-          value={potBalanceId}
-          select={(id) => {
-            touch(true);
-            setSlot(id ?? null);
-          }}
-        />
+        <label>
+          本人承担（%）
+          <input
+            inputMode="decimal"
+            value={percent}
+            onChange={(e) => setPercent(e.target.value)}
+          />
+        </label>
+        {converted && (
+          <div className="planShare">
+            {initial && preview && preview.date + " 起，"}我付{" "}
+            <Money value={converted.mine} /> · 约{" "}
+            <Money value={converted.daily} daily />
+          </div>
+        )}
         {initial && datesForPrice.length > 0 && (
           <>
             <label>
@@ -331,9 +378,8 @@ export function PlanForm({
         </label>
         {dates.length > 0 && (
           <small>
-            {dates.join(" → ")}
-            <br />
-            短月取月末。
+            {dates.join(" → ")}{" "}
+            {unit !== "days" && unit !== "week" && "短月取月末。"}
           </small>
         )}
         {past > 0 && (
@@ -381,14 +427,6 @@ export function PlanForm({
           </fieldset>
         )}
         <label>
-          本人承担（%）
-          <input
-            inputMode="decimal"
-            value={percent}
-            onChange={(e) => setPercent(e.target.value)}
-          />
-        </label>
-        <label>
           归属
           <select
             disabled={!!initial}
@@ -434,6 +472,11 @@ export function PlanForm({
             ))}
           </select>
         </label>
+        {remindFrom && (
+          <small>
+            账本提醒 · {remindFrom <= today ? "今天" : remindFrom}起
+          </small>
+        )}
         <label className="payLine">
           到期自动记账
           <input
@@ -442,24 +485,27 @@ export function PlanForm({
             onChange={(e) => enable(e.target.checked)}
           />
         </label>
+        <AccountPicker
+          currency={currency}
+          value={potBalanceId}
+          select={(id) => {
+            touch(true);
+            setSlot(id ?? null);
+          }}
+        />
         <section className="paySection">
-          {next && (
+          {preview && (
             <>
-              {next.date} · {auto ? "自动记账" : "手动确认"}
-              <br />
-              {converted ? (
-                <>
-                  我付 <Money value={converted.mine} /> · 约{" "}
-                  <Money value={converted.daily} daily />
-                  <small>{converted.source}</small>
-                </>
-              ) : (
-                "缺汇率，届时需手动确认"
-              )}
+              {preview.date} · {auto ? "自动记账" : "手动确认"}
+              {!converted
+                ? " · 缺汇率，届时需手动确认"
+                : currency !== data.settings.baseCurrency && (
+                    <small>{converted.source}</small>
+                  )}
             </>
           )}
           <small>
-            {changed && validFrom && (
+            {changed && selectedPeriod && (
               <>
                 从 {from} 起每期 <Money currency={currency} value={minor} />。
                 <br />
@@ -475,6 +521,11 @@ export function PlanForm({
         <button type="submit" className="primary" disabled={busy}>
           {busy ? "保存中…" : "保存计划"}
         </button>
+        {!managed && finance && (
+          <button type="submit" className="soft" value="view" disabled={busy}>
+            保存并查看计划
+          </button>
+        )}
       </form>
       {discard && (
         <Layer label="放弃更改" close={() => confirm(false)}>

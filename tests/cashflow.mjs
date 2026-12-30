@@ -81,14 +81,14 @@ try {
     await click("记好物");
     await field("name").fill("未保存的物品");
     await field("current").fill("25");
-    await click("入账");
+    await click("更换类型", "入账", "确认切换");
     for (const name of ["name", "current", "url"])
       assert.equal(await field(name).count(), 0, name);
     await shot("income");
     await field("paid").fill("1000");
-    await click("支出");
+    await click("更换类型", "支出", "确认切换");
     assert.equal(await field("current").inputValue(), "25");
-    await click("入账");
+    await click("更换类型", "入账", "确认切换");
     assert.equal(await field("paid").inputValue(), "1000");
     await button("记入账").evaluate((el) => {
       el.click();

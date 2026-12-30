@@ -253,7 +253,7 @@ function Configured({
       data-working={working}
     >
       <div className="earnings-pair">
-        <span>今日此时已赚</span>
+        <span>今日此时已赚 · 税后估算</span>
         <span className="earnings-meta">
           <i className="earnings-dot" />
           {label}

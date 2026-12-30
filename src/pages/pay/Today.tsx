@@ -102,16 +102,27 @@ export function currentPay(
   data: Snapshot,
   today: string,
 ): EarningsSchedule | null {
-  const profile = data.profile;
+  return scheduleFor(data.profile, today);
+}
+
+export function scheduleFor(
+  profile: Snapshot["profile"],
+  today: string,
+  rows?: ReturnType<typeof forecast>,
+) {
   if (!profile) return null;
   const { cutoff, calendar, shifts, payDay, move } = profile;
   const { start, end } = periodFor(today, cutoff);
-  const year = Number(
-    projectMonth(profile, plusDays(end, -1)).date.slice(0, 4),
-  );
-  const event = forecast(profile, year)
-    .flatMap((m) => m.events)
-    .find((e) => e.start === start);
+  // The current attendance period may be paid outside the preview year.
+  let event = rows?.flatMap((m) => m.events).find((e) => e.start === start);
+  if (!event) {
+    const year = Number(
+      projectMonth(profile, plusDays(end, -1)).date.slice(0, 4),
+    );
+    event = forecast(profile, year)
+      .flatMap((m) => m.events)
+      .find((e) => e.start === start);
+  }
   if (!event) throw Error();
   return { cutoff, calendar, shifts, payDay, move, net: event.net };
 }
