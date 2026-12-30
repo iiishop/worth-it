@@ -114,3 +114,10 @@ export function proposedEvent(
     potId: d.potId,
   };
 }
+
+// Keys include the original record revision. Remove even older revisions.
+export function clearPoolDrafts(drafts: Map<string, PoolDraft>, poolId: string) {
+  for (const key of drafts.keys()) {
+    if (JSON.parse(key)[2] === poolId) drafts.delete(key);
+  }
+}
