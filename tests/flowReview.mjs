@@ -75,7 +75,9 @@ async function reviewDraft(page, click) {
   await click("更换类型", "入账");
   assert.equal(await warning.count(), 0);
   await click("确认切换");
-  await click("更换类型", "支出", "确认切换", "已出闲置");
+  await click("更换类型", "支出", "确认切换");
+  await page.locator(".extra summary").click();
+  await click("已出闲置");
   await field("refund").fill("356");
   await click("更换类型", "即时消费", "确认切换");
   await field("time").fill("11:23");

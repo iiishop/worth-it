@@ -50,8 +50,12 @@ export function Scanner({
   setSwitching,
   replace,
   linkEntry,
+  triggerRef,
+  importHost,
   cover,
 }: {
+  triggerRef?: React.Ref<HTMLButtonElement>;
+  importHost?: HTMLElement | null;
   cover: React.ReactNode;
   linkEntry: null | ((close: () => void) => React.ReactNode);
   d: Draft;
@@ -364,6 +368,21 @@ export function Scanner({
     if (field.top < top) scroller.scrollTop += field.top - top;
     else if (field.bottom > bottom) scroller.scrollTop += field.bottom - bottom;
   }, [waiting, running, message]);
+  const trigger = (
+    <button
+      className="soft"
+      ref={triggerRef}
+      aria-label="导入链接或图片"
+      aria-expanded={choose}
+      onClick={() => {
+        pick(!choose);
+        pulse();
+      }}
+    >
+      <ScanLine size={20} />
+      {importHost ? "导入" : "导入链接或图片"}
+    </button>
+  );
   return (
     <>
       {inbox.failed && (
@@ -407,7 +426,7 @@ export function Scanner({
           </div>
         </div>
       )}
-      <div className="scanTools">
+      <div className="scanTools" hidden={!!importHost}>
         <div className="coverAction">
           {cover}
           {running && (
@@ -417,18 +436,7 @@ export function Scanner({
             </span>
           )}
         </div>
-        <button
-          className="soft"
-          aria-expanded={choose}
-          onClick={() => {
-            pick(!choose);
-            pulse();
-          }}
-        >
-          <ScanLine size={20} />
-          导入链接或图片
-        </button>
-
+        {importHost ? createPortal(trigger, importHost) : trigger}
         <small>选图后确认发送，普通封面仅保存在本机</small>
         {choose && (
           <Actions title="导入链接或图片" close={() => pick(false)}>

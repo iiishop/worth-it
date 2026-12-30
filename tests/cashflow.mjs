@@ -80,6 +80,7 @@ try {
     await click("好物", "新增记录");
     await click("记好物");
     await field("name").fill("未保存的物品");
+    await page.locator(".extra summary").click();
     await field("current").fill("25");
     await click("更换类型", "入账", "确认切换");
     for (const name of ["name", "current", "url"])

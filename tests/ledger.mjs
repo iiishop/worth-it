@@ -165,6 +165,7 @@ try {
       await page.getByRole("switch", { name: "收到的礼物" }).click();
       assert.equal(await field("paid").inputValue(), "0.00");
       await page.getByLabel("谁送的").fill("朋友");
+      await page.locator(".extra summary").click();
       await field("current").fill("199");
       await click("保存");
       await page.locator(".card .gift").waitFor();

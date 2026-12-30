@@ -1,3 +1,4 @@
+import { landGoods } from "./goodsLanding";
 import { FinancePanel, FinanceDetail, type Destination } from "./FinancePanel";
 import { startupReader } from "./startup";
 import { suggestFinish } from "../graphics/materialImage";
@@ -774,6 +775,20 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       },
     );
   }
+  const landing = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    const id = landing.current;
+    if (!id) return;
+    landing.current = undefined;
+    if (privacy.workspacePaused || landGoods(id, quiet)) return;
+    queue((old) =>
+      old.map((r) =>
+        r.view === id && r.message === "已保存"
+          ? { ...r, message: "已保存到好物，当前列表未显示" }
+          : r,
+      ),
+    );
+  }, [stored, draft, quiet, privacy.workspacePaused]);
   function save(row: ItemRecord, rect: DOMRect) {
     return transact(
       async () => {
@@ -798,8 +813,12 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
           ? slice.matches(item) && item.purchaseDate <= today
           : matches(item, filter, today) &&
             (kind !== "durable" || matchesKeyword(item, filter.goodsKeyword));
+        const createdGoods = !draft?.base && item.itemKind === "durable";
+        if (createdGoods && inRange && kind === "durable" && tab === "物品")
+          landing.current = item.id;
         notify({
           message:
+            createdGoods && tab !== "物品" ? "已保存到好物" :
             slice && item.itemKind === "durable"
               ? inRange ? "已保存" : "已保存到好物，不在当前统计范围内"
               : row.itemKind !== kind

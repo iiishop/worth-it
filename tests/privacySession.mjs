@@ -32,7 +32,7 @@ async function drafts(ctx, quick) {
       ? [await button(page, "清空金额").textContent()]
       : [await field("name").inputValue(), await field("paid").inputValue()];
   const initial = await values();
-  assert.deepEqual(initial, quick ? ["5432"] : ["合成耳机", "5432.10"]);
+  assert.deepEqual(initial, quick ? ["5432"] : ["合成耳机", "5,432.10"]);
   for (const interrupt of [
     () => page.evaluate(() => window.dispatchEvent(new Event("pagehide"))),
     () => background(page),
@@ -44,6 +44,11 @@ async function drafts(ctx, quick) {
     await interrupt();
     await reveal(page);
     assert.deepEqual(await values(), initial);
+    if (!quick)
+      assert.equal(
+        await button(page, "保存").locator(".money").getAttribute("aria-label"),
+        "−¥5,432.10",
+      );
   }
   await page.close();
   await peer.close();
