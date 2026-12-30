@@ -56,3 +56,13 @@
 .cycles .poolCard {
   margin-block: 12px;
 }
+.poolForm .poolRemove {
+  color: var(--danger);
+}
+.poolConfirm {
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.poolConfirm small {
+  margin-top: -8px;
+}

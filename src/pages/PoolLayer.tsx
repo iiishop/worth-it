@@ -16,6 +16,7 @@ import { burnPoolSchema, type BurnPool } from "../domain/burnPool";
 import { pulse } from "../services/haptics";
 import type { Snapshot } from "./Home";
 import {
+  clearPoolDrafts,
   draftKey,
   poolInput,
   proposedEvent,
@@ -55,6 +56,9 @@ function initial({ data, today, owner, category }: Props): Edit {
       checkpoints: [],
     },
   };
+}
+function emptyPool(pool: BurnPool) {
+  return !pool.topUps.length && !pool.checkpoints.length;
 }
 function rowLabel(row: PoolEvent, pool: BurnPool, data: Snapshot) {
   if (!("amount" in row)) return "盘点 " + money(row.balance, pool.currency);
@@ -101,8 +105,9 @@ export function PoolLayer(props: Props) {
     report("");
     try {
       if (!next) {
-        await library.removePool(expected!);
-        if (edit) drafts.delete(draftKey(edit));
+        if (!expected || !emptyPool(expected)) throw Error("额度池已变化");
+        await library.removePool(expected);
+        clearPoolDrafts(drafts, expected.id);
         close();
       } else {
         const saved = await library.savePool(next, expected);
@@ -136,6 +141,7 @@ export function PoolLayer(props: Props) {
       <PoolForm
         key={draftKey(edit)}
         {...{ edit, data, today, busy, error, back, drafts, write }}
+        clearError={() => report("")}
         ordinary={props.ordinary}
       />
     );
@@ -229,6 +235,7 @@ type FormProps = Pick<Props, "today" | "data" | "drafts" | "ordinary"> & {
   edit: Edit;
   busy: boolean;
   error: string;
+  clearError: () => void;
   back: () => void;
   write: (next: BurnPool | undefined, expected?: BurnPool) => Promise<void>;
 };
@@ -236,6 +243,7 @@ function PoolForm({
   edit,
   busy,
   error,
+  clearError,
   today,
   data,
   back,
@@ -245,6 +253,7 @@ function PoolForm({
 }: FormProps) {
   const { action, pool, row } = edit;
   const key = draftKey(edit);
+  const [resumed, setResumed] = useState(() => drafts.has(key));
   const [d, set] = useState(
     () => drafts.get(key) ?? startPoolDraft(pool, today, row),
   );
@@ -323,32 +332,66 @@ function PoolForm({
     burnPoolSchema.safeParse(next).success;
   function cancel() {
     if (busy) return;
+    clearError();
     if (confirm) ask(false);
     else back();
   }
-  if (confirm)
+  if (confirm) {
+    const target = original ? "充值" : row ? "盘点" : "额度池";
+    const operation = row ? "撤销" + target : "删除额度池";
+    const source =
+      original &&
+      data.slots?.find(
+        (s) => s.potId === original.potId && s.currency === original.currency,
+      );
     return (
-      <Layer label="确认撤销" close={cancel} blocked={busy}>
+      <Layer label={operation} close={cancel} blocked={busy}>
         <div className="handle" />
-        <div className="stack">
-          <h2>{row ? "撤销这笔记录？" : "删除额度池？"}</h2>
-          <p>{row ? rowLabel(row, pool, data) : pool.name}</p>
-          {original?.potId && (
-            <p>将退回原付款口袋 {money(original.amount, pool.currency)}</p>
+        <div className="stack poolConfirm">
+          <h2>{operation}？</h2>
+          <strong>{pool.name}</strong>
+          {row ? (
+            <>
+              <small>
+                {row.date} ·{" "}
+                {money(
+                  "amount" in row ? row.amount : row.balance,
+                  pool.currency,
+                )}
+              </small>
+              {original ? (
+                <p>
+                  保留额度池，撤销这笔支出并重算池余额。
+                  {original.potId
+                    ? `退回原付款口袋「${source?.path ?? "名称不可用"}」，余额增加 ${money(original.amount, original.currency)}。`
+                    : "未关联账户，钱包余额不变。"}
+                </p>
+              ) : (
+                <p>保留额度池，仅重算余额与预测，不影响现金流水和钱包余额。</p>
+              )}
+            </>
+          ) : (
+            <p>
+              这个池没有充值或盘点记录。删除后将清除本池及其草稿，不影响其他池和现金流水。
+            </p>
           )}
           {error && <em role="alert">{error}</em>}
-          <button className="soft" disabled={busy} onClick={cancel}>
-            保留记录
-          </button>
-          <button
-            disabled={busy}
-            onClick={() => write(row ? before : undefined, pool)}
-          >
-            确认撤销
-          </button>
+          <div className="poolActions">
+            <button className="soft" disabled={busy} onClick={cancel}>
+              保留{target}
+            </button>
+            <button
+              className="danger"
+              disabled={busy}
+              onClick={() => write(row ? before : undefined, pool)}
+            >
+              {operation}
+            </button>
+          </div>
         </div>
       </Layer>
     );
+  }
   return (
     <Layer label={label} close={cancel} blocked={busy}>
       <div className="handle" />
@@ -359,6 +402,7 @@ function PoolForm({
         </button>
       </header>
       <fieldset disabled={busy} className="body stack poolForm">
+        {resumed && <small>已续填上次未保存的草稿</small>}
         {creating && (
           <button className="soft" onClick={ordinary}>
             消耗品
@@ -496,6 +540,8 @@ function PoolForm({
         {drafts.has(key) && (
           <button
             onClick={() => {
+              clearError();
+              setResumed(false);
               drafts.delete(key);
               set(startPoolDraft(pool, today, row));
             }}
@@ -503,11 +549,19 @@ function PoolForm({
             清空草稿
           </button>
         )}
-        {(row ||
-          (action === "edit" &&
-            !pool.topUps.length &&
-            !pool.checkpoints.length)) && (
-          <button onClick={() => ask(true)}>
+        {action === "edit" && !emptyPool(pool) && (
+          <small>
+            有充值或盘点记录，无法删除额度池。返回详情，在「充值与盘点」中逐笔撤销。
+          </small>
+        )}
+        {(row || (action === "edit" && emptyPool(pool))) && (
+          <button
+            className="poolRemove"
+            onClick={() => {
+              clearError();
+              ask(true);
+            }}
+          >
             {row ? "撤销这笔记录" : "删除空池"}
           </button>
         )}

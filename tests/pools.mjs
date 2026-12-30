@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { readFile } from "node:fs/promises";
 import { preview } from "vite";
-import { reveal } from "./reveal.mjs";
+import { background, reveal } from "./reveal.mjs";
 const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const browser = await chromium.launch();
 const context = await browser.newContext({
@@ -19,7 +19,7 @@ const tap = async (...names) => {
   for (const name of names) await button(name).click();
 };
 const fill = (name, value) =>
-  page.getByLabel(name, { exact: true }).fill(value);
+  page.getByRole("dialog").getByLabel(name, { exact: true }).fill(value);
 const twice = (name) =>
   button(name).evaluate((el) => {
     el.click();
@@ -122,6 +122,76 @@ try {
     page.locator(".overview > .money .sr-only").first().textContent();
   const baseline = await goods();
   await tap("消耗", "新增记录");
+  await open("公交卡");
+  await tap("返回", "新增记录");
+  const name = page.getByRole("textbox", { name: "额度池名称" });
+  assert.equal(await name.inputValue(), "公交卡");
+  await tap("清空草稿");
+  assert.equal(await name.inputValue(), "");
+  await open("公交卡");
+  await tap("创建额度池", "编辑");
+  await fill("额度池名称", "通勤卡");
+  await page.getByRole("combobox", { name: "归属" }).selectOption("partner");
+  const category = await page
+    .getByRole("combobox", { name: "分类" })
+    .selectOption({ index: 1 });
+  const [[created]] = await read();
+  await tap("保存修改");
+  await button("编辑").waitFor();
+  await page.reload();
+  await reveal(page);
+  await tap("消耗", /通勤卡/, "编辑");
+  const [[edited]] = await read();
+  assert.deepEqual(edited, {
+    ...created,
+    name: "通勤卡",
+    ownerId: "partner",
+    categoryId: category[0],
+  });
+  await fill("额度池名称", "未保存");
+  await tap("删除空池");
+  const dialog = page.getByRole("dialog");
+  assert.equal(await dialog.getAttribute("aria-label"), "删除额度池");
+  assert.match(await dialog.innerText(), /通勤卡/);
+  await tap("保留额度池");
+  assert.equal(await name.inputValue(), "未保存");
+  await tap("删除空池");
+  await background(page);
+  await page.keyboard.press("Escape");
+  assert.equal(await name.inputValue(), "未保存");
+  assert.deepEqual(await read(), [[edited], [], []]);
+  await tap("返回", "记一笔充值");
+  await fill("充值金额 · CNY", "12");
+  await tap("返回", "记一笔充值");
+  assert.equal(await page.getByLabel("充值金额 · CNY").inputValue(), "12");
+  await tap("返回");
+  await check("10");
+  await tap("返回", "校准当前余额");
+  assert.equal(await page.getByLabel("当前余额 · CNY").inputValue(), "10");
+  await tap("清空草稿");
+  assert.equal(await page.getByLabel("当前余额 · CNY").inputValue(), "");
+  await fill("当前余额 · CNY", "0");
+  await tap("保存盘点", "编辑");
+  async function protectedPool() {
+    assert.equal(await button("删除空池").count(), 0);
+    await page.getByText(/逐笔撤销/).waitFor();
+    await tap("返回");
+  }
+  await protectedPool();
+  await tap(/盘点.*0\.00/, "撤销这笔记录");
+  assert.match(await dialog.innerText(), /通勤卡.*[\s\S]*现金.*钱包/);
+  await tap("保留盘点");
+  assert.equal((await read())[0][0].checkpoints.length, 1);
+  await tap("撤销这笔记录", "撤销盘点");
+  await button("编辑").waitFor();
+  assert.deepEqual(await read(), [[edited], [], []]);
+  await tap("编辑", "删除空池");
+  await twice("删除额度池");
+  await button("新增记录").waitFor();
+  await page.reload();
+  await reveal(page);
+  assert.deepEqual(await read(), [[], [], []]);
+  await tap("消耗", "新增记录");
   await open("地铁卡");
   await tap("创建额度池");
   for (const date of ["2026-12-02", "2026-12-22"]) {
@@ -133,6 +203,8 @@ try {
     await button("记一笔充值").waitFor();
   }
   await summary("约 15 天");
+  await tap("编辑");
+  await protectedPool();
   await check("50");
   await summary("累计消耗 ¥150.00");
   await summary("2027-01-04");
@@ -202,7 +274,14 @@ try {
   assert.equal((await read())[2][0].balanceCents, 5000);
   await tap("撤销");
   await summary("剩余 $70.00");
-  await tap(/充值.*20\.00.*远山/, "撤销这笔记录", "确认撤销");
+  await tap(/充值.*20\.00.*远山/);
+  await fill("充值金额 · USD", "30");
+  await tap(/付款账户/, "不关联", "撤销这笔记录");
+  assert.match(await dialog.innerText(), /远山.*开发.*\$20.00/);
+  await tap("保留充值");
+  assert.equal(await page.getByLabel("充值金额 · USD").inputValue(), "30");
+  assert.equal((await read())[2][0].balanceCents, 6000);
+  await tap("撤销这笔记录", "撤销充值");
   await summary("剩余 $50.00");
   [, flows, slots] = await read();
   assert.equal(slots[0].balanceCents, 8000);
@@ -212,6 +291,27 @@ try {
   await page.reload();
   await reveal(page);
   await tap("消耗", /API.*24 天.*2\.00/);
+  await summary("剩余 $70.00");
+  const funded = await read();
+  await tap(/盘点.*50\.00/);
+  await fill("当前余额 · USD", "52");
+  await tap("保存盘点");
+  await summary("剩余 $72.00");
+  await tap(/盘点.*52\.00/, "撤销这笔记录", "撤销盘点");
+  await button("编辑").waitFor();
+  const [remaining, ...cash] = await read();
+  assert.deepEqual(cash, funded.slice(1));
+  const current = remaining.find((p) => p.id === api.id);
+  assert.deepEqual(current.topUps, api.topUps);
+  assert.deepEqual(
+    current.checkpoints,
+    api.checkpoints.filter((r) => r.balance !== 5000),
+  );
+  await tap("撤销");
+  await summary("剩余 $72.00");
+  await tap(/盘点.*52\.00/);
+  await fill("当前余额 · USD", "50");
+  await tap("保存盘点");
   await summary("剩余 $70.00");
   // A second viewer saves after the first one has opened its draft.
   await tap("记一笔充值");
