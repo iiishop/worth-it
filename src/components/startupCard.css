@@ -163,3 +163,9 @@
   scroll-margin-top: 110px;
   overflow-wrap: anywhere;
 }
+
+/* Inert blocks input but still paints the sheet above the detail.
+   Keep its layout and scroll position until the ledger is active again. */
+main[inert] .living .layer.bottom {
+  visibility: hidden;
+}

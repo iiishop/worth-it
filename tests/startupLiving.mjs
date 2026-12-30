@@ -1,5 +1,31 @@
 import assert from "node:assert/strict";
 
+async function shot(page, name) {
+  if (process.env.STARTUP_SHOTS) {
+    await page.waitForTimeout(1550);
+    await page.screenshot({
+      path: process.env.STARTUP_SHOTS + "/" + name + ".png",
+    });
+  }
+}
+
+// An inert sheet can still paint its scrim over a clickable detail.
+export async function checkCover(page, name, dialog = "物品详情") {
+  await page.getByRole("dialog", { name: dialog }).waitFor();
+  await shot(page, name);
+  const layer = page.locator(".living .layer.bottom");
+  assert.equal(await layer.count(), 1);
+  assert.equal(await layer.isVisible(), false, name + " 仍绘制原弹层");
+}
+
+export async function checkReturn(page, sheet, name) {
+  await page
+    .getByRole("dialog", { name: "物品详情" })
+    .waitFor({ state: "detached" });
+  await sheet.waitFor();
+  await shot(page, name + "-返回");
+}
+
 export async function checkLiving(page, day) {
   const button = (name) =>
     page.getByRole("button", { name, exact: true }).last();
@@ -18,15 +44,7 @@ export async function checkLiving(page, day) {
   await page.reload();
   await tap("统计", "总账视角");
   const living = page.locator(".living");
-  const shot = async (name) => {
-    if (process.env.STARTUP_SHOTS) {
-      await page.waitForTimeout(1200);
-      await page.screenshot({
-        path: process.env.STARTUP_SHOTS + "/" + name + ".png",
-      });
-    }
-  };
-  await shot("estimate");
+  await shot(page, "estimate");
   assert.equal(
     await living.locator(".startup-total .sr-only").textContent(),
     "¥18.28",
@@ -46,24 +64,39 @@ export async function checkLiving(page, day) {
     await living.locator(".startup-row").filter({ hasText: kind }).click();
     const source = page.getByRole("dialog", { name: kind + "来源" });
     await source.locator(".startup-link").filter({ hasText: title }).click();
+    await checkCover(page, kind);
     await tap("返回");
-    await source.waitFor();
+    await checkReturn(page, source, kind);
     await tap("返回总账");
   }
-  async function revisit(scope) {
+  await living.locator(".startup-change").click();
+  const changes = page.getByRole("dialog", { name: "近 30 天成本变化" });
+  await changes.getByText("未纳入对比").waitFor();
+  await changes
+    .locator(".startup-link")
+    .filter({ hasText: "合成耳机" })
+    .click();
+  await checkCover(page, "未纳入对比");
+  await tap("返回");
+  await checkReturn(page, changes, "未纳入对比");
+  await tap("返回总账");
+
+  async function revisit(scope, fromToday = false) {
     const rows = scope.locator("button.line");
     for (const title of ["合成耳机", "午餐"]) {
       await rows.filter({ hasText: title }).click();
+      if (fromToday) await checkCover(page, title);
       await tap("返回");
-      await scope.waitFor();
+      if (fromToday) await checkReturn(page, scope, title);
+      else await scope.waitFor();
       assert.equal(await rows.count(), 2);
     }
   }
   await today.click();
   const sheet = page.getByRole("dialog", { name: "今日实际支出" });
   await sheet.waitFor();
-  await shot("today");
-  await revisit(sheet);
+  await shot(page, "today");
+  await revisit(sheet, true);
   await tap("返回总账");
   await living.getByRole("button", { name: /历史实付/ }).click();
   const history = living
@@ -75,7 +108,7 @@ export async function checkLiving(page, day) {
     ["按月", day.slice(0, 7)],
   ]) {
     await tap(mode, date);
-    await shot(mode);
+    await shot(page, mode);
     await revisit(history);
     assert.equal(await button(date).getAttribute("aria-pressed"), "true");
   }
@@ -111,7 +144,7 @@ export async function checkLiving(page, day) {
     "true",
   );
   assert.equal(await category.getAttribute("aria-pressed"), "true");
-  await shot("filtered");
+  await shot(page, "filtered");
   await today.click();
   await sheet.locator("button.line").nth(1).waitFor();
   await tap("返回总账");
