@@ -7,16 +7,17 @@ const server = await preview({ preview: { port: 0, host: "127.0.0.1" } });
 const browser = await chromium.launch();
 const url = server.resolvedUrls.local[0];
 async function start(width, height) {
-  const page = await browser.newPage({
+  const context = await browser.newContext({
     viewport: { width, height },
     timezoneId: "America/Los_Angeles",
     reducedMotion: "no-preference",
     ...(process.env.VIDEO ? { recordVideo: { dir: process.env.VIDEO } } : {}),
   });
-  page.setDefaultTimeout(4500);
-  await page.route("**/*", (r) =>
+  await context.route("**/*", (r) =>
     r.request().url().startsWith(url) ? r.continue() : r.abort(),
   );
+  const page = await context.newPage();
+  page.setDefaultTimeout(4500);
   if (process.env.VIDEO) {
     const c = await page.context().newCDPSession(page);
     await c.send("Network.enable");
@@ -432,6 +433,246 @@ async function restoreAutoPostEligibility() {
       return [flows.result.length, posts.result.length, rules.result[0].skip];
     });
     assert.deepEqual(counts, [0, 0, []]);
+    await page.close();
+  }
+
+  // Concurrent state changes while confirmation dialog is open:
+  // 1) balance 80 -> 100 (needs_balance -> auto_post)
+  // 2) balance 100 -> 80 (auto_post -> needs_balance)
+  for (const fundedFirst of [false, true]) {
+    const { page, tap, field, button } = await start(412, 915);
+    await page.evaluate(
+      async (initialBalance) => {
+        const db = await new Promise((resolve) => {
+          const req = indexedDB.open("WorthIt");
+          req.onsuccess = () => resolve(req.result);
+        });
+        const tx = db.transaction(
+          ["accounts", "pots", "potBalances"],
+          "readwrite",
+        );
+        tx.objectStore("accounts").add({
+          id: "race-card",
+          name: "储蓄卡",
+          type: "debit",
+          last4: "2027",
+          themeToken: "metal",
+          order: 0,
+          archived: false,
+          isDefault: true,
+        });
+        tx.objectStore("pots").add({
+          id: "race-pot",
+          accountId: "race-card",
+          isPrimary: true,
+          order: 0,
+          name: "日常",
+          interestMode: "none",
+          defaultApyBps: 0,
+        });
+        tx.objectStore("potBalances").add({
+          id: "race-slot",
+          potId: "race-pot",
+          currency: "CNY",
+          balanceCents: initialBalance,
+          updatedAt: 1,
+        });
+        await new Promise((resolve, reject) => {
+          tx.oncomplete = resolve;
+          tx.onabort = reject;
+        });
+        db.close();
+      },
+      fundedFirst ? 10000 : 8000,
+    );
+    const reopen = async () => {
+      await page.reload();
+      await reveal(page);
+      await tap("设置");
+      await tap("周期扣费");
+    };
+    const readState = () =>
+      page.evaluate(async () => {
+        const db = await new Promise((resolve) => {
+          const req = indexedDB.open("WorthIt");
+          req.onsuccess = () => resolve(req.result);
+        });
+        const tables = ["potBalances", "charges", "cashFlows", "postings"];
+        const tx = db.transaction(tables);
+        const [slots, rules, flows, posts] = tables.map((t) =>
+          tx.objectStore(t).getAll(),
+        );
+        await new Promise((resolve) => (tx.oncomplete = resolve));
+        db.close();
+        return [
+          slots.result[0].balanceCents,
+          rules.result[0].skip,
+          flows.result.length,
+          posts.result.filter((p) => !p.skipped).length,
+          posts.result.filter((p) => p.skipped).length,
+        ];
+      });
+    await reopen();
+    await tap("记房租");
+    await field("原币金额").fill("100");
+    await field("首扣日").fill("2026-04-09");
+    await field("到期自动记账").check();
+    await tap("保存计划");
+    await tap("跳过 2026-04-09");
+    await tap("确认跳过");
+    await button("恢复 2026-04-09").waitFor();
+    await page.clock.setFixedTime(new Date("2026-04-10T03:00:00Z"));
+    await reopen();
+    await tap("恢复 2026-04-09");
+    const dialog = page.getByRole("dialog", { name: "确认操作" });
+    await dialog.waitFor();
+    const initialMsg = await dialog.innerText();
+    assert.match(
+      initialMsg,
+      fundedFirst ? /恢复后将按计划自动记账/ : /付款账户余额不足或不可用/,
+    );
+    // Peer tab changes balance in the opposite direction while dialog stays open.
+    const peer = await page.context().newPage();
+    await peer.goto(url, { timeout: 30000 });
+    await reveal(peer);
+    if (fundedFirst) {
+      for (const name of ["账本", "极速记一笔", "午餐", "2", "0", "记一笔"])
+        await peer.getByRole("button", { name, exact: true }).last().click();
+      await peer
+        .locator(".entry")
+        .filter({ hasText: "午餐" })
+        .first()
+        .waitFor();
+    } else {
+      for (const name of [
+        "账本",
+        "极速记一笔",
+        "入账",
+        "奖金",
+        "2",
+        "0",
+        "记入账",
+      ])
+        await peer.getByRole("button", { name, exact: true }).last().click();
+      await peer
+        .locator(".entry")
+        .filter({ hasText: "奖金" })
+        .first()
+        .waitFor();
+    }
+    await peer.close();
+    await page.bringToFront();
+    await tap("确认恢复");
+    await dialog
+      .getByRole("alert")
+      .getByText(/入账条件已变化/)
+      .waitFor();
+    assert.deepEqual(
+      await readState(),
+      fundedFirst
+        ? [8000, ["2026-04-09"], 0, 0, 1]
+        : [10000, ["2026-04-09"], 1, 0, 1],
+    );
+    // Dismiss stale dialog, re-open to see updated promise, then confirm cleanly.
+    await tap("取消");
+    await dialog.waitFor({ state: "detached" });
+    await tap("恢复 2026-04-09");
+    await dialog.waitFor();
+    assert.match(
+      await dialog.innerText(),
+      fundedFirst ? /付款账户余额不足或不可用/ : /恢复后将按计划自动记账/,
+    );
+    await tap("确认恢复");
+    await dialog.waitFor({ state: "detached" });
+    await page
+      .locator('[aria-label="恢复 2026-04-09"]')
+      .waitFor({ state: "detached" });
+    await reopen();
+    assert.deepEqual(
+      await readState(),
+      fundedFirst ? [8000, [], 0, 0, 0] : [0, [], 2, 1, 0],
+    );
+    await page.close();
+  }
+
+  // 3) FX quote arrives while needs_fx confirmation dialog stays open.
+  {
+    const { page, tap, field, button } = await start(412, 915);
+    await tap("记房租");
+    await page.locator(".chargeForm .amountPair select").selectOption("USD");
+    await field("原币金额").fill("1200");
+    await field("首扣日").fill("2026-04-09");
+    await field("到期自动记账").check();
+    await tap("保存计划");
+    await tap("跳过 2026-04-09");
+    await tap("确认跳过");
+    await button("恢复 2026-04-09").waitFor();
+    await page.clock.setFixedTime(new Date("2026-04-10T03:00:00Z"));
+    const reopen = async () => {
+      await page.reload();
+      await reveal(page);
+      await tap("设置");
+      await tap("周期扣费");
+    };
+    await reopen();
+    await tap("恢复 2026-04-09");
+    const dialog = page.getByRole("dialog", { name: "确认操作" });
+    await dialog.waitFor();
+    assert.match(await dialog.innerText(), /缺少该日及之前汇率.*暂不自动记账/);
+    await page.evaluate(async () => {
+      const db = await new Promise((resolve) => {
+        const req = indexedDB.open("WorthIt");
+        req.onsuccess = () => resolve(req.result);
+      });
+      const tx = db.transaction("fxCache", "readwrite");
+      tx.objectStore("fxCache").put({
+        currency: "USD",
+        baseCurrency: "CNY",
+        date: "2026-04-09",
+        checkedOn: "2026-04-10",
+        rateToBase: "7",
+      });
+      await new Promise((resolve, reject) => {
+        tx.oncomplete = resolve;
+        tx.onabort = reject;
+      });
+      db.close();
+    });
+    await tap("确认恢复");
+    await dialog
+      .getByRole("alert")
+      .getByText(/入账条件已变化/)
+      .waitFor();
+    await tap("取消");
+    await dialog.waitFor({ state: "detached" });
+    await tap("恢复 2026-04-09");
+    await dialog.waitFor();
+    assert.match(await dialog.innerText(), /恢复后将按计划自动记账/);
+    await tap("确认恢复");
+    await dialog.waitFor({ state: "detached" });
+    await page
+      .locator('[aria-label="恢复 2026-04-09"]')
+      .waitFor({ state: "detached" });
+    await reopen();
+    const afterFx = await page.evaluate(async () => {
+      const db = await new Promise((resolve) => {
+        const req = indexedDB.open("WorthIt");
+        req.onsuccess = () => resolve(req.result);
+      });
+      const tx = db.transaction(["charges", "cashFlows", "postings"]);
+      const rules = tx.objectStore("charges").getAll();
+      const flows = tx.objectStore("cashFlows").getAll();
+      const posts = tx.objectStore("postings").getAll();
+      await new Promise((resolve) => (tx.oncomplete = resolve));
+      db.close();
+      return [
+        rules.result[0].skip,
+        flows.result.length,
+        posts.result.length,
+        posts.result[0]?.amount,
+      ];
+    });
+    assert.deepEqual(afterFx, [[], 1, 1, 840000]);
     await page.close();
   }
 }

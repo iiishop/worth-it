@@ -1,4 +1,5 @@
 import { checkSlot } from "./plan";
+import { paymentSlots } from "../../components/AccountPicker";
 import { library } from "../../data/library";
 import { trialDue } from "../../data/posting";
 import {
@@ -299,11 +300,16 @@ export type RestoreOutcome =
   | "conflict"
   | "auto_post";
 
+type RestoreContext = Pick<
+  Snapshot,
+  "cache" | "charges" | "postings" | "flows" | "settings" | "slots"
+>;
+
 // Evaluate the exact restored period through the posting engine and wallet
 // rules so the confirmation copy never promises an automatic charge that
 // scanDue/settleDue will leave pending.
 export function previewRestore(
-  data: Snapshot,
+  data: RestoreContext,
   rule: Rule,
   date: string,
   today: string,
@@ -374,4 +380,91 @@ export function previewRestore(
     }
   }
   return "auto_post";
+}
+
+async function readRestoreContext(): Promise<RestoreContext> {
+  return {
+    cache: await library.fxCache.toArray(),
+    charges: await library.charges.toArray(),
+    postings: await library.postings
+      .filter((p) => p.kind === "charge")
+      .toArray(),
+    flows: await library.cashFlows.toArray(),
+    settings: await library.preferences(),
+    slots: paymentSlots(
+      await library.accounts.toArray(),
+      await library.pots.toArray(),
+      await library.potBalances.toArray(),
+    ),
+  };
+}
+
+export function readRestoreOutcome(
+  rule: Rule,
+  date: string,
+  today: string,
+): Promise<RestoreOutcome> {
+  return library.transaction(
+    "r",
+    [
+      library.charges,
+      library.postings,
+      library.cashFlows,
+      library.fxCache,
+      library.settings,
+      ...library.balanceTables,
+    ],
+    async () => previewRestore(await readRestoreContext(), rule, date, today),
+  );
+}
+
+// Re-verify live eligibility inside the write transaction so a stale open
+// confirmation dialog never contradicts the actual post-restore outcome.
+export function restorePlan(
+  rule: Rule,
+  date: string,
+  today: string,
+  expected: RestoreOutcome,
+) {
+  const restored: Rule = {
+    ...rule,
+    skip: rule.skip.filter((d) => d !== date),
+  };
+  return library.transaction(
+    "rw",
+    [
+      library.charges,
+      library.postings,
+      library.cashFlows,
+      library.fxCache,
+      library.settings,
+      library.categories,
+      library.owners,
+      ...library.balanceTables,
+    ],
+    async () => {
+      await check(rule, rule.id, today);
+      if (!rule.skip.includes(date)) throw new Changed();
+      if (restored.potBalanceId)
+        await checkSlot(library, restored.potBalanceId, restored.currency);
+      if (
+        !(await library.owners.get(restored.ownerId)) ||
+        (restored.categoryId &&
+          !(await library.categories.get(restored.categoryId)))
+      )
+        throw new Changed();
+      if (
+        previewRestore(await readRestoreContext(), rule, date, today) !==
+        expected
+      )
+        throw new Changed("入账条件已变化，请返回重新核对");
+      const key = periodKey("charge", restored.id, date);
+      const posted = await library.postings.get(key);
+      if (posted) {
+        if (posted.kind !== "charge" || !posted.skipped) throw new Changed();
+        await library.postings.delete(key);
+      }
+      await library.charges.put(chargeSchema.parse(restored));
+    },
+  );
 }

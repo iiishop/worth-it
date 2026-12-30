@@ -8,6 +8,7 @@ import { periodKey } from "../src/domain/recurring";
 import {
   nextPeriod,
   previewRestore,
+  restorePlan,
   backfillRule,
   saveWithHistory,
   reprice,
@@ -292,4 +293,101 @@ it("matches previewRestore outcomes with actual scanDue settlement across FX, pa
   expect(
     previewRestore(await snapshot(), futureRule, "2026-04-15", scanDay),
   ).toBe("upcoming");
+});
+
+it("rejects restorePlan when balance or FX eligibility changes after confirmation opens", async () => {
+  await library.initialize();
+  await library.accounts.add({
+    id: "card-guard",
+    name: "储蓄卡",
+    type: "debit",
+    last4: "8888",
+    themeToken: "metal",
+    order: 0,
+    archived: false,
+    isDefault: true,
+  });
+  await library.pots.add({
+    id: "pot-guard",
+    accountId: "card-guard",
+    isPrimary: true,
+    order: 0,
+    name: "日常",
+    interestMode: "none",
+    defaultApyBps: 0,
+  });
+  await library.potBalances.add({
+    id: "slot-guard",
+    potId: "pot-guard",
+    currency: "CNY",
+    balanceCents: 8000,
+    updatedAt: 1,
+  });
+  const cnyRule: Rule = {
+    ...plan,
+    id: "cny-guard",
+    name: "房租",
+    firstDue: today,
+    autoPost: true,
+    currency: "CNY",
+    amountMinor: 10000,
+    shareBps: 10000,
+    potBalanceId: "slot-guard",
+    skip: [today],
+  };
+  await library.charges.put(cnyRule);
+
+  // Direction 1: insufficient -> sufficient after dialog opens -> reject and keep skipped.
+  expect(previewRestore(await snapshot(), cnyRule, today, today)).toBe(
+    "needs_balance",
+  );
+  await library.potBalances.update("slot-guard", { balanceCents: 10000 });
+  await expect(
+    restorePlan(cnyRule, today, today, "needs_balance"),
+  ).rejects.toBeInstanceOf(Changed);
+  expect((await library.charges.get(cnyRule.id))?.skip).toEqual([today]);
+
+  // Direction 2: sufficient -> insufficient after dialog opens -> reject and keep skipped.
+  expect(previewRestore(await snapshot(), cnyRule, today, today)).toBe(
+    "auto_post",
+  );
+  await library.potBalances.update("slot-guard", { balanceCents: 8000 });
+  await expect(
+    restorePlan(cnyRule, today, today, "auto_post"),
+  ).rejects.toBeInstanceOf(Changed);
+  expect((await library.charges.get(cnyRule.id))?.skip).toEqual([today]);
+
+  // Matching live outcome commits cleanly.
+  await restorePlan(cnyRule, today, today, "needs_balance");
+  expect((await library.charges.get(cnyRule.id))?.skip).toEqual([]);
+
+  // Direction 3: FX quote arrives after dialog opens -> reject stale needs_fx, then allow fresh auto_post.
+  const usdRule: Rule = {
+    ...plan,
+    id: "usd-guard",
+    name: "美元房租",
+    firstDue: today,
+    autoPost: true,
+    currency: "USD",
+    amountMinor: 10000,
+    shareBps: 10000,
+    skip: [today],
+  };
+  await library.charges.put(usdRule);
+  expect(previewRestore(await snapshot(), usdRule, today, today)).toBe(
+    "needs_fx",
+  );
+  await library.fxCache.put({
+    currency: "USD",
+    baseCurrency: "CNY",
+    date: today,
+    checkedOn: today,
+    rateToBase: "7",
+  });
+  await expect(
+    restorePlan(usdRule, today, today, "needs_fx"),
+  ).rejects.toBeInstanceOf(Changed);
+  expect((await library.charges.get(usdRule.id))?.skip).toEqual([today]);
+  await restorePlan(usdRule, today, today, "auto_post");
+  expect((await library.charges.get(usdRule.id))?.skip).toEqual([]);
 });

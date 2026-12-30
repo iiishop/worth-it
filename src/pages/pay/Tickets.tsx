@@ -28,12 +28,14 @@ import { PlanForm } from "./PlanForm";
 import {
   plans,
   nextPeriod,
-  previewRestore,
+  readRestoreOutcome,
+  restorePlan,
   quote,
   writePlan,
   saveWithHistory,
   recordOne,
   Changed,
+  type RestoreOutcome,
   type Rule,
 } from "./tickets";
 
@@ -131,7 +133,7 @@ export function Tickets({
     } catch (e) {
       report(
         e instanceof Changed
-          ? "计划或期次已变化，请返回核对"
+          ? e.message || "计划或期次已变化，请返回核对"
           : "未能保存，请核对后重试",
       );
       pulse("Warning");
@@ -215,13 +217,31 @@ export function Tickets({
       },
     );
   }
-  function restorePeriod(rule: Rule, date: string) {
-    const restored = { ...rule, skip: rule.skip.filter((d) => d !== date) };
+  function closeConfirm() {
+    ask(undefined);
+    report("");
+  }
+  async function restorePeriod(rule: Rule, date: string) {
+    if (lock.current) return;
+    lock.current = true;
+    let outcome: RestoreOutcome;
+    try {
+      outcome = await readRestoreOutcome(rule, date, today);
+    } catch {
+      if (top.current) {
+        report("未能核对当前状态，请稍后重试");
+        pulse("Warning");
+      }
+      return;
+    } finally {
+      lock.current = false;
+    }
+    if (!top.current) return;
     const restore = async () => {
-      await writePlan(restored, rule, today, date);
+      await restorePlan(rule, date, today, outcome);
       top.current?.scrollTo(0, 0);
     };
-    switch (previewRestore(data, rule, date, today)) {
+    switch (outcome) {
       case "paused":
         confirmAction(
           "确认恢复",
@@ -641,7 +661,7 @@ export function Tickets({
           restoreFocus={confirm.waiver?.restoreFocus}
           blocked={busy}
           close={() => {
-            if (!busy) ask(undefined);
+            if (!busy) closeConfirm();
           }}
         >
           <div className={confirm.waiver ? "waiverConfirm" : "stack"}>
@@ -655,11 +675,7 @@ export function Tickets({
                     本期未付？成本将归零，无法撤销。保留流水与冲正，不补记，不影响其他期次。
                   </p>
                 </div>
-                <button
-                  className="soft"
-                  disabled={busy}
-                  onClick={() => ask(undefined)}
-                >
+                <button className="soft" disabled={busy} onClick={closeConfirm}>
                   保留分摊
                 </button>
               </>
@@ -675,11 +691,7 @@ export function Tickets({
               {confirm.label}
             </button>
             {!confirm.waiver && (
-              <button
-                className="soft"
-                disabled={busy}
-                onClick={() => ask(undefined)}
-              >
+              <button className="soft" disabled={busy} onClick={closeConfirm}>
                 取消
               </button>
             )}
