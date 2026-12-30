@@ -41,6 +41,26 @@ export function GoodsAmount({
   const native =
     quiet || composing !== undefined || text.length > 15 || entry.index < 0;
   useLayoutEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    // Only a collapsed caret may skip a grouping comma to delete a digit.
+    // After the edit, deleting a selected comma looks identical to Backspace.
+    function beforeDelete(event: InputEvent) {
+      if (!el || event.isComposing) return;
+      const pos = el.selectionStart;
+      if (pos === null || pos !== el.selectionEnd) return;
+      if (
+        event.inputType === "deleteContentBackward" &&
+        el.value[pos - 1] === ","
+      )
+        el.setSelectionRange(pos - 2, pos);
+      if (event.inputType === "deleteContentForward" && el.value[pos] === ",")
+        el.setSelectionRange(pos, pos + 2);
+    }
+    el.addEventListener("beforeinput", beforeDelete);
+    return () => el.removeEventListener("beforeinput", beforeDelete);
+  }, [input]);
+  useLayoutEffect(() => {
     if (caret.current === null) return;
     const pos = caret.current;
     input.current?.setSelectionRange(pos, pos);
@@ -55,24 +75,15 @@ export function GoodsAmount({
         ? el.value.slice(0, cursor - 1) + "." + el.value.slice(cursor)
         : el.value;
     const before = display.slice(0, cursor);
-    let pos = before.replaceAll(",", "").length;
-    let raw = display.replaceAll(",", "");
-    // Deleting just a separator would put it straight back.
-    if (
-      raw === value &&
-      el.value.length < text.length &&
-      event?.inputType?.startsWith("delete")
-    ) {
-      if (event.inputType === "deleteContentBackward") pos--;
-      raw = raw.slice(0, pos) + raw.slice(pos + 1);
-    }
+    const pos = before.replaceAll(",", "").length;
+    const raw = display.replaceAll(",", "");
     const end = offset(group(raw), pos);
     caret.current = end;
     setEntry((old) => ({
       index: !quiet && /^\d$/.test(event?.data ?? "") ? end - 1 : -1,
       id: old.id + 1,
     }));
-    change(raw);
+    if (raw !== value) change(raw);
   }
   return (
     <div className="goodsNumber" data-empty={!text}>

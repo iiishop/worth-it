@@ -221,6 +221,59 @@ try {
     ],
   );
   assert.equal((await read("items")).length, 2);
+  await open("记好物");
+  await name.fill("合成选区测试");
+  const select = (from, to = from) =>
+    paid.evaluate(
+      (el, [start, end]) => el.setSelectionRange(start, end),
+      [from, to],
+    );
+  await paid.fill("1360.25");
+  await select(1);
+  await paid.press("Delete");
+  assert.equal(await paid.inputValue(), "160.25");
+  await paid.fill("1360.25");
+  await select(0, 3); // 1,3
+  await paid.press("Backspace");
+  assert.equal(await paid.inputValue(), "60.25");
+  await select(1, 4); // 0.2
+  await paid.pressSequentially("7.8");
+  assert.equal(await paid.inputValue(), "67.85");
+  for (const key of ["Delete", "Control+x", "Backspace"]) {
+    await paid.fill("1360.25");
+    await paid.press("Home");
+    await paid.press("ArrowRight");
+    await paid.press("Shift+ArrowRight");
+    assert.equal(
+      await paid.evaluate((el) =>
+        el.value.slice(el.selectionStart, el.selectionEnd),
+      ),
+      ",",
+    );
+    await paid.press(key);
+    assert.equal(await paid.inputValue(), "1,360.25", key);
+    assert.deepEqual(
+      await paid.evaluate((el) => [el.selectionStart, el.selectionEnd]),
+      [1, 1],
+    );
+    assert.equal(
+      await button("保存").locator(".money").getAttribute("aria-label"),
+      "−¥1,360.25",
+    );
+    if (key === "Backspace") continue; // Save directly after deleting the selection.
+    await paid.press("9");
+    assert.equal(await paid.inputValue(), "19,360.25");
+    await paid.press("Backspace");
+    assert.equal(await paid.inputValue(), "1,360.25");
+  }
+  await save("保存");
+  await reload();
+  assert.deepEqual(
+    (await read("items"))
+      .filter((i) => i.name === "合成选区测试")
+      .map((i) => i.purchasePrice),
+    [136025],
+  );
   assert.deepEqual(errors, []);
   console.log(
     "Editor draft isolation, cover, lunch, cancel, signed flows and reload passed",
