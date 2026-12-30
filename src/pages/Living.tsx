@@ -5,7 +5,8 @@ import { flowAmount } from "../domain/cashflow";
 
 import { useContext, useState, useLayoutEffect, useRef } from "react";
 import { motion } from "motion/react";
-import { Check } from "lucide-react";
+import { Check, ChevronRight, ArrowDown, ReceiptText } from "lucide-react";
+import { Layer } from "../components/Layer";
 import { Choice, Money } from "../components/Parts";
 import { spendingSummary } from "../domain/cost";
 import { pulse } from "../services/haptics";
@@ -56,6 +57,8 @@ export function Living({
   const [monthly, group] = useState(false),
     [period, pick] = useState(""),
     [category, filter] = useState("");
+  const [showToday, setShowToday] = useState(false);
+  const history = useRef<HTMLDivElement>(null);
   const quiet = useQuiet(),
     chart = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -74,13 +77,13 @@ export function Living({
       i.purchaseDate <= today,
   );
   const items = rows.filter((i) => !tag || i.tags.includes(tag));
-  const flows = data.flows.filter(
+  const ownerFlows = data.flows.filter(
     (f) =>
       f.direction === "living" &&
       f.date <= today &&
-      (!owner || f.ownerId === owner) &&
-      (!tag || f.tags.includes(tag)),
+      (!owner || f.ownerId === owner),
   );
+  const flows = ownerFlows.filter((f) => !tag || f.tags.includes(tag));
   // Imported item category IDs are user data, so reserve a distinct key.
   let fixedId = "recurring";
   while (data.categories.some((c) => c.id === fixedId)) fixedId += "-";
@@ -102,16 +105,129 @@ export function Living({
   } catch {
     summary = null;
   }
-  const estimate = summary ? (
-    <StartupLedger
-      showComparison
-      data={data}
-      summary={summary}
-      routes={finance.routes}
-      onSalary={finance.earnings}
-    />
-  ) : (
-    <em>估算超出范围，请核对原记录</em>
+  const ownerName = !owner
+    ? "全部归属"
+    : owner === "self"
+      ? "本人"
+      : (data.owners.find((o) => o.id === owner)?.name ?? "所选归属");
+  const todayItems = rows.filter((i) => i.purchaseDate === today);
+  const todayPayments = ownerFlows.filter((f) => f.date === today);
+  function asPayment(f: (typeof flows)[number]) {
+    return { ...f, categoryId: fixedId, amount: flowAmount(f) };
+  }
+  let actual;
+  try {
+    actual = spendingSummary(
+      todayItems,
+      today,
+      {},
+      todayPayments.map(asPayment),
+    );
+  } catch {
+    actual = null;
+  }
+  const paymentLinks = (
+    <div className="startup-payments">
+      {actual ? (
+        <button
+          className="startup-today startup-action"
+          aria-haspopup="dialog"
+          onClick={() => {
+            pulse();
+            setShowToday(true);
+          }}
+        >
+          <ReceiptText size={21} aria-hidden />
+          <span>
+            <b>今日实际支出</b>
+            <small>
+              {today} · {ownerName}
+            </small>
+          </span>
+          <Money value={actual.totalCents} />
+          <ChevronRight size={18} aria-hidden />
+        </button>
+      ) : (
+        <em>今日实际支出超出范围，请核对原记录</em>
+      )}
+      <button
+        className="startup-history startup-action"
+        onClick={() => {
+          pulse();
+          history.current?.scrollIntoView({
+            behavior: quiet ? "instant" : "smooth",
+          });
+        }}
+      >
+        历史实付 · {ranges[range]}
+        {tag && " · #" + tag}
+        <ArrowDown size={16} aria-hidden />
+      </button>
+    </div>
+  );
+  const estimate = (
+    <>
+      {summary ? (
+        <StartupLedger
+          showComparison
+          data={data}
+          summary={summary}
+          routes={finance.routes}
+          onSalary={finance.earnings}
+          paymentLinks={paymentLinks}
+        />
+      ) : (
+        <>
+          <em>估算超出范围，请核对原记录</em>
+          {paymentLinks}
+        </>
+      )}
+      {showToday && actual && (
+        <Layer label="今日实际支出" close={() => setShowToday(false)}>
+          <div className="handle" />
+          <div className="stack startup-sources">
+            <div className="between">
+              <h2>今日实际支出</h2>
+              <button
+                onClick={() => {
+                  pulse();
+                  setShowToday(false);
+                }}
+              >
+                返回总账
+              </button>
+            </div>
+            <div className="between">
+              <small>
+                {today} · {ownerName}
+              </small>
+              <Money value={actual.totalCents} />
+            </div>
+            {todayPayments.map(paymentRow)}
+            {todayItems.map((i) =>
+              row(
+                i,
+                kinds[i.itemKind] + " · " + i.purchaseDate,
+                <Money currency={i.currency} value={i.purchasePrice} />,
+              ),
+            )}
+            {!todayPayments.length && !todayItems.length && (
+              <p>今天还没有支出记录</p>
+            )}
+          </div>
+        </Layer>
+      )}
+    </>
+  );
+  const historyScope = (
+    <div className="startup-history-scope" ref={history}>
+      <h2>历史账 · 实付</h2>
+      <small>
+        {start} — {today} · {ownerName} · {ranges[range]}
+        {tag && " · #" + tag}
+      </small>
+      <small>归属同时影响估算和实付，日期和标签只筛历史账</small>
+    </div>
   );
   const payments = flows.filter((f) => f.date >= start);
   const visiblePayments = !category || category === fixedId ? payments : [];
@@ -119,11 +235,7 @@ export function Living({
     (i) => i.purchaseDate >= start && (!category || i.categoryId === category),
   );
   try {
-    const paid = payments.map((f) => ({
-      ...f,
-      categoryId: fixedId,
-      amount: flowAmount(f),
-    }));
+    const paid = payments.map(asPayment);
     spending = spendingSummary(items, today, { range }, paid);
     trend = !category
       ? spending
@@ -132,6 +244,7 @@ export function Living({
     return (
       <div className="stack living">
         {estimate}
+        {historyScope}
         <em>历史账合计超出范围，请调整筛选</em>
       </div>
     );
@@ -185,15 +298,7 @@ export function Living({
     <div className="stack living">
       {estimate}
       {data.charges.length > 0 && <ChargeLink />}
-      <h2>历史账</h2>
-      <small>
-        日期和标签只筛历史账 · {start} — {today}
-      </small>
-      <small className="scopeLine">
-        {data.owners.find((o) => o.id === owner)?.name ?? "全部归属"} ·{" "}
-        {ranges[range]}
-        {tag && " · #" + tag}
-      </small>
+      {historyScope}
       <div className="totals">
         <div>
           <small>总支出</small>
@@ -264,6 +369,7 @@ export function Living({
             pick("");
           }}
         />
+        <small>点选{monthly ? "月" : "日"}柱查看原单</small>
         <div className="histogram" ref={chart}>
           {dates.map((d) => (
             <button

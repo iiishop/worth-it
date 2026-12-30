@@ -32,6 +32,7 @@ type Props = Navigation & {
   returnLabel?: string;
   ownerName: string;
   comparison?: ReactNode;
+  paymentLinks?: ReactNode;
   onSalary?: () => void;
 };
 
@@ -319,6 +320,7 @@ function VisibleCard({
   summary,
   ownerName,
   comparison,
+  paymentLinks,
   onSalary,
   returnLabel = "返回总账",
   ...navigation
@@ -376,6 +378,8 @@ function VisibleCard({
         <p>净抵减 · 回血抵减超过成本，不计作今日收入</p>
       )}
       {comparison}
+      {paymentLinks}
+      {paymentLinks && <h2 className="startup-breakdown">估算构成</h2>}
       {chart && (
         <div className="startup-chart" aria-hidden>
           {sections.map(([kind, , color]) => (

@@ -123,3 +123,49 @@
 .startup-sources h3 {
   margin-block: 16px 8px;
 }
+
+.startup-payments {
+  border-block: 1px solid var(--hairline);
+  padding-block: 6px;
+}
+.startup-payments button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  text-align: left;
+  border-radius: 0;
+  overflow-wrap: anywhere;
+}
+.startup-payments svg {
+  flex: none;
+}
+.startup-payments .startup-today {
+  color: var(--ink);
+  min-height: 64px;
+}
+.startup-today > span:first-of-type {
+  flex: 1;
+}
+.startup-today > .money {
+  font-size: 1.25rem;
+}
+.startup-payments .startup-history {
+  justify-content: flex-end;
+}
+.startup-breakdown {
+  margin-block: 20px 8px;
+}
+.startup-history-scope {
+  display: grid;
+  gap: 6px;
+  scroll-margin-top: 110px;
+  overflow-wrap: anywhere;
+}
+
+/* Inert blocks input but still paints the sheet above the detail.
+   Keep its layout and scroll position until the ledger is active again. */
+main[inert] .living .layer.bottom {
+  visibility: hidden;
+}

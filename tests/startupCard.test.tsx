@@ -388,6 +388,8 @@ it("opens only the requested comparison rows, routes originals and resets on a s
   expect(dialog()?.querySelectorAll("article")).toHaveLength(45);
   click("电脑9 ·");
   expect(routes.item).toHaveBeenCalledWith("pc9", "self");
+  show("self", [...data.items]);
+  expect(dialog()?.querySelectorAll("article")).toHaveLength(45);
   show("self", [...data.items, item("lunch", 30)]);
   expect(dialog()?.textContent).toContain("可比部分");
   expect(dialog()?.textContent).toContain("未纳入对比");
