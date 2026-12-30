@@ -789,7 +789,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
         return commit(library, draft?.base, row);
       },
       (saved) => {
-        if (saved && (draft?.base || saved.itemKind === "durable"))
+        if (saved && (draft?.base || saved.itemKind === "durable" || saved.itemKind === "consumable"))
           applyEdit(saved);
         protect(rect);
         dismiss();
@@ -1218,6 +1218,8 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                         startGoods={
                           kind === "durable" ? () => editor(undefined, "durable") : undefined
                         }
+                        startConsumable={() => editor(undefined, "consumable")}
+                        consumableDraft={drafts.current.has(newDraftKey("consumable"))}
                         goodsDraft={drafts.current.has(newDraftKey("durable"))}
                         continued={!!savedQuick}
                         action={batch}
@@ -1556,6 +1558,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                         select(undefined);
                         report("");
                       }}
+                      open={open}
                       openEditor={() => editor(item)}
                       write={write}
                       updateUsage={updateUsage}

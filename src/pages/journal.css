@@ -804,3 +804,12 @@ main .receipts .toast .grow {
     font-variant-numeric: tabular-nums;
   }
 }
+.batchHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.batchHead button {
+  flex: none;
+}

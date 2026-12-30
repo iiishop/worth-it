@@ -1,3 +1,4 @@
+import { consumables } from "./consumables.mjs";
 import { ledgerTrace } from "./ledgerTrace.mjs";
 import { reveal } from "./reveal.mjs";
 import { recurringRecovery } from "./recurringRecovery.mjs";
@@ -18,6 +19,12 @@ try {
     timezoneId: "Asia/Shanghai",
   });
   await trace.goto(url);
+  const batches = await browser.newPage({
+    viewport: { width: 412, height: 892 }, hasTouch: true, isMobile: true,
+  });
+  await batches.goto(url);
+  await consumables(batches);
+  await batches.close();
   await ledgerTrace(trace);
   await trace.close();
   await recurringRecovery(browser, url);
