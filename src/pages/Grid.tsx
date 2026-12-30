@@ -38,6 +38,7 @@ export type Filter = {
     type?: string;
   };
   ledgerKeyword?: string;
+  goodsKeyword?: string;
   owner: string;
   tag: string;
   category: string;
@@ -53,6 +54,12 @@ export function matches(i: ItemRecord, f: Filter, today: string) {
     (!f.category || f.category === i.categoryId) &&
     (!f.status || (f.status === "active") === (i.status === "active"))
   );
+}
+export function matchesKeyword(i: ItemRecord, keyword = "") {
+  return [i.name, i.channel, ...i.tags]
+    .join(" ")
+    .toLowerCase()
+    .includes(keyword.trim().toLowerCase());
 }
 function totals(items: ItemRecord[], today: string) {
   try {
@@ -72,6 +79,8 @@ type Props = {
   busy?: boolean;
   quick?: () => void;
   continued?: boolean;
+  startGoods?: () => void;
+  goodsDraft?: boolean;
 
   temporary?: boolean;
   items: ItemRecord[];
@@ -112,6 +121,8 @@ export function Grid({
   busy,
   quick,
   continued,
+  startGoods,
+  goodsDraft,
   categories,
   today,
   filter: f,
@@ -126,9 +137,12 @@ export function Grid({
   const [masked, mask] = useState(false);
   const [menu, setMenu] = useState(""),
     [localKeyword, setLocalKeyword] = useState("");
-  const keyword = kind === "instant" ? f.ledgerKeyword ?? "" : localKeyword;
+  const keyword = home
+    ? f.goodsKeyword ?? ""
+    : kind === "instant" ? f.ledgerKeyword ?? "" : localKeyword;
   function find(value: string) {
     if (kind === "instant") update({ ...f, ledgerKeyword: value });
+    else if (home) update({ ...f, goodsKeyword: value });
     else setLocalKeyword(value);
   }
   const { owners } = useContext(Display);
@@ -239,12 +253,7 @@ export function Grid({
     pendingRows.filter(
       (i) => i.purchaseDate <= today && (!id || id === i.categoryId),
     ).length;
-  const results = rows.filter((i) =>
-    [i.name, i.channel, ...i.tags]
-      .join(" ")
-      .toLowerCase()
-      .includes(keyword.trim().toLowerCase()),
-  );
+  const results = rows.filter((i) => matchesKeyword(i, keyword));
 
   const visible = keyword.trim() ? totals(results, today) : total;
   const future = results.filter((i) => i.purchaseDate > today).length;
@@ -263,7 +272,7 @@ export function Grid({
   }
   const filterText = [
     f.added && "今天新添",
-    keyword,
+    keyword.trim(),
     owner?.name,
     categories.find((c) => c.id === f.category)?.name,
     f.tag,
@@ -284,6 +293,13 @@ export function Grid({
     .join(" · ");
   const filtered =
     f.added || keyword.trim() || f.category || f.status || f.tag || f.owner;
+  const noMatch = home && !!filtered && !results.length;
+  const emptyRange = temporary || items.length > 0 ||
+    (kind === "consumable" && pools.length > 0);
+  function resetGoods() {
+    update(clear);
+    pulse();
+  }
   return (
     <>
       <header className="pageHead">
@@ -527,7 +543,12 @@ export function Grid({
               <div className="between">
                 <button
                   onClick={() => {
-                    stage({ ...clear, ledger: f.ledger, ledgerKeyword: f.ledgerKeyword });
+                    stage({
+                      ...clear,
+                      goodsKeyword: f.goodsKeyword,
+                      ledger: f.ledger,
+                      ledgerKeyword: f.ledgerKeyword,
+                    });
                     search("");
                     pulse();
                   }}
@@ -549,7 +570,7 @@ export function Grid({
           )}
         </Actions>
       )}
-      {!temporary && summaryText && (
+      {!home && !temporary && summaryText && (
         <div className="summaryLine">
           <span>{summaryText}</span>
           <button
@@ -585,10 +606,15 @@ export function Grid({
             }}
           />
           <div className="goodsTools between">
-            <button onClick={showFilter}>
-              <span>{filterText || "全部好物"}</span>
-              <ChevronDown size={17} />
-            </button>
+            <div className="goodsRange">
+              <button onClick={showFilter}>
+                <span>{filterText || "全部好物"}</span>
+                <ChevronDown size={17} />
+              </button>
+              {filtered && !noMatch && (
+                <button className="clearGoods" onClick={resetGoods}>清除</button>
+              )}
+            </div>
             <label>
               <ListFilter size={17} />
               {sortLabels[f.sort]}
@@ -657,22 +683,28 @@ export function Grid({
           />
         )
       ) : (
-        <section className="empty">
-          <div className="art">
+        <section className={home ? "empty goodsEmpty" : "empty"}>
+          <div className="art" aria-hidden>
             <Archive size={52} strokeWidth={1.5} />
             <PackageOpen size={32} />
           </div>
-          <h2>
-            {items.length ||
-            (kind === "consumable" && pools.length) ||
-            temporary
-              ? "这个范围还没有物品"
-              : kind === "consumable"
-                ? "记录一件正在用的日用品"
-                : "记下第一件好物"}
-          </h2>
-          {temporary ? null : items.length ||
-            (kind === "consumable" && pools.length) ? (
+          {home && !noMatch ? (
+            <>
+              <button className="primary" onClick={startGoods}>
+                {goodsDraft ? "继续填写好物" : "记下第一件好物"}
+              </button>
+              <p>粘贴商品链接，或直接填名称和实付</p>
+            </>
+          ) : (
+            <h2>
+              {noMatch ? "没有符合条件的好物" : emptyRange
+                ? "这个范围还没有物品"
+                : "记录一件正在用的日用品"}
+            </h2>
+          )}
+          {noMatch ? (
+            <button className="primary" onClick={resetGoods}>清除筛选</button>
+          ) : !temporary && emptyRange ? (
             <button
               className="soft"
               onClick={() => {
@@ -691,8 +723,6 @@ export function Grid({
             >
               清除筛选
             </button>
-          ) : kind === "durable" ? (
-            <p>粘贴商品链接，或直接填名称和价格</p>
           ) : null}
         </section>
       )}

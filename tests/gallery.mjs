@@ -105,7 +105,7 @@ try {
   await search.press("Enter");
   assert.equal(await card.count(), 1);
   assert.match(await page.locator(".overview").innerText(), /1 件/);
-  await page.locator(".summaryLine button").tap();
+  await page.locator(".goodsRange .clearGoods").tap();
   await page.route("https://example.invalid/**", (r) =>
     r.fulfill({ status: 403 }),
   );
@@ -292,11 +292,13 @@ try {
         await tap("一");
         await tap("应用");
         assert.equal(await card.count(), 1);
-        const summary = page.locator(".summaryLine");
+        const summary = page.locator(".goodsRange");
         await summary.locator("span").tap();
+        await tap("取消");
         assert.equal(await card.count(), 1);
         const text = await summary.locator("span").textContent();
-        for (const part of ["送女朋友", "一", "日均最低"])
+        assert.equal(await page.getByLabel("好物排序").inputValue(), "daily");
+        for (const part of ["送女朋友", "一"])
           assert.ok(text.includes(part));
         if (process.env.SCREENSHOTS && width === 320 && scale === 200)
           await shot("summary");

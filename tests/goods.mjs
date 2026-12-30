@@ -6,14 +6,16 @@ import { seedGallery } from "./seedGallery.mjs";
 const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const browser = await chromium.launch();
 try {
-  const page = await browser.newPage({
+  const options = {
     isMobile: true,
     hasTouch: true,
     viewport: { width: 412, height: 860 },
     deviceScaleFactor: 2,
     timezoneId: "Asia/Shanghai",
     reducedMotion: "reduce",
-  });
+  };
+  await firstGoods(await browser.newPage(options));
+  const page = await browser.newPage(options);
   page.setDefaultTimeout(5000);
   const tap = (name) =>
     page.getByRole("button", { name, exact: true }).last().tap();
@@ -117,4 +119,74 @@ try {
 } finally {
   await browser.close();
   await server.close();
+}
+
+
+async function firstGoods(page) {
+  page.setDefaultTimeout(5000);
+  const tap = (name) =>
+    page.getByRole("button", { name, exact: true }).last().tap();
+  const cards = page.locator(".card");
+  await page.goto(server.resolvedUrls.local[0]);
+  await page.locator(".empty").waitFor();
+  const first = page.getByRole("button", { name: "记下第一件好物" });
+  assert.equal(await first.count(), 1);
+  await tap("搜索物品");
+  await page.getByRole("searchbox").fill("未入库");
+  await page.keyboard.press("Enter");
+  assert.equal(await first.count(), 0);
+  await tap("清除筛选");
+  await tap("消耗");
+  assert.equal(await first.count(), 0);
+  await tap("好物");
+  await first.tap();
+  const name = page.locator('.layer:not([inert]) input[name="name"]');
+  const paid = page.locator('.layer:not([inert]) input[name="paid"]');
+  await name.fill("耳机A17");
+  await paid.fill("180");
+  await tap("关闭");
+  await tap("继续填写好物");
+  assert.equal(await paid.inputValue(), "180");
+  assert.equal(await name.inputValue(), "耳机A17");
+  // The first interactive list after the editor closes must already have the card.
+  await page.evaluate(() => {
+    const main = document.querySelector("main");
+    window.firstList = undefined;
+    const observer = new MutationObserver(() => {
+      if (main.inert) return;
+      observer.disconnect();
+      window.firstList = main.querySelectorAll(".goods .card").length;
+    });
+    observer.observe(main, { attributes: true, attributeFilter: ["inert"] });
+  });
+  await tap("保存");
+  await cards.first().waitFor();
+  assert.equal(await page.evaluate(() => window.firstList), 1);
+  const search = async (text) => {
+    await tap("搜索物品");
+    const box = page.getByRole("searchbox");
+    await box.fill(text);
+    await box.press("Enter");
+  };
+  await search("耳机A17");
+  assert.equal(await page.getByText("耳机A17", { exact: true }).count(), 2);
+  await cards.first().tap();
+  await tap("编辑");
+  await paid.fill("150");
+  await name.fill("头戴式");
+  await tap("保存");
+  await tap("返回");
+  assert.equal(await cards.count(), 0);
+  await page.getByText(/不在当前筛选中/).waitFor();
+  assert.equal(await first.count(), 0);
+  await tap("清除筛选");
+  await page.reload();
+  await cards.first().waitFor();
+  assert.equal(await cards.count(), 1);
+  await cards.first().tap();
+  await tap("编辑");
+  assert.equal(await paid.inputValue(), "150.00");
+  await tap("关闭");
+  await tap("返回");
+  await page.close();
 }

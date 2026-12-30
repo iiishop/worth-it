@@ -60,7 +60,7 @@ import {
   restorePosition,
   type ScrollPosition,
 } from "./Gallery";
-import { Grid, HomeTabs, matches } from "./Grid";
+import { Grid, HomeTabs, matches, matchesKeyword } from "./Grid";
 import { Detail } from "./Detail";
 import { PoolLayer } from "./PoolLayer";
 import { newPoolDraftKey, type PoolDraft } from "./poolDraft";
@@ -93,7 +93,9 @@ function useLibrary(posted: (keys: string[]) => void) {
       (current) =>
         current && {
           ...current,
-          items: current.items.map((item) => (item.id === row.id ? row : item)),
+          items: current.items.some((item) => item.id === row.id)
+            ? current.items.map((item) => (item.id === row.id ? row : item))
+            : [...current.items, row],
         },
     );
   }
@@ -278,7 +280,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   const data = useMemo(() => stored && { ...stored, settings: prefs.settings! }, [stored, prefs.settings]);
   const startup = useMemo(() => data && startupReader(data, dayShanghai), [data, dayShanghai]);
   const [tab, switchTo] = useState("物品"),
-    [filter, update] = useState({
+    [filter, update] = useState<import("./Grid").Filter>({
       category: "",
       status: "",
       sort: "new",
@@ -787,17 +789,25 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
         return commit(library, draft?.base, row);
       },
       (saved) => {
-        if (draft?.base && saved) applyEdit(saved);
+        if (saved && (draft?.base || saved.itemKind === "durable"))
+          applyEdit(saved);
         protect(rect);
         dismiss();
+        const item = saved ?? row;
+        const inRange = slice && item.itemKind === "durable"
+          ? slice.matches(item) && item.purchaseDate <= today
+          : matches(item, filter, today) &&
+            (kind !== "durable" || matchesKeyword(item, filter.goodsKeyword));
         notify({
           message:
-            row.itemKind !== kind
+            slice && item.itemKind === "durable"
+              ? inRange ? "已保存" : "已保存到好物，不在当前统计范围内"
+              : row.itemKind !== kind
               ? "已保存到" +
                 { instant: "账本", consumable: "消耗", durable: "好物" }[
                   row.itemKind
                 ]
-              : matches(row, filter, today)
+              : inRange
                 ? "已保存"
                 : "已保存到「" +
                   data?.owners.find((o) => o.id === row.ownerId)?.name +
@@ -1205,6 +1215,10 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                         kind={kind}
                         changeKind={changeKind}
                         quick={startQuick}
+                        startGoods={
+                          kind === "durable" ? () => editor(undefined, "durable") : undefined
+                        }
+                        goodsDraft={drafts.current.has(newDraftKey("durable"))}
                         continued={!!savedQuick}
                         action={batch}
                         busy={busy}
