@@ -72,6 +72,7 @@ export function Sheet({
   );
 }
 export function Unit({
+  symbol,
   currency,
   label,
   select,
@@ -82,6 +83,7 @@ export function Unit({
   label: string;
   select: (c: Currency) => void;
   full?: boolean;
+  symbol?: string;
   trigger?: React.Ref<HTMLButtonElement>;
 }) {
   const [open, set] = useState(false);
@@ -105,7 +107,7 @@ export function Unit({
           </>
         )}
         <span className="fxCode">
-          {currency}
+          {symbol ?? currency}
           <ChevronDown size={16} />
         </span>
       </button>

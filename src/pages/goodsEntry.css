@@ -1,0 +1,411 @@
+.sheet:has(> .goodsHeader) {
+  height: calc(100dvh - env(safe-area-inset-top));
+  max-height: 100%;
+  border-radius: 0 !important;
+  background: var(--canvas);
+  padding-top: 4px;
+}
+.sheet .goodsHeader {
+  min-height: 52px;
+  margin: 0;
+}
+.goodsHeader .leaveDraft {
+  width: 36px;
+}
+.goodsTools {
+  display: flex;
+  align-items: center;
+  justify-self: end;
+  gap: 8px;
+}
+.goodsTools .soft,
+.goodsTools .editorType {
+  display: flex;
+  gap: 5px;
+  background: none;
+  box-shadow: none;
+  border: none;
+  font-size: 14px;
+  color: var(--ink);
+  min-height: 44px;
+}
+.goodsHeader ~ .editorFields.body {
+  gap: 4px;
+}
+.goodsHeader ~ .editorFields .scanTools[hidden] {
+  display: none;
+}
+.goodsHeader ~ .editorFooter {
+  background: var(--canvas);
+  box-shadow: none !important;
+  padding-bottom: 16px !important;
+}
+.goodsHeader ~ .editorFooter .quickCommit {
+  min-height: 68px;
+}
+.goodsTicket {
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--raised), var(--brand) 9%),
+    var(--raised) 70%
+  );
+  border-radius: 24px;
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  overflow: hidden;
+}
+.goodsIdentity {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.goodsIdentity > div {
+  padding: 14px 0 14px 18px;
+  min-width: 0;
+}
+.goodsIdentity .identity {
+  position: relative;
+}
+.goodsIdentity .identity svg {
+  position: absolute;
+  right: 0;
+  top: 11px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.goodsIdentity .identity:focus-within svg {
+  visibility: hidden;
+}
+.goodsIdentity input[name] {
+  margin: 0;
+  min-height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  font-size: 14px;
+  color: var(--muted);
+  box-shadow: none;
+}
+.goodsIdentity input[name="name"] {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--ink);
+  min-height: 36px;
+  padding-right: 18px;
+}
+.goodsIdentity .selectRow {
+  margin: 0 16px 0 10px;
+  border: none;
+  font-weight: 500;
+  font-size: 13px;
+  max-width: 98px;
+  overflow-wrap: anywhere;
+}
+.goodsIdentity .selectRow span {
+  gap: 4px;
+}
+.goodsIdentity .preview {
+  position: relative;
+  grid-column: 1/-1;
+  aspect-ratio: 1.59;
+  width: 100%;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 0;
+}
+.goodsIdentity .preview .cover {
+  height: 100%;
+  width: 100%;
+  border-radius: 0 !important;
+}
+.goodsIdentity .preview .cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.swap {
+  position: absolute;
+  bottom: 12px;
+  right: 14px;
+  background: #0b102baa;
+  color: white;
+  padding: 8px 12px;
+  border-radius: 22px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  border: 1px solid #ffffff33;
+}
+.goodsTicket[data-photo="false"] .goodsIdentity {
+  padding: 18px;
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.goodsTicket[data-photo="false"] .goodsIdentity > div {
+  padding: 0 0 0 14px;
+}
+.goodsTicket[data-photo="false"] .preview {
+  grid-column: 1;
+  width: 88px;
+  height: 88px;
+  flex-direction: column-reverse;
+  background: var(--metal);
+  border-radius: 16px;
+  border: 1px dashed var(--line);
+  font-size: 12px;
+  color: var(--accent);
+}
+.goodsTicket[data-photo="false"] input[name="name"] {
+  font-size: 20px;
+  padding: 0;
+}
+.goodsSources {
+  display: flex;
+  border-top: 1px solid var(--hairline);
+  margin: 0 18px;
+}
+.goodsSources button {
+  flex: 1;
+  gap: 6px;
+  color: var(--accent);
+  font-size: 13px;
+}
+.goodsPrice {
+  margin: 0 18px;
+  border-top: 1px dashed var(--rim);
+  position: relative;
+}
+.goodsPrice:before,
+.goodsPrice:after {
+  content: "";
+  position: absolute;
+  top: -11px;
+  width: 20px;
+  height: 20px;
+  background: var(--canvas);
+  border-radius: 100%;
+  left: -28px;
+}
+.goodsPrice:after {
+  left: auto;
+  right: -28px;
+}
+.goodsPaid {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 82px;
+}
+.goodsPaid label {
+  font-size: 16px;
+  white-space: nowrap;
+}
+.goodsPaid button[role="switch"] {
+  min-height: 30px;
+  height: 30px;
+  padding: 0 9px;
+  gap: 4px;
+  color: var(--muted);
+  background: var(--hairline);
+  font-size: 12px;
+  border-radius: 20px;
+  white-space: nowrap;
+}
+.goodsPaid button[aria-checked="true"] {
+  background: var(--petal);
+  color: var(--rose);
+}
+.goodsNumber {
+  display: flex;
+  align-items: center;
+  justify-content: end;
+  flex: 1;
+  min-width: 0;
+}
+.goodsNumber .fxChip,
+.goodsNumber .fxCode {
+  display: flex;
+  padding: 0 1px;
+  min-width: 0;
+  min-height: 44px;
+  align-items: center;
+  background: none;
+  border: none;
+  box-shadow: none;
+  font-size: 22px;
+  color: inherit;
+}
+.goodsNumber .fxCode svg {
+  display: none;
+}
+.goodsNumber > div {
+  position: relative;
+  max-width: calc(100% - 34px);
+  overflow: hidden;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 56px;
+  min-width: 1ch;
+}
+.goodsNumber input[name="paid"] {
+  position: absolute;
+  inset: 0;
+  text-align: right;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--ink);
+  font: inherit;
+  font-variant-numeric: inherit;
+  box-shadow: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  border-radius: 0;
+}
+.goodsNumber input::placeholder {
+  color: transparent;
+}
+.goodsNumber > div > span {
+  display: block;
+  pointer-events: none;
+  white-space: pre;
+}
+.goodsNumber > div > span span {
+  display: inline-block;
+}
+.goodsNumber[data-empty="true"] {
+  color: var(--muted);
+}
+.goodsPrice > label:has(.calendar) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 60px;
+  border-top: 1px solid var(--hairline);
+  flex-wrap: wrap;
+}
+.goodsPrice .calendar {
+  margin-left: auto;
+}
+.goodsPrice .calendar span:after {
+  content: "  ›";
+  color: var(--muted);
+}
+.goodsPrice em:empty {
+  display: none;
+}
+.goodsEstimate {
+  background: linear-gradient(
+    110deg,
+    color-mix(in srgb, var(--brand) 15%, transparent),
+    color-mix(in srgb, var(--violet) 17%, transparent)
+  );
+  padding: 16px 19px;
+  min-height: 90px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--accent);
+  border-top: 1px solid var(--hairline);
+}
+.goodsEstimate > div:first-child {
+  flex: none;
+  color: var(--ink);
+}
+.goodsEstimate > div:first-child small {
+  display: block;
+  margin-top: 5px;
+  color: var(--muted);
+}
+.goodsEstimate svg {
+  flex: 1;
+  min-width: 0;
+  max-width: 110px;
+  color: var(--plot-4);
+}
+.goodsEstimate .money {
+  color: var(--plot-4);
+  font-size: clamp(20px, 6.7vw, 30px);
+  line-height: 1.15;
+}
+.goodsEstimate .money small {
+  font-size: 13px;
+  color: var(--muted);
+}
+.goodsHeader ~ .editorFields .extra {
+  margin: 0;
+  padding: 0 6px;
+  border: 0;
+}
+.goodsHeader ~ .editorFields .extra summary {
+  font-size: 15px;
+  border: none;
+  white-space: nowrap;
+}
+.goodsHeader ~ .editorFields .extra summary small {
+  margin-left: auto;
+}
+.goodsHeader ~ .editorFields .extra summary:after {
+  content: "›";
+}
+.goodsHeader ~ .editorFields .extra[open] summary:after {
+  transform: rotate(90deg);
+}
+.goodsLanding {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 20;
+  overflow: hidden;
+}
+.goodsLanding > span {
+  position: absolute;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transform-origin: 0 0;
+}
+.goodsLanding img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 18px;
+}
+.goodsHeader .goodsTools .editorType {
+  border: none;
+}
+
+.goodsHeader ~ .editorFields .extra .discardDraft {
+  color: var(--danger);
+  width: 100%;
+  margin-top: 10px;
+}
+.goodsNumber input[data-native="true"] {
+  color: var(--ink);
+}
+.goodsNumber input[data-native="true"]::placeholder {
+  color: var(--muted);
+}
+.goodsNumber input[data-native="true"] + span {
+  visibility: hidden;
+}
+.goodsReview button {
+  color: var(--accent);
+  font-size: 13px;
+}
+
+.goodsHeader ~ .editorFields .extra summary svg {
+  flex-shrink: 0;
+}
+.goodsHeader ~ .editorFields .extra summary small {
+  font-size: 13px;
+}
+.goodsHeader ~ .editorFields .extra .discardDraft {
+  display: block;
+}
+.goodsNumber input:focus-visible {
+  outline-offset: -2px;
+}
