@@ -1,3 +1,8 @@
+import type {
+  AccountRecord,
+  PotRecord,
+  PotBalanceRecord,
+} from "../domain/accountModel";
 import {
   flowAmount,
   cashFlowSummary,
@@ -32,6 +37,12 @@ export function entryInfo(row: Entry) {
     original: row.purchasePrice,
   };
 }
+function inScope(row: Entry, filter: { owner: string; tag: string }) {
+  return (
+    (!filter.owner || row.ownerId === filter.owner) &&
+    (!filter.tag || row.tags.includes(filter.tag))
+  );
+}
 export function ledgerMonth(
   items: ItemRecord[],
   flows: CashFlowRecord[],
@@ -40,10 +51,7 @@ export function ledgerMonth(
   filter: { owner: string; tag: string },
 ) {
   const within = (row: Entry, date: string) =>
-    date.startsWith(month + "-") &&
-    date <= today &&
-    (!filter.owner || row.ownerId === filter.owner) &&
-    (!filter.tag || row.tags.includes(filter.tag));
+    date.startsWith(month + "-") && date <= today && inScope(row, filter);
   const purchases = items
     .filter((i) => within(i, i.purchaseDate))
     .sort(
@@ -78,4 +86,61 @@ export function ledgerMonth(
       };
     }),
   };
+}
+
+export function todaySpending(
+  items: ItemRecord[],
+  flows: CashFlowRecord[],
+  today: string,
+  filter: { owner: string; tag: string },
+) {
+  const purchases = items.filter(
+    (i) =>
+      i.purchaseDate === today && i.purchasePrice > 0 && inScope(i, filter),
+  );
+  const charges = flows.filter(
+    (f) => f.date === today && f.direction === "living" && inScope(f, filter),
+  );
+  return {
+    rows: [...charges, ...purchases],
+    amount: cashFlowSummary(purchases, charges, today, today).livingCents,
+  };
+}
+
+// A card can leave the payment picker without losing its historical postings.
+export function ledgerAccounts(
+  accounts: Pick<AccountRecord, "id" | "name" | "last4">[],
+  pots: Pick<PotRecord, "id" | "name" | "accountId">[],
+  balances: Pick<PotBalanceRecord, "id" | "potId" | "currency">[],
+) {
+  const cards = new Map(accounts.map((card) => [card.id, card]));
+  const pockets = new Map(pots.map((pot) => [pot.id, pot]));
+  const labels = new Map<
+    string,
+    { currency: PotBalanceRecord["currency"]; path: string }
+  >();
+  for (const balance of balances) {
+    const pot = pockets.get(balance.potId);
+    const card = pot && cards.get(pot.accountId);
+    if (!pot || !card) continue;
+    const suffix = card.last4 ? " ••" + card.last4 : "";
+    labels.set(balance.id, {
+      currency: balance.currency,
+      path: card.name + suffix + " · " + pot.name + " · " + balance.currency,
+    });
+  }
+  return labels;
+}
+
+export function accountLabel(
+  row: Pick<Entry, "potBalanceId" | "currency">,
+  accounts: ReturnType<typeof ledgerAccounts> | null | undefined,
+) {
+  if (!row.potBalanceId) return "只记账 · 未关联账户";
+  if (accounts === undefined) return "正在读取账户";
+  if (accounts === null) return "账户读取失败";
+  const slot = accounts.get(row.potBalanceId);
+  return slot && slot.currency === (row.currency ?? "CNY")
+    ? slot.path
+    : "关联账户不可用";
 }
