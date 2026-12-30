@@ -46,7 +46,14 @@ export async function seedGallery(page, size = 6, hero = false) {
                 ? "超长物品名称".repeat(13)
                 : name,
           categoryId: i ? "home" : "digital",
-          purchasePrice: i === 4 ? 800 : i === 5 ? 0 : 400,
+          purchasePrice:
+            hero && (i === 20 || i === 23)
+              ? 12345678
+              : i === 4
+                ? 800
+                : i === 5
+                  ? 0
+                  : 400,
           purchaseDate: new Date(
             Date.now() + (hero && i === 14 ? 86400000 : 0),
           ).toLocaleDateString("sv-SE"),

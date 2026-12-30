@@ -45,11 +45,16 @@ export function useMaterial(
   theme: string | undefined,
   finish: CardFinishConfig | undefined,
   save: Save,
+  presentation?: "detail",
 ) {
   const paused = useWorkspacePaused();
   const present = useIsPresent();
-  const active = enabled && !paused && present;
   const [sample, setSample] = useState<Sample>();
+  // A closing detail may finish fading its mounted canvas, but must not
+  // start or resume work for an image that has not arrived yet.
+  const detail = presentation === "detail";
+  const ready = sample && sample.image === image && sample.theme === theme;
+  const active = enabled && !paused && (present || (detail && !!ready));
   const [edit, setEdit] = useState<{
     sample: Sample;
     value: CardFinishConfig;
@@ -87,8 +92,7 @@ export function useMaterial(
       stale = true;
     };
   }, [active, image, theme, classify]);
-  if (!active || !sample || sample.image !== image || sample.theme !== theme)
-    return {};
+  if (!active || !ready) return {};
   const portrait = sample.portrait || !!finish?.portraitProtected;
   function guard(value: CardFinishConfig) {
     const next = protectFinish(value, portrait);
@@ -110,6 +114,7 @@ export function useMaterial(
       }}
     >
       <CardMaterialCanvas
+        className={detail ? "detailFinish" : undefined}
         focused
         label="卡面材质"
         image={sample.pixels}
@@ -134,6 +139,7 @@ export function useMaterial(
   const controls = (
     <>
       <button
+        className={detail ? "detailFinish" : undefined}
         onClick={() => {
           pulse();
           report("");

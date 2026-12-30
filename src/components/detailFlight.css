@@ -63,3 +63,34 @@ html:has(.detail[data-detail-id]) {
   > small:first-child {
   translate: 0 calc(var(--amount-offset) - var(--flight-clearance, 0px));
 }
+.dailyPair [data-anchor="days"] {
+  display: inline-block;
+}
+/* The parent label already cancels stack clearance and follows the amount. */
+.detail[data-flight]
+  > .stack
+  .dailyPair[data-moving-amount]
+  [data-anchor="days"][data-flight-target] {
+  translate: 0 calc(-1 * var(--amount-offset));
+}
+
+/* Keep the original underneath while the finish becomes available. The row
+   already inherits --extras; only the overlay needs its own exit opacity. */
+@keyframes detailFinishIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.detail .detailFinish {
+  animation: detailFinishIn 160ms ease-out;
+}
+.layer[inert] .detail .detailFinish {
+  animation-play-state: paused;
+}
+.detail[data-flight] > .cover[data-flight-target] > span {
+  opacity: var(--extras);
+  scale: var(--flight-media);
+}

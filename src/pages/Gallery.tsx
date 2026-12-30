@@ -202,6 +202,7 @@ function Card({
       : item.status === "active"
         ? item.currentPrice
         : undefined;
+  const daysAnchor = days && item.status === "active" ? "days" : undefined;
   const duration = days
     ? (item.status === "active" ? "陪伴 " : "共用 ") + days + " 天"
     : "待生效";
@@ -300,9 +301,9 @@ function Card({
             {item.name}
           </span>
           <small className="cardSub">
-            <span>{sub}</span>
+            <span data-anchor={sub === duration ? daysAnchor : undefined}>{sub}</span>
             {sub !== duration && item.status !== "sold" && (
-              <span>{duration}</span>
+              <span data-anchor={daysAnchor}>{duration}</span>
             )}
           </small>
           {exchange && <span className="cardExchange">{exchange}</span>}

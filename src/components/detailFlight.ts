@@ -64,6 +64,50 @@ function clearUntil(box: DOMRect, paths: BoundsAt[], maxLift: number) {
 }
 
 type Draw = (p: number, lift: number, hold: number) => void;
+// The days run is identical at both ends. Move the actual label, including
+// any horizontal fitting applied to the card, without painting a second copy.
+function daysTrack(
+  from: HTMLElement,
+  to: HTMLElement,
+  clean: Array<() => void>,
+  paths: BoundsAt[],
+  amount: HTMLElement | undefined,
+  title: HTMLElement | undefined,
+  edgeTravel: number,
+): Draw {
+  const a = from.getBoundingClientRect();
+  const b = to.getBoundingClientRect();
+  // The two runs start side by side and end stacked. Follow the right
+  // edge until the widening amount clears the label vertically.
+  const overlap = amount
+    ? Math.max(0, a.bottom - amount.getBoundingClientRect().top)
+    : 0;
+  const gap = title
+    ? Math.max(1, b.top - title.getBoundingClientRect().bottom)
+    : b.height;
+  const drift = edgeTravel + a.right - b.right;
+  to.dataset.flightTarget = "";
+  clean.push(() => {
+    delete to.dataset.flightTarget;
+    to.style.removeProperty("--flight-transform");
+  });
+  const bounds = (p: number, lift: number) =>
+    new DOMRect(
+      mix(a.x, b.x, p) + Math.min(p, ((1 - p) * overlap) / gap) * drift,
+      mix(a.y, b.y - lift, p) - Math.min(p * gap, (1 - p) * overlap),
+      mix(a.width, b.width, p),
+      mix(a.height, b.height, p),
+    );
+  paths.push(bounds);
+  return (p, lift) => {
+    const r = bounds(p, lift);
+    to.style.setProperty(
+      "--flight-transform",
+      `translate3d(${r.x - b.x}px,${r.y - b.y + lift}px,0) scale(${r.width / b.width},${r.height / b.height})`,
+    );
+  };
+}
+
 function pair(
   from: HTMLElement,
   to: HTMLElement,
@@ -232,6 +276,7 @@ function prepare(panel: HTMLElement, source: HTMLElement, maxLift: number) {
     const origin = anchor?.querySelector<HTMLElement>(".cover") ?? anchor;
     if (
       origin &&
+      getComputedStyle(origin).visibility === "visible" &&
       visible(origin.getBoundingClientRect()) &&
       visible(target.getBoundingClientRect())
     ) {
@@ -254,7 +299,17 @@ function prepare(panel: HTMLElement, source: HTMLElement, maxLift: number) {
   }
   for (const { origin, target } of pairs.values())
     tracks.push(
-      pair(origin, target, layer, clean, turn, a.right, b.right, paths),
+      target.dataset.anchor === "days"
+        ? daysTrack(
+            origin,
+            target,
+            clean,
+            paths,
+            pairs.get("metric")?.origin,
+            title?.target,
+            b.right - a.right,
+          )
+        : pair(origin, target, layer, clean, turn, a.right, b.right, paths),
     );
   // Keep the original button painted and focusable under an opaque surface.
   // Fade unmatched source parts above the shell, including scrolled-out pairs.
@@ -263,6 +318,7 @@ function prepare(panel: HTMLElement, source: HTMLElement, maxLift: number) {
     for (const part of source.querySelectorAll<HTMLElement>(
       ".cardSub,.cardExchange,.corner,.cardMetric,.title,.cover",
     )) {
+      if (part.matches(".cardSub") && pairs.has("days")) continue;
       const key = part.closest<HTMLElement>("[data-anchor]")?.dataset.anchor;
       if (key && pairs.get(key)?.origin === part) continue;
       const box = part.getBoundingClientRect();

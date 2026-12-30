@@ -130,8 +130,9 @@ export function Detail({
   usageUndo,
 }: Props) {
   const hasMaterial = materialEnabled && isDurable(item) && !!item.imageDataUrl;
+  const [settled, setSettled] = useState(false);
   const material = useMaterial(
-    hasMaterial,
+    hasMaterial && settled,
     item.imageDataUrl,
     undefined,
     item.cardFinish,
@@ -141,6 +142,7 @@ export function Detail({
         cardFinish,
         updatedAt: Math.max(Date.now(), item.updatedAt + 1),
       }),
+    "detail",
   );
   const [quick, change] = useState<{
     base: ItemRecord;
@@ -266,6 +268,9 @@ export function Detail({
   }
   // Detail is keyed by item. A manual action during entry owns the request.
   function entered() {
+    // First WebGL presentation can block the compositor. Fly the original
+    // cover, then mount the finish independently of automatic price checks.
+    setSettled(true);
     if (!autoPending.current) return;
     autoPending.current = false;
     if (url && !hasDraft && item.status === "active" && isDurable(item))
@@ -505,7 +510,7 @@ export function Detail({
             <Mark id={item.categoryId} />
             {category} · {statuses[item.status]}
             <Badge {...c} />
-            {/* Image classification starts after measurement and stops on exit.
+            {/* Image classification starts after entry and stops on exit.
                 Keep its slot stable in both directions of the home transition. */}
             {material.controls ?? (source === "home" && hasMaterial && (
               <button disabled aria-hidden style={{ visibility: "hidden" }}>
@@ -517,8 +522,8 @@ export function Detail({
             {" "}
             <div className="display">
               <small>
-                {item.status === "sold" ? "净日均" : "全额摊销日均"} · 陪伴{" "}
-                {c.days} 天
+                <span>{item.status === "sold" ? "净日均" : "全额摊销日均"} · </span>
+                <span data-anchor="days">陪伴 {c.days} 天</span>
               </small>
               {c.days ? (
                 <span data-anchor="metric">

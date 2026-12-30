@@ -5,6 +5,146 @@ import { chromium } from "playwright";
 import { preview } from "vite";
 import { seedGallery } from "./seedGallery.mjs";
 
+// Sample effective opacity, including the flight's inherited exit fade.
+async function finishFade(page, id, reverse = false) {
+  const card = page.locator(`.card[data-item-id="${id}"]`);
+  await card.evaluate((el) =>
+    scrollBy(0, el.getBoundingClientRect().top - 380),
+  );
+  await page.waitForTimeout(220);
+  const start = await card.boundingBox();
+  await page.evaluate(() => {
+    window.finishFrames = [];
+    const opacity = (node) => {
+      if (!node || getComputedStyle(node).visibility !== "visible") return 0;
+      let value = 1;
+      for (; node; node = node.parentElement)
+        value *= +getComputedStyle(node).opacity;
+      return value;
+    };
+    function sample(t) {
+      const panel = document.querySelector(".detail");
+      if (panel) {
+        const canvas = panel.querySelector('[aria-label="卡面材质"]');
+        const button = [...panel.querySelectorAll("button")].find(
+          (el) => el.textContent === "卡面工艺",
+        );
+        window.finishFrames.push({
+          t,
+          exit: panel.parentElement.inert,
+          flying: panel.hasAttribute("data-flight"),
+          mounted: !!canvas,
+          material: opacity(canvas),
+          button: opacity(button),
+          photo: opacity(panel.querySelector(".cover img")),
+        });
+      }
+      if (panel || !window.finishFrames.length) requestAnimationFrame(sample);
+    }
+    requestAnimationFrame(sample);
+  });
+  await card.tap();
+  if (reverse)
+    await page.waitForFunction(() => window.finishFrames.length >= 5);
+  else
+    await page.waitForFunction(
+      () => window.finishFrames.at(-1)?.material === 1,
+    );
+  if (reverse) await page.keyboard.press("Escape");
+  else
+    await page.getByRole("button", { name: "返回", exact: true }).last().tap();
+  await page.locator(".detail").waitFor({ state: "detached" });
+  const rows = await page.evaluate(() => window.finishFrames);
+  assert.deepEqual(await card.boundingBox(), start);
+  assert.ok(
+    rows.length &&
+      rows.every((r) => r.photo === 1 && (!r.flying || r.exit || !r.mounted)),
+  );
+  if (reverse) assert.ok(rows.every((r) => !r.mounted && !r.button));
+  else
+    for (const key of ["material", "button"]) {
+      assert.ok(rows.some((r) => !r.exit && r[key] === 1));
+      for (const exit of [false, true]) {
+        const run = rows.filter((r) => r.exit === exit).map((r) => r[key]);
+        assert.ok(
+          run.some((x) => x > 0 && x < 1),
+          JSON.stringify({ key, exit, run }),
+        );
+        assert.ok(
+          run.every((v, i) => !i || (exit ? v <= run[i - 1] : v >= run[i - 1])),
+        );
+      }
+      assert.equal(rows.at(-1)[key], 0);
+    }
+  return rows;
+}
+// Only visible days travel. A price in the same slot stays a caption.
+async function checkDays(page, id, reverse) {
+  const card = page.locator(`.card[data-item-id="${id}"]`);
+  await card.evaluate((el) =>
+    scrollBy(0, el.getBoundingClientRect().top - 320),
+  );
+  await page.waitForTimeout(200);
+  const origin = await card
+    .locator(".cardSub span:visible")
+    .first()
+    .boundingBox();
+  await page.evaluate(() => {
+    window.daysRun = [];
+    const sample = () => {
+      const panel = document.querySelector(".detail");
+      if (panel?.hasAttribute("data-flight")) {
+        const days = panel.querySelector(
+          '[data-anchor="days"][data-flight-target]',
+        );
+        const box = days?.getBoundingClientRect();
+        const amount = panel
+          .querySelector('[data-anchor="metric"]')
+          .getBoundingClientRect();
+        window.daysRun.push({
+          x: box?.x,
+          y: box?.y,
+          exit: panel.parentElement.inert,
+          overlap:
+            box && Math.min(box.bottom - amount.top, amount.right - box.left),
+          caption: !!panel.parentElement.querySelector(
+            ".cardSub[data-caption]",
+          ),
+        });
+      }
+      if (panel || !window.daysRun.length) requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
+  await card.tap();
+  const detail = page.locator(".detail");
+  if (reverse) await page.waitForFunction(() => window.daysRun.length >= 5);
+  else await page.waitForTimeout(550);
+  const target = await detail.locator('[data-anchor="days"]').boundingBox();
+  await page.keyboard.press("Escape");
+  await detail.waitFor({ state: "detached" });
+  const rows = await page.evaluate(() => window.daysRun);
+  assert.ok(rows.length && rows.every((r) => !r.caption && r.x != null));
+  assert.ok(
+    rows.every((r) => r.overlap < 1),
+    JSON.stringify(rows),
+  );
+  for (const exit of [false, true]) {
+    const run = rows.filter((r) => r.exit === exit);
+    const endpoint = exit ? run.at(-1) : run[0];
+    assert.ok(Math.hypot(endpoint.x - origin.x, endpoint.y - origin.y) < 1);
+    assert.ok(
+      run.some(
+        (r) => Math.abs(r.x - origin.x) > 1 && Math.abs(r.x - target.x) > 1,
+      ),
+    );
+  }
+  assert.deepEqual(
+    await card.locator(".cardSub span:visible").first().boundingBox(),
+    origin,
+  );
+}
+
 // Sample the painted text, including both the short run and the real amount.
 // Check each direction at the exact list position the user tapped.
 async function handoff(page, scale, id, top, scroll, reverse = false) {
@@ -16,8 +156,9 @@ async function handoff(page, scale, id, top, scroll, reverse = false) {
   await page.waitForTimeout(180);
   const actualTop = (await card.boundingBox()).y;
   assert.ok(Math.abs(actualTop - top) < 1);
-  await page.evaluate(() => {
+  await page.evaluate((reversing) => {
     window.handoff = [];
+    window.earlyCanvas = false;
     function sample(t) {
       const el = document.querySelector(".detail");
       const layer = el?.parentElement;
@@ -28,6 +169,8 @@ async function handoff(page, scale, id, top, scroll, reverse = false) {
           return [r.x, r.y, r.right, r.bottom, +getComputedStyle(n).opacity];
         };
         const captions = {};
+        if ((!layer.inert || reversing) && el.querySelector("canvas"))
+          window.earlyCanvas = true;
         for (const n of layer.querySelectorAll("[data-caption]")) {
           const key = n.classList[0];
           captions[key] = box(n);
@@ -41,6 +184,9 @@ async function handoff(page, scale, id, top, scroll, reverse = false) {
           scroll: el.scrollTop,
           captions,
           amount: box(amount),
+          days: box(
+            el.querySelector('[data-anchor="days"][data-flight-target]'),
+          ),
           photo: box(el.querySelector("[data-flight-target].cover")),
           fullTitle: box(el.querySelector("h1[data-flight-target] > span")),
           title: box(layer.querySelector("[data-short-title]")),
@@ -52,7 +198,7 @@ async function handoff(page, scale, id, top, scroll, reverse = false) {
       if (el || !window.handoff.length) requestAnimationFrame(sample);
     }
     requestAnimationFrame(sample);
-  });
+  }, reverse);
   await card.tap();
   if (reverse)
     await page.waitForFunction(
@@ -84,6 +230,7 @@ async function handoff(page, scale, id, top, scroll, reverse = false) {
   await page.keyboard.press("Escape");
   await page.locator(".detail").waitFor({ state: "detached" });
   const rows = await page.evaluate(() => window.handoff);
+  assert.equal(await page.evaluate(() => window.earlyCanvas), false);
   const returning = rows.filter((r) => r.exit);
   const last = returning.at(-1);
   const label = JSON.stringify({ scale, id, top, scroll, reverse });
@@ -94,7 +241,17 @@ async function handoff(page, scale, id, top, scroll, reverse = false) {
   if (scroll === "touch")
     assert.ok(last.scroll > 375 && last.scroll < 448, label);
   else assert.equal(last.scroll, scroll, label);
-  assert.ok(last.captions.cardSub, label);
+  if (id === 25 && (scale === 100 || last.days)) {
+    assert.ok(last.days && !last.captions.cardSub, label);
+    const days = await card
+      .locator(".cardSub span:visible")
+      .first()
+      .boundingBox();
+    assert.ok(
+      Math.hypot(last.days[0] - days.x, last.days[1] - days.y) < 1,
+      label,
+    );
+  } else assert.ok(last.captions.cardSub, label);
   if (id === 25) assert.ok(last.captions.cardExchange, label);
   for (const [name, rect] of Object.entries(last.captions)) {
     assert.ok(rect[4] > 0.95, label + " late " + name);
@@ -107,7 +264,14 @@ async function handoff(page, scale, id, top, scroll, reverse = false) {
   }
   for (const r of rows)
     for (const [name, c] of Object.entries(r.captions)) {
-      for (const m of [r.amount, r.title, r.target, r.photo, r.fullTitle]) {
+      for (const m of [
+        r.amount,
+        r.title,
+        r.target,
+        r.photo,
+        r.fullTitle,
+        r.days,
+      ]) {
         if (!m || c[4] <= 0 || m[4] <= 0) continue;
         const dx = Math.min(c[2], m[2]) - Math.max(c[0], m[0]);
         const dy = Math.min(c[3], m[3]) - Math.max(c[1], m[1]);
@@ -143,6 +307,13 @@ try {
     const closed = () => detail.waitFor({ state: "detached" });
     const back = () => page.keyboard.press("Escape");
     const frames = [];
+    await page.waitForTimeout(600);
+    frames.push(await finishFade(page, 22));
+    frames.push(await finishFade(page, 22, true));
+    // Exercise wide amounts beside the days run in both columns.
+    await checkDays(page, 20, false);
+    await checkDays(page, 23, false);
+    await checkDays(page, 23, true);
     for (const scale of [100, 200]) {
       await page.evaluate(
         ([theme, scale]) => {
