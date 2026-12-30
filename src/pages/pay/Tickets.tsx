@@ -27,11 +27,15 @@ import { Finance } from "./Today";
 import { PlanForm } from "./PlanForm";
 import {
   plans,
+  nextPeriod,
+  readRestoreOutcome,
+  restorePlan,
   quote,
   writePlan,
   saveWithHistory,
   recordOne,
   Changed,
+  type RestoreOutcome,
   type Rule,
 } from "./tickets";
 
@@ -49,7 +53,9 @@ export function Tickets({
   islands: ReactNode;
 }) {
   const { data, today } = useContext(Finance)!;
-  const [id, pick] = useState(selected);
+  const rows = plans(data, today);
+  // The default ticket also needs an identity before a write reorders the list.
+  const [id, pick] = useState(() => selected || rows[0]?.rule.id);
   const [editor, edit] = useState<{ seed: string; initial?: Rule }>();
   const [confirm, ask] = useState<{
     text: string;
@@ -62,10 +68,10 @@ export function Tickets({
   const [busy, working] = useState(false);
   const lock = useRef(false);
 
-  const rows = plans(data, today);
   const current = rows.find((row) => row.rule.id === id) ?? rows[0];
   const others = rows.filter((row) => row !== current);
   const { rule: r, next: p, history = [] } = current ?? {};
+  const paid = history.filter((h) => !h.skipped);
   const needRate = r && p && r.currency !== data.settings.baseCurrency;
   const scope = JSON.stringify([r?.id, p?.date, data.settings.baseCurrency]);
   const [payment, choose] = useState<{ scope: string; id?: string }>();
@@ -127,7 +133,7 @@ export function Tickets({
     } catch (e) {
       report(
         e instanceof Changed
-          ? "计划或期次已变化，请返回核对"
+          ? e.message || "计划或期次已变化，请返回核对"
           : "未能保存，请核对后重试",
       );
       pulse("Warning");
@@ -152,6 +158,7 @@ export function Tickets({
   }
   function header(row: typeof current, front: boolean) {
     const { rule, next } = row;
+    const cost = !front && next && quote(data, rule, next);
     const delta = next ? daysBetween(today, next.date) : 0;
     const label = !rule.active
       ? "已暂停"
@@ -177,11 +184,139 @@ export function Tickets({
         <Ticket size={22} />
         <span>
           {rule.name}
-          {!front && <small>{next?.date}</small>}
+          {!front && next && (
+            <small>
+              {next.date}
+              {cost && (
+                <>
+                  {" "}
+                  · 我付 <Money value={cost.mine} />
+                </>
+              )}
+            </small>
+          )}
         </span>
         <b>{label}</b>
         <ChevronRight size={17} />
       </button>
+    );
+  }
+  function skipPeriod(rule: Rule, date: string) {
+    const changed = { ...rule, skip: [...rule.skip, date] };
+    const next = nextPeriod(changed, today, history);
+    confirmAction(
+      "确认跳过",
+      rule.name +
+        " · 跳过 " +
+        date +
+        "，本期不记账、不分摊。" +
+        (next ? "下期 " + next.date : "没有后续扣费。"),
+      async () => {
+        await writePlan(changed, rule, today, date);
+        skipped(changed, date);
+      },
+    );
+  }
+  function closeConfirm() {
+    ask(undefined);
+    report("");
+  }
+  async function restorePeriod(rule: Rule, date: string) {
+    if (lock.current) return;
+    lock.current = true;
+    let outcome: RestoreOutcome;
+    try {
+      outcome = await readRestoreOutcome(rule, date, today);
+    } catch {
+      if (top.current) {
+        report("未能核对当前状态，请稍后重试");
+        pulse("Warning");
+      }
+      return;
+    } finally {
+      lock.current = false;
+    }
+    if (!top.current) return;
+    const restore = async () => {
+      await restorePlan(rule, date, today, outcome);
+      top.current?.scrollTo(0, 0);
+    };
+    switch (outcome) {
+      case "paused":
+        confirmAction(
+          "确认恢复",
+          rule.name +
+            " · " +
+            date +
+            " 在暂停期间，恢复只移除跳过标记，不补记、不分摊。",
+          restore,
+        );
+        break;
+      case "unscheduled":
+        confirmAction(
+          "确认恢复",
+          rule.name +
+            " · " +
+            date +
+            " 已不在当前扣费周期内，恢复只移除跳过标记，不补记、不分摊。",
+          restore,
+        );
+        break;
+      case "auto_post":
+        confirmAction(
+          "确认恢复",
+          rule.name + " · " + date + " 已到期，恢复后将按计划自动记账。",
+          restore,
+        );
+        break;
+      case "needs_fx":
+        confirmAction(
+          "确认恢复",
+          rule.name +
+            " · " +
+            date +
+            " 已到期，缺少该日及之前汇率，恢复后暂不自动记账，需补汇率后手动确认。",
+          restore,
+        );
+        break;
+      case "needs_balance":
+        confirmAction(
+          "确认恢复",
+          rule.name +
+            " · " +
+            date +
+            " 已到期，付款账户余额不足或不可用，恢复后暂不自动记账，请核对账户后手动确认。",
+          restore,
+        );
+        break;
+      case "conflict":
+        confirmAction(
+          "确认恢复",
+          rule.name +
+            " · " +
+            date +
+            " 已有待核对账务记录，恢复后暂不自动记账，请先核对流水。",
+          restore,
+        );
+        break;
+      case "manual":
+      case "upcoming":
+        void run(restore, true);
+        break;
+    }
+  }
+  function restoreRow(rule: Rule, date: string) {
+    return (
+      <div className="payLine" key={date}>
+        <span>已跳过 {date}</span>
+        <button
+          aria-label={"恢复 " + date}
+          disabled={busy}
+          onClick={() => restorePeriod(rule, date)}
+        >
+          恢复
+        </button>
+      </div>
     );
   }
   function back() {
@@ -222,230 +357,172 @@ export function Tickets({
             </section>
           ) : (
             <>
-              {[current, ...others].map((row, index) => {
-                const i = index - 1;
-                const front = index === 0;
-                return (
-                  <article
-                    key={row.rule.id}
-                    className={
-                      front
-                        ? "chargeTicket"
-                        : "ticketStub stub" + Math.min(i, 2)
-                    }
-                  >
-                    {i >= 2 &&
-                      (i === 2 ||
-                        others[i - 1].order.slice(0, 7) !==
-                          row.order.slice(0, 7)) && (
-                        <h3>
-                          {row.next?.date.slice(0, 7) ??
-                            (row.rule.active ? "已结束" : "已暂停")}
-                        </h3>
+              <article key={r.id} className="chargeTicket">
+                {header(current, true)}
+                <div>
+                  {r.skip.length > 0 && (
+                    <div
+                      className="ticketSkipped"
+                      role="status"
+                      key={r.skip.at(-1)}
+                    >
+                      <span className="sr-only">{r.name} · </span>
+                      {restoreRow(r, r.skip[r.skip.length - 1])}
+                      {p && <span className="sr-only">下期 {p.date}</span>}
+                    </div>
+                  )}
+                  {p && (
+                    <div className="contract">
+                      <small>
+                        {(paid.length || r.skip.length) && p.date > today
+                          ? "下期"
+                          : "本期"}{" "}
+                        · {p.date} · {r.autoPost ? "自动记账" : "手动确认"}
+                      </small>
+                      {converted ? (
+                        <>
+                          我付 <Money value={converted.mine} />
+                        </>
+                      ) : (
+                        "汇率待补"
                       )}
-                    {header(row, front)}
-                    {front && (
-                      <div>
-                        <div className="contract">
+                      {(needRate || r.shareBps !== 10000) && (
+                        <small>
+                          总额{" "}
                           <Money
-                            value={p?.amountMinor ?? r.amountMinor}
+                            value={p.amountMinor}
                             currency={r.currency}
                             iso
-                          />
-                          {p && (
-                            <small>
-                              {converted ? (
-                                <>
-                                  约 <Money value={converted.amount} /> ·{" "}
-                                  {converted.source}
-                                </>
-                              ) : (
-                                "汇率待补"
-                              )}
-                            </small>
-                          )}
-                        </div>
-                        <div className="tear">
-                          {p ? (
+                          />{" "}
+                          · 承担 {r.shareBps / 100}%{" "}
+                          {needRate && converted && " · " + converted.source}
+                        </small>
+                      )}
+                    </div>
+                  )}
+                  <div className="tear" key={scope}>
+                    {p ? (
+                      <>
+                        <small>
+                          服务至 {plusDays(p.end, -1)}
+                          {converted && (
                             <>
-                              <b>
-                                {p.date} {r.autoPost ? "自动记账" : "手动确认"}
-                              </b>
-                              <div>
-                                我付 {r.shareBps / 100}%{" "}
-                                {converted && (
-                                  <>
-                                    {" "}
-                                    · <Money value={converted.mine} />
-                                  </>
-                                )}
-                              </div>
-                              <small>
-                                覆盖 {p.date} 至 {plusDays(p.end, -1)}
-                                {converted && (
-                                  <>
-                                    {" "}
-                                    · 约 <Money value={converted.daily} daily />
-                                  </>
-                                )}
-                              </small>
-                              {p.date <= today && (
-                                <>
-                                  <AccountPicker
-                                    label="本期付款账户"
-                                    currency={r.currency}
-                                    value={potBalanceId}
-                                    select={(id) =>
-                                      choose({ scope: paymentScope, id })
-                                    }
-                                  />
-                                  {needRate && (
-                                    <label>
-                                      手动汇率（1 {r.currency} 折{" "}
-                                      {data.settings.baseCurrency}）
-                                      <input
-                                        inputMode="decimal"
-                                        value={rate}
-                                        onChange={(e) =>
-                                          setRate(e.target.value)
-                                        }
-                                      />
-                                    </label>
-                                  )}
-                                  <button
-                                    className="primary"
-                                    disabled={busy || !converted}
-                                    onClick={() =>
-                                      run(async () => {
-                                        posted([
-                                          await recordOne(
-                                            r,
-                                            p,
-                                            today,
-                                            data.settings.baseCurrency,
-                                            rate,
-                                            { potBalanceId },
-                                          ),
-                                        ]);
-                                      })
-                                    }
-                                  >
-                                    记这一期
-                                  </button>
-                                </>
-                              )}
-                              <button
-                                className="soft"
-                                disabled={busy}
-                                onClick={() =>
-                                  confirmAction(
-                                    "确认跳过",
-                                    "跳过 " + p.date + "，本期不记账、不分摊。",
-                                    async () => {
-                                      const changed = {
-                                        ...r,
-                                        skip: [...r.skip, p.date],
-                                      };
-                                      await writePlan(
-                                        changed,
-                                        r,
-                                        today,
-                                        p.date,
-                                      );
-                                      skipped(changed, p.date);
-                                    },
-                                  )
-                                }
-                              >
-                                跳过 {p.date}
-                              </button>
+                              {" "}
+                              · 约 <Money value={converted.daily} daily />
                             </>
-                          ) : (
-                            <p>
-                              {r.active
-                                ? "计划已结束或日期待核"
-                                : "暂停后续提醒与记账"}
-                            </p>
                           )}
-                          <div className="payLine">
-                            <button disabled={busy} onClick={() => add("", r)}>
-                              编辑计划
+                        </small>
+                        {p.date <= today && (
+                          <>
+                            <AccountPicker
+                              label="本期付款账户"
+                              currency={r.currency}
+                              value={potBalanceId}
+                              select={(id) =>
+                                choose({ scope: paymentScope, id })
+                              }
+                            />
+                            {needRate && (
+                              <label>
+                                手动汇率（1 {r.currency} 折{" "}
+                                {data.settings.baseCurrency}）
+                                <input
+                                  inputMode="decimal"
+                                  value={rate}
+                                  onChange={(e) => setRate(e.target.value)}
+                                />
+                              </label>
+                            )}
+                            <button
+                              className="primary"
+                              disabled={busy || !converted}
+                              onClick={() =>
+                                run(async () => {
+                                  posted([
+                                    await recordOne(
+                                      r,
+                                      p,
+                                      today,
+                                      data.settings.baseCurrency,
+                                      rate,
+                                      { potBalanceId },
+                                    ),
+                                  ]);
+                                })
+                              }
+                            >
+                              记这一期
                             </button>
-                            <label>
-                              启用计划{" "}
-                              <input
-                                type="checkbox"
-                                role="switch"
-                                checked={r.active}
-                                disabled={busy}
-                                onChange={() =>
-                                  confirmAction(
-                                    "确认",
-                                    r.active
-                                      ? "暂停后续提醒和记账，已付服务仍按原期限分摊。"
-                                      : "从 " +
-                                          today +
-                                          " 恢复，暂停期间不补记。",
-                                    async () => {
-                                      await writePlan(
-                                        changeRenewal(r, !r.active, today),
-                                        r,
-                                        today,
-                                      );
-                                    },
-                                  )
-                                }
-                              />
-                            </label>
-                          </div>
-                          <small>只影响记物，不会取消商家续费。</small>
-                        </div>
-                      </div>
+                          </>
+                        )}
+                        <button
+                          className="soft"
+                          disabled={busy}
+                          onClick={() => skipPeriod(r, p.date)}
+                        >
+                          跳过 {p.date}
+                        </button>
+                      </>
+                    ) : (
+                      <p>
+                        {r.active
+                          ? "计划已结束或日期待核"
+                          : "暂停后续提醒与记账"}
+                      </p>
                     )}
-                  </article>
-                );
-              })}
+                  </div>
+                </div>
+              </article>
               {error && <em role="alert">{error}</em>}
-              {r.skip.length > 0 && (
-                <section className="ticketHistory">
-                  <h3>已跳过的期次</h3>
-                  {r.skip.map((date) => {
-                    const restore = async () => {
-                      await writePlan(
-                        { ...r, skip: r.skip.filter((d) => d !== date) },
-                        r,
-                        today,
-                        date,
-                      );
-                    };
-                    return (
-                      <button
-                        key={date}
-                        className="soft"
-                        disabled={busy}
-                        onClick={() =>
-                          date <= today && r.autoPost
-                            ? confirmAction(
-                                "确认恢复",
-                                date + " 已到期，恢复后将按计划自动记账。",
-                                restore,
-                              )
-                            : run(restore, true)
-                        }
-                      >
-                        恢复 {date}
-                      </button>
-                    );
-                  })}
-                </section>
+              <div className="payLine planControls">
+                <button disabled={busy} onClick={() => add("", r)}>
+                  编辑计划
+                </button>
+                <label>
+                  {r.active ? "整份计划已启用" : "重新启用计划"}
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    aria-label="启用计划"
+                    checked={r.active}
+                    disabled={busy}
+                    onChange={() =>
+                      confirmAction(
+                        "确认",
+                        r.active
+                          ? r.name +
+                              " · 暂停后续提醒和记账，已付服务仍按原期限分摊。"
+                          : r.name +
+                              " · 从 " +
+                              today +
+                              " 恢复，暂停期间不补记。",
+                        async () => {
+                          await writePlan(
+                            changeRenewal(r, !r.active, today),
+                            r,
+                            today,
+                          );
+                        },
+                      )
+                    }
+                  />
+                </label>
+              </div>
+              <small>仅管理本地记账，不影响商家续费。</small>
+              {r.skip.length > 1 && (
+                <details className="ticketSkipped" key={r.id + "-skips"}>
+                  <summary>其他跳过的期次 · {r.skip.length - 1}</summary>
+                  {r.skip
+                    .slice(0, -1)
+                    .reverse()
+                    .map((date) => restoreRow(r, date))}
+                </details>
               )}
-              {history.length > 0 && (
+              {paid.length > 0 && (
                 <section className="ticketHistory">
                   <h3>{r.name} · 历史期次</h3>
-                  <small>
-                    撤销入账只冲正现金，已付服务仍按原期限分摊。未付或免租时，撤销后可取消本期分摊。
-                  </small>
-                  {history.map((h) => (
+                  <small>撤销入账只冲正现金，已付服务仍按原期限分摊。</small>
+                  {paid.map((h) => (
                     <div key={h.periodKey} className="payLine">
                       <span
                         tabIndex={h.reversed && h.refund === h.amount ? 0 : -1}
@@ -453,23 +530,16 @@ export function Tickets({
                       >
                         {h.date}
                         <small>
-                          {h.skipped
-                            ? "已跳过"
-                            : h.reversed
-                              ? h.refund === h.amount
-                                ? "已冲正 · 已取消分摊"
-                                : "已冲正 · 保留分摊"
-                              : "已记 · 未核销"}
-                          {!h.skipped && (
-                            <>
-                              {" "}
-                              ·{" "}
-                              <Money
-                                value={h.amount}
-                                currency={h.fx?.baseCurrency}
-                              />
-                            </>
-                          )}
+                          {h.reversed
+                            ? h.refund === h.amount
+                              ? "已冲正 · 已取消分摊"
+                              : "已冲正 · 保留分摊"
+                            : "已记 · 未核销"}{" "}
+                          ·{" "}
+                          <Money
+                            value={h.amount}
+                            currency={h.fx?.baseCurrency}
+                          />
                         </small>
                       </span>
                       {h.reversed && h.refund !== h.amount && (
@@ -504,7 +574,7 @@ export function Tickets({
                           取消本期分摊
                         </button>
                       )}
-                      {!h.reversed && !h.skipped && (
+                      {!h.reversed && (
                         <button
                           className="soft"
                           disabled={busy}
@@ -521,6 +591,23 @@ export function Tickets({
                   ))}
                 </section>
               )}
+              {others.map((row, i) => (
+                <article
+                  key={row.rule.id}
+                  className={"ticketStub stub" + Math.min(i, 2)}
+                >
+                  {i >= 2 &&
+                    (i === 2 ||
+                      others[i - 1].order.slice(0, 7) !==
+                        row.order.slice(0, 7)) && (
+                      <h3>
+                        {row.next?.date.slice(0, 7) ??
+                          (row.rule.active ? "已结束" : "已暂停")}
+                      </h3>
+                    )}
+                  {header(row, false)}
+                </article>
+              ))}
             </>
           )}
         </div>
@@ -531,6 +618,7 @@ export function Tickets({
       {editor && (
         <PlanForm
           {...editor}
+          managed
           history={
             rows.find((row) => row.rule.id === editor.initial?.id)?.history ??
             []
@@ -573,7 +661,7 @@ export function Tickets({
           restoreFocus={confirm.waiver?.restoreFocus}
           blocked={busy}
           close={() => {
-            if (!busy) ask(undefined);
+            if (!busy) closeConfirm();
           }}
         >
           <div className={confirm.waiver ? "waiverConfirm" : "stack"}>
@@ -587,11 +675,7 @@ export function Tickets({
                     本期未付？成本将归零，无法撤销。保留流水与冲正，不补记，不影响其他期次。
                   </p>
                 </div>
-                <button
-                  className="soft"
-                  disabled={busy}
-                  onClick={() => ask(undefined)}
-                >
+                <button className="soft" disabled={busy} onClick={closeConfirm}>
                   保留分摊
                 </button>
               </>
@@ -607,11 +691,7 @@ export function Tickets({
               {confirm.label}
             </button>
             {!confirm.waiver && (
-              <button
-                className="soft"
-                disabled={busy}
-                onClick={() => ask(undefined)}
-              >
+              <button className="soft" disabled={busy} onClick={closeConfirm}>
                 取消
               </button>
             )}
