@@ -63,7 +63,7 @@ import {
 import { Grid, HomeTabs, matches } from "./Grid";
 import { Detail } from "./Detail";
 import { PoolLayer } from "./PoolLayer";
-import type { PoolDraft } from "./poolDraft";
+import { newPoolDraftKey, type PoolDraft } from "./poolDraft";
 import { CreateMenu } from "./CreateMenu";
 import { editDraftKey, newDraftKey, type DraftKey } from "./createEntries";
 import { Editor } from "./Editor";
@@ -293,7 +293,10 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
   const filters = useRef(new Map<Kind, import("./Grid").Filter>());
   const poolDrafts = useRef(new Map<string, PoolDraft>());
   const [poolId, selectPool] = useState<string | null>();
+  // A closing layer may still be mounted when the next pool opens.
+  const [poolSession, nextPoolSession] = useState(0);
   function openPool(id: string | null = null) {
+    nextPoolSession((n) => n + 1);
     setCreating(false);
     selectPool(id);
     pulse("Medium");
@@ -1346,10 +1349,10 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                           : "新增记录"
                       }
                       short={() => {
-                        pulse("Medium");
                         newSession((n) => n + 1);
-                          if (kind === "consumable") selectPool(null);
-                          else setCreating(true);
+                        if (kind === "consumable") return openPool();
+                        pulse("Medium");
+                        setCreating(true);
                       }}
                       long={startQuick}
                     />
@@ -1388,7 +1391,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
               <AnimatePresence>
                 {poolId !== undefined && (
                   <PoolLayer
-                    key="pool"
+                    key={poolSession}
                     id={poolId}
                     data={data}
                     today={today}
@@ -1413,6 +1416,11 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                   {creating && (
                     <CreateMenu
                       openPool={openPool}
+                      quick={startQuick}
+                      quickDraft={!!savedQuick}
+                      poolDraft={poolDrafts.current.has(
+                        newPoolDraftKey(data.settings.baseCurrency),
+                      )}
                       extra={{
                         label: "添加账户",
                         icon: WalletCards,

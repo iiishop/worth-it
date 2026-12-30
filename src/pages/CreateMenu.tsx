@@ -26,6 +26,9 @@ export function CreateMenu({
   close,
   edit,
   openPool,
+  quick,
+  quickDraft,
+  poolDraft,
   hasDraft,
   extra,
 }: {
@@ -36,6 +39,9 @@ export function CreateMenu({
   enable: () => Promise<void>;
   close: (message?: string) => void;
   openPool: () => void;
+  quick: () => void;
+  quickDraft: boolean;
+  poolDraft: boolean;
   edit: (kind: Kind) => void;
   hasDraft: (kind: Kind) => boolean;
   extra?: Extension;
@@ -72,6 +78,12 @@ export function CreateMenu({
     }
   }
   function choose(entry: Entry) {
+    if (saving.current) return;
+    if (entry.type === "quick") {
+      close();
+      quick();
+      return;
+    }
     if (entry.type === "pool") return openPool();
     if (entry.type === "item") return edit(entry.kind);
     pulse();
@@ -164,28 +176,36 @@ export function CreateMenu({
       </header>
       <div className="createMenu">
         {createGroups(extra).map((group) => (
-          <section key={group.title}>
-            <h3>{group.title}</h3>
+          <section key={group.layout} className={group.layout}>
+            {group.title && <h3>{group.title}</h3>}
             <div>
               {group.entries.map((entry) => {
                 const Icon = entry.icon;
-                const resume = entry.type === "item" && hasDraft(entry.kind);
+                const resume =
+                  (entry.type === "quick" && quickDraft) ||
+                  (entry.type === "pool" && poolDraft) ||
+                  (entry.type === "item" && hasDraft(entry.kind));
                 return (
                   <button
-                    aria-label={resume ? entry.label + " 继续填写" : undefined}
+                    aria-label={
+                      resume ? entry.label + " 继续填写" : entry.label
+                    }
+                    aria-description={entry.hint}
                     key={entry.label}
                     onClick={() => choose(entry)}
                   >
-                    <Icon size={23} aria-hidden />
-                    {entry.label}
-                    {resume && <small>继续填写</small>}
+                    <Icon size={entry.type === "plan" ? 18 : 22} aria-hidden />
+                    <span>
+                      {entry.label}
+                      {entry.hint && !resume && <small>{entry.hint}</small>}
+                      {resume && <small className="resume">继续填写</small>}
+                    </span>
                   </button>
                 );
               })}
             </div>
           </section>
         ))}
-        <small>投资收益和亏损请记在「日常收支」</small>
         {error && <em role="alert">{error}</em>}
       </div>
     </Layer>

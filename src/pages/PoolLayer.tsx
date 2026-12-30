@@ -16,6 +16,7 @@ import { burnPoolSchema, type BurnPool } from "../domain/burnPool";
 import { pulse } from "../services/haptics";
 import type { Snapshot } from "./Home";
 import {
+  draftKey,
   poolInput,
   proposedEvent,
   startPoolDraft,
@@ -37,15 +38,6 @@ type Props = {
   created: (id: string) => void;
   ordinary: () => void;
 };
-function draftKey({ pool, action, row }: Edit) {
-  return JSON.stringify([
-    action,
-    pool.baseCurrency,
-    action === "create" ? null : pool.id,
-    row ??
-      (action === "edit" ? [pool.name, pool.ownerId, pool.categoryId] : null),
-  ]);
-}
 function initial({ data, today, owner, category }: Props): Edit {
   const currency = data.settings.baseCurrency;
   return {

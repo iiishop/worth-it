@@ -15,6 +15,29 @@ export type PoolDraft = {
   categoryId: string;
 };
 export type Action = "create" | "edit" | "top" | "check";
+export function newPoolDraftKey(base: Currency) {
+  return JSON.stringify(["create", base, null, null]);
+}
+
+export function draftKey({
+  pool,
+  action,
+  row,
+}: {
+  pool: BurnPool;
+  action: Action;
+  row?: PoolEvent;
+}) {
+  if (action === "create") return newPoolDraftKey(pool.baseCurrency);
+  return JSON.stringify([
+    action,
+    pool.baseCurrency,
+    pool.id,
+    row ??
+      (action === "edit" ? [pool.name, pool.ownerId, pool.categoryId] : null),
+  ]);
+}
+
 export function startPoolDraft(
   pool: BurnPool,
   today: string,
