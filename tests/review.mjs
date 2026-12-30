@@ -278,6 +278,7 @@ export async function sources(browser, url) {
   await click("记好物");
   await field("name").fill("甲商品");
   await field("paid").fill("14");
+  await page.locator(".extra summary").click();
   await field("url").fill(first);
   await click("保存");
   await page.locator(".card").click();
@@ -367,6 +368,7 @@ export async function sourceEdits(browser, url) {
   await click("记好物");
   await field("name").fill("台灯");
   await field("paid").fill("25");
+  await page.locator(".extra summary").click();
   await field("current").fill("19");
   async function saveAndRead() {
     await click("保存");

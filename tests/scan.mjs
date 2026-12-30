@@ -10,6 +10,7 @@ const browser = await chromium.launch();
 try {
   for (const scenario of [
     "京东",
+    "correct",
     "淘宝",
     "拼多多",
     "闲鱼",
@@ -274,7 +275,7 @@ try {
     await page.getByLabel("API 密钥").fill("synthetic");
     await click("保存视觉配置");
     const multi = scenario === "切换";
-    const channel = multi ? "京东" : scenario;
+    const channel = multi || scenario === "correct" ? "京东" : scenario;
     const first = {
       name: "琉璃描笔",
       skuSpec: "长锋",
@@ -292,7 +293,7 @@ try {
       kind: "order",
       items: multi ? [first, second] : [first],
       currency: "CNY",
-      paidAmount: String(cents / 100),
+      paidAmount: scenario === "correct" ? "399" : String(cents / 100),
       orderDate: "2026-01-01",
       paidDate: channel === "拼多多" ? null : date,
       channel,
@@ -352,6 +353,7 @@ try {
         assert.equal(await field("paid").inputValue(), "17");
       }
       assert.equal(await page.getByText("用于当前草稿").count(), 0);
+      await page.locator(".extra summary").click();
       await click("放弃草稿");
       await click("确认放弃");
       await click("查看");
@@ -429,6 +431,17 @@ try {
         await click("2 · 硫化砚台");
         await waitName(second.name);
       }
+      if (scenario === "correct") {
+        assert.equal(await field("paid").inputValue(), "399.00");
+        await click("核对原图");
+        await page.getByAltText("当前识图原图").waitFor();
+        await page.keyboard.press("Escape");
+        await click("核对实付");
+        assert(
+          await field("paid").evaluate((el) => document.activeElement === el),
+        );
+        await field("paid").fill("369");
+      }
       if (camera || multi) await field("paid").fill("17");
       const image = await cover.getAttribute("src");
       await twice("保存");
@@ -445,7 +458,10 @@ try {
       }
       assert.equal(row.name, multi ? second.name : first.name);
       assert.equal(row.skuSpec, multi ? "手改" : "长锋");
-      assert.equal(row.purchasePrice, multi || camera ? 1700 : cents);
+      assert.equal(
+        row.purchasePrice,
+        multi || camera ? 1700 : scenario === "correct" ? 36900 : cents,
+      );
       assert.ok(row.imageDataUrl === image);
       assert.equal(await page.evaluate(() => window.jobs.length), 0);
       if (camera) {

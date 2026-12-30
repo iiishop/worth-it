@@ -207,7 +207,7 @@ try {
                   .map((e) => e.dataset.anchor)
                   .filter(Boolean),
               ),
-            ["surface", "photo", "title", "metric"],
+            ["surface", "photo", "title", "days", "metric"],
           );
         assert.equal(await page.locator(".detail .tagPanel small").count(), 5);
         await tap("返回");
@@ -235,17 +235,26 @@ try {
         await tap("新增记录");
         await tap("记好物");
         await shot("add");
-        const cover = await page.locator(".coverAction").evaluate((el) => {
-          const box = el.getBoundingClientRect();
-          return [...el.querySelectorAll(".preview > *")].every((child) => {
-            const b = child.getBoundingClientRect();
-            return b.top >= box.top - 0.5 && b.bottom <= box.bottom + 0.5;
+        const cover = await page
+          .locator(".goodsIdentity .preview")
+          .evaluate((el) => {
+            const box = el.getBoundingClientRect();
+            return (
+              box.width > 0 &&
+              el.childElementCount > 0 &&
+              [...el.children].every((child) => {
+                const b = child.getBoundingClientRect();
+                return b.top >= box.top - 0.5 && b.bottom <= box.bottom + 0.5;
+              })
+            );
           });
-        });
         assert.ok(cover, [width, theme, scale, "cover"].join(" "));
         const paid = page.locator('input[name="paid"]');
         async function checkPaid(value, phase) {
-          assert.equal(await paid.inputValue(), value);
+          assert.equal(
+            await paid.inputValue(),
+            value.replace(/\B(?=(\d{3})+\.)/g, ","),
+          );
           const [natural, available, left] = await paid.evaluate((el) => [
             el.scrollWidth,
             el.clientWidth,
@@ -278,6 +287,7 @@ try {
         await tap("记好物 继续填写");
         await checkPaid("123456789.12", "draft");
         if (process.env.SCREENSHOTS && scale === 200) await shot("draft");
+        await page.locator(".extra summary").click();
         await tap("放弃草稿");
         await tap("确认放弃");
         await page.locator(".editorHeader").waitFor({ state: "detached" });
@@ -298,8 +308,7 @@ try {
         assert.equal(await card.count(), 1);
         const text = await summary.locator("span").textContent();
         assert.equal(await page.getByLabel("好物排序").inputValue(), "daily");
-        for (const part of ["送女朋友", "一"])
-          assert.ok(text.includes(part));
+        for (const part of ["送女朋友", "一"]) assert.ok(text.includes(part));
         if (process.env.SCREENSHOTS && width === 320 && scale === 200)
           await shot("summary");
         await summary.getByRole("button", { name: "清除" }).tap();

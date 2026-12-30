@@ -78,6 +78,30 @@ try {
   const commit = page.locator(".editorFooter");
   assert.match(await commit.innerText(), /只记账/);
   await name.fill("合成耳机");
+  const date = page.locator("input[name=date]");
+  const earlier = new Date(localDate);
+  earlier.setUTCDate(earlier.getUTCDate() - 3);
+  await date.fill(earlier.toISOString().slice(0, 10));
+  await paid.fill("369");
+  const projection = page.locator(".goodsEstimate");
+  assert.equal(await projection.count(), 1);
+  assert.match(await projection.innerText(), /陪伴 3 天/);
+  const daily = () => projection.locator(".money .sr-only").innerText();
+  assert.match(await daily(), /123/);
+  await paid.fill("360");
+  assert.match(await daily(), /120/);
+  await paid.fill("1360.25");
+  await paid.evaluate((el) => el.setSelectionRange(3, 3));
+  await paid.press("7");
+  assert.equal(await paid.inputValue(), "13,760.25");
+  assert.equal(await paid.evaluate((el) => el.selectionStart), 4);
+  await paid.evaluate((el) => el.setSelectionRange(3, 3));
+  await paid.press("Backspace");
+  assert.equal(await paid.inputValue(), "1,760.25");
+  await paid.fill("3");
+  await paid.pressSequentially(",60");
+  assert.equal(await paid.inputValue(), "3.60");
+  await date.fill(localDate);
   await paid.fill("129");
   const chooser = page.waitForEvent("filechooser");
   await tap("封面操作");
@@ -100,6 +124,16 @@ try {
   });
   await page.locator(".preview img").waitFor();
   await shot("cover");
+  await page.locator(".extra summary").click();
+  await page.locator("input[name=current]").fill("1.234");
+  await page.locator(".extra summary").click();
+  await tap("保存");
+  assert.equal(
+    await page.locator("details.extra").evaluate((e) => e.open),
+    true,
+  );
+  await page.locator("input[name=current]").fill("");
+  await page.locator(".extra summary").click();
   await tap("关闭");
   await open("日常收支");
   assert.equal(await paid.inputValue(), "");
@@ -127,7 +161,16 @@ try {
   await open("记好物 继续填写");
   assert.equal(await paid.inputValue(), "129");
   await page.locator(".preview img").waitFor();
+  await page.evaluate(() => {
+    window.landed = 0;
+    new MutationObserver(() => {
+      const tracks = document.querySelectorAll(".goodsLanding > span");
+      window.landed = Math.max(window.landed, tracks.length);
+    }).observe(document.body, { childList: true, subtree: true });
+  });
   await save("保存");
+  assert.equal(await page.evaluate(() => window.landed), 3);
+  await page.locator(".goodsLanding").waitFor({ state: "detached" });
   await open("日常收支 继续填写");
   assert.equal(await paid.inputValue(), "18");
   await save("记一笔");

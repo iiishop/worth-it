@@ -20,6 +20,11 @@ import { Clipboard } from "@capacitor/clipboard";
 import { Capacitor } from "@capacitor/core";
 import {
   Check,
+  Gift,
+  CalendarDays,
+  Layers,
+  Ellipsis,
+  Pencil,
   ClipboardPaste,
   CreditCard,
   ImagePlus,
@@ -61,6 +66,7 @@ import {
 } from "./workflow";
 
 import "./editor.css";
+import { GoodsAmount, GoodsEstimate } from "./GoodsEntry";
 
 const entryNames = {
   durable: "记好物",
@@ -236,6 +242,9 @@ export function Editor({
   const foreign = currency !== baseCurrency;
   const { direction } = d.selection;
   const living = direction === "living";
+  const goods = living && d.kind === "durable" && !d.base;
+  const importButton = useRef<HTMLButtonElement>(null);
+  const [importHost, setImportHost] = useState<HTMLDivElement | null>(null);
   const gift = living && d.kind === "durable" && d.gift;
   const side = direction === "income" ? "收款账户" : "付款账户";
   const key = side + currency;
@@ -281,7 +290,7 @@ export function Editor({
   const amount = gift ? formatCurrency(0, currency) : d.paid;
   useLayoutEffect(() => {
     const input = paid.current;
-    if (!input) return;
+    if (!input || goods) return;
     function fit() {
       if (!input?.clientWidth) return;
       // Measure at the preferred size so deletion and wider screens can grow it back.
@@ -298,7 +307,7 @@ export function Editor({
     observer.observe(input);
     fit();
     return () => observer.disconnect();
-  }, [amount, discard]);
+  }, [amount, discard, goods]);
   const shareBox = useRef<HTMLTextAreaElement>(null),
     quiet = useQuiet();
   const recommendations = useRecommendations(d);
@@ -441,6 +450,8 @@ export function Editor({
       const input = body.current?.querySelector<HTMLElement>(
         '[name="' + first + '"]',
       );
+      const details = input?.closest("details");
+      if (details) details.open = true;
       input?.focus();
       input?.scrollIntoView({ block: "center" });
       return;
@@ -488,12 +499,13 @@ export function Editor({
     const measure = () => {
       sheet.classList.toggle(
         "singleScroll",
-        innerHeight <=
-          Math.max(
-            480,
-            32 *
-              parseFloat(getComputedStyle(document.documentElement).fontSize),
-          ),
+        !goods &&
+          innerHeight <=
+            Math.max(
+              480,
+              32 *
+                parseFloat(getComputedStyle(document.documentElement).fontSize),
+            ),
       );
       sheet.style.setProperty("--editor-header", ends[0].offsetHeight + "px");
     };
@@ -505,7 +517,7 @@ export function Editor({
       observer.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [discard]);
+  }, [discard, goods]);
   const blocked = result?.status === "partial_blocked";
   const symbol = useContext(Display).currencySymbol;
   const { owners } = useContext(Display);
@@ -513,10 +525,291 @@ export function Editor({
   const fields = { sale, d, change, today, errors };
   const dirty = d.manual.size > 0 || !!d.share || !!d.scan;
   const computed = preview ? cost(item, today) : undefined;
+  const previewDays =
+    goods && !all.date && !all.currency && !d.paid && d.status === "active"
+      ? cost(item, today).days
+      : undefined;
+  const discardButton = (
+    <button
+      aria-label="放弃草稿"
+      className="discardDraft"
+      disabled={busy}
+      onClick={() => {
+        scanStop.current();
+        confirm(!discard);
+      }}
+    >
+      清空草稿
+    </button>
+  );
+  const identity = (
+    <div className="row identity">
+      <label className="grow">
+        <span className={goods ? "sr-only" : undefined}>
+          {daily ? "这笔支出" : kindNames[d.kind] + "名称"}
+        </span>
+        <input
+          name="name"
+          value={d.name}
+          placeholder={
+            goods
+              ? "好物名称"
+              : daily
+                ? "填名称或选场景"
+                : d.kind === "durable"
+                  ? "例如 无线耳机"
+                  : "例如 洗衣液"
+          }
+          onCompositionStart={() => change({ name: d.name })}
+          onChange={(e) => change({ name: e.target.value })}
+        />
+        {goods && d.image && <Pencil size={14} />}
+        <em>{errors.name}</em>
+      </label>
+    </div>
+  );
+  const spec = (
+    <label>
+      <span className={goods ? "sr-only" : undefined}>商品规格</span>
+      <input
+        name="skuSpec"
+        value={d.skuSpec}
+        placeholder="颜色、尺码或型号（选填）"
+        onCompositionStart={() => change({ skuSpec: d.skuSpec })}
+        onChange={(e) => change({ skuSpec: e.target.value })}
+      />
+    </label>
+  );
+  const cover = (
+    <button
+      type="button"
+      className="preview"
+      aria-label="封面操作"
+      onClick={() => {
+        pulse();
+        if (d.image) showCover(true);
+        else coverInput.current?.click();
+      }}
+    >
+      {d.image ? (
+        <Cover category={category} image={d.image} preview />
+      ) : (
+        <span>{daily ? "临时预览" : "本地封面"}</span>
+      )}
+      {goods && d.image ? (
+        <span className="swap">
+          <ImagePlus size={15} /> 换图
+        </span>
+      ) : (
+        <ImagePlus size={18} />
+      )}
+    </button>
+  );
+  const categoryButton = (
+    <button
+      className="selectRow"
+      onClick={() => {
+        pulse();
+        pickField("分类");
+      }}
+    >
+      <span className={goods && d.image ? "sr-only" : undefined}>分类 </span>
+      <span>
+        <Mark id={category} /> {categories.find((c) => c.id === category)?.name}{" "}
+        ›
+      </span>
+    </button>
+  );
+  const dateField = (
+    <label>
+      {goods && <CalendarDays size={17} />}
+      {living && !daily ? "购买日期" : "交易日期"}
+      <span className="calendar">
+        <span aria-hidden>{chineseDate(d.date)}</span>
+        <input
+          name="date"
+          type="date"
+          value={d.date}
+          onChange={(e) => change({ date: e.target.value })}
+        />
+      </span>
+      <em>{errors.date}</em>
+    </label>
+  );
+  const unit = (
+    <Unit
+      symbol={goods ? currencyPrefix(currency, symbol) : undefined}
+      label={living ? "购入币种" : "流水币种"}
+      currency={currency}
+      select={(code) => {
+        stop();
+        scanStop.current();
+        loading(false);
+        report("");
+        set((old) => selectCurrency(old, code));
+      }}
+    />
+  );
+  const rate = (
+    <Rate
+      currency={currency}
+      base={d.baseCurrency}
+      amount={
+        living && d.gift && d.kind === "durable"
+          ? 0
+          : parseAmount(d.paid, currency)
+      }
+      manual={d.manualRate}
+      reference={purchase}
+      locked={locks(d).purchase?.fxRateToBase}
+      apply={(manualRate) => change({ manualRate })}
+    />
+  );
+  const typeButton = !d.base && (
+    <button
+      className="selectRow editorType"
+      aria-label="更换类型"
+      aria-haspopup="dialog"
+      onClick={() => {
+        pulse();
+        setTarget({ kind: d.kind, selection: d.selection });
+      }}
+    >
+      {goods ? (
+        <Ellipsis size={20} />
+      ) : (
+        <>
+          更换类型
+          <span>
+            {living
+              ? daily
+                ? "入账、投资损益与非消费"
+                : kindNames[d.kind]
+              : flowNames[d.selection[direction]]}{" "}
+            ›
+          </span>
+        </>
+      )}
+    </button>
+  );
+  const extras = (
+    <>
+      {" "}
+      <button
+        className="selectRow"
+        onClick={() => {
+          pulse();
+          pickField("归属");
+        }}
+      >
+        归属 <span>{owners.find((o) => o.id === d.ownerId)?.name} ›</span>
+      </button>
+      {picker && (
+        <Actions title={picker} close={() => pickField(undefined)}>
+          {picker === "分类" ? (
+            <Choice
+              label="分类"
+              options={categories.map((c) => [
+                c.id,
+                <>
+                  <Mark id={c.id} />
+                  {c.name}
+                </>,
+              ])}
+              value={category}
+              select={(category) => {
+                change({ category });
+                pickField(undefined);
+              }}
+            />
+          ) : (
+            <OwnerChoice
+              value={d.ownerId}
+              select={(ownerId) => {
+                change({ ownerId });
+                pickField(undefined);
+              }}
+            />
+          )}
+        </Actions>
+      )}
+      {living && d.kind !== "instant" && (
+        <>
+          <div>
+            状态
+            <Choice
+              label="状态"
+              style="chips"
+              options={Object.entries({
+                ...statuses,
+                active: d.kind === "consumable" ? "在用" : "服役中",
+              }).filter(
+                ([key]) =>
+                  key === "active" ||
+                  (d.kind === "consumable"
+                    ? key === "finished"
+                    : key !== "finished"),
+              )}
+              value={d.status}
+              select={(status) => change({ status: status as Draft["status"] })}
+            />
+          </div>
+          <Settlement {...fields} />
+        </>
+      )}
+      {living && d.kind === "durable" && (
+        <>
+          <label>
+            参考现价 · {currency}
+            <input
+              name="current"
+              inputMode="decimal"
+              placeholder="可选"
+              value={d.current}
+              onChange={(e) =>
+                change({ current: e.target.value, stamp: undefined })
+              }
+            />
+            <em>{errors.current}</em>
+            {d.stamp !== undefined && (
+              <small>
+                采集于{" "}
+                {new Date(d.stamp).toLocaleString("zh-CN", {
+                  dateStyle: "long",
+                  timeStyle: "short",
+                })}
+              </small>
+            )}
+          </label>
+          <label>
+            商品链接
+            <input
+              name="url"
+              type="url"
+              placeholder="https://"
+              value={d.url}
+              onChange={(e) => {
+                stop();
+                loading(false);
+                report("");
+                change({ url: e.target.value });
+              }}
+            />
+            <em>{errors.url}</em>
+            {changesSource(d) && (
+              <small>
+                保存后会移除旧来源的参考价和网络封面，保留本次手填内容和本地照片。
+              </small>
+            )}
+          </label>
+        </>
+      )}
+    </>
+  );
   return (
     <Layer label={title} close={leave}>
-      <div className="handle" />
-      <header className="editorHeader">
+      {!goods && <div className="handle" />}
+      <header className={goods ? "editorHeader goodsHeader" : "editorHeader"}>
         <button
           className="leaveDraft"
           aria-label="关闭"
@@ -524,22 +817,16 @@ export function Editor({
           onClick={leave}
         >
           <ChevronLeft size={18} />
-          返回
+          {!goods && "返回"}
         </button>
         <h2>{title}</h2>
-        {dirty && (
-          <button
-            aria-label="放弃草稿"
-            className="discardDraft"
-            disabled={busy}
-            onClick={() => {
-              scanStop.current();
-              confirm(!discard);
-            }}
-          >
-            清空草稿
-          </button>
+        {goods && (
+          <div className="goodsTools" inert={busy}>
+            <div ref={setImportHost} />
+            {!discard && typeButton}
+          </div>
         )}
+        {dirty && !goods && discardButton}
       </header>
       {discard ? (
         <section className="stack">
@@ -568,88 +855,46 @@ export function Editor({
             className="stack body editorFields"
             data-kind={living ? d.kind : "flow"}
           >
-            <div className="amountInput">
-              <div className="paidUnit">
-                <label htmlFor="paid">
-                  {living
-                    ? "实付金额"
-                    : direction === "income"
-                      ? "收款金额"
-                      : "出账金额"}
-                  {d.base || currency === "CNY"
-                    ? " · " + currencyPrefix(currency, symbol)
-                    : ""}
-                </label>
-                {!d.base && (
-                  <Unit
-                    label={living ? "购入币种" : "流水币种"}
-                    currency={currency}
-                    select={(code) => {
-                      stop();
-                      scanStop.current();
-                      loading(false);
-                      report("");
-                      set((old) => selectCurrency(old, code));
-                    }}
-                  />
+            {!goods && (
+              <div className="amountInput">
+                <div className="paidUnit">
+                  <label htmlFor="paid">
+                    {living
+                      ? "实付金额"
+                      : direction === "income"
+                        ? "收款金额"
+                        : "出账金额"}
+                    {d.base || currency === "CNY"
+                      ? " · " + currencyPrefix(currency, symbol)
+                      : ""}
+                  </label>
+                  {!d.base && unit}
+                </div>
+                <input
+                  id="paid"
+                  name="paid"
+                  inputMode="decimal"
+                  placeholder={
+                    currencyPrefix(currency, symbol) +
+                    " " +
+                    formatCurrency(0, currency)
+                  }
+                  disabled={living && d.kind === "durable" && d.gift}
+                  ref={paid}
+                  value={amount}
+                  onChange={(e) => change({ paid: e.target.value })}
+                />
+                <em>{errors.paid}</em>
+                {currency === "JPY" && (
+                  <small>
+                    日元不使用小数
+                    {d.paid.includes(".") && " · 请改金额或换回原币"}
+                  </small>
                 )}
+                {rate}
               </div>
-              <input
-                id="paid"
-                name="paid"
-                inputMode="decimal"
-                placeholder={
-                  currencyPrefix(currency, symbol) +
-                  " " +
-                  formatCurrency(0, currency)
-                }
-                disabled={living && d.kind === "durable" && d.gift}
-                ref={paid}
-                value={amount}
-                onChange={(e) => change({ paid: e.target.value })}
-              />
-              <em>{errors.paid}</em>
-              {currency === "JPY" && (
-                <small>
-                  日元不使用小数
-                  {d.paid.includes(".") && " · 请改金额或换回原币"}
-                </small>
-              )}
-              <Rate
-                currency={currency}
-                base={d.baseCurrency}
-                amount={
-                  living && d.gift && d.kind === "durable"
-                    ? 0
-                    : parseAmount(d.paid, currency)
-                }
-                manual={d.manualRate}
-                reference={purchase}
-                locked={locks(d).purchase?.fxRateToBase}
-                apply={(manualRate) => change({ manualRate })}
-              />
-            </div>
-            {!d.base && (
-              <button
-                className="selectRow editorType"
-                aria-label="更换类型"
-                aria-haspopup="dialog"
-                onClick={() => {
-                  pulse();
-                  setTarget({ kind: d.kind, selection: d.selection });
-                }}
-              >
-                更换类型
-                <span>
-                  {living
-                    ? daily
-                      ? "入账、投资损益与非消费"
-                      : kindNames[d.kind]
-                    : flowNames[d.selection[direction]]}{" "}
-                  ›
-                </span>
-              </button>
             )}
+            {!goods && typeButton}
             {target && (
               <Actions
                 title="更换类型"
@@ -726,45 +971,11 @@ export function Editor({
                     />
                   </div>
                 )}
-                <div className="row identity">
-                  <label className="grow">
-                    {daily ? "这笔支出" : kindNames[d.kind] + "名称"}
-                    <input
-                      name="name"
-                      value={d.name}
-                      placeholder={
-                        daily
-                          ? "填名称或选场景"
-                          : d.kind === "durable"
-                            ? "例如 无线耳机"
-                            : "例如 洗衣液"
-                      }
-                      onCompositionStart={() => change({ name: d.name })}
-                      onChange={(e) => change({ name: e.target.value })}
-                    />
-                    <em>{errors.name}</em>
-                  </label>
-                </div>
+                {!goods && identity}
                 <Scanner
-                  cover={
-                    <button
-                      type="button"
-                      className="preview"
-                      aria-label="封面操作"
-                      onClick={() => {
-                        pulse();
-                        if (d.image) showCover(true);
-                        else coverInput.current?.click();
-                      }}
-                    >
-                      {d.image ? (
-                        <Cover category={category} image={d.image} preview />
-                      ) : (
-                        <span>{daily ? "临时预览" : "本地封面"}</span>
-                      )}
-                      <ImagePlus size={18} />
-                    </button>
-                  }
+                  triggerRef={importButton}
+                  importHost={goods ? importHost : undefined}
+                  cover={goods ? null : cover}
                   linkEntry={(close) => (
                     <button
                       type="button"
@@ -787,6 +998,98 @@ export function Editor({
                   setSwitching={setSwitching}
                   replace={() => coverInput.current?.click()}
                 />
+                {goods && (
+                  <>
+                    <section className="goodsTicket" data-photo={!!d.image}>
+                      <div className="goodsIdentity">
+                        {cover}
+                        <div>
+                          {identity}
+                          {spec}
+                        </div>
+                        {d.image && categoryButton}
+                      </div>
+                      {!d.image && (
+                        <div className="goodsSources">
+                          <button onClick={() => expand(true)}>
+                            <ClipboardPaste size={15} />
+                            粘贴链接
+                          </button>
+                          <button onClick={() => importButton.current?.click()}>
+                            订单图
+                          </button>
+                        </div>
+                      )}
+                      <div className="goodsPrice">
+                        {(d.scan || d.share) && (
+                          <div className="between goodsReview">
+                            <small>
+                              {d.manual.has("paid") ? "已手改 · " : ""}
+                              {d.scan ? "识图" : "分享文案"}
+                            </small>
+                            {!gift && (
+                              <button
+                                onClick={() => {
+                                  paid.current?.focus();
+                                  paid.current?.select();
+                                }}
+                              >
+                                核对实付
+                              </button>
+                            )}
+                            {d.share && (
+                              <button onClick={() => expand(true)}>
+                                查看文案
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        <div className="goodsPaid">
+                          <label htmlFor="paid">实付</label>
+                          <button
+                            role="switch"
+                            aria-label="收到的礼物"
+                            aria-checked={gift}
+                            onClick={() => {
+                              pulse();
+                              change({ gift: !d.gift });
+                            }}
+                          >
+                            <Gift size={15} />
+                            收礼
+                          </button>
+                          <GoodsAmount
+                            input={paid}
+                            value={amount}
+                            prefix={unit}
+                            disabled={gift}
+                            placeholder={formatCurrency(0, currency)}
+                            change={(paid) => change({ paid })}
+                          />
+                        </div>
+                        {gift && (
+                          <label>
+                            谁送的
+                            <input
+                              placeholder="选填"
+                              value={d.from}
+                              onChange={(e) => change({ from: e.target.value })}
+                            />
+                          </label>
+                        )}
+                        <em>{errors.paid}</em>
+                        {currency === "JPY" && <small>日元不使用小数</small>}
+                        {rate}
+                        {dateField}
+                      </div>
+                      <GoodsEstimate
+                        computed={computed}
+                        previewDays={previewDays}
+                      />
+                    </section>
+                    {!d.image && categoryButton}
+                  </>
+                )}
                 {links && (
                   <Actions title="粘贴商品链接" close={() => expand(false)}>
                     <section className="paste">
@@ -950,7 +1253,7 @@ export function Editor({
                       ),
                   )}
                 </section>
-                {d.kind === "durable" && (
+                {!goods && d.kind === "durable" && (
                   <>
                     <button
                       className="soft"
@@ -988,18 +1291,7 @@ export function Editor({
                     储值额度池
                   </button>
                 )}
-                {(d.kind !== "instant" || d.skuSpec) && (
-                  <label>
-                    商品规格
-                    <input
-                      name="skuSpec"
-                      value={d.skuSpec}
-                      placeholder="颜色、尺码或型号（选填）"
-                      onCompositionStart={() => change({ skuSpec: d.skuSpec })}
-                      onChange={(e) => change({ skuSpec: e.target.value })}
-                    />
-                  </label>
-                )}
+                {!goods && (d.kind !== "instant" || d.skuSpec) && spec}
                 <SessionFile
                   hidden
                   ref={coverInput}
@@ -1078,164 +1370,46 @@ export function Editor({
                 )}
               </>
             )}
-            <label>
-              {living && !daily ? "购买日期" : "交易日期"}
-              <span className="calendar">
-                <span aria-hidden>{chineseDate(d.date)}</span>
-                <input
-                  name="date"
-                  type="date"
-                  value={d.date}
-                  onChange={(e) => change({ date: e.target.value })}
-                />
-              </span>
-              <em>{errors.date}</em>
-            </label>
+            {!goods && dateField}
             {living && (
               <>
-                {matched && (
+                {matched && !goods && (
                   <small role="status">
                     已为你自动匹配分类 · {matched.name}
                   </small>
                 )}
-                <button
-                  className="selectRow"
-                  onClick={() => {
-                    pulse();
-                    pickField("分类");
-                  }}
-                >
-                  分类{" "}
-                  <span>
-                    <Mark id={category} />{" "}
-                    {categories.find((c) => c.id === category)?.name} ›
-                  </span>
-                </button>
+                {!goods && categoryButton}
               </>
             )}
-            <button
-              className="selectRow"
-              onClick={() => {
-                pulse();
-                pickField("归属");
-              }}
-            >
-              归属 <span>{owners.find((o) => o.id === d.ownerId)?.name} ›</span>
-            </button>
-            {picker && (
-              <Actions title={picker} close={() => pickField(undefined)}>
-                {picker === "分类" ? (
-                  <Choice
-                    label="分类"
-                    options={categories.map((c) => [
-                      c.id,
-                      <>
-                        <Mark id={c.id} />
-                        {c.name}
-                      </>,
-                    ])}
-                    value={category}
-                    select={(category) => {
-                      change({ category });
-                      pickField(undefined);
-                    }}
-                  />
-                ) : (
-                  <OwnerChoice
-                    value={d.ownerId}
-                    select={(ownerId) => {
-                      change({ ownerId });
-                      pickField(undefined);
-                    }}
-                  />
-                )}
-              </Actions>
-            )}
-            {living && d.kind !== "instant" && (
-              <>
-                <div>
-                  状态
-                  <Choice
-                    label="状态"
-                    style="chips"
-                    options={Object.entries({
-                      ...statuses,
-                      active: d.kind === "consumable" ? "在用" : "服役中",
-                    }).filter(
-                      ([key]) =>
-                        key === "active" ||
-                        (d.kind === "consumable"
-                          ? key === "finished"
-                          : key !== "finished"),
-                    )}
-                    value={d.status}
-                    select={(status) =>
-                      change({ status: status as Draft["status"] })
-                    }
-                  />
-                </div>
-                <Settlement {...fields} />
-              </>
-            )}
-            {living && d.kind === "durable" && (
-              <>
-                <label>
-                  参考现价 · {currency}
-                  <input
-                    name="current"
-                    inputMode="decimal"
-                    placeholder="可选"
-                    value={d.current}
-                    onChange={(e) =>
-                      change({ current: e.target.value, stamp: undefined })
-                    }
-                  />
-                  <em>{errors.current}</em>
-                  {d.stamp !== undefined && (
-                    <small>
-                      采集于{" "}
-                      {new Date(d.stamp).toLocaleString("zh-CN", {
-                        dateStyle: "long",
-                        timeStyle: "short",
-                      })}
-                    </small>
-                  )}
-                </label>
-                <label>
-                  商品链接
-                  <input
-                    name="url"
-                    type="url"
-                    placeholder="https://"
-                    value={d.url}
-                    onChange={(e) => {
-                      stop();
-                      loading(false);
-                      report("");
-                      change({ url: e.target.value });
-                    }}
-                  />
-                  <em>{errors.url}</em>
-                  {changesSource(d) && (
-                    <small>
-                      保存后会移除旧来源的参考价和网络封面，保留本次手填内容和本地照片。
-                    </small>
-                  )}
-                </label>
-              </>
-            )}
+            {!goods && extras}
             {living ? (
               <details className="extra">
                 <summary>
-                  更多{" "}
+                  {goods ? (
+                    <>
+                      <Layers size={17} /> 更多信息
+                    </>
+                  ) : (
+                    "更多"
+                  )}
                   <small>
-                    {[d.channel, ...recommendations.tags, d.note]
+                    {[
+                      ...(goods
+                        ? [
+                            statuses[d.status],
+                            owners.find((o) => o.id === d.ownerId)?.name,
+                          ]
+                        : []),
+                      d.channel,
+                      ...recommendations.tags,
+                      d.note,
+                    ]
                       .filter(Boolean)
                       .join(" · ")}
                   </small>
                 </summary>
                 <div className="stack">
-                  {" "}
+                  {goods && extras}
                   <button
                     type="button"
                     aria-label={"购买渠道 · " + d.channel}
@@ -1281,6 +1455,7 @@ export function Editor({
                     />
                   </label>
                 </div>
+                {goods && dirty && discardButton}
               </details>
             ) : (
               <>
@@ -1301,20 +1476,22 @@ export function Editor({
             {d.base && potBalanceId !== d.base.potBalanceId && (
               <small>保存后会同步调整关联余额</small>
             )}
-            <div className="editorSummary">
-              <span>本地 {d.date || "请选择日期"}</span>
-              {!living
-                ? flowNames[d.selection[direction]]
-                : daily
-                  ? "记入账本"
-                  : computed?.days === 0
-                    ? "待生效 · 0 天"
-                    : computed && (
-                        <>
-                          预计日均 <ItemDaily {...computed} />
-                        </>
-                      )}
-            </div>
+            {!goods && (
+              <div className="editorSummary">
+                <span>本地 {d.date || "请选择日期"}</span>
+                {!living
+                  ? flowNames[d.selection[direction]]
+                  : daily
+                    ? "记入账本"
+                    : computed?.days === 0
+                      ? "待生效 · 0 天"
+                      : computed && (
+                          <>
+                            预计日均 <ItemDaily {...computed} />
+                          </>
+                        )}
+              </div>
+            )}
             <div className="quickCommit">
               <div className="quickPayment">
                 <AccountPicker
