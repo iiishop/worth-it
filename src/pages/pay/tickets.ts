@@ -9,18 +9,28 @@ import {
   periodKey,
   periods,
   share,
+  retireCharge,
+  hasPaidChargeHistory,
+  isPaidChargePosting,
   type RecurringChargeRecord as Rule,
   type Posting,
 } from "../../domain/recurring";
+import { day } from "../../domain/model";
 import { nominalIndex } from "../../domain/chargeDates";
 import { daysBetween, plusDays, shanghaiDate } from "../../domain/civil";
-import { tryConvert, decimal } from "../../domain/currency";
+import {
+  tryConvert,
+  decimal,
+  currencyPrefix,
+  formatCurrency,
+} from "../../domain/currency";
 import { pairLedger } from "../../domain/settlement";
 import type { Snapshot } from "../Home";
 export type { Rule };
 export type Charge = Extract<Posting, { kind: "charge" }>;
 export function nextPeriod(rule: Rule, today: string, posted: Charge[]) {
-  if (!rule.active || !chargeSchema.safeParse(rule).success) return;
+  if (rule.deletedAt || !rule.active || !chargeSchema.safeParse(rule).success)
+    return;
   const seen = new Set(posted.map((p) => p.date));
   try {
     const index = nominalIndex(rule, today) ?? 0;
@@ -63,8 +73,23 @@ export function quote(data: Snapshot, rule: Rule, p: Period, rate?: string) {
           : "ECB · " + cache?.date,
   };
 }
+export function cadenceLabel(rule: Pick<Rule, "unit" | "step">) {
+  if (rule.unit === "days") return `每 ${rule.step ?? 1} 天`;
+  if (rule.unit === "week") return "每周";
+  if (rule.unit === "month") return rule.step === 2 ? "每两月" : "每月";
+  if (rule.unit === "quarter") return "每季";
+  if (rule.unit === "halfYear") return "每半年";
+  return "每年";
+}
+export function planIdentity(rule: Rule, symbol = "¥") {
+  const amount =
+    currencyPrefix(rule.currency, symbol) +
+    formatCurrency(rule.amountMinor, rule.currency);
+  return `${cadenceLabel(rule)} · ${amount} · 首扣 ${rule.firstDue}`;
+}
 export function plans(data: Snapshot, today: string) {
   return data.charges
+    .filter((rule) => !rule.deletedAt)
     .map((rule) => {
       const history = data.postings
         .filter(
@@ -77,6 +102,119 @@ export function plans(data: Snapshot, today: string) {
     })
     .sort((a, b) => a.order.localeCompare(b.order));
 }
+export function archivedPlans(data: Snapshot, today: string) {
+  return data.charges
+    .filter((rule) => Boolean(rule.deletedAt))
+    .map((rule) => {
+      const history = data.postings
+        .filter(
+          (p): p is Charge => p.kind === "charge" && p.sourceId === rule.id,
+        )
+        .sort((a, b) => b.date.localeCompare(a.date));
+      const paid = history.filter((h) => !h.skipped);
+      const prepaidDates = paid
+        .filter((h) => h.date > today)
+        .map((h) => h.date)
+        .sort();
+      return {
+        rule,
+        history,
+        paidCount: paid.length,
+        prepaidDates,
+      };
+    })
+    .sort(
+      (a, b) =>
+        (b.rule.deletedAt ?? "").localeCompare(a.rule.deletedAt ?? "") ||
+        a.rule.name.localeCompare(b.rule.name),
+    );
+}
+export function previewEndPlan(
+  rule: Rule,
+  endDate: string,
+  history: Charge[],
+  today: string,
+) {
+  const paid = history.filter((h) => !h.skipped);
+  const prepaidDates = paid
+    .filter((h) => h.date > today)
+    .map((h) => h.date)
+    .sort();
+  if (!endDate) {
+    const clearedRule = { ...rule };
+    delete clearedRule.endInclusive;
+    return {
+      valid: true as const,
+      cleared: true,
+      nextAfterChange: nextPeriod(clearedRule, today, history),
+      firstStopped: undefined as string | undefined,
+      paidCount: paid.length,
+      paidAfterEnd: [] as string[],
+      prepaidDates,
+    };
+  }
+  if (!day.safeParse(endDate).success) {
+    return { valid: false as const, reason: "请选择有效日期" };
+  }
+  if (endDate < rule.firstDue) {
+    return {
+      valid: false as const,
+      reason: `结束日不能早于首扣日（${rule.firstDue}）`,
+    };
+  }
+  const updatedRule = { ...rule, endInclusive: endDate };
+  const nextAfterChange = nextPeriod(updatedRule, today, history);
+  let firstStopped: string | undefined;
+  try {
+    const start = Math.max(0, nominalIndex(rule, endDate) ?? 0);
+    for (let i = start; i <= start + 4; i++) {
+      const candidate = dueDate(rule, i);
+      if (candidate > endDate) {
+        firstStopped = candidate;
+        break;
+      }
+    }
+  } catch {
+    firstStopped = undefined;
+  }
+  const paidAfterEnd = paid
+    .filter((h) => h.date > endDate)
+    .map((h) => h.date)
+    .sort();
+  return {
+    valid: true as const,
+    cleared: false,
+    nextAfterChange,
+    firstStopped,
+    paidCount: paid.length,
+    paidAfterEnd,
+    prepaidDates,
+  };
+}
+export function previewDeletePlan(
+  data: Pick<Snapshot, "postings" | "flows">,
+  rule: Rule,
+  today: string,
+) {
+  const history = data.postings
+    .filter((p): p is Charge => p.kind === "charge" && p.sourceId === rule.id)
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const paid = history.filter((p) => isPaidChargePosting(p, rule.id));
+  const hasHistory = hasPaidChargeHistory(rule.id, data.postings, data.flows);
+  const prepaidDates = paid
+    .filter((p) => p.date > today)
+    .map((p) => p.date)
+    .sort();
+  const next = nextPeriod(rule, today, history);
+  return {
+    hasHistory,
+    mode: hasHistory ? ("archive" as const) : ("delete" as const),
+    paidCount: paid.length,
+    prepaidDates,
+    next,
+  };
+}
+export type DeletePreview = ReturnType<typeof previewDeletePlan>;
 export class Changed extends Error {}
 async function check(previous: Rule | undefined, id: string, today: string) {
   const current = await library.charges.get(id);
@@ -105,6 +243,8 @@ export function writePlan(
     ],
     async () => {
       await check(previous, rule.id, today);
+      if (previous?.deletedAt || rule.deletedAt)
+        throw new Changed("该计划已移出");
       if (rule.potBalanceId)
         await checkSlot(library, rule.potBalanceId, rule.currency);
       if (
@@ -444,6 +584,7 @@ export function restorePlan(
     ],
     async () => {
       await check(rule, rule.id, today);
+      if (rule.deletedAt) throw new Changed("该计划已移出");
       if (!rule.skip.includes(date)) throw new Changed();
       if (restored.potBalanceId)
         await checkSlot(library, restored.potBalanceId, restored.currency);
@@ -465,6 +606,78 @@ export function restorePlan(
         await library.postings.delete(key);
       }
       await library.charges.put(chargeSchema.parse(restored));
+    },
+  );
+}
+
+export function readDeletePreview(
+  rule: Rule,
+  today: string,
+): Promise<DeletePreview> {
+  return library.transaction(
+    "r",
+    [library.postings, library.cashFlows],
+    async () =>
+      previewDeletePlan(
+        {
+          postings: await library.postings
+            .filter((p) => p.kind === "charge")
+            .toArray(),
+          flows: await library.cashFlows.toArray(),
+        },
+        rule,
+        today,
+      ),
+  );
+}
+
+export function endPlan(
+  rule: Rule,
+  endInclusive: string | undefined,
+  today: string,
+) {
+  if (rule.deletedAt) throw new Changed("该计划已移出");
+  const nextRule = { ...rule };
+  if (endInclusive) nextRule.endInclusive = endInclusive;
+  else delete nextRule.endInclusive;
+  return writePlan(nextRule, rule, today);
+}
+
+export function deletePlan(
+  rule: Rule,
+  today: string,
+  expectedHasHistory: boolean,
+) {
+  return library.transaction(
+    "rw",
+    [
+      library.charges,
+      library.postings,
+      library.cashFlows,
+      library.owners,
+      library.categories,
+      ...library.balanceTables,
+    ],
+    async () => {
+      await check(rule, rule.id, today);
+      if (rule.deletedAt) throw new Changed("该计划已移出");
+      const postings = await library.postings.toArray();
+      const flows = await library.cashFlows.toArray();
+      const liveHasHistory = hasPaidChargeHistory(rule.id, postings, flows);
+      if (liveHasHistory !== expectedHasHistory)
+        throw new Changed("计划付款历史已变化，请返回重新核对");
+      if (!liveHasHistory) {
+        const skippedKeys = postings
+          .filter(
+            (p) => p.kind === "charge" && p.sourceId === rule.id && p.skipped,
+          )
+          .map((p) => p.periodKey);
+        if (skippedKeys.length) await library.postings.bulkDelete(skippedKeys);
+        await library.charges.delete(rule.id);
+        return "deleted" as const;
+      }
+      await library.charges.put(retireCharge(rule, today));
+      return "archived" as const;
     },
   );
 }

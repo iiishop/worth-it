@@ -27,9 +27,16 @@ import { Finance } from "./Today";
 import { PlanForm } from "./PlanForm";
 import {
   plans,
+  archivedPlans,
+  planIdentity,
+  cadenceLabel,
   nextPeriod,
   readRestoreOutcome,
   restorePlan,
+  readDeletePreview,
+  previewEndPlan,
+  endPlan,
+  deletePlan,
   quote,
   writePlan,
   saveWithHistory,
@@ -37,7 +44,16 @@ import {
   Changed,
   type RestoreOutcome,
   type Rule,
+  type Charge,
 } from "./tickets";
+
+type ConfirmMeta = {
+  plan: string;
+  status?: string;
+  next: string;
+  history: string;
+  note?: string;
+};
 
 export function Tickets({
   selected,
@@ -53,13 +69,22 @@ export function Tickets({
   islands: ReactNode;
 }) {
   const { data, today } = useContext(Finance)!;
+  const symbol = data.settings.currencySymbol;
   const rows = plans(data, today);
+  const archived = archivedPlans(data, today);
   // The default ticket also needs an identity before a write reorders the list.
-  const [id, pick] = useState(() => selected || rows[0]?.rule.id);
+  const [id, pick] = useState<string | undefined>(
+    () => selected || rows[0]?.rule.id,
+  );
   const [editor, edit] = useState<{ seed: string; initial?: Rule }>();
+  const [endDialog, setEndDialog] = useState<{ rule: Rule; value: string }>();
+  const [notice, setNotice] = useState("");
   const [confirm, ask] = useState<{
     text: string;
     label: string;
+    dialogLabel?: string;
+    danger?: boolean;
+    meta?: ConfirmMeta;
     waiver?: { date: string; restoreFocus: () => HTMLElement | null };
     run: () => Promise<void>;
   }>();
@@ -68,10 +93,18 @@ export function Tickets({
   const [busy, working] = useState(false);
   const lock = useRef(false);
 
-  const current = rows.find((row) => row.rule.id === id) ?? rows[0];
-  const others = rows.filter((row) => row !== current);
+  const selectedActive = rows.find((row) => row.rule.id === id);
+  const selectedArchived = !selectedActive
+    ? archived.find((row) => row.rule.id === id)
+    : undefined;
+  const current = selectedActive ?? (selectedArchived ? undefined : rows[0]);
+  const others = current ? rows.filter((row) => row !== current) : rows;
   const { rule: r, next: p, history = [] } = current ?? {};
   const paid = history.filter((h) => !h.skipped);
+  const nameCounts = new Map<string, number>();
+  for (const row of rows)
+    nameCounts.set(row.rule.name, (nameCounts.get(row.rule.name) ?? 0) + 1);
+  const hasDuplicateName = (name: string) => (nameCounts.get(name) ?? 0) > 1;
   const needRate = r && p && r.currency !== data.settings.baseCurrency;
   const scope = JSON.stringify([r?.id, p?.date, data.settings.baseCurrency]);
   const [payment, choose] = useState<{ scope: string; id?: string }>();
@@ -118,6 +151,7 @@ export function Tickets({
     pick(next);
     setRate("");
     report("");
+    setNotice("");
     top.current?.scrollTo(0, 0);
   }
   async function run(task: () => Promise<void>, undo = false) {
@@ -128,6 +162,7 @@ export function Tickets({
     try {
       await task();
       ask(undefined);
+      setEndDialog(undefined);
       setRate("");
       pulse(undo ? "Light" : "Success");
     } catch (e) {
@@ -144,26 +179,143 @@ export function Tickets({
   }
   function add(seed: string, initial?: Rule) {
     report("");
+    setNotice("");
     edit({ seed, initial });
     pulse();
   }
   function confirmAction(
     label: string,
     text: string,
-    run: () => Promise<void>,
+    runAction: () => Promise<void>,
+    options?: {
+      dialogLabel?: string;
+      danger?: boolean;
+      meta?: ConfirmMeta;
+    },
   ) {
     report("");
-    ask({ label, text, run });
+    ask({ label, text, run: runAction, ...options });
     pulse();
   }
-  function header(row: typeof current, front: boolean) {
+  function openPauseConfirm(
+    rule: Rule,
+    next: typeof p,
+    paidRows: Charge[],
+  ) {
+    const pausing = rule.active;
+    const prepaidCount = paidRows.filter((h) => h.date > today).length;
+    confirmAction(
+      "确认",
+      pausing
+        ? `${rule.name} · 暂停后续提醒和记账`
+        : `${rule.name} · 从 ${today} 恢复计划`,
+      async () => {
+        await writePlan(changeRenewal(rule, !rule.active, today), rule, today);
+        setNotice(
+          pausing
+            ? `已暂停「${rule.name}」，可随时恢复`
+            : `已恢复「${rule.name}」，暂停期间不补记`,
+        );
+      },
+      {
+        meta: {
+          plan: planIdentity(rule, symbol),
+          next: pausing
+            ? next
+              ? `暂停 ${next.date} 及之后的提醒与自动记账，可随时恢复。`
+              : "暂停后续提醒与自动记账，可随时恢复。"
+            : `从 ${today} 起恢复，暂停期间的期次不补记。`,
+          history:
+            paidRows.length > 0
+              ? `已有 ${paidRows.length} 期已付历史全部保留${prepaidCount ? `（含 ${prepaidCount} 期服务尚未开始）` : ""}，流水、钱包与原期限分摊不变。`
+              : "尚无已付历史，不影响钱包或其他同名计划。",
+          note: "仅作用于本地记账，不影响商家续费。",
+        },
+      },
+    );
+  }
+  function openEndSheet(rule: Rule) {
+    report("");
+    setNotice("");
+    const suggested =
+      rule.endInclusive ?? (today >= rule.firstDue ? today : rule.firstDue);
+    setEndDialog({ rule, value: suggested });
+    pulse();
+  }
+  async function openDeleteConfirm(rule: Rule) {
+    if (lock.current) return;
+    lock.current = true;
+    report("");
+    let preview;
+    try {
+      preview = await readDeletePreview(rule, today);
+    } catch {
+      if (top.current) {
+        report("未能核对计划历史，请稍后重试");
+        pulse("Warning");
+      }
+      return;
+    } finally {
+      lock.current = false;
+    }
+    if (!top.current) return;
+    const statusText = !rule.active
+      ? "已暂停"
+      : rule.endInclusive
+        ? `启用中 · 截止 ${rule.endInclusive}`
+        : "启用中";
+    const nextText = preview.next
+      ? `停止 ${preview.next.date} 及之后所有未来提醒与自动记账。`
+      : !rule.active
+        ? "原已暂停，删除后彻底停止后续提醒与记账，不再恢复。"
+        : "无待扣后续期次，确认后移出在用列表。";
+    const historyText = preview.hasHistory
+      ? `已有 ${preview.paidCount} 期已付历史${
+          preview.prepaidDates.length
+            ? `（含 ${preview.prepaidDates.length} 期已提前支付但服务尚未开始：${preview.prepaidDates.join("、")}，到期后仍按原服务区间分摊）`
+            : ""
+        }。将移出在用列表，保留既有账目、钱包余额、已付分摊与追溯关系，不影响其他同名计划。冲正和取消分摊仍在对应期次单独处理。`
+      : "未产生已付历史，将直接彻底删除整份计划；不影响钱包余额或其他同名计划。";
+    confirmAction(
+      preview.hasHistory ? "确认删除并保留历史" : "确认删除",
+      preview.hasHistory
+        ? `删除「${rule.name}」并保留已付历史？`
+        : `直接删除「${rule.name}」？`,
+      async () => {
+        const outcome = await deletePlan(rule, today, preview.hasHistory);
+        const remaining = rows.find((row) => row.rule.id !== rule.id);
+        pick(remaining?.rule.id);
+        setNotice(
+          outcome === "deleted"
+            ? `已删除「${rule.name}」（未产生已付历史）`
+            : `已移出「${rule.name}」，停止未来提醒和自动记账，既有账目与分摊已保留`,
+        );
+        top.current?.scrollTo(0, 0);
+      },
+      {
+        dialogLabel: "确认删除计划",
+        danger: true,
+        meta: {
+          plan: planIdentity(rule, symbol),
+          status: statusText,
+          next: nextText,
+          history: historyText,
+          note: "仅作用于本地记账，不影响商家续费。",
+        },
+      },
+    );
+  }
+  function header(row: NonNullable<typeof current>, front: boolean) {
     const { rule, next } = row;
     const cost = !front && next && quote(data, rule, next);
+    const duplicate = hasDuplicateName(rule.name);
     const delta = next ? daysBetween(today, next.date) : 0;
     const label = !rule.active
       ? "已暂停"
       : !next
-        ? "无后续扣费"
+        ? rule.endInclusive
+          ? "已结束"
+          : "无后续扣费"
         : delta < 0
           ? "逾期待核"
           : delta === 0
@@ -183,7 +335,13 @@ export function Tickets({
       >
         <Ticket size={22} />
         <span>
-          {rule.name}
+          <span className="ticketTitle">{rule.name}</span>
+          {front && (duplicate || rule.endInclusive) && (
+            <small>
+              {planIdentity(rule, symbol)}
+              {rule.endInclusive ? ` · 截止 ${rule.endInclusive}` : ""}
+            </small>
+          )}
           {!front && next && (
             <small>
               {next.date}
@@ -193,6 +351,13 @@ export function Tickets({
                   · 我付 <Money value={cost.mine} />
                 </>
               )}
+              {duplicate && ` · ${cadenceLabel(rule)} · 首扣 ${rule.firstDue}`}
+            </small>
+          )}
+          {!front && !next && (
+            <small>
+              {planIdentity(rule, symbol)}
+              {rule.endInclusive ? ` · 截止 ${rule.endInclusive}` : ""}
             </small>
           )}
         </span>
@@ -319,6 +484,121 @@ export function Tickets({
       </div>
     );
   }
+  function renderHistory(rule: Rule, paidRows: Charge[]) {
+    if (!paidRows.length) return null;
+    return (
+      <section className="ticketHistory">
+        <h3>{rule.name} · 历史期次</h3>
+        <small>撤销入账只冲正现金，已付服务仍按原期限分摊。</small>
+        {paidRows.map((h) => (
+          <div key={h.periodKey} className="payLine">
+            <span
+              tabIndex={h.reversed && h.refund === h.amount ? 0 : -1}
+              role="status"
+            >
+              {h.date}
+              <small>
+                {h.reversed
+                  ? h.refund === h.amount
+                    ? "已冲正 · 已取消分摊"
+                    : "已冲正 · 保留分摊"
+                  : h.date > today
+                    ? `已提前付 · 服务 ${h.date} 起`
+                    : "已记 · 未核销"}{" "}
+                · <Money value={h.amount} currency={h.fx?.baseCurrency} />
+              </small>
+            </span>
+            {h.reversed && h.refund !== h.amount && (
+              <button
+                className="soft"
+                disabled={busy}
+                onClick={({ currentTarget: button }) => {
+                  const status =
+                    button.parentElement!.querySelector<HTMLElement>(
+                      '[role="status"]',
+                    );
+                  let saved = false;
+                  report("");
+                  ask({
+                    label: "确认取消分摊",
+                    text: rule.name,
+                    waiver: {
+                      date: h.date,
+                      restoreFocus: () =>
+                        saved || !button.isConnected ? status : button,
+                    },
+                    run: async () => {
+                      await cancelChargeShare(library, h);
+                      saved = true;
+                    },
+                  });
+                  pulse();
+                }}
+              >
+                取消本期分摊
+              </button>
+            )}
+            {!h.reversed && (
+              <button
+                className="soft"
+                disabled={busy}
+                onClick={() =>
+                  run(async () => {
+                    await reverseCharge(library, h.periodKey);
+                  }, true)
+                }
+              >
+                撤销入账
+              </button>
+            )}
+          </div>
+        ))}
+      </section>
+    );
+  }
+  function renderArchivedList() {
+    if (!archived.length) return null;
+    return (
+      <details
+        className="archivedPlans"
+        open={!rows.length && !selectedArchived}
+      >
+        <summary>已删除计划（保留历史）· {archived.length}</summary>
+        {archived.map((row) => (
+          <button
+            key={row.rule.id}
+            className="archivedPlanRow"
+            disabled={busy}
+            onClick={() => {
+              pulse();
+              select(row.rule.id);
+            }}
+          >
+            <span>
+              <b>{row.rule.name}</b>
+              <small>
+                已于 {row.rule.deletedAt} 移出 · {row.paidCount} 期已付
+                {row.prepaidDates.length > 0
+                  ? `（含 ${row.prepaidDates.length} 期服务未开始）`
+                  : ""}
+                {" · "}
+                {planIdentity(row.rule, symbol)}
+              </small>
+            </span>
+            <ChevronRight size={17} />
+          </button>
+        ))}
+      </details>
+    );
+  }
+  const endPreview = endDialog
+    ? previewEndPlan(
+        endDialog.rule,
+        endDialog.value,
+        rows.find((row) => row.rule.id === endDialog.rule.id)?.history ?? [],
+        today,
+      )
+    : undefined;
   function back() {
     if (!lock.current) close();
   }
@@ -328,7 +608,7 @@ export function Tickets({
         <div
           className="payPage chargeWall"
           ref={top}
-          inert={!!editor || !!confirm}
+          inert={!!editor || !!confirm || !!endDialog}
         >
           <header>
             <button aria-label="返回" onClick={back}>
@@ -340,25 +620,75 @@ export function Tickets({
               新增
             </button>
           </header>
-          {!r ? (
-            <section className="ticketEmpty">
-              <Ticket size={55} />
-              <h2>下一笔固定开销是什么</h2>
-              <p>按服务天数，把每期自己承担的部分算进每天。</p>
-              <button className="primary" onClick={() => add("房租")}>
-                <House />
-                记房租
-              </button>
-              <button className="soft" onClick={() => add("会员")}>
-                <Crown />
-                记会员
-              </button>
-              <button onClick={() => add("")}>自定义</button>
-            </section>
+          {notice && (
+            <p className="planNotice" role="status">
+              {notice}
+            </p>
+          )}
+          {selectedArchived ? (
+            <>
+              <article
+                key={selectedArchived.rule.id}
+                className="chargeTicket archivedTicket"
+              >
+                <div className="ticketHead archivedHead">
+                  <Ticket size={22} />
+                  <span>
+                    <span className="ticketTitle">
+                      {selectedArchived.rule.name}
+                    </span>
+                    <small>{planIdentity(selectedArchived.rule, symbol)}</small>
+                  </span>
+                  <b className="archivedBadge">已删除 · 保留历史</b>
+                </div>
+                <div className="tear">
+                  <p>
+                    已于 {selectedArchived.rule.deletedAt}{" "}
+                    移出在用列表，已停止未来提醒和自动记账。
+                  </p>
+                  <small>
+                    既有账目、钱包余额与已付分摊均已保留；冲正和取消分摊可在下方对应期次单独处理。仅作用于本地记账。
+                  </small>
+                  {rows.length > 0 && (
+                    <button
+                      className="soft"
+                      disabled={busy}
+                      onClick={() => select(rows[0].rule.id)}
+                    >
+                      返回在用计划
+                    </button>
+                  )}
+                </div>
+              </article>
+              {error && <em role="alert">{error}</em>}
+              {renderHistory(
+                selectedArchived.rule,
+                selectedArchived.history.filter((h) => !h.skipped),
+              )}
+              {renderArchivedList()}
+            </>
+          ) : !r ? (
+            <>
+              <section className="ticketEmpty">
+                <Ticket size={55} />
+                <h2>下一笔固定开销是什么</h2>
+                <p>按服务天数，把每期自己承担的部分算进每天。</p>
+                <button className="primary" onClick={() => add("房租")}>
+                  <House />
+                  记房租
+                </button>
+                <button className="soft" onClick={() => add("会员")}>
+                  <Crown />
+                  记会员
+                </button>
+                <button onClick={() => add("")}>自定义</button>
+              </section>
+              {renderArchivedList()}
+            </>
           ) : (
             <>
               <article key={r.id} className="chargeTicket">
-                {header(current, true)}
+                {header(current!, true)}
                 <div>
                   {r.skip.length > 0 && (
                     <div
@@ -474,41 +804,60 @@ export function Tickets({
                 </div>
               </article>
               {error && <em role="alert">{error}</em>}
-              <div className="payLine planControls">
-                <button disabled={busy} onClick={() => add("", r)}>
-                  编辑计划
-                </button>
-                <label>
-                  {r.active ? "整份计划已启用" : "重新启用计划"}
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    aria-label="启用计划"
-                    checked={r.active}
+              <section className="planManage" aria-label="计划管理">
+                <div className="planManageHead">
+                  <h3>计划管理</h3>
+                  <small>针对整份计划，仅管理本地记账，不影响商家续费。</small>
+                </div>
+                <div className="payLine planControls">
+                  <label>
+                    <span>
+                      {r.active ? "整份计划已启用" : "重新启用计划"}
+                      <small>
+                        {r.active
+                          ? "暂停后可随时恢复，不影响已付历史"
+                          : "已暂停，恢复时暂停期间不补记"}
+                      </small>
+                    </span>
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      aria-label="启用计划"
+                      checked={r.active}
+                      disabled={busy}
+                      onChange={() => openPauseConfirm(r, p, paid)}
+                    />
+                  </label>
+                </div>
+                <div className="planActionRow">
+                  <button
+                    className="soft"
                     disabled={busy}
-                    onChange={() =>
-                      confirmAction(
-                        "确认",
-                        r.active
-                          ? r.name +
-                              " · 暂停后续提醒和记账，已付服务仍按原期限分摊。"
-                          : r.name +
-                              " · 从 " +
-                              today +
-                              " 恢复，暂停期间不补记。",
-                        async () => {
-                          await writePlan(
-                            changeRenewal(r, !r.active, today),
-                            r,
-                            today,
-                          );
-                        },
-                      )
-                    }
-                  />
-                </label>
-              </div>
-              <small>仅管理本地记账，不影响商家续费。</small>
+                    onClick={() => openEndSheet(r)}
+                  >
+                    {r.endInclusive ? "调整结束日" : "结束计划"}
+                  </button>
+                  <button
+                    className="soft"
+                    disabled={busy}
+                    onClick={() => add("", r)}
+                  >
+                    编辑计划
+                  </button>
+                  <button
+                    className="danger"
+                    disabled={busy}
+                    onClick={() => void openDeleteConfirm(r)}
+                  >
+                    删除计划
+                  </button>
+                </div>
+                {r.endInclusive && (
+                  <small className="planEndHint">
+                    当前结束日：{r.endInclusive}（含当天），到期后停止续期。
+                  </small>
+                )}
+              </section>
               {r.skip.length > 1 && (
                 <details className="ticketSkipped" key={r.id + "-skips"}>
                   <summary>其他跳过的期次 · {r.skip.length - 1}</summary>
@@ -518,79 +867,7 @@ export function Tickets({
                     .map((date) => restoreRow(r, date))}
                 </details>
               )}
-              {paid.length > 0 && (
-                <section className="ticketHistory">
-                  <h3>{r.name} · 历史期次</h3>
-                  <small>撤销入账只冲正现金，已付服务仍按原期限分摊。</small>
-                  {paid.map((h) => (
-                    <div key={h.periodKey} className="payLine">
-                      <span
-                        tabIndex={h.reversed && h.refund === h.amount ? 0 : -1}
-                        role="status"
-                      >
-                        {h.date}
-                        <small>
-                          {h.reversed
-                            ? h.refund === h.amount
-                              ? "已冲正 · 已取消分摊"
-                              : "已冲正 · 保留分摊"
-                            : "已记 · 未核销"}{" "}
-                          ·{" "}
-                          <Money
-                            value={h.amount}
-                            currency={h.fx?.baseCurrency}
-                          />
-                        </small>
-                      </span>
-                      {h.reversed && h.refund !== h.amount && (
-                        <button
-                          className="soft"
-                          disabled={busy}
-                          onClick={({ currentTarget: button }) => {
-                            const status =
-                              button.parentElement!.querySelector<HTMLElement>(
-                                '[role="status"]',
-                              );
-                            let saved = false;
-                            report("");
-                            ask({
-                              label: "确认取消分摊",
-                              text: r.name,
-                              waiver: {
-                                date: h.date,
-                                restoreFocus: () =>
-                                  saved || !button.isConnected
-                                    ? status
-                                    : button,
-                              },
-                              run: async () => {
-                                await cancelChargeShare(library, h);
-                                saved = true;
-                              },
-                            });
-                            pulse();
-                          }}
-                        >
-                          取消本期分摊
-                        </button>
-                      )}
-                      {!h.reversed && (
-                        <button
-                          className="soft"
-                          disabled={busy}
-                          onClick={() =>
-                            run(async () => {
-                              await reverseCharge(library, h.periodKey);
-                            }, true)
-                          }
-                        >
-                          撤销入账
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </section>
-              )}
+              {renderHistory(r, paid)}
               {others.map((row, i) => (
                 <article
                   key={row.rule.id}
@@ -608,10 +885,11 @@ export function Tickets({
                   {header(row, false)}
                 </article>
               ))}
+              {renderArchivedList()}
             </>
           )}
         </div>
-        {!editor && !confirm && islands && (
+        {!editor && !confirm && !endDialog && islands && (
           <div className="chargeDock">{islands}</div>
         )}
       </Layer>
@@ -627,6 +905,16 @@ export function Tickets({
           today={today}
           busy={busy}
           error={error}
+          onDelete={
+            editor.initial && !editor.initial.deletedAt
+              ? () => {
+                  const target = editor.initial!;
+                  edit(undefined);
+                  report("");
+                  void openDeleteConfirm(target);
+                }
+              : undefined
+          }
           close={() => {
             edit(undefined);
             report("");
@@ -655,16 +943,126 @@ export function Tickets({
           }
         />
       )}
+      {endDialog && endPreview && (
+        <Layer
+          label="结束计划"
+          blocked={busy}
+          close={() => {
+            if (!busy) {
+              setEndDialog(undefined);
+              report("");
+            }
+          }}
+        >
+          <div className="stack planEndSheet planSheetBody">
+            <h2>结束「{endDialog.rule.name}」</h2>
+            <small>{planIdentity(endDialog.rule, symbol)}</small>
+            <label>
+              结束日（含当天）
+              <input
+                type="date"
+                min={endDialog.rule.firstDue}
+                value={endDialog.value}
+                disabled={busy}
+                onChange={(e) => {
+                  report("");
+                  setEndDialog({ ...endDialog, value: e.target.value });
+                }}
+              />
+            </label>
+            {endDialog.rule.endInclusive && endDialog.value !== "" && (
+              <button
+                type="button"
+                className="soft"
+                disabled={busy}
+                onClick={() => {
+                  report("");
+                  setEndDialog({ ...endDialog, value: "" });
+                }}
+              >
+                清除结束日（恢复长期有效）
+              </button>
+            )}
+            {!endPreview.valid ? (
+              <em role="alert">{endPreview.reason}</em>
+            ) : (
+              <dl className="planConfirmMeta">
+                <div>
+                  <dt>影响的后续期次</dt>
+                  <dd>
+                    {endPreview.cleared
+                      ? `清除结束日后恢复长期有效${
+                          endPreview.nextAfterChange
+                            ? `，下期 ${endPreview.nextAfterChange.date}`
+                            : ""
+                        }。`
+                      : `截止至 ${endDialog.value}（含当天）${
+                          endPreview.nextAfterChange
+                            ? `，下期仍保留 ${endPreview.nextAfterChange.date}`
+                            : "，截止日后无待扣期次"
+                        }${
+                          endPreview.firstStopped
+                            ? `；${endPreview.firstStopped} 起停止提醒与自动记账。`
+                            : "。"
+                        }`}
+                  </dd>
+                </div>
+                <div>
+                  <dt>历史数据去向</dt>
+                  <dd>
+                    {endPreview.paidCount > 0
+                      ? `已有 ${endPreview.paidCount} 期已付历史全部保留，不删除流水、不变更钱包、不取消分摊。${
+                          endPreview.prepaidDates.length
+                            ? `含 ${endPreview.prepaidDates.length} 期已提前支付但服务尚未开始（${endPreview.prepaidDates.join("、")}），到期后仍按原服务区间分摊。`
+                            : ""
+                        }`
+                      : "当前无已付历史，仅作用于本地记账，不影响商家续费。"}
+                  </dd>
+                </div>
+              </dl>
+            )}
+            {error && <em role="alert">{error}</em>}
+            <button
+              className="primary"
+              disabled={busy || !endPreview.valid}
+              onClick={() =>
+                run(async () => {
+                  const target = endDialog.rule;
+                  const nextEnd = endDialog.value || undefined;
+                  await endPlan(target, nextEnd, today);
+                  setNotice(
+                    nextEnd
+                      ? `已将「${target.name}」结束日设为 ${nextEnd}（含当天）`
+                      : `已清除「${target.name}」结束日`,
+                  );
+                })
+              }
+            >
+              {endDialog.value ? "确认结束" : "确认清除结束日"}
+            </button>
+            <button
+              className="soft"
+              disabled={busy}
+              onClick={() => {
+                setEndDialog(undefined);
+                report("");
+              }}
+            >
+              取消
+            </button>
+          </div>
+        </Layer>
+      )}
       {confirm && (
         <Layer
-          label="确认操作"
+          label={confirm.dialogLabel ?? "确认操作"}
           restoreFocus={confirm.waiver?.restoreFocus}
           blocked={busy}
           close={() => {
             if (!busy) closeConfirm();
           }}
         >
-          <div className={confirm.waiver ? "waiverConfirm" : "stack"}>
+          <div className={confirm.waiver ? "waiverConfirm" : "stack planSheetBody"}>
             {confirm.waiver ? (
               <>
                 <div className="waiverCopy">
@@ -680,11 +1078,41 @@ export function Tickets({
                 </button>
               </>
             ) : (
-              <h2>{confirm.text}</h2>
+              <>
+                <h2>{confirm.text}</h2>
+                {confirm.meta && (
+                  <dl className="planConfirmMeta">
+                    <div>
+                      <dt>计划信息</dt>
+                      <dd>{confirm.meta.plan}</dd>
+                    </div>
+                    {confirm.meta.status && (
+                      <div>
+                        <dt>当前状态</dt>
+                        <dd>{confirm.meta.status}</dd>
+                      </div>
+                    )}
+                    <div>
+                      <dt>影响的后续期次</dt>
+                      <dd>{confirm.meta.next}</dd>
+                    </div>
+                    <div>
+                      <dt>历史数据去向</dt>
+                      <dd>{confirm.meta.history}</dd>
+                    </div>
+                    {confirm.meta.note && (
+                      <div>
+                        <dt>适用范围</dt>
+                        <dd>{confirm.meta.note}</dd>
+                      </div>
+                    )}
+                  </dl>
+                )}
+              </>
             )}
             {error && <em role="alert">{error}</em>}
             <button
-              className={confirm.waiver ? "danger" : "primary"}
+              className={confirm.waiver || confirm.danger ? "danger" : "primary"}
               disabled={busy}
               onClick={() => run(confirm.run)}
             >

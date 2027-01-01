@@ -20,6 +20,7 @@ import { controlSpring, useQuiet } from "../theme/motion";
 import { pulse } from "../services/haptics";
 import type { CashFlowRecord } from "../domain/cashflow";
 import { flowAmount } from "../domain/cashflow";
+import { chargeRuleIdFromPeriodKey } from "../domain/recurring";
 import type { ItemRecord } from "../domain/model";
 import { Actions } from "../components/Actions";
 import { Layer } from "../components/Layer";
@@ -81,7 +82,12 @@ export function FlowDetail({
   open: (id: string) => void;
 }) {
   const { owners } = useContext(Display);
+  const finance = useContext(Finance);
   const account = accountLabel(row, useLedgerAccounts());
+  const linkedRuleId = chargeRuleIdFromPeriodKey(row.periodKey);
+  const linkedRule = linkedRuleId
+    ? finance?.data.charges.find((c) => c.id === linkedRuleId)
+    : undefined;
   const incoming =
     row.direction === "income" ||
     (row.direction === "living" && !!row.reversalOf);
@@ -120,6 +126,19 @@ export function FlowDetail({
         {row.linkedItemId && (
           <button className="soft" onClick={() => open(row.linkedItemId!)}>
             查看关联物品
+          </button>
+        )}
+        {linkedRule && finance && (
+          <button
+            className="soft"
+            onClick={() => {
+              close();
+              finance.open(linkedRule.id);
+            }}
+          >
+            {linkedRule.deletedAt
+              ? `查看已删除计划「${linkedRule.name}」`
+              : `管理周期计划「${linkedRule.name}」`}
           </button>
         )}
       </div>
