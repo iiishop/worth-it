@@ -190,6 +190,7 @@ try {
       await page.reload();
       await reveal(page);
       await click("设置");
+      await click("本地备份");
       async function backup() {
         const download = page.waitForEvent("download");
         await click("导出 JSON");

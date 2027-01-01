@@ -1,0 +1,61 @@
+.preferences > .preferenceGroup {
+  gap: 6px;
+}
+.preferenceLink {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  align-items: center;
+  text-align: left;
+  gap: 10px;
+  min-height: 54px;
+  padding: 0;
+  color: var(--ink);
+  border-bottom: 1px solid var(--hairline);
+  border-radius: 0;
+}
+.preferenceLink:last-child {
+  border-bottom: 0;
+}
+.preferenceLink > svg:first-child,
+.preferenceBack {
+  color: var(--accent);
+}
+.preferenceLink > svg:last-child {
+  color: var(--muted);
+}
+.preferenceBack {
+  padding-left: 0;
+}
+
+.preferences[data-destination="视觉服务"] > section > h2 {
+  display: none;
+}
+.preferences .feedbackToggle {
+  min-height: 48px;
+}
+.preferenceSwitch {
+  display: flex;
+  padding: 3px;
+  width: 48px;
+  height: 26px;
+  border-radius: 16px;
+  box-shadow: inset 0 0 0 1px var(--line);
+  background: var(--slot);
+}
+.preferenceSwitch span {
+  width: 20px;
+  height: 20px;
+  background: var(--muted);
+  border-radius: 50%;
+}
+[aria-checked="true"] .preferenceSwitch {
+  background: var(--brand);
+}
+[aria-checked="true"] .preferenceSwitch span {
+  background: var(--on-brand);
+}
+
+:root[data-theme="light"] .preferences .nightMode,
+:root[data-theme="dark"] .preferences .dayMode {
+  display: none;
+}

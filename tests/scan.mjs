@@ -509,6 +509,7 @@ try {
   const tap = (label) =>
     web.getByRole("button", { name: label, exact: true }).last().click();
   await tap("设置");
+  await tap("视觉服务");
   await web.getByLabel("服务地址").fill("https://example.org/v1");
   await web.getByLabel("模型", { exact: true }).fill("fixture");
   await web.getByLabel("API 密钥").fill("synthetic");
@@ -566,6 +567,7 @@ try {
   await tap("放弃此图");
   await tap("返回");
   await tap("设置");
+  await tap("视觉服务");
   await tap("清除视觉配置");
   assert.equal(
     await web.evaluate(() => localStorage.getItem("worthit.vision.v1")),

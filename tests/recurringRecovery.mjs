@@ -34,6 +34,7 @@ export async function recurringRecovery(browser, url) {
   await page.goto(url);
   await reveal(page);
   await button("设置").click();
+  await button("本地备份").click();
   const dl = page.waitForEvent("download");
   await button("导出 JSON").click();
   const backup = JSON.parse(await readFile(await (await dl).path(), "utf8"));
@@ -74,6 +75,7 @@ export async function recurringRecovery(browser, url) {
   await page.reload();
   await reveal(page);
   await button("设置").click();
+  await button("本地备份").click();
   backup.fxCache = [];
   backup.engine.charges = [{ ...rule, unit: "days", step: 9999999 }];
   await load(backup);
@@ -87,6 +89,7 @@ export async function recurringRecovery(browser, url) {
   await pending.getByText("待核").waitFor();
   assert.equal(await pending.innerText(), "待核");
   await button("设置").click();
+  await button("本地备份").click();
   backup.fxCache = [
     {
       currency: "USD",
@@ -150,6 +153,7 @@ export async function recurringRecovery(browser, url) {
   );
   await page.reload();
   await button("设置").click();
+  await button("本地备份").click();
   await restore(backup);
   await page.reload();
   await (await cost()).getByText(expected, { exact: false }).first().waitFor();

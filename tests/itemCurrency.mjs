@@ -113,6 +113,7 @@ try {
     await p.goto(s.resolvedUrls.local[0]);
     await reveal(p);
     await click("设置");
+    await click("本地备份");
     const download = p.waitForEvent("download");
     await click("导出 JSON");
     const data = JSON.parse(
@@ -195,6 +196,7 @@ try {
     await p.reload();
     await reveal(p);
     await click("设置");
+    await click("本地备份");
     const out = p.waitForEvent("download");
     await click("导出 JSON");
     const items = JSON.parse(
@@ -234,6 +236,7 @@ try {
   await page.goto(s.resolvedUrls.local[0]);
   await reveal(page);
   await press("设置");
+  await press("本地备份");
   const out = page.waitForEvent("download");
   await press("导出 JSON");
   const backup = JSON.parse(await readFile(await (await out).path(), "utf8"));

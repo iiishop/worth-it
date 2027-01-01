@@ -167,6 +167,7 @@ async function roundTrip(quick, target) {
         "¥90.00",
       );
     await click("设置");
+    await click("本地备份");
     if (target === 1) {
       await exportJson(page, "cancel");
       const masked = await exportJson(page, "masked");

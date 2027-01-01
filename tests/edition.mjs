@@ -147,6 +147,7 @@ try {
     await page.locator(".detail .value").filter({ hasText: "80%" }).waitFor();
     await page.keyboard.press("Escape");
     await tap("设置");
+    await tap("手感与卡面");
     await page.getByRole("switch", { name: "触觉反馈" }).evaluate((el) => {
       el.click();
       el.click();
@@ -158,10 +159,12 @@ try {
       b[3].click();
       b[2].click();
     });
+    await tap("返回设置");
     await tap("浅色");
     await page.reload();
     await reveal(page);
     await tap("设置");
+    await tap("手感与卡面");
     assert.equal(
       await page
         .getByRole("switch", { name: "触觉反馈" })
@@ -186,6 +189,7 @@ try {
     assert.equal(await page.locator(".card").count(), 0);
     await tap("清除筛选");
     await tap("设置");
+    await tap("归属与分类");
     await tap("新增归属");
     await page.getByLabel("归属名称").fill("家人");
     await tap("保存归属");

@@ -1,3 +1,4 @@
+import { preferences } from "./preferences.mjs";
 import { reveal, pickAcrossBackground } from "./reveal.mjs";
 import { priceWindows } from "./priceWindows.mjs";
 import { layout } from "./layout.mjs";
@@ -311,6 +312,7 @@ async function scenario(width, height, quiet) {
 }
 try {
   await priceWindows(browser, server.resolvedUrls.local[0]);
+  await preferences(browser, server.resolvedUrls.local[0]);
   await recovery(browser, server.resolvedUrls.local[0]);
   await sourceEdits(browser, server.resolvedUrls.local[0]);
   await sources(browser, server.resolvedUrls.local[0]);

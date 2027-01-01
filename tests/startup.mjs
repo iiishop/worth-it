@@ -97,6 +97,7 @@ try {
   assert.equal(await total(), "¥0.19");
   await checkCash(page, "¥180.00");
   await tap("设置");
+  await tap("本地备份");
   const download = page.waitForEvent("download");
   await tap("导出 JSON");
   const backup = await readFile(await (await download).path());
@@ -191,6 +192,7 @@ try {
   await detail(page.locator(".payPage"));
   await button("记录退款").click({ timeout: 2000 });
   await tap("取消", "返回", "返回本人估算", "返回", "返回", "设置");
+  await tap("本地备份");
   await page.locator(".preferences input[type=file]").setInputFiles({
     name: "same.json",
     mimeType: "application/json",
