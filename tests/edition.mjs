@@ -196,7 +196,8 @@ try {
       .getByRole("button", { name: "管理", exact: true })
       .tap();
     await tap("删除归属");
-    await tap("移入我的并删除");
+    assert.match(await page.locator(".actions p").innerText(), /没有关联记录/);
+    await tap("确认删除");
     await page
       .getByText("家人", { exact: true })
       .first()
@@ -209,7 +210,84 @@ try {
       "save shield, tags, scopes, month, valuation, rapid preferences, owner passed",
     );
   }
+  await checkOwnerRemoval(browser, server.resolvedUrls.local[0]);
 } finally {
   await browser.close();
   await server.close();
+}
+
+async function checkOwnerRemoval(browser, url) {
+  const context = await browser.newContext({
+    viewport: { width: 412, height: 892 },
+    isMobile: true,
+    hasTouch: true,
+    timezoneId: "Asia/Shanghai",
+  });
+  const page = await context.newPage();
+  context.setDefaultTimeout(5000);
+  const tap = async (...names) => {
+    for (const name of names)
+      await page.getByRole("button", { name, exact: true }).last().tap();
+  };
+  const field = (name) => page.getByLabel(name, { exact: true }).last();
+  const manage = () =>
+    page
+      .locator(".ownerLine", { hasText: "同行" })
+      .getByRole("button", { name: "管理" })
+      .tap();
+  const warning = () => page.locator(".actions p").innerText();
+  await page.clock.setFixedTime(new Date("2026-12-29T05:00Z"));
+  await page.goto(url);
+  await tap("设置", "新增归属");
+  await field("归属名称").fill("同行");
+  await tap("保存归属", "物品", "财务", "周期账单", "记会员");
+  await field("计划名称").fill("影音");
+  await field("原币金额").fill("25");
+  await field("首扣日").fill("2026-12-29");
+  const owner = await page
+    .locator(".chargeForm select")
+    .filter({ hasText: "同行" })
+    .selectOption({ label: "同行" });
+  await tap("保存计划", "记这一期");
+  await page
+    .locator(".ticketHistory")
+    .getByText(/2026-12-29/)
+    .waitFor();
+  await tap("返回", "设置");
+  await manage();
+  await field("归属名称").fill("未保存");
+  await tap("删除归属");
+  assert.match(
+    await warning(),
+    /删除「同行」.*1 项周期计划.*1 笔流水.*「我的」/,
+  );
+  assert.doesNotMatch(await warning(), /物品|储值池/);
+  await tap("取消");
+  assert.equal(await field("归属名称").inputValue(), "未保存");
+  await tap("删除归属");
+  // The confirmation must not silently absorb records created in another tab.
+  const other = await context.newPage();
+  await other.goto(url);
+  for (const name of ["消耗", "新增记录"])
+    await other.getByRole("button", { name, exact: true }).tap();
+  await other.getByLabel("额度池名称").fill("交通");
+  await other
+    .locator(".poolActions select")
+    .filter({ hasText: "同行" })
+    .selectOption(owner);
+  await other.getByRole("button", { name: "创建额度池" }).tap();
+  await other.getByRole("button", { name: "记一笔充值" }).waitFor();
+  await other.close();
+  await tap("移入我的并删除");
+  await page.getByText(/未删除/).waitFor();
+  await page.reload();
+  await tap("设置");
+  await manage();
+  await tap("删除归属");
+  assert.match(await warning(), /1 项周期计划.*1 笔流水.*1 个储值池/);
+  await tap("移入我的并删除");
+  await page
+    .locator(".ownerLine", { hasText: "同行" })
+    .waitFor({ state: "detached" });
+  await context.close();
 }
