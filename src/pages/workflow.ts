@@ -63,6 +63,7 @@ export function startDraft(
     kind: base?.itemKind ?? initialKind,
     gift: base?.isReceivedGift ?? false,
     from: base?.giftFrom ?? "",
+    occasion: base?.giftOccasion ?? "",
     quantity: base?.quantity ?? "",
     scene: base?.quickPreset,
     time: base?.occurredTime ?? "",
@@ -135,6 +136,7 @@ export function hasItemContent(d: Draft) {
     d.time ||
     d.gift ||
     d.from ||
+    d.occasion ||
     d.quantity ||
     d.status !== "active" ||
     d.refund ||
@@ -150,8 +152,7 @@ export function hasItemContent(d: Draft) {
   );
 }
 export function edit(d: Draft, patch: Partial<Draft>): Draft {
-  if (patch.gift)
-    patch = { ...patch, potBalanceId: undefined, paymentChoices: {} };
+  if (patch.gift) patch = { ...patch, potBalanceId: undefined };
   if (patch.currency && patch.currency !== d.currency) {
     patch = {
       manualRate: undefined,
@@ -465,6 +466,9 @@ export function validate(
     potBalanceId: durable && d.gift ? undefined : d.potBalanceId,
     isReceivedGift: durable && d.gift,
     giftFrom: durable && d.gift ? d.from.trim() || undefined : undefined,
+    ...(durable && d.gift && d.occasion.trim()
+      ? { giftOccasion: d.occasion.trim() }
+      : {}),
     quantity:
       d.kind === "consumable" ? d.quantity.trim() || undefined : undefined,
     reorderedFrom: d.kind === "consumable" ? d.base?.reorderedFrom : undefined,

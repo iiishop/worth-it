@@ -59,6 +59,7 @@ const common = {
   itemKind: z.enum(["durable", "consumable", "instant"]).default("durable"),
   isReceivedGift: z.boolean().default(false).optional(),
   giftFrom: text.optional(),
+  giftOccasion: text.optional(),
   quantity: text.optional(),
   reorderedFrom: text.optional(),
   occurredTime: z
@@ -140,7 +141,9 @@ export const itemSchema = z
           ? i.resaleFxRateToBase === undefined
           : validResale(i))) &&
       i.updatedAt >= i.createdAt &&
-      (i.isReceivedGift ? i.purchasePrice === 0 : i.giftFrom === undefined) &&
+      (i.isReceivedGift
+        ? i.purchasePrice === 0
+        : i.giftFrom === undefined && i.giftOccasion === undefined) &&
       (i.itemKind === "durable" ||
         i.status === "active" ||
         (i.itemKind === "consumable" && i.status === "finished")) &&

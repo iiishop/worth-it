@@ -69,6 +69,7 @@ export function Labels({ item }: { item: ItemRecord }) {
         <small className="gift">
           <Gift size={15} />
           {item.giftFrom ? item.giftFrom + "送的" : "收到的礼物"}
+          {item.giftOccasion && " · " + item.giftOccasion}
         </small>
       )}
       {owner && (

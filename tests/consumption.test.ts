@@ -526,3 +526,58 @@ it("migrates a populated v3 custom category and rebuilds both caches on repeated
   expect(await db.categoryAffinity.toArray()).toEqual(counts);
   expect(await db.items.count()).toBe(2);
 });
+
+it("round-trips a received gift without creating purchase cost or income", async () => {
+  await db.initialize();
+  const received = "2023-11-22";
+  const draft = {
+    ...startDraft(today),
+    name: "城市头戴耳机",
+    date: received,
+    paid: "369",
+    gift: true,
+    from: " 小橙 ",
+    occasion: " 生日 ",
+    current: "2000",
+  };
+  const result = validate(draft, today);
+  expect(result.errors).toEqual({});
+  await db.saveItem(result.item);
+  const json = await db.exportBackup();
+  await db.removeItem(result.item.id);
+  await db.importBackup(json);
+  const stored = (await db.items.get(result.item.id))!;
+  expect(stored).toMatchObject({
+    purchasePrice: 0,
+    currentPrice: 200000,
+    giftFrom: "小橙",
+    giftOccasion: "生日",
+    isReceivedGift: true,
+  });
+  expect(cost(stored, today)).toEqual({ days: 100, daily: 0, net: 0 });
+  expect(costs.spendingSummary([stored], today)).toEqual(
+    costs.spendingSummary([], today),
+  );
+  expect(await db.cashFlows.count()).toBe(0);
+  expect(startDraft(today, stored)).toMatchObject({
+    from: "小橙",
+    occasion: "生日",
+    current: "2000.00",
+  });
+  const purchased = validate(
+    { ...draft, gift: false, ownerId: "partner" },
+    today,
+  ).item;
+  expect(purchased.purchasePrice).toBe(36900);
+  expect(purchased.ownerId).toBe("partner");
+  expect(purchased.giftOccasion).toBeUndefined();
+  expect(purchased.giftFrom).toBeUndefined();
+  const empty = validate(
+    { ...draft, from: "", occasion: "", current: "" },
+    today,
+  );
+  expect(empty.errors).toEqual({});
+  expect(empty.item.currentPrice).toBeUndefined();
+  expect(empty.item.giftOccasion).toBeUndefined();
+  expect(empty.item.giftFrom).toBeUndefined();
+});

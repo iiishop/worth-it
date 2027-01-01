@@ -183,6 +183,7 @@ function Card({
       (p) => p.startDate <= today && (!p.endDate || p.endDate >= today),
     );
   const gift = item.isReceivedGift;
+  const giftValue = gift && item.status === "active";
   const giftIcon = home && (gift || owner?.icon === "gift");
   const badge =
     item.status === "sold"
@@ -212,7 +213,7 @@ function Card({
       : item.currency;
   const prefix = currencyPrefix(baseCurrency, currencySymbol);
   const sub =
-    masked || price === undefined
+    giftValue || masked || price === undefined
       ? duration
       : (item.status === "sold" ? "回血 " : "现价 ") +
         currencyPrefix(original, currencySymbol) +
@@ -220,24 +221,31 @@ function Card({
           .replace(/\.00$/, "")
           .replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   const exchange =
-    !masked && item.currency !== baseCurrency
+    !giftValue && !masked && item.currency !== baseCurrency
       ? currencyPrefix(item.currency, currencySymbol) +
         groupedAmount(item.purchasePrice, item.currency) +
         " ≈ " +
         prefix +
         groupedAmount(purchase(item), baseCurrency)
       : undefined;
-  const metric = !days
-    ? "待生效"
-    : daily === null
-      ? "待计算"
+  const metric = giftValue
+    ? price === undefined
+      ? "收到礼物"
       : masked
         ? "••••"
-        : net > 0 && net < effectiveDays
-          ? "< " + prefix + formatCurrency(1, baseCurrency)
-          : (daily < 0 ? "−" : "") +
-            prefix +
-            formatCurrency(Math.abs(daily), baseCurrency);
+        : currencyPrefix(original, currencySymbol) +
+          groupedAmount(price, original).replace(/\.00$/, "")
+    : !days
+      ? "待生效"
+      : daily === null
+        ? "待计算"
+        : masked
+          ? "••••"
+          : net > 0 && net < effectiveDays
+            ? "< " + prefix + formatCurrency(1, baseCurrency)
+            : (daily < 0 ? "−" : "") +
+              prefix +
+              formatCurrency(Math.abs(daily), baseCurrency);
   return (
     <motion.div
       className="cardPosition"
@@ -266,7 +274,9 @@ function Card({
           owner?.name,
           sub,
           exchange,
-          metric + (days && daily !== null ? "/天" : ""),
+          (giftValue && price !== undefined ? "参考现价 " : "") +
+            metric +
+            (!giftValue && days && daily !== null ? "/天" : ""),
           "查看详情",
         ]
           .filter(Boolean)
@@ -301,7 +311,9 @@ function Card({
             {item.name}
           </span>
           <small className="cardSub">
-            <span data-anchor={sub === duration ? daysAnchor : undefined}>{sub}</span>
+            <span data-anchor={sub === duration ? daysAnchor : undefined}>
+              {sub}
+            </span>
             {sub !== duration && item.status !== "sold" && (
               <span data-anchor={daysAnchor}>{duration}</span>
             )}
@@ -310,10 +322,10 @@ function Card({
           <span className="metricLine">
             <strong
               className="cardMetric"
-              data-anchor={days ? "metric" : undefined}
+              data-anchor={days || giftValue ? "metric" : undefined}
             >
               {metric}
-              {!!days && daily !== null && <small>/天</small>}
+              {!giftValue && !!days && daily !== null && <small>/天</small>}
             </strong>
           </span>
         </span>

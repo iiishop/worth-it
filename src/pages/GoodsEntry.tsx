@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { motion } from "motion/react";
-import { ItemDaily } from "../components/Parts";
+import { ItemDaily, Money } from "../components/Parts";
+import type { Draft } from "./workflow";
 import type { cost } from "../domain/cost";
 import { useQuiet } from "../theme/motion";
 import "./goodsEntry.css";
@@ -23,14 +24,12 @@ export function GoodsAmount({
   value,
   prefix,
   placeholder,
-  disabled,
   change,
 }: {
   input: RefObject<HTMLInputElement | null>;
   value: string;
   prefix: React.ReactNode;
   placeholder: string;
-  disabled: boolean;
   change: (value: string) => void;
 }) {
   const quiet = useQuiet();
@@ -97,9 +96,19 @@ export function GoodsAmount({
           id="paid"
           name="paid"
           ref={input}
-          inputMode="decimal"
+          inputMode="none"
           value={text}
-          disabled={disabled}
+          onPointerDown={(e) => {
+            // Android WebView keeps the text IME when focus switches straight
+            // to inputMode=none. End the previous input session first.
+            const active = document.activeElement;
+            if (
+              (active instanceof HTMLInputElement ||
+                active instanceof HTMLTextAreaElement) &&
+              active !== e.currentTarget
+            )
+              active.blur();
+          }}
           data-native={native}
           onPaste={(e) => {
             const pasted = e.clipboardData.getData("text").trim();
@@ -176,7 +185,7 @@ export function GoodsEstimate({
     <div className="goodsEstimate">
       <div>
         预计日均
-        <small>
+        <small data-days>
           {days ? "陪伴 " + days + " 天" : computed ? "待生效" : "—"}
         </small>
       </div>
@@ -217,6 +226,68 @@ export function GoodsEstimate({
         )}
       </svg>
       <div>{computed && days ? <ItemDaily {...computed} /> : "—/天"}</div>
+    </div>
+  );
+}
+
+export function GiftFields({
+  d,
+  change,
+}: {
+  d: Draft;
+  change: (patch: Partial<Draft>) => void;
+}) {
+  return (
+    <div className="giftFields">
+      <label>
+        谁送的
+        <input
+          name="from"
+          placeholder="选填"
+          value={d.from}
+          onChange={(e) => change({ from: e.target.value })}
+        />
+      </label>
+      <label>
+        赠送场合
+        <input
+          name="occasion"
+          placeholder="生日、纪念日…"
+          value={d.occasion}
+          onChange={(e) => change({ occasion: e.target.value })}
+        />
+      </label>
+    </div>
+  );
+}
+export function GiftEstimate({
+  days,
+  amount,
+  currency,
+  value,
+}: {
+  days?: number;
+  amount: string;
+  currency: Draft["currency"];
+  value?: number;
+}) {
+  return (
+    <div className="goodsEstimate giftEstimate">
+      <div>
+        <strong data-days>{days ? "陪伴 " + days + " 天" : "待生效"}</strong>
+        <small>
+          实付{" "}
+          <input aria-label="礼物实付" name="paid" disabled value={amount} /> ·
+          不计支出
+        </small>
+      </div>
+      <span className="giftValue">
+        {value !== undefined ? (
+          <Money value={value} currency={currency} />
+        ) : (
+          "收到礼物"
+        )}
+      </span>
     </div>
   );
 }

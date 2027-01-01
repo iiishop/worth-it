@@ -1,3 +1,4 @@
+import { giftEntry } from "./giftEntry.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { preview } from "vite";
@@ -14,6 +15,10 @@ try {
     timezoneId: "Asia/Shanghai",
     reducedMotion: "reduce",
   };
+  await giftEntry(
+    await browser.newPage({ ...options, reducedMotion: "no-preference" }),
+    server.resolvedUrls.local[0],
+  );
   await firstGoods(await browser.newPage(options));
   const page = await browser.newPage(options);
   page.setDefaultTimeout(5000);
@@ -120,7 +125,6 @@ try {
   await browser.close();
   await server.close();
 }
-
 
 async function firstGoods(page) {
   page.setDefaultTimeout(5000);

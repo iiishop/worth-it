@@ -26,7 +26,8 @@ export function landGoods(id: string, quiet: boolean) {
   for (const [selector, anchor] of [
     [".preview img", "photo"],
     ["input[name=name]", "title"],
-    [".goodsEstimate .money", "metric"],
+    [".goodsEstimate .money, .giftValue:not(:has(.money))", "metric"],
+    [".goodsEstimate [data-days]", "days"],
   ]) {
     const from = ticket.querySelector<HTMLElement>(selector);
     const to = card.querySelector<HTMLElement>(
