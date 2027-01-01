@@ -26,6 +26,7 @@ try {
       await page.goto(server.resolvedUrls.local[0]);
       await reveal(page);
       await click("设置");
+      await click("本地备份");
       const data = await snapshot();
       data.settings.baseCurrency = base;
       await page.locator(".preferences input[type=file]").setInputFiles({
@@ -59,6 +60,7 @@ try {
         .locator(".money .sr-only")
         .textContent();
       await click("设置");
+      await click("本地备份");
       const {
         items: [item],
       } = await snapshot();

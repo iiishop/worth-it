@@ -63,6 +63,7 @@ export async function insights(browser, url, width = 390, height = 844) {
       (el) => el.getBoundingClientRect().bottom <= innerHeight,
     ),
   );
+  await click("归属与分类");
   for (const name of ["出行", "通勤"]) {
     await click("新增分类");
     await page.getByLabel("分类名称").fill(name);
@@ -77,6 +78,8 @@ export async function insights(browser, url, width = 390, height = 844) {
   await click("通勤");
   await page.getByLabel("分类名称").fill("旅行");
   await click("保存分类");
+  await click("返回设置");
+  await click("手感与卡面");
   await click("$");
   await page.getByRole("switch", { name: "触觉反馈" }).click();
   await page
@@ -85,7 +88,10 @@ export async function insights(browser, url, width = 390, height = 844) {
   await page.reload();
   await reveal(page);
   await click("设置");
+  await click("归属与分类");
   await capture("categories");
+  await click("返回设置");
+  await click("本地备份");
   const snap = await exportFile();
   assert.equal(snap.version, 9);
   assert.deepEqual(snap.settings, {
@@ -225,8 +231,11 @@ export async function insights(browser, url, width = 390, height = 844) {
   await click("取消");
   await page.keyboard.press("Escape");
   await click("设置");
+  await click("归属与分类");
   await click("删除旅行");
   await click("移入其他并删除");
+  await click("返回设置");
+  await click("本地备份");
   const moved = await exportFile();
   assert.equal(moved.items.find((i) => i.id === "b").categoryId, "other");
   await load(JSON.stringify({ ...snap, version: 42 }));
@@ -243,6 +252,7 @@ export async function insights(browser, url, width = 390, height = 844) {
   await click("删除");
   await button("撤销").waitFor();
   await click("设置");
+  await click("本地备份");
   delete snap.exportedAt;
   delete snap.owners;
   delete snap.categoryAffinity;
@@ -302,6 +312,7 @@ export async function insights(browser, url, width = 390, height = 844) {
   await click("关闭");
   await click("返回");
   await click("设置");
+  await click("本地备份");
   const saved = (await exportFile()).items;
   assert.equal(saved.length, 2);
   assert.equal(saved.find((i) => i.id === "new:durable").name, row.name);

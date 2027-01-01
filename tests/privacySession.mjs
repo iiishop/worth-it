@@ -58,6 +58,7 @@ async function restore(ctx) {
   const a = await open(ctx),
     b = await open(ctx);
   await button(a, "设置").click();
+  await button(a, "本地备份").click();
   const download = a.waitForEvent("download");
   await button(a, "导出 JSON").click();
   const file = {

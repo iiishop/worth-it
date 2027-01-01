@@ -98,6 +98,7 @@ try {
   await page.reload();
   await reveal(page);
   await tap("设置");
+  await tap("手感与卡面");
   await page.getByRole("switch", { name: "卡面工艺" }).click();
   await tap("物品");
   await card.click();

@@ -49,6 +49,7 @@ export async function resale(browser, url) {
     await page.goto(url);
     await reveal(page);
     await click("设置");
+    await click("本地备份");
     const out = page.waitForEvent("download");
     await click("导出 JSON");
     const data = JSON.parse(await readFile(await (await out).path(), "utf8"));

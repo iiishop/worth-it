@@ -338,6 +338,7 @@ try {
   await tap("返回");
   await summary("剩余 $60.00");
   await tap("返回", "设置");
+  await tap("本地备份");
   const download = page.waitForEvent("download");
   await tap("导出 JSON");
   const buffer = await readFile(await (await download).path());

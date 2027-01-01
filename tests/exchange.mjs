@@ -184,6 +184,7 @@ try {
       const out = p.waitForEvent("download");
       await click("返回财务");
       await click("设置");
+      await click("本地备份");
       await click("导出 JSON");
       const data = JSON.parse(await readFile(await (await out).path(), "utf8"));
       assert.equal(data.settings.baseCurrency, "CNY");

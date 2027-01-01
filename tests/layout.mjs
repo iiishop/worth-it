@@ -203,6 +203,7 @@ export async function layout(browser, url, width, height) {
   await tap("返回");
   await settle();
   await tap("设置");
+  await tap("本地备份");
   await find(".preferences input[type=file]").setInputFiles({
     name: "bad.json",
     mimeType: "application/json",
@@ -212,6 +213,14 @@ export async function layout(browser, url, width, height) {
   await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
   await page.waitForTimeout(3100);
   await shot("invalid-200");
+  await button("导入恢复").evaluate((el) =>
+    el.scrollIntoView({ block: "center" }),
+  );
+  check(await hit(button("导入恢复")), "retry");
+  await tap("返回设置");
+  await tap("关于、隐私与更新");
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+  await settle();
   check(
     await find(".preferences section:last-child small").evaluate((el) => {
       const r = el.getBoundingClientRect(),
@@ -224,10 +233,6 @@ export async function layout(browser, url, width, height) {
     }),
     "privacy text",
   );
-  await button("导入恢复").evaluate((el) =>
-    el.scrollIntoView({ block: "center" }),
-  );
-  check(await hit(button("导入恢复")), "retry");
   await page.close();
   console.log(width, "layout", errors);
   assert.deepEqual(errors, []);

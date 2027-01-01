@@ -1,3 +1,6 @@
+import "./preferences.css";
+import { version } from "../../package.json";
+import { loadVisionConfig } from "../services/vision/config";
 import { VisionSettings } from "./Vision";
 import { SessionFile, useWorkspacePaused } from "../components/PrivateSurface";
 import { UpdateSettings } from "./Updates";
@@ -14,17 +17,33 @@ import {
   Upload,
   Vibrate,
   ShieldCheck,
+  ChevronLeft,
+  ChevronRight,
+  Database,
+  ScanLine,
+  Tags,
+  Smartphone,
+  type LucideIcon,
   Pencil,
   Trash2,
 } from "lucide-react";
 import { library } from "../data/library";
 import type { AppSettings, CategoryRecord } from "../domain/model";
 import { icons, Mark, categoryStyle, Choice } from "../components/Parts";
-import { Layer } from "../components/Layer";
+import { Layer, useBack } from "../components/Layer";
 import { describeFile, photoCount, saveFile } from "../services/backup";
 import { pulse, setHaptics } from "../services/haptics";
 import { controlSpring, useQuiet } from "../theme/motion";
 import type { Snapshot } from "./Home";
+
+const destinations = {
+  手感与卡面: Smartphone,
+  归属与分类: Tags,
+  本地备份: Database,
+  视觉服务: ScanLine,
+  "关于、隐私与更新": ShieldCheck,
+} satisfies Record<string, LucideIcon>;
+type Destination = keyof typeof destinations;
 
 type Props = {
   openUpdate: () => void;
@@ -404,240 +423,336 @@ export function Preferences({
     </motion.div>
   );
   const backup = () => run("正在导出", saveFile);
+  const [page, navigate] = useState<Destination | undefined>(
+    restoredCount === undefined ? undefined : "本地备份",
+  );
+  const origin = useRef<{ name: Destination; y: number } | null>(null);
+  const container = useRef<HTMLDivElement>(null);
+  const quiet = useQuiet();
+  function back() {
+    if (lock.current || panel) return;
+    fail("");
+    tell("");
+    navigate(undefined);
+    pulse();
+  }
+  useBack(back, !!page);
+  useLayoutEffect(() => {
+    if (page) {
+      window.scrollTo(0, 0);
+      container.current?.querySelector("h1")?.focus({ preventScroll: true });
+    } else if (origin.current) {
+      const { name, y } = origin.current;
+      window.scrollTo(0, y);
+      container.current
+        ?.querySelector<HTMLButtonElement>(`button[data-page="${name}"]`)
+        ?.focus({ preventScroll: true });
+      origin.current = null;
+    }
+  }, [page]);
+  function link(name: Destination, hint?: string) {
+    const Icon = destinations[name];
+    return (
+      <button
+        className="preferenceLink"
+        aria-label={name}
+        data-page={name}
+        onClick={() => {
+          origin.current = { name, y: scrollY };
+          pulse();
+          navigate(name);
+        }}
+      >
+        <Icon size={21} />
+        <span>{name}</span>
+        <small>{hint}</small>
+        <ChevronRight size={18} />
+      </button>
+    );
+  }
   return (
     <>
-      <div inert={active || !!busy}>
+      <div ref={container} inert={active || !!busy}>
         <header>
-          <h1 tabIndex={-1}>设置</h1>
-          <small className="versionSeal">记物 · 1.9.0</small>
+          {page && (
+            <button className="row preferenceBack" onClick={back}>
+              <ChevronLeft size={20} />
+              返回设置
+            </button>
+          )}
+          <h1 tabIndex={-1}>{page ?? "设置"}</h1>
+          {!page && <small className="versionSeal">记物 · {version}</small>}
         </header>
-        <div className="stack preferences">
-          <section className="paper stack">
-            <h2>手感与显示</h2>
-            <b>
-              外观 ·{" "}
-              {settings.themeMode === "system" ? (
-                <span>
-                  跟随系统 <span className="nightMode">· 暗色</span>
-                  <span className="dayMode">· 浅色</span>
-                </span>
-              ) : settings.themeMode === "dark" ? (
-                "暗夜钛金"
-              ) : (
-                "冷调瓷白"
-              )}
-            </b>
-            <Choice
-              feedback={false}
-              label="外观"
-              style="sort appearance"
-              value={settings.themeMode}
-              options={[
-                [
-                  "dark",
-                  <>
-                    {settings.themeMode === "dark" && <Check size={16} />}暗色
-                  </>,
-                  "暗色",
-                ],
-                [
-                  "light",
-                  <>
-                    {settings.themeMode === "light" && <Check size={16} />}浅色
-                  </>,
-                  "浅色",
-                ],
-                [
-                  "system",
-                  <>
-                    {settings.themeMode === "system" && <Check size={16} />}
-                    跟随系统
-                  </>,
-                  "跟随系统",
-                ],
-              ]}
-              select={(v) => {
-                if (v !== settings.themeMode)
-                  preference({ themeMode: v as AppSettings["themeMode"] });
-              }}
-            />
-            {prefs.failed && (
-              <em>
-                未保存，已恢复原设置
-                <button onClick={() => preference(prefs.failed!)}>重试</button>
-              </em>
-            )}
-            <button
-              className="between feedbackToggle"
-              role="switch"
-              aria-label="触觉反馈"
-              aria-checked={settings.hapticsEnabled}
-              onClick={() =>
-                preference({ hapticsEnabled: !settings.hapticsEnabled })
-              }
-            >
-              <span className="row">
-                <Vibrate size={20} />
-                触觉反馈
-              </span>
-              <span className="toggle">
-                <motion.span
-                  transition={controlSpring}
-                  animate={{ x: settings.hapticsEnabled ? 22 : 0 }}
+        {prefs.failed && (
+          <em>
+            未保存，已恢复原设置
+            <button onClick={() => preference(prefs.failed!)}>重试</button>
+          </em>
+        )}
+
+        <motion.div
+          className="stack preferences"
+          data-destination={page}
+          key={page ?? "设置"}
+          initial={quiet ? false : { opacity: 0.6, x: page ? 12 : -8 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={quiet ? { duration: 0 } : controlSpring}
+        >
+          {!page && (
+            <>
+              <section className="paper stack preferenceGroup">
+                <h2>整理与显示</h2>
+                <div className="between">
+                  <b>外观</b>
+                  {settings.themeMode === "system" && (
+                    <small>
+                      当前<span className="nightMode">暗色</span>
+                      <span className="dayMode">浅色</span>
+                    </small>
+                  )}
+                </div>
+                <Choice
+                  feedback={false}
+                  label="外观"
+                  style="sort appearance"
+                  value={settings.themeMode}
+                  options={[
+                    [
+                      "dark",
+                      <>
+                        {settings.themeMode === "dark" && <Check size={16} />}
+                        暗色
+                      </>,
+                      "暗色",
+                    ],
+                    [
+                      "light",
+                      <>
+                        {settings.themeMode === "light" && <Check size={16} />}
+                        浅色
+                      </>,
+                      "浅色",
+                    ],
+                    [
+                      "system",
+                      <>
+                        {settings.themeMode === "system" && <Check size={16} />}
+                        跟随系统
+                      </>,
+                      "跟随系统",
+                    ],
+                  ]}
+                  select={(v) => {
+                    if (v !== settings.themeMode)
+                      preference({ themeMode: v as AppSettings["themeMode"] });
+                  }}
                 />
-              </span>
-            </button>
-            <div className="between">
-              <small>
-                {settings.hapticsEnabled
-                  ? "在支持震动的 Android 设备上体验"
-                  : "开启触觉反馈后可试震"}
-              </small>
+
+                {link("手感与卡面", "触觉 · 货币符号")}
+                {link(
+                  "归属与分类",
+                  data.owners.length +
+                    " 个归属 · " +
+                    categories.length +
+                    " 个分类",
+                )}
+                <button
+                  className="between feedbackToggle"
+                  role="switch"
+                  aria-checked={settings.investmentsEnabled}
+                  onClick={() =>
+                    preference({
+                      investmentsEnabled: !settings.investmentsEnabled,
+                    })
+                  }
+                >
+                  启用投资持仓与净资产视图
+                  <span className="preferenceSwitch">
+                    <motion.span
+                      initial={false}
+                      transition={quiet ? { duration: 0 } : controlSpring}
+                      animate={{ x: settings.investmentsEnabled ? 22 : 0 }}
+                    />
+                  </span>
+                </button>
+                <small>关闭后隐藏资产与持仓，保留本机数据</small>
+              </section>
+              <section className="paper stack preferenceGroup">
+                <h2>数据与服务</h2>
+                {link("本地备份", "导出 · 导入恢复")}
+                {link("视觉服务", loadVisionConfig() ? "已配置" : "未配置")}
+                {link("关于、隐私与更新")}
+              </section>
+            </>
+          )}
+          {page === "手感与卡面" && (
+            <section className="paper stack">
               <button
-                className="soft"
-                disabled={!settings.hapticsEnabled}
-                onClick={() => pulse("Medium")}
-              >
-                试震一下
-              </button>
-            </div>
-            <button
-              className="between feedbackToggle"
-              role="switch"
-              aria-label="卡面工艺"
-              aria-checked={settings.cardMaterialEnabled}
-              onClick={() =>
-                preference({
-                  cardMaterialEnabled: !settings.cardMaterialEnabled,
-                })
-              }
-            >
-              卡面工艺
-              <span className="toggle">
-                <motion.span
-                  transition={controlSpring}
-                  animate={{ x: settings.cardMaterialEnabled ? 22 : 0 }}
-                />
-              </span>
-            </button>
-            <small>
-              关闭后，卡包与好物详情使用原始封面，保留每张卡的设置。
-            </small>
-            <b>货币符号</b>
-            <small>
-              仅自定义人民币 CNY 的显示符号 · {settings.currencySymbol}128.00
-            </small>
-            <Choice
-              feedback={false}
-              label="货币符号"
-              style="sort"
-              options={["¥", "$", "€", "£", "₩"].map((s) => [s, s])}
-              value={settings.currencySymbol}
-              select={(currencySymbol) => {
-                if (currencySymbol !== settings.currencySymbol)
-                  preference({ currencySymbol });
-              }}
-            />
-            <button
-              className="between feedbackToggle"
-              role="switch"
-              aria-checked={settings.investmentsEnabled}
-              onClick={() =>
-                preference({ investmentsEnabled: !settings.investmentsEnabled })
-              }
-            >
-              启用投资持仓与净资产视图
-              <span className="toggle">
-                <motion.span
-                  transition={controlSpring}
-                  animate={{ x: settings.investmentsEnabled ? 22 : 0 }}
-                />
-              </span>
-            </button>
-            <small>关闭后隐藏资产与持仓，保留本机数据</small>
-          </section>
-          <Owners data={data} removed={ownerRemoved} />
-          <section className="paper stack">
-            <div className="between">
-              <h2>分类管理</h2>
-              <button
-                className="soft"
+                className="between feedbackToggle"
+                role="switch"
+                aria-label="触觉反馈"
+                aria-checked={settings.hapticsEnabled}
                 onClick={() =>
-                  open({
-                    kind: "edit",
-                    category: {
-                      id: crypto.randomUUID(),
-                      builtin: false,
-                      name: "",
-                      icon: "digital",
-                      color: "digital",
-                      order:
-                        categories.reduce((v, c) => Math.max(v, c.order), 6) +
-                        1,
-                    },
+                  preference({ hapticsEnabled: !settings.hapticsEnabled })
+                }
+              >
+                <span className="row">
+                  <Vibrate size={20} />
+                  触觉反馈
+                </span>
+                <span className="preferenceSwitch">
+                  <motion.span
+                    initial={false}
+                    transition={quiet ? { duration: 0 } : controlSpring}
+                    animate={{ x: settings.hapticsEnabled ? 22 : 0 }}
+                  />
+                </span>
+              </button>
+              <div className="between">
+                <small>
+                  {settings.hapticsEnabled
+                    ? "在支持震动的 Android 设备上体验"
+                    : "开启触觉反馈后可试震"}
+                </small>
+                <button
+                  className="soft"
+                  disabled={!settings.hapticsEnabled}
+                  onClick={() => pulse("Medium")}
+                >
+                  试震一下
+                </button>
+              </div>
+              <button
+                className="between feedbackToggle"
+                role="switch"
+                aria-label="卡面工艺"
+                aria-checked={settings.cardMaterialEnabled}
+                onClick={() =>
+                  preference({
+                    cardMaterialEnabled: !settings.cardMaterialEnabled,
                   })
                 }
               >
-                <Plus size={18} />
-                新增分类
-              </button>
-            </div>
-            <div className="builtins">
-              {builtins.map((c) => (
-                <span className="row" key={c.id}>
-                  <Mark id={c.id} />
-                  {c.name}
-                </span>
-              ))}
-            </div>
-            <small>
-              内置分类固定 ·{" "}
-              {ids.length
-                ? "点名称编辑，拖动右侧手柄排序"
-                : "可添加自己的图标与配色"}
-            </small>
-            {!!list.length && (
-              <Reorder.Group
-                axis="y"
-                values={list}
-                onReorder={(next) => {
-                  pending.current = next;
-                  arrange(next);
-                }}
-              >
-                {list.map((id, n) => (
-                  <CustomRow
-                    key={id}
-                    row={custom.find((c) => c.id === id)!}
-                    index={n}
-                    last={n === list.length - 1}
-                    panel={open}
-                    finish={(cancel) =>
-                      reorder(cancel ? undefined : pending.current)
-                    }
-                    move={(step) => {
-                      const next = [...ids];
-                      next.splice(n, 1);
-                      next.splice(n + step, 0, id);
-                      reorder(next);
-                    }}
+                卡面工艺
+                <span className="preferenceSwitch">
+                  <motion.span
+                    initial={false}
+                    transition={quiet ? { duration: 0 } : controlSpring}
+                    animate={{ x: settings.cardMaterialEnabled ? 22 : 0 }}
                   />
-                ))}
-              </Reorder.Group>
-            )}
-          </section>
-          <section className="paper stack">
-            <h2>本地备份</h2>
-            <p>
-              明文 JSON
-              含物品、分类、设置、照片、归属、标签和备注，含本机推荐历史，请妥善保管。
-            </p>
-            <small>{external} 张网络封面只保存地址，离线可能无法显示。</small>
-            <div className="pair">
+                </span>
+              </button>
+              <small>
+                关闭后，卡包与好物详情使用原始封面，保留每张卡的设置。
+              </small>
+              <b>货币符号</b>
+              <small>
+                仅自定义人民币 CNY 的显示符号 · {settings.currencySymbol}128.00
+              </small>
+              <Choice
+                feedback={false}
+                label="货币符号"
+                style="sort"
+                options={["¥", "$", "€", "£", "₩"].map((s) => [s, s])}
+                value={settings.currencySymbol}
+                select={(currencySymbol) => {
+                  if (currencySymbol !== settings.currencySymbol)
+                    preference({ currencySymbol });
+                }}
+              />
+            </section>
+          )}
+          {page === "归属与分类" && (
+            <>
+              <Owners data={data} removed={ownerRemoved} />
+              <section className="paper stack">
+                <div className="between">
+                  <h2>分类管理</h2>
+                  <button
+                    className="soft"
+                    onClick={() =>
+                      open({
+                        kind: "edit",
+                        category: {
+                          id: crypto.randomUUID(),
+                          builtin: false,
+                          name: "",
+                          icon: "digital",
+                          color: "digital",
+                          order:
+                            categories.reduce(
+                              (v, c) => Math.max(v, c.order),
+                              6,
+                            ) + 1,
+                        },
+                      })
+                    }
+                  >
+                    <Plus size={18} />
+                    新增分类
+                  </button>
+                </div>
+                <div className="builtins">
+                  {builtins.map((c) => (
+                    <span className="row" key={c.id}>
+                      <Mark id={c.id} />
+                      {c.name}
+                    </span>
+                  ))}
+                </div>
+                <small>
+                  内置分类固定 ·{" "}
+                  {ids.length
+                    ? "点名称编辑，拖动右侧手柄排序"
+                    : "可添加自己的图标与配色"}
+                </small>
+                {!!list.length && (
+                  <Reorder.Group
+                    axis="y"
+                    values={list}
+                    onReorder={(next) => {
+                      pending.current = next;
+                      arrange(next);
+                    }}
+                  >
+                    {list.map((id, n) => (
+                      <CustomRow
+                        key={id}
+                        row={custom.find((c) => c.id === id)!}
+                        index={n}
+                        last={n === list.length - 1}
+                        panel={open}
+                        finish={(cancel) =>
+                          reorder(cancel ? undefined : pending.current)
+                        }
+                        move={(step) => {
+                          const next = [...ids];
+                          next.splice(n, 1);
+                          next.splice(n + step, 0, id);
+                          reorder(next);
+                        }}
+                      />
+                    ))}
+                  </Reorder.Group>
+                )}
+              </section>
+            </>
+          )}
+          {page === "本地备份" && (
+            <section className="paper stack">
+              <h2>备份这台设备</h2>
+              <p>
+                明文 JSON
+                可含物品、分类、设置、照片、归属、标签、备注、账户、流水和本机推荐历史，请妥善保管。视觉服务凭据不随备份导出。
+              </p>
+              <small>{external} 张网络封面只保存地址，离线可能无法显示。</small>
+
               <button className="primary" onClick={backup}>
                 <Download size={18} />
                 导出 JSON
               </button>
+              <h2>从备份恢复</h2>
+              <small>选择文件后先核对内容，确认替换才会覆盖本机数据。</small>
               <button
                 className="soft"
                 onClick={() => {
@@ -648,49 +763,47 @@ export function Preferences({
                 <Upload size={18} />
                 导入恢复
               </button>
-            </div>
-            <SessionFile
-              hidden
-              ref={input}
-              type="file"
-              accept="application/json,.json"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                e.target.value = "";
-                if (f) void read(f);
-              }}
-            />
-            {!active && error && receipt}
-            {count !== undefined && (
-              <button className="soft" onClick={view}>
-                已恢复 {count} 件物品 · 查看物品库
-              </button>
-            )}
-          </section>
-          <VisionSettings />
-          <section className="paper stack">
-            <h2 className="row">
-              <ShieldCheck size={20} />
-              关于与隐私
-            </h2>
-            <div className="updatePanel stack">
-              <UpdateSettings
-                settings={settings}
-                change={preference}
-                open={openUpdate}
+              <SessionFile
+                hidden
+                ref={input}
+                type="file"
+                accept="application/json,.json"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = "";
+                  if (f) void read(f);
+                }}
               />
-            </div>
-            <p>
-              确认识图后图片会发往所配置的服务。Android 会联网检查 GitHub
-              正式版本。普通封面、卡面和手工记录保存在本机。粘贴解析或手动刷新时读取公开商品信息。打开带链接的在役物品时会自动查价，间隔至少
-              12
-              小时。网络封面会向图片来源请求，原链接由浏览器打开。备份去向由你选择。
-            </p>
-            <small>
-              未保存草稿和删除撤销仅本次会话有效，刷新或重启后失效。
-            </small>
-          </section>
-        </div>
+              {!active && error && receipt}
+              {count !== undefined && (
+                <button className="soft" onClick={view}>
+                  已恢复 {count} 件物品 · 查看物品库
+                </button>
+              )}
+            </section>
+          )}
+          {page === "视觉服务" && <VisionSettings />}
+          {page === "关于、隐私与更新" && (
+            <section className="paper stack">
+              <div className="updatePanel stack">
+                <UpdateSettings
+                  settings={settings}
+                  change={preference}
+                  open={openUpdate}
+                />
+              </div>
+              <p>
+                确认识图后图片会发往所配置的服务。Android 会联网检查 GitHub
+                正式版本。普通封面、卡面和手工记录保存在本机。粘贴解析或手动刷新时读取公开商品信息。打开带链接的在役物品时会自动查价，间隔至少
+                12
+                小时。网络封面会向图片来源请求，原链接由浏览器打开。备份去向由你选择。
+              </p>
+              <small>
+                未保存草稿和删除撤销仅本次会话有效，刷新或重启后失效。
+              </small>
+            </section>
+          )}
+        </motion.div>
       </div>
       {!active && !error && receipt}
       {panel && (

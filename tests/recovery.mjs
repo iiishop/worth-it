@@ -30,6 +30,7 @@ export async function recovery(browser, url) {
     await a.goto(url);
     await reveal(a);
     await click(a, "设置");
+    await click(a, "本地备份");
     const file = await backup(a);
     const original = "Alpha🪴",
       replacement = "Bravo🌿";
@@ -76,15 +77,20 @@ export async function recovery(browser, url) {
       await load(Buffer.from(JSON.stringify(file)));
       await click(a, "确认替换本机数据");
       await reveal(a);
+      await click(a, "返回设置");
+      await click(a, "归属与分类");
       await button(a, original).waitFor();
       await b.goto(url);
       await reveal(b);
       await click(b, "设置");
+      await click(b, "归属与分类");
       await click(a, "删除" + original);
       await click(b, original);
       await b.getByLabel("分类名称").fill(replacement);
       await click(b, "保存分类");
       await button(b, replacement).waitFor();
+      await click(b, "返回设置");
+      await click(b, "本地备份");
       assert.ok(
         (await backup(b)).categories.some((c) => c.name === replacement),
       );
@@ -100,6 +106,8 @@ export async function recovery(browser, url) {
           (!withItems || saved.items[0].categoryId === "plant"),
       );
       if (await button(a, "取消").isVisible()) await click(a, "取消");
+      await click(a, "返回设置");
+      await click(a, "本地备份");
     }
     console.log(
       "invalid UTF-8 rejected, stale empty / populated category preserved",
