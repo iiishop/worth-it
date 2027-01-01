@@ -19,9 +19,18 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
+import { Finance } from "./pay/Today";
+import { matchRecurringCandidates } from "../domain/recurringMatch";
+import {
+  RecurringLinkBar,
+  resolveChargeAmounts,
+  useRecurringSelection,
+} from "../components/RecurringLinkBar";
+import type { SettleChargeInput } from "../data/posting";
 import { motion, useIsPresent } from "motion/react";
 import { cardExpandSpring, useQuiet } from "../theme/motion";
 import "./quickCommit.css";
@@ -253,6 +262,7 @@ export function Quick({
   error,
   close,
   saveFlow,
+  saveLinkedCharge,
   save,
   waiting,
 }: {
@@ -264,6 +274,10 @@ export function Quick({
   waiting: boolean;
   close: (d?: QuickDraft) => void;
   saveFlow: (row: CashFlowRecord, rect: DOMRect) => Promise<boolean>;
+  saveLinkedCharge?: (
+    input: Omit<SettleChargeInput, "today" | "baseCurrency">,
+    rect: DOMRect,
+  ) => Promise<boolean>;
   save: (row: ItemRecord, rect: DOMRect) => Promise<boolean>;
 }) {
   const [d, set] = useState(initial),
@@ -292,11 +306,55 @@ export function Quick({
   const reference = useQuote(currency, baseCurrency, d.date);
   const rate =
     currency === baseCurrency ? "1" : (d.manualRate ?? reference?.rate);
+  const finance = useContext(Finance);
+  const recurringMatch = useMemo(() => {
+    if (!living || !finance) {
+      return {
+        mode: "none" as const,
+        candidates: [],
+        allLinkable: [],
+        alreadySettled: [],
+      };
+    }
+    return matchRecurringCandidates(
+      finance.data.charges,
+      finance.data.postings,
+      finance.data.flows,
+      finance.today,
+      {
+        name: d.scene ? presets[d.scene] : "",
+        note: d.note,
+        categoryId: d.scene === "daily" ? "daily" : undefined,
+        ownerId: d.ownerId,
+        currency,
+        amountMinor: amount,
+        paidDate: d.date,
+        ignoreGenericSceneName: true,
+      },
+    );
+  }, [living, finance, d.scene, d.note, d.ownerId, currency, amount, d.date]);
+  const {
+    selected: recurringLink,
+    dismissed: recurringDismissed,
+    select: selectRecurringLink,
+    clear: clearRecurringLink,
+  } = useRecurringSelection(recurringMatch);
+  const linkedSummary =
+    recurringLink && amount !== undefined && amount > 0
+      ? resolveChargeAmounts(
+          recurringLink.rule,
+          recurringLink.period,
+          amount,
+          recurringLink.shareMode,
+        )
+      : undefined;
   const old = d.date !== today && confirmed !== today;
   const destination =
     (currency === "JPY" ? "日元不使用小数 · " : "") +
     (direction === "living"
-      ? "将记入账本"
+      ? recurringLink
+        ? `将关联 ${recurringLink.rule.name} · ${recurringLink.period.date} 期`
+        : "将记入账本"
       : flowNames[d.selection[direction]]) +
     " · 上海 " +
     d.date;
@@ -314,9 +372,9 @@ export function Quick({
             ? "合计不能为负数"
             : converted(amount, currency, baseCurrency, rate) === undefined
               ? "请检查汇率与折算金额"
-              : !living && amount === 0
+              : (!living || !!recurringLink) && amount === 0
                 ? "金额必须大于零"
-                : living && !d.scene
+                : living && !d.scene && !recurringLink
                   ? "请选择场景"
                   : !owners.some((o) => o.id === d.ownerId)
                     ? "请重新选择归属"
@@ -419,13 +477,27 @@ export function Quick({
       return;
     }
     const lock = { currency, baseCurrency, fxRateToBase: rate };
-    if (living && !d.scene) return;
+    if (living && !d.scene && !recurringLink) return;
     submitting.current = true;
     let saved = false;
     try {
       saved = !living
         ? await saveFlow(makeFlow({ ...d, potBalanceId }, amount, lock), rect)
-        : await save(
+        : recurringLink && saveLinkedCharge
+          ? await saveLinkedCharge(
+              {
+                rule: recurringLink.rule,
+                periodDate: recurringLink.period.date,
+                paidDate: d.date,
+                amountMinor: linkedSummary!.amountMinor,
+                shareBps: linkedSummary!.shareBps,
+                potBalanceId,
+                rate: currency !== baseCurrency ? rate : undefined,
+                note: d.note.trim() || undefined,
+              },
+              rect,
+            )
+          : await save(
             itemSchema.parse({
               ...lock,
               potBalanceId,
@@ -614,6 +686,19 @@ export function Quick({
                 {k === "退格" ? <Delete /> : k}
               </button>
             ))}
+            {living && (
+              <RecurringLinkBar
+                compact
+                match={recurringMatch}
+                selected={recurringLink}
+                dismissed={recurringDismissed}
+                paidDate={d.date}
+                enteredMinor={amount}
+                disabled={busy}
+                onSelect={selectRecurringLink}
+                onClear={clearRecurringLink}
+              />
+            )}
             <div className="quickCommit">
               <div className="quickPayment">
                 <AccountPicker
@@ -667,15 +752,17 @@ export function Quick({
                 {amount !== undefined && amount >= 0 && (
                   <small>
                     {living
-                      ? d.scene
-                        ? presets[d.scene]
-                        : "支出"
+                      ? recurringLink
+                        ? recurringLink.rule.name
+                        : d.scene
+                          ? presets[d.scene]
+                          : "支出"
                       : flowNames[d.selection[direction]]}{" "}
                     <Money
                       currency={currency}
-                      value={amount}
+                      value={linkedSummary ? linkedSummary.myOutlay : amount}
                       sign={
-                        amount
+                        (linkedSummary ? linkedSummary.myOutlay : amount)
                           ? direction === "income"
                             ? "+"
                             : "−"

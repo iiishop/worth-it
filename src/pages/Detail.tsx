@@ -1,4 +1,6 @@
 import { ItemPurchase, type RefundAction } from "./ItemPurchase";
+import { ExistingChargeLinker } from "../components/RecurringLinkBar";
+import type { RecurringChargeRecord } from "../domain/recurring";
 import {
   InfrequentTimeline,
   InfrequentPreview,
@@ -95,6 +97,12 @@ type Props = {
   close: () => void;
   open: (id: string) => void;
   openEditor: () => void;
+  linkCharge?: (
+    item: ItemRecord,
+    rule: RecurringChargeRecord,
+    periodDate: string,
+    shareMode: "mine" | "bill",
+  ) => Promise<boolean>;
   write: (
     before: ItemRecord,
     after?: ItemRecord,
@@ -127,6 +135,7 @@ export function Detail({
   close,
   open,
   openEditor,
+  linkCharge,
   write,
   updateUsage,
   usageUndo,
@@ -504,6 +513,21 @@ export function Detail({
           )}
           <JournalDetail {...{ item, today, action, items, open, busy }} />
           {purchaseRecord}
+          {item.itemKind === "instant" &&
+            !item.isReceivedGift &&
+            item.purchasePrice > 0 &&
+            linkCharge && (
+              <ExistingChargeLinker
+                item={item}
+                categoryName={category}
+                busy={busy}
+                disabled={hasDraft || !!d || !!quick}
+                error={error}
+                onLink={(rule, periodDate, shareMode) =>
+                  linkCharge(item, rule, periodDate, shareMode)
+                }
+              />
+            )}
           {error && <em>{error}</em>}
         </>
       ) : (

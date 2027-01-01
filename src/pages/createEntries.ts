@@ -70,7 +70,7 @@ export function createGroups(extra?: Extension) {
     },
     {
       layout: "plans",
-      title: "周期账单",
+      title: "新建周期计划",
       entries: [
         { type: "plan", seed: "房租", label: "房租", icon: House },
         { type: "plan", seed: "会员", label: "会员", icon: Crown },

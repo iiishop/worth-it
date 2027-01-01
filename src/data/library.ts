@@ -886,6 +886,44 @@ export class Library extends Wallet {
       },
     );
   }
+  async replaceItemWithCharge(
+    item: ItemRecord,
+    posting: Posting,
+    flow: CashFlowRecord,
+  ) {
+    return this.transaction(
+      "rw",
+      [...this.itemWriteTables, this.postings],
+      async () => {
+        if ((await this.linkedRefunds(item.id)).length)
+          throw Error("请先撤销该笔退款后再关联");
+        await updateCategories(this.categoryAffinity, [item], []);
+        await updateAffinity(this.tagAffinity, [item], []);
+        await this.swapItemAndFlow(item, undefined, undefined, flow);
+        await this.items.delete(item.id);
+        await this.postings.add(posting);
+        await this.cashFlows.add(flow);
+      },
+    );
+  }
+  async restoreItemFromCharge(
+    item: ItemRecord,
+    postingKey: string,
+    flow: CashFlowRecord,
+  ) {
+    return this.transaction(
+      "rw",
+      [...this.itemWriteTables, this.postings],
+      async () => {
+        await this.swapItemAndFlow(undefined, item, flow, undefined);
+        await this.postings.delete(postingKey);
+        await this.cashFlows.delete(flow.id);
+        await this.items.add(item);
+        await updateCategories(this.categoryAffinity, [], [item]);
+        await updateAffinity(this.tagAffinity, [], [item]);
+      },
+    );
+  }
   async saveCashFlow(value: CashFlowRecord | LocalInput<CashFlowRecord>) {
     await this.transaction("rw", this.flowTables, async () => {
       const { baseCurrency } = await this.preferences();

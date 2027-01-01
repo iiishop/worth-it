@@ -308,6 +308,54 @@ export class Wallet extends Dexie {
     for (const [id, delta] of changes)
       if (delta) await this.move(id, Number(delta));
   }
+  // Atomically net an item payment and a recurring cashflow in one pass so
+  // linking an already-paid ordinary expense performs zero duplicate debits.
+  protected async swapItemAndFlow(
+    removedItem?: ItemRecord,
+    addedItem?: ItemRecord,
+    removedFlow?: CashFlowRecord,
+    addedFlow?: CashFlowRecord,
+  ) {
+    const changes = new Map<string, bigint>();
+    const add = (id: string, delta: bigint) => {
+      changes.set(id, (changes.get(id) ?? 0n) + delta);
+    };
+    const collectItem = async (item: ItemRecord, sign: bigint) => {
+      if (!item.isReceivedGift && item.potBalanceId) {
+        const slot = await this.potBalances.get(item.potBalanceId);
+        if (!slot || slot.currency !== (item.currency ?? "CNY"))
+          throw Error("付款槽不存在或币种不一致");
+        add(slot.id, -sign * BigInt(item.purchasePrice));
+      }
+      const sale = receipt(item);
+      if (!sale) return;
+      const slot = await this.potBalances.get({
+        potId: sale.potId,
+        currency: sale.currency,
+      });
+      if (!slot) throw Error("收款口袋缺少对应币种余额槽");
+      add(slot.id, sign * BigInt(sale.amount));
+    };
+    const collectFlow = async (f: CashFlowRecord, sign: bigint) => {
+      if (!f.potBalanceId) return;
+      const slot = await this.potBalances.get(f.potBalanceId);
+      if (!slot || slot.currency !== f.currency)
+        throw new UnavailableBalance("流水绑定槽或币种无效");
+      const amount =
+        f.direction === "living"
+          ? share(f.amountCents, f.shareBps)
+          : f.amountCents;
+      const credit =
+        f.direction === "income" || (f.direction === "living" && f.reversalOf);
+      add(slot.id, BigInt(amount) * (credit ? sign : -sign));
+    };
+    if (removedItem) await collectItem(removedItem, -1n);
+    if (addedItem) await collectItem(addedItem, 1n);
+    if (removedFlow) await collectFlow(removedFlow, -1n);
+    if (addedFlow) await collectFlow(addedFlow, 1n);
+    for (const [id, delta] of changes)
+      if (delta) await this.move(id, Number(delta));
+  }
   transfer(value: z.input<typeof transferInput>) {
     return this.transaction("rw", this.movementTables, async () => {
       const t = transferInput.parse(value);

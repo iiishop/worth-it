@@ -68,8 +68,9 @@ export function Reminder() {
         (r) => r.active && r.remindDays && chargeSchema.safeParse(r).success,
       ),
       ctx.today,
+      ctx.data.postings,
     );
-  }, [ctx?.data.charges, ctx?.today]);
+  }, [ctx?.data.charges, ctx?.data.postings, ctx?.today]);
   if (!ctx || !entries.length || hidden === ctx.today) return null;
   const first = entries[0];
   return (

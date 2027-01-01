@@ -1,0 +1,266 @@
+.recurringLinkRow {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.pad > .recurringLinkRow {
+  grid-column: 1 / -1;
+  margin-bottom: 0;
+}
+
+.recurringLinkBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--info) 12%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--info) 32%, var(--hairline));
+  color: var(--ink);
+  font-size: 0.875rem;
+}
+
+.recurringLinkBar.choose {
+  background: color-mix(in srgb, var(--accent) 10%, var(--card));
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--hairline));
+}
+
+.recurringLinkBar svg {
+  flex: none;
+  color: var(--info);
+}
+
+.recurringLinkBar.choose svg {
+  color: var(--accent);
+}
+
+.recurringLinkText {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.recurringLinkText strong {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.recurringLinkBadge {
+  font-size: 0.75rem;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--info) 18%, transparent);
+  color: var(--info);
+  white-space: nowrap;
+  flex: none;
+}
+
+.recurringLinkActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.recurringLinkActions button,
+.quick .pad .recurringLinkActions button {
+  width: auto;
+  min-width: 0;
+  min-height: 34px;
+  height: 34px;
+  padding: 0 10px;
+  font-size: 0.8125rem;
+  border-radius: 10px;
+  white-space: nowrap;
+  flex: none;
+}
+
+.recurringLinkActions button[aria-label="取消关联周期账单"],
+.quick .pad .recurringLinkActions button[aria-label="取消关联周期账单"] {
+  width: 34px;
+  padding: 0;
+}
+
+.recurringLinkMeta {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--muted);
+  padding-inline: 4px;
+  line-height: 1.45;
+}
+
+.recurringLinkManual {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.recurringLinkManual button {
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 0.8125rem;
+}
+
+.recurringPickerList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.recurringPickerCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 16px;
+  background: var(--card);
+  border: 1px solid var(--hairline);
+}
+
+.recurringPickerCard[data-selected="true"] {
+  border-color: var(--info);
+  background: color-mix(in srgb, var(--info) 10%, var(--card));
+}
+
+.recurringPickerHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.recurringPickerHead strong {
+  font-size: 1rem;
+}
+
+.recurringPickerHead small {
+  color: var(--muted);
+}
+
+.recurringPeriodChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.recurringPeriodChips button {
+  min-height: 36px;
+  padding: 4px 10px;
+  border-radius: 10px;
+  font-size: 0.8125rem;
+  text-align: left;
+}
+
+.recurringPeriodChips button[aria-pressed="true"] {
+  background: var(--selected);
+  border-color: var(--info);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.recurringSettledWarn {
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 10%, var(--card));
+  border: 1px solid var(--hairline);
+  font-size: 0.8125rem;
+  color: var(--muted);
+  display: grid;
+  gap: 4px;
+}
+
+.recurringSettledWarn strong {
+  color: var(--ink);
+}
+
+.existingChargeBox {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border-radius: 18px;
+  background: var(--card);
+  border: 1px solid var(--hairline);
+}
+
+.layer:has(> .sheet .recurringPickerList) > .sheet > header,
+.layer:has(> .sheet .payNowSheet) > .sheet > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.layer:has(> .sheet .recurringPickerList) > .sheet > header button,
+.layer:has(> .sheet .payNowSheet) > .sheet > header button {
+  width: auto;
+  flex: none;
+}
+
+.existingChargeBox button {
+  width: 100%;
+}
+
+.flowRecurringMeta {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--card);
+  border: 1px solid var(--hairline);
+}
+
+.flowRecurringMeta dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 12px;
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.flowRecurringMeta dt {
+  color: var(--muted);
+}
+
+.flowRecurringMeta dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.payNowSheet {
+  display: grid;
+  gap: 10px;
+}
+
+.payNowSheet label:not(.payLine) {
+  display: grid;
+  gap: 6px;
+}
+
+.payNowSheet input:not([type="checkbox"]) {
+  width: 100%;
+  min-height: 46px;
+  font-size: 1rem;
+}
+
+.payNowSummary {
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--card);
+  border: 1px solid var(--hairline);
+  display: grid;
+  gap: 4px;
+  font-size: 0.875rem;
+}
