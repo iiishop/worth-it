@@ -242,7 +242,7 @@ async function checkOwnerRemoval(browser, url) {
   const warning = () => page.locator(".actions p").innerText();
   await page.clock.setFixedTime(new Date("2026-12-29T05:00Z"));
   await page.goto(url);
-  await tap("设置", "新增归属");
+  await tap("设置", "归属与分类", "新增归属");
   await field("归属名称").fill("同行");
   await tap("保存归属", "物品", "财务", "周期账单", "记会员");
   await field("计划名称").fill("影音");
@@ -257,7 +257,7 @@ async function checkOwnerRemoval(browser, url) {
     .locator(".ticketHistory")
     .getByText(/2026-12-29/)
     .waitFor();
-  await tap("返回", "设置");
+  await tap("返回", "设置", "归属与分类");
   await manage();
   await field("归属名称").fill("未保存");
   await tap("删除归属");
@@ -285,7 +285,7 @@ async function checkOwnerRemoval(browser, url) {
   await tap("移入我的并删除");
   await page.getByText(/未删除/).waitFor();
   await page.reload();
-  await tap("设置");
+  await tap("设置", "归属与分类");
   await manage();
   await tap("删除归属");
   assert.match(await warning(), /1 项周期计划.*1 笔流水.*1 个储值池/);
