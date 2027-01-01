@@ -1,22 +1,40 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { motion } from "motion/react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { Choice, Money } from "../components/Parts";
+import { Choice, Display, Money } from "../components/Parts";
 import { useQuiet } from "../theme/motion";
+import type { Currency } from "../domain/currency";
 import type { NetWorthSnapshotRecord as Point } from "../domain/holdings";
+import {
+  formatCurrencyCounts,
+  type CurrencyCount,
+} from "../domain/worthHistory";
 import { pulse } from "../services/haptics";
 
-export function Breakdown({ row }: { row: Point }) {
+export function Breakdown({
+  row,
+  currency,
+  showUnit = false,
+}: {
+  row: Point;
+  currency?: Currency;
+  showUnit?: boolean;
+}) {
+  const { baseCurrency } = useContext(Display);
+  const unit = currency ?? row.baseCurrency ?? baseCurrency;
   return (
     <div className="assetReading">
       <div className="between">
-        <b>{row.date}</b>
-        <Money value={row.totalNetWorthCents} />
+        <span className="assetDate">
+          <b>{row.date}</b>
+          {showUnit && <small className="assetUnit">{unit}</small>}
+        </span>
+        <Money currency={unit} value={row.totalNetWorthCents} />
       </div>
       <small>
-        现金 <Money value={row.cashFlowNetCents} /> · 好物{" "}
-        <Money value={row.durableMarketCents} /> · 持仓{" "}
-        <Money value={row.holdingsMarketCents} />
+        现金 <Money currency={unit} value={row.cashFlowNetCents} /> · 好物{" "}
+        <Money currency={unit} value={row.durableMarketCents} /> · 持仓{" "}
+        <Money currency={unit} value={row.holdingsMarketCents} />
       </small>
       {row.missingRateCount ||
       row.missingCloseCount ||
@@ -28,10 +46,14 @@ export function Breakdown({ row }: { row: Point }) {
 }
 const day = (r: Point) => Date.parse(r.date) / 86400000;
 export function WorthTrend({
+  base,
+  other = [],
   rows,
   details,
   wallet,
 }: {
+  base: Currency;
+  other?: readonly CurrencyCount[];
   rows: Point[];
   details: () => void;
   wallet?: () => void;
@@ -103,7 +125,15 @@ export function WorthTrend({
           viewBox="0 0 300 144"
           preserveAspectRatio="none"
           role="img"
-          aria-label={"净资产走势 · 已记录 " + points.length + " 天"}
+          aria-label={
+            base +
+            " 净资产走势 · 已记录 " +
+            points.length +
+            " 天" +
+            (other.length
+              ? " · 另有 " + formatCurrencyCounts(other) + " 保留原币"
+              : "")
+          }
           onPointerDown={(e) => {
             e.currentTarget.setPointerCapture(e.pointerId);
             seek(e);
@@ -185,7 +215,15 @@ export function WorthTrend({
           </span>
         )}
       </div>
-      <small className="assetDays">已记录 {points.length} 天</small>
+      <small className="assetDays">
+        {base} · 已记录 {points.length} 天
+      </small>
+      {other.length > 0 && (
+        <small className="assetOtherScope">
+          另有 {formatCurrencyCounts(other)}
+          保留原币 · 每日明细可查，切回原主币看走势
+        </small>
+      )}
       <div className="assetNav">
         <button disabled={!i} aria-label="前一天" onClick={() => pick(i - 1)}>
           <ChevronLeft />
@@ -207,7 +245,7 @@ export function WorthTrend({
         </button>
       </div>
       <div aria-live="polite">
-        <Breakdown row={current} />
+        <Breakdown row={current} currency={base} />
         {wallet && current.cashSource === "wallet" && date && (
           <button onClick={wallet}>卡包 · 查看当前余额</button>
         )}

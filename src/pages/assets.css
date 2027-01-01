@@ -81,6 +81,51 @@
   display: block;
   margin-top: 4px;
 }
+.assetDate {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.assetReading .assetUnit {
+  display: inline-block;
+  margin-top: 0;
+  border-radius: 8px;
+  background: var(--selected);
+  color: var(--accent);
+  padding: 1px 6px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.assetDetailScope {
+  color: var(--muted);
+}
+.assetDetailGroup {
+  display: grid;
+  gap: 8px;
+}
+.assetDetailGroup + .assetDetailGroup {
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+.assetDetailHead {
+  align-items: baseline;
+}
+.assetDetailHead b {
+  font-size: 0.9375rem;
+  color: var(--ink);
+}
+.assetDetailGroup > small {
+  color: var(--muted);
+  line-height: 1.4;
+}
+.assetDetailGroup + .assetDetailGroup .assetUnit {
+  background: var(--card);
+  color: var(--muted);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
 .venue {
   border-radius: 10px;
   background: var(--selected);
@@ -165,10 +210,19 @@
   margin-top: 6px;
   text-align: center;
 }
+.assetOtherScope {
+  display: block;
+  margin-top: 2px;
+  text-align: center;
+  color: var(--muted);
+  line-height: 1.4;
+  text-wrap: balance;
+}
 .assetNav {
   display: grid;
   grid-template-columns: 48px 1fr 48px;
   align-items: center;
+  margin-bottom: 6px;
 }
 .assetNav button {
   padding-inline: 0;

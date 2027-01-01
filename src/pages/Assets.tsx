@@ -23,7 +23,11 @@ import {
   type NetWorthSnapshotRecord as Point,
 } from "../domain/holdings";
 import { cashFlowSummary } from "../domain/cashflow";
-import { formatCurrency } from "../domain/currency";
+import { formatCurrency, type Currency } from "../domain/currency";
+import {
+  formatCurrencyCounts,
+  partitionWorthHistory,
+} from "../domain/worthHistory";
 import { refreshClose } from "../services/eodQuotes";
 import { pulse } from "../services/haptics";
 import type { Snapshot } from "./Home";
@@ -104,8 +108,9 @@ export function Assets({
     [active],
   );
   const base = data.settings.baseCurrency;
-  const list = data.holdings,
-    now = assets?.at(-1);
+  const list = data.holdings;
+  const last = assets?.at(-1);
+  const now = last?.date === today ? last : undefined;
   const missing =
     (now?.missingDurableCount ?? 0) +
     (now?.missingCloseCount ?? 0) +
@@ -123,7 +128,12 @@ export function Assets({
   );
   const noValues = !!now && unpriced(data, now, today);
   // The provisional row is useful for today's missing counts only.
-  const history = noValues ? assets?.slice(0, -1) : assets;
+  const persisted = noValues ? assets?.slice(0, -1) : assets;
+  const {
+    active: history,
+    otherGroups,
+    otherSummary,
+  } = partitionWorthHistory(persisted ?? [], base);
   const fx = (h: Holding) =>
     data.cache.find(
       (r) =>
@@ -351,25 +361,71 @@ export function Assets({
               </p>
             ))
           : "暂无持仓";
-      case "每日明细":
-        return history
-          ?.slice()
-          .reverse()
-          .map((row) => (
-            <div key={row.date}>
-              <Breakdown row={row} />
-              {row.cashSource === "wallet" && wallet && (
-                <button
-                  onClick={() => {
-                    show(undefined);
-                    wallet();
-                  }}
-                >
-                  卡包 · 查看当前余额
-                </button>
+      case "每日明细": {
+        const renderRow = (row: Point, unit: Currency) => (
+          <div key={row.date}>
+            <Breakdown row={row} currency={unit} showUnit />
+            {row.cashSource === "wallet" && wallet && (
+              <button
+                onClick={() => {
+                  show(undefined);
+                  wallet();
+                }}
+              >
+                卡包 · 查看当前余额
+              </button>
+            )}
+          </div>
+        );
+        if (!otherGroups.length) {
+          return (
+            <>
+              <small className="assetDetailScope">
+                当前主币 {base} · 共 {history.length} 天
+              </small>
+              {history
+                .slice()
+                .reverse()
+                .map((row) => renderRow(row, base))}
+            </>
+          );
+        }
+        return (
+          <>
+            <div className="assetDetailGroup">
+              <div className="between assetDetailHead">
+                <b>当前主币 · {base}</b>
+                <small>{history.length} 天</small>
+              </div>
+              {history.length ? (
+                history
+                  .slice()
+                  .reverse()
+                  .map((row) => renderRow(row, base))
+              ) : (
+                <small>
+                  当前主币暂无历史快照，今日记录生成后将按 {base} 展示。
+                </small>
               )}
             </div>
-          ));
+            {otherGroups.map(({ currency: unit, rows }) => (
+              <div className="assetDetailGroup" key={unit}>
+                <div className="between assetDetailHead">
+                  <b>保留原币 · {unit}</b>
+                  <small>{rows.length} 天</small>
+                </div>
+                <small>
+                  保持 {unit} 原值不换算，切回主币种 {unit} 可查看该币种走势。
+                </small>
+                {rows
+                  .slice()
+                  .reverse()
+                  .map((row) => renderRow(row, unit))}
+              </div>
+            ))}
+          </>
+        );
+      }
       case "持仓详情":
         return (
           <>
@@ -468,7 +524,7 @@ export function Assets({
         )}
         {slots.length === 1 && <small>添加另一个口袋或币种后即可互转</small>}
       </section>
-      {history?.length ? (
+      {history.length ? (
         <section className="paper worthChart">
           {noValues && (
             <small>
@@ -477,10 +533,27 @@ export function Assets({
             </small>
           )}
           <WorthTrend
+            base={base}
+            other={otherSummary}
             wallet={wallet}
             rows={history}
             details={() => open("每日明细")}
           />
+        </section>
+      ) : otherSummary.length ? (
+        <section className="paper worthChart">
+          <div className="between">
+            <b>每日走势</b>
+            <small>{base} · 已记录 0 天</small>
+          </div>
+          <small className="assetOtherScope">
+            当前主币 {base} 暂无走势，另有 {formatCurrencyCounts(otherSummary)}
+            保留原币 · 每日明细可查，切回原主币看走势
+          </small>
+          <button onClick={() => open("每日明细")}>
+            查看每日明细
+            <ChevronRight size={16} />
+          </button>
         </section>
       ) : (
         <small>有每日记录后显示走势</small>
