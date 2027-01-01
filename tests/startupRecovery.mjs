@@ -37,11 +37,31 @@ export async function checkStartupRecovery(browser, url) {
       }
       return tx;
     };
+    // Once opening succeeds, abort two initial snapshots after a real
+    // request is issued. Dexie normally suppresses AbortError in liveQuery.
+    let snapshotAborts = 0;
+    const getAll = IDBObjectStore.prototype.getAll;
+    IDBObjectStore.prototype.getAll = function (...args) {
+      const request = getAll.apply(this, args);
+      const tx = this.transaction;
+      if (
+        this.name === "cashFlows" &&
+        tx.mode === "readonly" &&
+        tx.objectStoreNames.contains("categories")
+      ) {
+        request.addEventListener("error", () => {
+          if (request.error.name === "AbortError") window.interruptions++;
+        });
+        tx.abort();
+        if (++snapshotAborts === 2) IDBObjectStore.prototype.getAll = getAll;
+      }
+      return request;
+    };
   });
   await page.reload();
   let navigations = 0;
   page.on("framenavigated", () => navigations++);
-  for (const count of [1, 2]) {
+  for (const count of [1, 2, 3, 4]) {
     await page.waitForFunction((n) => window.interruptions === n, count);
     await page.getByText("读取失败", { exact: true }).waitFor();
     assert.equal(await page.locator(".goods").count(), 0);
@@ -50,7 +70,7 @@ export async function checkStartupRecovery(browser, url) {
   await button("账本").tap();
   assert.match(await lunch.innerText(), /¥18\.00/);
   assert.equal(await page.locator(".journal .entry").count(), 1);
-  assert.equal(await page.evaluate(() => window.interruptions), 2);
+  assert.equal(await page.evaluate(() => window.interruptions), 4);
   assert.equal(navigations, 0);
   await page.close();
 }

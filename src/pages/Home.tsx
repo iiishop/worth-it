@@ -105,7 +105,8 @@ function useLibrary(posted: (keys: string[]) => void) {
     [attempt, retry] = useState(0);
   useEffect(() => {
     let alive = true;
-    const query = liveQuery(() =>
+    let awaitingSnapshot = true;
+    const readSnapshot = () =>
       library.transaction("r", library.tables, async () => {
         const accounts = await library.accounts.toArray();
         return {
@@ -133,6 +134,14 @@ function useLibrary(posted: (keys: string[]) => void) {
           categories: await library.categories.orderBy("order").toArray(),
           settings: await library.preferences(),
         };
+      });
+    const query = liveQuery(() =>
+      readSnapshot().catch((cause: unknown) => {
+        // liveQuery suppresses AbortError and DatabaseClosedError. Until
+        // first paint, surface a failed read through its error observer.
+        // Dexie still discards results from superseded or closed queries.
+        if (awaitingSnapshot) throw new Error("首次读取失败", { cause });
+        throw cause;
       }),
     );
     const error = () => {
@@ -154,6 +163,7 @@ function useLibrary(posted: (keys: string[]) => void) {
             next: ({ readRevision, ...value }) => {
               if (!alive || readRevision !== revision.current) return;
 
+              awaitingSnapshot = false;
               set(value);
               fail(false);
             },
