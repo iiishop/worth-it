@@ -126,7 +126,10 @@ async function roundTrip(quick, target) {
     }
     if (quick)
       assert.equal(
-        await page.locator(".quickReview .wheelGroup").first().textContent(),
+        await page
+          .locator(".quick button.primary .wheelGroup")
+          .first()
+          .textContent(),
         (target === 1 ? "+" : "−") + "USD 12.50",
       );
     if (process.env.SCREENSHOTS) {
@@ -229,6 +232,9 @@ async function staleFlow() {
     await settings.getByRole("button", { name: "主币种 USD" }).waitFor();
     await click(draft, "记入账");
     await draft.getByText(/记录已改变/).waitFor();
+    await click(settings, "返回财务");
+    await click(settings, "设置");
+    await click(settings, "本地备份");
     const data = await exportJson(settings);
     assert.equal(data.settings.baseCurrency, "USD");
     assert.equal(data.items.length + data.cashFlows.length, 0);
