@@ -356,3 +356,21 @@ it("upgrades legacy preferences and all three backup formats without losing upda
     expect(await db.preferences()).toEqual(updated);
   }
 });
+
+it("retries a denied open on first use but respects explicit close", async () => {
+  const open = vi.spyOn(indexedDB, "open").mockImplementationOnce(() => {
+    throw new DOMException("storage unavailable", "SecurityError");
+  });
+  try {
+    await expect(db.initialize()).rejects.toThrow();
+    expect(open).toHaveBeenCalledTimes(1);
+  } finally {
+    open.mockRestore();
+  }
+  await db.initialize();
+  expect(await db.categories.count()).toBe(7);
+  expect(await db.items.count()).toBe(0);
+  db.close();
+  await expect(db.initialize()).rejects.toThrow();
+  expect(db.isOpen()).toBe(false);
+});
