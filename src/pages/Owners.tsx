@@ -7,15 +7,38 @@ import { library } from "../data/library";
 import { pulse } from "../services/haptics";
 import type { OwnerRecord } from "../domain/model";
 import type { Snapshot } from "./Home";
+
+function removalPreview(data: Snapshot, owner: OwnerRecord) {
+  const ids = (rows: { id: string; ownerId: string }[]) =>
+    rows
+      .filter((r) => r.ownerId === owner.id)
+      .map((r) => r.id)
+      .sort();
+  const items = ids(data.items),
+    charges = ids(data.charges),
+    flows = ids(data.flows),
+    pools = ids(data.pools ?? []);
+  const summary = [
+    items.length && items.length + " 件物品",
+    charges.length && charges.length + " 项周期计划",
+    flows.length && flows.length + " 笔流水",
+    pools.length && pools.length + " 个储值池",
+  ]
+    .filter(Boolean)
+    .join("、");
+  return { name: owner.name, summary, keys: [items, charges, flows, pools] };
+}
+
 export function Owners({
-  data: { owners, items },
+  data,
   removed,
 }: {
   data: Snapshot;
   removed: (id: string) => void;
 }) {
+  const { owners } = data;
   const [row, set] = useState<OwnerRecord>(),
-    [deleting, confirm] = useState(false),
+    [deleting, confirm] = useState<ReturnType<typeof removalPreview>>(),
     [message, tell] = useState(""),
     [busy, lock] = useState(false);
   const baseline = useRef<OwnerRecord | undefined>(undefined);
@@ -23,7 +46,7 @@ export function Owners({
   function edit(o?: OwnerRecord) {
     baseline.current = owners.find((v) => v.id === o?.id);
     set(o);
-    confirm(false);
+    confirm(undefined);
     tell("");
     pulse();
   }
@@ -36,7 +59,11 @@ export function Owners({
       edit();
       tell("归属已更新");
     } catch {
-      tell("未保存，请核对名称或重新打开");
+      tell(
+        deleting
+          ? "未删除，请重新打开核对关联记录"
+          : "未保存，请核对名称或重新打开",
+      );
     } finally {
       guard.current = false;
       lock(false);
@@ -55,15 +82,18 @@ export function Owners({
         if (JSON.stringify(persisted) !== JSON.stringify(baseline.current))
           throw Error("归属已变化");
         if (!remove) return library.upsertOwner(row);
-        const expected = items
-          .filter((i) => i.ownerId === row.id)
-          .map((i) => i.id)
-          .sort();
-        const actual = (
-          await library.items.where("ownerId").equals(row.id).primaryKeys()
-        ).sort();
-        if (JSON.stringify(expected) !== JSON.stringify(actual))
-          throw Error("物品已变化");
+        const actual = await Promise.all(
+          [
+            library.items,
+            library.charges,
+            library.cashFlows,
+            library.pools,
+          ].map(async (table) =>
+            (await table.where("ownerId").equals(row.id).primaryKeys()).sort(),
+          ),
+        );
+        if (JSON.stringify(deleting?.keys) !== JSON.stringify(actual))
+          throw Error("关联记录已变化");
         await library.moveToSelfAndRemoveOwner(row.id);
       },
     );
@@ -127,11 +157,19 @@ export function Owners({
             {deleting ? (
               <>
                 <p>
-                  删除「{row.name}」？
-                  {items.filter((i) => i.ownerId === row.id).length}{" "}
-                  件物品将移到「我的」，照片和金额保留。
+                  删除「{deleting.name}」？
+                  {deleting.summary
+                    ? deleting.summary + "将移到「我的」，照片和金额保留。"
+                    : "没有关联记录，仅删除此归属。"}
                 </p>
-                <button onClick={() => confirm(false)}>取消</button>
+                <button
+                  onClick={() => {
+                    confirm(undefined);
+                    tell("");
+                  }}
+                >
+                  取消
+                </button>
                 <button
                   className="danger"
                   onClick={() =>
@@ -141,7 +179,7 @@ export function Owners({
                     })
                   }
                 >
-                  移入我的并删除
+                  {deleting.summary ? "移入我的并删除" : "确认删除"}
                 </button>
               </>
             ) : (
@@ -178,7 +216,14 @@ export function Owners({
                 <div className="row wrap">
                   <button onClick={() => edit()}>取消</button>
                   {owners.some((o) => o.id === row.id && !o.isPreset) && (
-                    <button className="danger" onClick={() => confirm(true)}>
+                    <button
+                      className="danger"
+                      onClick={() => {
+                        tell("");
+                        if (baseline.current)
+                          confirm(removalPreview(data, baseline.current));
+                      }}
+                    >
                       删除归属
                     </button>
                   )}
