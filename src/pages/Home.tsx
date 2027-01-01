@@ -563,10 +563,12 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       old.filter((r) =>
         r.charge
           ? r.charge.skip
-            ? stored.charges.some((c) =>
-                c.skip.some(
-                  (date) => periodKey("charge", c.id, date) === r.charge?.key,
-                ),
+            ? stored.charges.some(
+                (c) =>
+                  !c.deletedAt &&
+                  c.skip.some(
+                    (date) => periodKey("charge", c.id, date) === r.charge?.key,
+                  ),
               )
             : stored.postings.some(
                 (p) =>

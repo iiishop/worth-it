@@ -45,6 +45,7 @@ export function PlanForm({
   seed,
   managed = false,
   save,
+  onDelete,
   close,
   busy,
   error,
@@ -56,6 +57,7 @@ export function PlanForm({
   seed: string;
   managed?: boolean;
   save: (r: Rule, from?: string) => Promise<void>;
+  onDelete?: () => void;
   close: () => void;
   busy: boolean;
   error: string;
@@ -524,6 +526,16 @@ export function PlanForm({
         {!managed && finance && (
           <button type="submit" className="soft" value="view" disabled={busy}>
             保存并查看计划
+          </button>
+        )}
+        {initial && onDelete && (
+          <button
+            type="button"
+            className="danger planFormDelete"
+            disabled={busy}
+            onClick={onDelete}
+          >
+            删除此计划
           </button>
         )}
       </form>

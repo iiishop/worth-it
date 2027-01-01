@@ -19,7 +19,7 @@ import { walletValue } from "../domain/accounts";
 import { share } from "../domain/recurring";
 import { pulse } from "../services/haptics";
 import { Finance, currentPay, salaryEstimate } from "./pay/Today";
-import { plans } from "./pay/tickets";
+import { archivedPlans, plans } from "./pay/tickets";
 import { usePayroll } from "./pay/Privacy";
 import { ExchangeSettings } from "./ExchangeSettings";
 import { Assets, type AssetProps } from "./Assets";
@@ -212,6 +212,10 @@ export function FinancePanel({
 }) {
   const { data, today, open } = useContext(Finance)!;
   const bill = useMemo(() => plans(data, today)[0], [data, today]);
+  const archivedCount = useMemo(
+    () => archivedPlans(data, today).length,
+    [data, today],
+  );
   const next = bill?.next;
   const { baseCurrency, investmentsEnabled } = data.settings;
   const latest = data.cache
@@ -247,7 +251,9 @@ export function FinancePanel({
                   : bill.rule.active
                     ? " · 暂无下期"
                     : " · 已暂停")
-              : "添加房租、会员或其他账单"}
+              : archivedCount > 0
+                ? `暂无在用计划 · ${archivedCount} 份已删历史`
+                : "添加房租、会员或其他账单"}
           </small>
         </span>
         {next && (

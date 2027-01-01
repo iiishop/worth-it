@@ -35,6 +35,7 @@ const chargeFields = z
     prices: z
       .array(z.strictObject({ from: day, amountMinor: money.positive() }))
       .optional(),
+    deletedAt: day.optional(),
   })
   .refine(
     (r) =>
@@ -44,6 +45,11 @@ const chargeFields = z
         r.prices.every((p, i, a) => p.from > (i ? a[i - 1].from : r.firstDue))),
   );
 function validPauses(rule: z.infer<typeof chargeFields>) {
+  if (
+    rule.deletedAt &&
+    (rule.active || rule.autoPost || rule.remindDays !== undefined)
+  )
+    return false;
   const history = rule.pauses;
   if (!history?.length) return true;
   let last: string | undefined = "";
@@ -56,7 +62,7 @@ function validPauses(rule: z.infer<typeof chargeFields>) {
       return false;
     last = pause.until;
   }
-  return (last !== undefined) === rule.active;
+  return rule.deletedAt ? true : (last !== undefined) === rule.active;
 }
 export type RecurringChargeRecord = z.infer<typeof chargeFields>;
 export const chargeSchema = chargeFields
@@ -69,12 +75,36 @@ export const chargeSchema = chargeFields
       return false;
     }
   }, "下一期日期超出可记录范围");
+export function isChargeDeleted(
+  rule: Pick<RecurringChargeRecord, "deletedAt">,
+) {
+  return Boolean(rule.deletedAt);
+}
+export function isPlanLinkable(
+  rule: Pick<RecurringChargeRecord, "active" | "deletedAt">,
+) {
+  return rule.active && !rule.deletedAt;
+}
+export function retireCharge(rule: RecurringChargeRecord, deletedAt: string) {
+  day.parse(deletedAt);
+  if (rule.deletedAt) return rule;
+  const next = { ...rule };
+  delete next.remindDays;
+  delete next.potBalanceId;
+  return chargeSchema.parse({
+    ...next,
+    active: false,
+    autoPost: false,
+    deletedAt,
+  });
+}
 export function changeRenewal(
   rule: RecurringChargeRecord,
   active: boolean,
   effective: string,
 ) {
   day.parse(effective);
+  if (rule.deletedAt) throw Error("计划已移出，不能更改启停状态");
   const pauses = [...(rule.pauses ?? [])];
   const last = pauses.at(-1);
   if (last && effective < (last.until ?? last.from))
@@ -119,6 +149,7 @@ const quote = z.strictObject({
 });
 export type Quote = z.infer<typeof quote>;
 export function currentDue(rule: RecurringChargeRecord, today: string) {
+  if (rule.deletedAt) return;
   const index = nominalIndex(rule, today);
   if (index === undefined) return;
   const date = dueDate(rule, index);
@@ -135,6 +166,7 @@ export function* periods(
   asOf = through,
 ) {
   const rule = chargeSchema.parse(input);
+  if (rule.deletedAt) return;
 
   let date = rule.firstDue;
   for (
@@ -152,11 +184,21 @@ export function* periods(
     date = end;
   }
 }
-export function reminders(rules: RecurringChargeRecord[], today: string) {
+export function reminders(
+  rules: RecurringChargeRecord[],
+  today: string,
+  postings?: readonly Posting[],
+) {
   return rules
+    .filter((r) => !r.deletedAt)
     .flatMap((r) =>
       Array.from(periods(r, plusDays(today, r.remindDays ?? 3), today))
-        .filter((p) => p.date > today && !p.skipped)
+        .filter(
+          (p) =>
+            p.date > today &&
+            !p.skipped &&
+            (!postings || !isPeriodPaid(postings, r.id, p.date)),
+        )
         .map((p) => ({ ...p, id: r.id, name: r.name })),
     )
     .sort((a, b) => a.date.localeCompare(b.date));
@@ -237,4 +279,72 @@ export function dailyLivingCost(items: number, rows: Posting[], today: string) {
       Number(daysBetween(p.date, today) < amount % days);
   }
   return money.parse(total);
+}
+
+export function chargePaidDate(
+  p: Pick<Extract<Posting, { kind: "charge" }>, "date"> & {
+    paidDate?: string;
+  },
+) {
+  return p.paidDate ?? p.date;
+}
+
+export function isPaidChargePosting(
+  p: Posting,
+  ruleId?: string,
+): p is Extract<Posting, { kind: "charge" }> {
+  return (
+    p.kind === "charge" &&
+    !p.skipped &&
+    (ruleId === undefined || p.sourceId === ruleId)
+  );
+}
+
+export function chargeRuleIdFromPeriodKey(key?: string): string | undefined {
+  if (!key) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(key);
+    if (!Array.isArray(parsed)) return undefined;
+    if (parsed[0] === "charge" && typeof parsed[1] === "string")
+      return parsed[1];
+    if (parsed[0] === "reversal" && typeof parsed[1] === "string")
+      return chargeRuleIdFromPeriodKey(parsed[1]);
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+export function hasPaidChargeHistory(
+  ruleId: string,
+  postings: readonly Posting[],
+  cashFlows?: readonly {
+    id?: string;
+    direction: string;
+    periodKey?: string;
+  }[],
+) {
+  if (postings.some((p) => isPaidChargePosting(p, ruleId))) return true;
+  if (
+    cashFlows?.some((f) => {
+      if (f.direction !== "living") return false;
+      if (chargeRuleIdFromPeriodKey(f.periodKey) === ruleId) return true;
+      if (f.id?.startsWith("auto:"))
+        return chargeRuleIdFromPeriodKey(f.id.slice(5)) === ruleId;
+      return false;
+    })
+  )
+    return true;
+  return false;
+}
+
+export function isPeriodPaid(
+  postings: readonly Posting[],
+  ruleId: string,
+  nominalDate: string,
+) {
+  const key = periodKey("charge", ruleId, nominalDate);
+  return postings.some(
+    (p) => p.kind === "charge" && !p.skipped && p.periodKey === key,
+  );
 }

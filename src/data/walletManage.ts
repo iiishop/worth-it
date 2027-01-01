@@ -42,7 +42,7 @@ async function planned(db: Library, ids: Set<string>) {
   const linked = (r: { potBalanceId?: string }) =>
     !!r.potBalanceId && ids.has(r.potBalanceId);
   return (
-    (await db.charges.filter(linked).first()) ||
+    (await db.charges.filter((r) => !r.deletedAt && linked(r)).first()) ||
     (await db.profiles.filter(linked).first()) ||
     (await db.payRuns.filter((r) => !r.confirmed && linked(r)).first())
   );
