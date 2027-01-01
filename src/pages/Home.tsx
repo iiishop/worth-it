@@ -43,8 +43,19 @@ import { WalletCards, ChartPie, LayoutGrid, Settings } from "lucide-react";
 import { Finance, Today } from "./pay/Today";
 import { Tickets } from "./pay/Tickets";
 import { writePlan } from "./pay/tickets";
-import { periodKey } from "../domain/recurring";
-import { scanDue, reverseCharge } from "../data/posting";
+import {
+  periodKey,
+  type RecurringChargeRecord,
+} from "../domain/recurring";
+import {
+  AlreadySettledError,
+  linkItemToChargePeriod,
+  reverseCharge,
+  scanDue,
+  settleChargePeriod,
+  unlinkItemFromChargePeriod,
+  type SettleChargeInput,
+} from "../data/posting";
 import { shanghaiDate } from "../domain/civil";
 import { library } from "../data/library";
 import { localDay } from "../domain/cost";
@@ -543,7 +554,14 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       const name =
         stored.charges.find((c) => c.id === p.sourceId)?.name ?? "周期扣费";
       notify({
-        message: "已记" + name + " · " + p.date,
+        message:
+          "已记" +
+          name +
+          " · " +
+          p.date +
+          (p.paidDate && p.paidDate !== p.date
+            ? "（实付 " + p.paidDate + "）"
+            : ""),
         charge: {
           key: p.periodKey,
           restore: async () => {
@@ -609,9 +627,11 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
           ? undoing
             ? "记录已更新，无法撤销，请查看"
             : "记录已改变，请放弃旧草稿并重新打开"
-          : e instanceof UnavailableBalance
-            ? e.message + "，请重新选择账户"
-            : "未保存，内容已保留，请重试",
+          : e instanceof AlreadySettledError
+            ? e.message
+            : e instanceof UnavailableBalance
+              ? e.message + "，请重新选择账户"
+              : "未保存，内容已保留，请重试",
       );
       pulse("Warning");
       return false;
@@ -744,6 +764,80 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
       () => notify({ message: "已撤销" }),
       false,
       true,
+    );
+  }
+  function saveLinkedCharge(
+    input: Omit<SettleChargeInput, "today" | "baseCurrency">,
+    rect: DOMRect,
+  ) {
+    return transact(
+      () =>
+        settleChargePeriod(library, {
+          ...input,
+          today: dayShanghai,
+          baseCurrency: data!.settings.baseCurrency,
+        }),
+      (result) => {
+        protect(rect);
+        if (quick) {
+          showQuick(false);
+          remember(undefined);
+        } else dismiss();
+        notify({
+          message:
+            "已记" +
+            input.rule.name +
+            " · " +
+            input.periodDate +
+            " 期" +
+            (input.paidDate !== input.periodDate
+              ? "（实付 " + input.paidDate + "）"
+              : ""),
+          view: result.flow.id,
+          charge: {
+            key: result.periodKey,
+            restore: async () => {
+              await reverseCharge(library, result.periodKey);
+            },
+          },
+        });
+      },
+    );
+  }
+  function linkExistingItem(
+    targetItem: ItemRecord,
+    rule: RecurringChargeRecord,
+    periodDate: string,
+    shareMode: "mine" | "bill",
+  ) {
+    return transact(
+      () =>
+        linkItemToChargePeriod(library, {
+          item: targetItem,
+          rule,
+          periodDate,
+          today: dayShanghai,
+          shareMode,
+        }),
+      (result) => {
+        select(undefined);
+        drafts.current.delete(editDraftKey(targetItem.id));
+        notify({
+          message: `已关联至 ${rule.name} · ${periodDate} 期（未重复扣款）`,
+          view: result.flow.id,
+          charge: {
+            key: result.periodKey,
+            restore: async () => {
+              await unlinkItemFromChargePeriod(
+                library,
+                result.replacedItem,
+                result.posting,
+                result.flow,
+              );
+            },
+          },
+        });
+      },
     );
   }
   function saveQuick(row: ItemRecord, rect: DOMRect) {
@@ -1097,7 +1191,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                         busy ||
                         tab === "设置"
                     }
-                    view={receipts[0].flow ? openFlow : open}
+                    view={receipts[0].flow || receipts[0].charge ? openFlow : open}
                     undoFlow={undoFlow}
                     undo={(row, change) => {
                       if (change?.usage)
@@ -1579,6 +1673,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                       }}
                       open={open}
                       openEditor={() => editor(item)}
+                      linkCharge={linkExistingItem}
                       write={write}
                       updateUsage={updateUsage}
                       usageUndo={
@@ -1613,6 +1708,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                     today={today}
                     close={dismiss}
                     saveFlow={saveFlow}
+                    saveLinkedCharge={saveLinkedCharge}
                     save={save}
                     busy={busy}
                     error={error}
@@ -1636,6 +1732,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                       if (images.length) defer(true);
                     }}
                     saveFlow={saveFlow}
+                    saveLinkedCharge={saveLinkedCharge}
                     save={saveQuick}
                   />
                 )}

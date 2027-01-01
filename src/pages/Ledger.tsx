@@ -24,6 +24,7 @@ import type { ItemRecord } from "../domain/model";
 import { Actions } from "../components/Actions";
 import { Layer } from "../components/Layer";
 import { Money, groupedAmount, Choice, Display } from "../components/Parts";
+import { daysBetween, plusDays } from "../domain/civil";
 import { flowNames, incomeTypes, expenses } from "./flowDraft";
 import {
   accountLabel,
@@ -81,20 +82,40 @@ export function FlowDetail({
   open: (id: string) => void;
 }) {
   const { owners } = useContext(Display);
+  const finance = useContext(Finance);
   const account = accountLabel(row, useLedgerAccounts());
   const incoming =
     row.direction === "income" ||
     (row.direction === "living" && !!row.reversalOf);
+  const postingKey = row.direction === "living" ? (row.reversalOf ?? row.periodKey) : undefined;
+  const posting =
+    postingKey && finance
+      ? finance.data.postings.find(
+          (p) => p.kind === "charge" && p.periodKey === postingKey,
+        )
+      : undefined;
+  const plan =
+    posting && finance
+      ? finance.data.charges.find((c) => c.id === posting.sourceId)
+      : undefined;
+  const timing =
+    posting && posting.kind === "charge"
+      ? row.date < posting.date
+        ? "提前付款"
+        : row.date > posting.date
+          ? "逾期补记"
+          : "当期付款"
+      : undefined;
   return (
     <Layer label="流水详情" close={close}>
       <div className="handle" />
       <div className="actions stack">
         <header>
-          <h2>{flowNames[row.category]}</h2>
+          <h2>{plan ? plan.name : flowNames[row.category]}</h2>
           <button onClick={close}>完成</button>
         </header>
         <small>
-          {row.date} · 归属 {owners.find((o) => o.id === row.ownerId)?.name} ·{" "}
+          实付日 {row.date} · 归属 {owners.find((o) => o.id === row.ownerId)?.name} ·{" "}
           {labels[row.direction]}
         </small>
         <div className="display flowDetailAmount">
@@ -106,6 +127,41 @@ export function FlowDetail({
           <small>{incoming ? "收款账户" : "付款账户"}</small>
           <strong>{account}</strong>
         </div>
+        {posting && posting.kind === "charge" && (
+          <div className="flowRecurringMeta">
+            <dl>
+              {plan && (
+                <>
+                  <dt>所属计划</dt>
+                  <dd>{plan.name}</dd>
+                </>
+              )}
+              <dt>实付日期</dt>
+              <dd>{row.date}</dd>
+              <dt>计划到期日</dt>
+              <dd>
+                {posting.date}
+                {timing ? ` · ${timing}` : ""}
+              </dd>
+              <dt>服务区间</dt>
+              <dd>
+                {posting.date} 至 {plusDays(posting.end, -1)}（
+                {daysBetween(posting.date, posting.end)} 天）
+              </dd>
+            </dl>
+            {plan && finance && (
+              <button
+                className="soft"
+                onClick={() => {
+                  close();
+                  finance.open(plan.id);
+                }}
+              >
+                查看周期计划
+              </button>
+            )}
+          </div>
+        )}
         <p>
           原币 <Money value={row.amountCents} currency={row.currency} />
           {row.direction === "living" && (

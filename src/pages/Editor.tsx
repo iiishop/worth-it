@@ -15,7 +15,15 @@ import { Scenes, presets } from "./Quick";
 import { Actions } from "../components/Actions";
 import { OwnerChoice, Tags, useRecommendations } from "./Labels";
 import { Scanner, type Inbox } from "./Scanner";
-import { useContext, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Finance } from "./pay/Today";
+import { matchRecurringCandidates } from "../domain/recurringMatch";
+import {
+  RecurringLinkBar,
+  resolveChargeAmounts,
+  useRecurringSelection,
+} from "../components/RecurringLinkBar";
+import type { SettleChargeInput } from "../data/posting";
 import { Clipboard } from "@capacitor/clipboard";
 import { Capacitor } from "@capacitor/core";
 import {
@@ -202,6 +210,10 @@ type Props = {
   today: string;
   close: (draft?: Draft) => void;
   saveFlow: (row: CashFlowRecord, rect: DOMRect) => void;
+  saveLinkedCharge?: (
+    input: Omit<SettleChargeInput, "today" | "baseCurrency">,
+    rect: DOMRect,
+  ) => Promise<boolean>;
   save: (item: ItemRecord, rect: DOMRect) => Promise<boolean>;
   busy: boolean;
   error: string;
@@ -214,6 +226,7 @@ export function Editor({
   today,
   close,
   saveFlow,
+  saveLinkedCharge,
   save,
   busy,
   error,
@@ -331,6 +344,64 @@ export function Editor({
   );
   const pendingRate =
     foreign && !locks(d).purchase && !d.manualRate && !purchase;
+  const finance = useContext(Finance);
+  const enteredAmount = parseAmount(d.paid, currency);
+  const recurringMatch = useMemo(() => {
+    if (!daily || !!d.base || !finance) {
+      return {
+        mode: "none" as const,
+        candidates: [],
+        allLinkable: [],
+        alreadySettled: [],
+      };
+    }
+    return matchRecurringCandidates(
+      finance.data.charges,
+      finance.data.postings,
+      finance.data.flows,
+      finance.today,
+      {
+        name: d.name,
+        note: d.note,
+        categoryId: category,
+        categoryName: categories.find((c) => c.id === category)?.name,
+        tags: recommendations.tags,
+        ownerId: d.ownerId,
+        currency,
+        amountMinor: enteredAmount,
+        paidDate: d.date,
+        ignoreGenericSceneName: true,
+      },
+    );
+  }, [
+    daily,
+    d.base,
+    finance,
+    d.name,
+    d.note,
+    category,
+    categories,
+    recommendations.tags,
+    d.ownerId,
+    currency,
+    enteredAmount,
+    d.date,
+  ]);
+  const {
+    selected: recurringLink,
+    dismissed: recurringDismissed,
+    select: selectRecurringLink,
+    clear: clearRecurringLink,
+  } = useRecurringSelection(recurringMatch);
+  const linkedSummary =
+    recurringLink && enteredAmount !== undefined && enteredAmount > 0
+      ? resolveChargeAmounts(
+          recurringLink.rule,
+          recurringLink.period,
+          enteredAmount,
+          recurringLink.shareMode,
+        )
+      : undefined;
 
   const problems: Record<string, string> = living ? all : {};
   if (!living) {
@@ -338,6 +409,11 @@ export function Editor({
     if (all.paid || !item.purchasePrice)
       problems.paid = all.paid || "金额必须大于零";
     if (all.date || d.date > today) problems.date = "请选择不晚于今天的日期";
+  }
+  if (daily && recurringLink) {
+    delete problems.name;
+    if (!problems.paid && item.purchasePrice <= 0)
+      problems.paid = "关联周期账单时实付金额必须大于零";
   }
   if (daily && problems.name) problems.name = "请选择场景或填写支出名称";
   const errors = submitted ? problems : {};
@@ -464,6 +540,38 @@ export function Editor({
         makeFlow({ ...d, potBalanceId }, item.purchasePrice, item),
         event.currentTarget.getBoundingClientRect(),
       );
+    if (daily && !d.base && recurringLink && saveLinkedCharge) {
+      const resolved = resolveChargeAmounts(
+        recurringLink.rule,
+        recurringLink.period,
+        item.purchasePrice,
+        recurringLink.shareMode,
+      );
+      const trimmedName = d.name.trim();
+      const extraNote = [
+        trimmedName && trimmedName !== recurringLink.rule.name
+          ? trimmedName
+          : "",
+        d.note.trim(),
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      void saveLinkedCharge(
+        {
+          rule: recurringLink.rule,
+          periodDate: recurringLink.period.date,
+          paidDate: d.date,
+          amountMinor: resolved.amountMinor,
+          shareBps: resolved.shareBps,
+          potBalanceId,
+          rate: foreign ? item.fxRateToBase : undefined,
+          note: extraNote || undefined,
+          tags: recommendations.tags,
+        },
+        event.currentTarget.getBoundingClientRect(),
+      );
+      return;
+    }
     void save(item, event.currentTarget.getBoundingClientRect());
   }
   const result = d.hints && "status" in d.hints ? d.hints : undefined;
@@ -1482,7 +1590,9 @@ export function Editor({
                 {!living
                   ? flowNames[d.selection[direction]]
                   : daily
-                    ? "记入账本"
+                    ? recurringLink
+                      ? `关联 ${recurringLink.rule.name} · ${recurringLink.period.date} 期`
+                      : "记入账本"
                     : computed?.days === 0
                       ? "待生效 · 0 天"
                       : computed && (
@@ -1491,6 +1601,18 @@ export function Editor({
                           </>
                         )}
               </div>
+            )}
+            {daily && !d.base && (
+              <RecurringLinkBar
+                match={recurringMatch}
+                selected={recurringLink}
+                dismissed={recurringDismissed}
+                paidDate={d.date}
+                enteredMinor={enteredAmount}
+                disabled={busy}
+                onSelect={selectRecurringLink}
+                onClear={clearRecurringLink}
+              />
             )}
             <div className="quickCommit">
               <div className="quickPayment">
@@ -1567,9 +1689,9 @@ export function Editor({
                   <small>
                     <Money
                       currency={currency}
-                      value={item.purchasePrice}
+                      value={linkedSummary ? linkedSummary.myOutlay : item.purchasePrice}
                       sign={
-                        item.purchasePrice
+                        (linkedSummary ? linkedSummary.myOutlay : item.purchasePrice)
                           ? direction === "income"
                             ? "+"
                             : "−"

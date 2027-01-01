@@ -325,7 +325,8 @@ function Notice({
   running,
 }: Props & { r: Receipt; expanded: boolean; index: number; running: boolean }) {
   const reversible = r.removed ?? r.change?.after ?? r.flow ?? r.charge;
-  const canView = r.view && !!queue[0].flow === !!r.flow;
+  const isFlow = (t: Receipt) => !!t.flow || !!t.charge;
+  const canView = r.view && isFlow(queue[0]) === isFlow(r);
   const clock = clockFor(r);
   const quiet = useQuiet();
   const [compact, collapse] = useState(clock.compact && !expanded);

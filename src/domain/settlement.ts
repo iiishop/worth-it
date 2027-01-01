@@ -1,7 +1,12 @@
 import { currencies } from "./currency";
 import { dueDate, nominalIndex } from "./chargeDates";
 import type { CashFlowRecord } from "./cashflow";
-import type { PayRun, Posting, RecurringChargeRecord } from "./recurring";
+import {
+  chargePaidDate,
+  type PayRun,
+  type Posting,
+  type RecurringChargeRecord,
+} from "./recurring";
 
 const prefix = "auto:";
 export function periodKey(kind: string, id: string, date?: string) {
@@ -16,7 +21,8 @@ export function isAutomatic(f: CashFlowRecord) {
 
 function matchesFlow(p: Posting, f: CashFlowRecord | undefined) {
   if (p.kind === "fund" || (p.kind === "charge" && p.skipped)) return !f;
-  if (!f || f.date !== p.date || f.linkedItemId) return false;
+  const expectedDate = p.kind === "charge" ? chargePaidDate(p) : p.date;
+  if (!f || f.date !== expectedDate || f.linkedItemId) return false;
   if (p.kind !== "charge")
     return (
       f.category === "salary" &&

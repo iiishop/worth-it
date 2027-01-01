@@ -1,7 +1,11 @@
 import { checkSlot } from "./plan";
 import { paymentSlots } from "../../components/AccountPicker";
 import { library } from "../../data/library";
-import { trialDue } from "../../data/posting";
+import {
+  AlreadySettledError,
+  settleChargePeriod,
+  trialDue,
+} from "../../data/posting";
 import {
   dueDate,
   currentDue,
@@ -22,9 +26,10 @@ export type Charge = Extract<Posting, { kind: "charge" }>;
 export function nextPeriod(rule: Rule, today: string, posted: Charge[]) {
   if (!rule.active || !chargeSchema.safeParse(rule).success) return;
   const seen = new Set(posted.map((p) => p.date));
+  const futurePaid = posted.filter((p) => p.date > today).length;
   try {
     const index = nominalIndex(rule, today) ?? 0;
-    const through = dueDate(rule, index + rule.skip.length + 1);
+    const through = dueDate(rule, index + rule.skip.length + futurePaid + 1);
     for (const p of periods(rule, through, today))
       if (!p.skipped && !seen.has(p.date)) return p;
   } catch {
@@ -32,19 +37,26 @@ export function nextPeriod(rule: Rule, today: string, posted: Charge[]) {
   }
 }
 export type Period = NonNullable<ReturnType<typeof nextPeriod>>;
-export function quote(data: Snapshot, rule: Rule, p: Period, rate?: string) {
+export function quote(
+  data: Snapshot,
+  rule: Rule,
+  p: Period,
+  rate?: string,
+  asOfDate = p.date,
+  amountMinor = p.amountMinor,
+) {
   const { currency, shareBps } = rule;
   const baseCurrency = data.settings.baseCurrency;
   const cache = data.cache.find(
     (r) =>
       r.currency === currency &&
       r.baseCurrency === baseCurrency &&
-      r.date <= p.date,
+      r.date <= asOfDate,
   );
   const fxRateToBase =
     currency === baseCurrency ? "1" : rate || cache?.rateToBase;
   if (!fxRateToBase) return;
-  const amount = tryConvert(p.amountMinor, {
+  const amount = tryConvert(amountMinor, {
     currency,
     baseCurrency,
     fxRateToBase,
@@ -136,61 +148,36 @@ export function writePlan(
 }
 // Ask the engine to price only the selected period. Never enable recurring
 // permission as a side effect of confirming one bill.
-export function recordOne(
+export async function recordOne(
   rule: Rule,
   p: Period,
   today: string,
   base: Rule["currency"],
   rate: string,
   payment: Pick<Rule, "potBalanceId"> = rule,
+  options?: { paidDate?: string; amountMinor?: number; note?: string },
 ) {
-  return library.transaction(
-    "rw",
-    [
-      library.charges,
-      library.cashFlows,
-      ...library.balanceTables,
-      library.postings,
-      library.fxCache,
-      library.settings,
-    ],
-    async () => {
-      await check(rule, rule.id, today);
-      if ((await library.preferences()).baseCurrency !== base)
-        throw new Changed();
-      const key = periodKey("charge", rule.id, p.date);
-      const ledger = pairLedger(
-        await library.postings.toArray(),
-        await library.cashFlows.toArray(),
-        await library.charges.toArray(),
-      );
-      const result = trialDue(
-        p.date,
-        base,
-        await library.fxCache.toArray(),
-        [{ ...rule, potBalanceId: payment.potBalanceId, autoPost: true }],
-        [],
-        ledger,
-        rate
-          ? () => ({
-              baseCurrency: base,
-              fxRateToBase: decimal.parse(rate),
-              source: "手动",
-              manual: true,
-              date: p.date,
-            })
-          : undefined,
-      );
-      const row = result.rows.find((r) => r.periodKey === key),
-        flow = result.flows.find((f) => f.periodKey === key);
-      if (!row || !flow) throw new Changed();
-      await library.postings.add(row);
-      await library.addPostedFlows([
-        { ...flow, note: rule.name + " · 本期确认" },
-      ]);
-      return key;
-    },
-  );
+  const paidDate = options?.paidDate ?? (p.date <= today ? p.date : today);
+  const amountMinor = options?.amountMinor ?? p.amountMinor;
+  if (shanghaiDate(Date.now()) !== today) throw new Changed();
+  try {
+    const result = await settleChargePeriod(library, {
+      rule,
+      periodDate: p.date,
+      paidDate,
+      today,
+      baseCurrency: base,
+      amountMinor,
+      potBalanceId: payment.potBalanceId,
+      rate: rate ? decimal.parse(rate) : undefined,
+      note: options?.note,
+      requireUnchangedRule: true,
+    });
+    return result.periodKey;
+  } catch (e) {
+    if (e instanceof AlreadySettledError) throw new Changed(e.message);
+    throw e;
+  }
 }
 
 // Historical dates are opt-in. Compact the unselected ranges into the
@@ -227,11 +214,12 @@ export function pricePeriod(
 
 export function priceDates(rule: Rule, history: Charge[], today: string) {
   const settled = new Set(history.map((h) => h.date));
+  const futurePaid = history.filter((h) => h.date > today).length;
   const dates: string[] = [];
   try {
     const last = dueDate(
       rule,
-      (nominalIndex(rule, today) ?? 0) + 12 + rule.skip.length,
+      (nominalIndex(rule, today) ?? 0) + 12 + rule.skip.length + futurePaid,
     );
     for (const p of periods(rule, last, today)) {
       if (!p.skipped && !settled.has(p.date)) dates.push(p.date);

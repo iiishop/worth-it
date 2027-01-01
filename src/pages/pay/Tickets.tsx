@@ -20,6 +20,8 @@ import { Money } from "../../components/Parts";
 import { pulse } from "../../services/haptics";
 
 import { changeRenewal } from "../../domain/recurring";
+import { formatCurrency } from "../../domain/currency";
+import { parseAmount } from "../../services/shareText";
 import { daysBetween, plusDays } from "../../domain/civil";
 import { library } from "../../data/library";
 import { cancelChargeShare, reverseCharge } from "../../data/posting";
@@ -35,6 +37,7 @@ import {
   saveWithHistory,
   recordOne,
   Changed,
+  type Period,
   type RestoreOutcome,
   type Rule,
 } from "./tickets";
@@ -57,6 +60,14 @@ export function Tickets({
   // The default ticket also needs an identity before a write reorders the list.
   const [id, pick] = useState(() => selected || rows[0]?.rule.id);
   const [editor, edit] = useState<{ seed: string; initial?: Rule }>();
+  const [paySheet, setPaySheet] = useState<{
+    rule: Rule;
+    period: Period;
+    paidDate: string;
+    amountText: string;
+    potBalanceId?: string;
+    rate: string;
+  }>();
   const [confirm, ask] = useState<{
     text: string;
     label: string;
@@ -322,13 +333,52 @@ export function Tickets({
   function back() {
     if (!lock.current) close();
   }
+  function openPaySheet(rule: Rule, period: Period) {
+    report("");
+    setPaySheet({
+      rule,
+      period,
+      paidDate: today,
+      amountText: formatCurrency(period.amountMinor, rule.currency),
+      potBalanceId,
+      rate,
+    });
+    pulse();
+  }
+  const sheetMinor = paySheet
+    ? parseAmount(paySheet.amountText, paySheet.rule.currency)
+    : undefined;
+  const sheetNeedRate =
+    !!paySheet && paySheet.rule.currency !== data.settings.baseCurrency;
+  const sheetValidDate =
+    !!paySheet &&
+    /^\d{4}-\d{2}-\d{2}$/.test(paySheet.paidDate) &&
+    paySheet.paidDate <= today;
+  const sheetConverted =
+    paySheet && sheetValidDate && sheetMinor && sheetMinor > 0
+      ? quote(
+          data,
+          paySheet.rule,
+          paySheet.period,
+          paySheet.rate,
+          paySheet.paidDate,
+          sheetMinor,
+        )
+      : undefined;
+  const sheetTiming = paySheet
+    ? paySheet.paidDate < paySheet.period.date
+      ? "提前付款"
+      : paySheet.paidDate > paySheet.period.date
+        ? "逾期补记"
+        : "当期付款"
+    : "";
   return (
     <>
       <Layer label="周期扣费" detail slide close={back} blocked={busy}>
         <div
           className="payPage chargeWall"
           ref={top}
-          inert={!!editor || !!confirm}
+          inert={!!editor || !!confirm || !!paySheet}
         >
           <header>
             <button aria-label="返回" onClick={back}>
@@ -412,7 +462,7 @@ export function Tickets({
                             </>
                           )}
                         </small>
-                        {p.date <= today && (
+                        {p.date <= today ? (
                           <>
                             <AccountPicker
                               label="本期付款账户"
@@ -453,7 +503,22 @@ export function Tickets({
                             >
                               记这一期
                             </button>
+                            <button
+                              className="soft"
+                              disabled={busy}
+                              onClick={() => openPaySheet(r, p)}
+                            >
+                              按实付日/金额记
+                            </button>
                           </>
+                        ) : (
+                          <button
+                            className="primary"
+                            disabled={busy}
+                            onClick={() => openPaySheet(r, p)}
+                          >
+                            提前记已付
+                          </button>
                         )}
                         <button
                           className="soft"
@@ -534,8 +599,12 @@ export function Tickets({
                             ? h.refund === h.amount
                               ? "已冲正 · 已取消分摊"
                               : "已冲正 · 保留分摊"
-                            : "已记 · 未核销"}{" "}
-                          ·{" "}
+                            : h.paidDate && h.paidDate < h.date
+                              ? `已付（提前 · 实付 ${h.paidDate}）`
+                              : h.paidDate && h.paidDate > h.date
+                                ? `已付（补记 · 实付 ${h.paidDate}）`
+                                : "已记 · 未核销"}{" "}
+                          · 服务至 {plusDays(h.end, -1)} ·{" "}
                           <Money
                             value={h.amount}
                             currency={h.fx?.baseCurrency}
@@ -611,10 +680,146 @@ export function Tickets({
             </>
           )}
         </div>
-        {!editor && !confirm && islands && (
+        {!editor && !confirm && !paySheet && islands && (
           <div className="chargeDock">{islands}</div>
         )}
       </Layer>
+      {paySheet && (
+        <Layer
+          label="记录本期已付"
+          blocked={busy}
+          close={() => {
+            if (!busy) {
+              setPaySheet(undefined);
+              report("");
+            }
+          }}
+        >
+          <div className="handle" />
+          <header>
+            <h2>
+              已有计划付款 · {paySheet.rule.name}
+            </h2>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setPaySheet(undefined);
+                report("");
+              }}
+            >
+              取消
+            </button>
+          </header>
+          <div className="payNowSheet">
+            <small>
+              所属期次：{paySheet.period.date} 期（{sheetTiming}）· 原服务区间{" "}
+              {paySheet.period.date} 至 {plusDays(paySheet.period.end, -1)}（
+              {daysBetween(paySheet.period.date, paySheet.period.end)} 天）
+            </small>
+            <label>
+              实付日期
+              <input
+                type="date"
+                max={today}
+                value={paySheet.paidDate}
+                onChange={(e) =>
+                  setPaySheet({ ...paySheet, paidDate: e.target.value })
+                }
+              />
+            </label>
+            <label>
+              本期账单金额（{paySheet.rule.currency}）
+              <input
+                inputMode="decimal"
+                value={paySheet.amountText}
+                onChange={(e) =>
+                  setPaySheet({ ...paySheet, amountText: e.target.value })
+                }
+              />
+            </label>
+            {sheetMinor !== undefined &&
+              sheetMinor > 0 &&
+              sheetMinor !== paySheet.period.amountMinor && (
+                <small>
+                  计划原价{" "}
+                  <Money
+                    value={paySheet.period.amountMinor}
+                    currency={paySheet.rule.currency}
+                  />
+                  ，仅核对本期实付，不改后续计划价格。
+                </small>
+              )}
+            <AccountPicker
+              label="本期付款账户"
+              currency={paySheet.rule.currency}
+              value={paySheet.potBalanceId}
+              select={(id) => setPaySheet({ ...paySheet, potBalanceId: id })}
+            />
+            {sheetNeedRate && (
+              <label>
+                手动汇率（1 {paySheet.rule.currency} 折{" "}
+                {data.settings.baseCurrency}）
+                <input
+                  inputMode="decimal"
+                  value={paySheet.rate}
+                  onChange={(e) =>
+                    setPaySheet({ ...paySheet, rate: e.target.value })
+                  }
+                />
+              </label>
+            )}
+            <div className="payNowSummary">
+              {sheetConverted ? (
+                <>
+                  <strong>
+                    实付日 {paySheet.paidDate} · 我付{" "}
+                    <Money value={sheetConverted.mine} />
+                  </strong>
+                  <small>
+                    按原服务区间分摊，约{" "}
+                    <Money value={sheetConverted.daily} daily /> · 确认后该期不再自动记账或提醒
+                  </small>
+                </>
+              ) : (
+                <small>
+                  {!sheetValidDate
+                    ? "实付日期不能晚于今天"
+                    : !sheetMinor || sheetMinor <= 0
+                      ? "请填写大于零的本期金额"
+                      : "缺少该日及之前汇率，请填写手动汇率"}
+                </small>
+              )}
+            </div>
+            {error && <em role="alert">{error}</em>}
+            <button
+              type="button"
+              className="primary"
+              disabled={busy || !sheetConverted || !sheetMinor || sheetMinor <= 0}
+              onClick={() =>
+                run(async () => {
+                  const key = await recordOne(
+                    paySheet.rule,
+                    paySheet.period,
+                    today,
+                    data.settings.baseCurrency,
+                    paySheet.rate,
+                    { potBalanceId: paySheet.potBalanceId },
+                    {
+                      paidDate: paySheet.paidDate,
+                      amountMinor: sheetMinor!,
+                    },
+                  );
+                  setPaySheet(undefined);
+                  posted([key]);
+                })
+              }
+            >
+              {busy ? "保存中…" : "确认记已付"}
+            </button>
+          </div>
+        </Layer>
+      )}
       {editor && (
         <PlanForm
           {...editor}

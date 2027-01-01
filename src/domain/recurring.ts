@@ -152,11 +152,23 @@ export function* periods(
     date = end;
   }
 }
-export function reminders(rules: RecurringChargeRecord[], today: string) {
+export function reminders(
+  rules: RecurringChargeRecord[],
+  today: string,
+  postings: readonly Posting[] = [],
+) {
+  const settled = new Set(
+    postings.filter((p) => p.kind === "charge").map((p) => p.periodKey),
+  );
   return rules
     .flatMap((r) =>
       Array.from(periods(r, plusDays(today, r.remindDays ?? 3), today))
-        .filter((p) => p.date > today && !p.skipped)
+        .filter(
+          (p) =>
+            p.date > today &&
+            !p.skipped &&
+            !settled.has(periodKey("charge", r.id, p.date)),
+        )
         .map((p) => ({ ...p, id: r.id, name: r.name })),
     )
     .sort((a, b) => a.date.localeCompare(b.date));
@@ -177,6 +189,7 @@ export const postingSchema = z
       ...common,
       kind: z.literal("charge"),
       end: day,
+      paidDate: day.optional(),
       skipped: z.boolean(),
       currency,
       amountMinor: money,
@@ -192,9 +205,9 @@ export const postingSchema = z
         p.end > p.date &&
         (p.refund ?? 0) <= p.amount &&
         (p.skipped
-          ? !p.reversed && p.amount === 0
+          ? !p.paidDate && !p.reversed && p.amount === 0
           : !!p.fx &&
-            p.fx.date <= p.date &&
+            p.fx.date <= (p.paidDate ?? p.date) &&
             p.amount ===
               share(
                 convert(p.amountMinor, { ...p.fx, currency: p.currency }),
@@ -203,6 +216,75 @@ export const postingSchema = z
       : p.periodKey === periodKey(p.kind, p.sourceId),
   );
 export type Posting = z.infer<typeof postingSchema>;
+export type ChargePosting = Extract<Posting, { kind: "charge" }>;
+
+export function chargePaidDate(
+  p: Pick<ChargePosting, "date" | "paidDate">,
+): string {
+  return p.paidDate ?? p.date;
+}
+
+export function isPaidChargePosting(
+  p: Posting,
+  ruleId?: string,
+): p is ChargePosting {
+  return (
+    p.kind === "charge" &&
+    !p.skipped &&
+    (ruleId === undefined || p.sourceId === ruleId)
+  );
+}
+
+export function chargeRuleIdFromPeriodKey(key: string): string | undefined {
+  try {
+    const parsed = JSON.parse(key);
+    if (!Array.isArray(parsed)) return undefined;
+    if (parsed[0] === "charge" && typeof parsed[1] === "string")
+      return parsed[1];
+    if (parsed[0] === "reversal" && typeof parsed[1] === "string")
+      return chargeRuleIdFromPeriodKey(parsed[1]);
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+export function hasPaidChargeHistory(
+  ruleId: string,
+  postings: readonly Posting[],
+  cashFlows?: readonly { direction: string; periodKey?: string }[],
+): boolean {
+  if (postings.some((p) => isPaidChargePosting(p, ruleId))) return true;
+  if (!cashFlows) return false;
+  return cashFlows.some(
+    (f) =>
+      f.direction === "living" &&
+      !!f.periodKey &&
+      chargeRuleIdFromPeriodKey(f.periodKey) === ruleId,
+  );
+}
+
+export function isPeriodPaid(
+  postings: readonly Posting[],
+  ruleId: string,
+  nominalDate: string,
+): boolean {
+  const key = periodKey("charge", ruleId, nominalDate);
+  return postings.some(
+    (p) => isPaidChargePosting(p, ruleId) && p.periodKey === key,
+  );
+}
+
+export function isPlanLinkable(rule: RecurringChargeRecord): boolean {
+  if (!rule.active) return false;
+  const meta = rule as RecurringChargeRecord & {
+    archived?: unknown;
+    archivedAt?: unknown;
+    deletedAt?: unknown;
+  };
+  if (meta.archived || meta.archivedAt || meta.deletedAt) return false;
+  return chargeSchema.safeParse(rule).success;
+}
 export const engineSchema = z
   .strictObject({
     redacted: z.boolean(),

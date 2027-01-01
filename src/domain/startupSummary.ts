@@ -6,6 +6,7 @@ import { product, tryConvert } from "./currency";
 import { durableCost } from "./durableCost";
 import type { ItemRecord } from "./model";
 import {
+  chargePaidDate,
   currentDue,
   periodKey,
   type Posting,
@@ -99,7 +100,11 @@ function fixedUsage(
   inactive: InactiveSource[],
 ) {
   const to = query.asOfDate;
-  const posts = s.postings.filter((p) => p.date <= to);
+  const posts = s.postings.filter(
+    (p) =>
+      p.date <= to ||
+      (p.kind === "charge" && !p.skipped && chargePaidDate(p) <= to),
+  );
   const rules = new Map(s.charges.map((c) => [c.id, c]));
   const { seen, conflicts, paired } = pairLedger(posts, flows, [
     ...rules.values(),
@@ -142,9 +147,10 @@ function fixedUsage(
     }
     if (p.reversed) reversals.add(periodKey("reversal", id));
     known = true;
-    if (p.skipped || to >= p.end) {
+    if (p.skipped || to < p.date || to >= p.end) {
       if (p.skipped || f!.baseCurrency === query.baseCurrency)
         inactive.push({ kind: "period", id, ownerId: owner! });
+      else gaps.push({ id, reason: "base_mismatch" });
       continue;
     }
     if (f!.baseCurrency !== query.baseCurrency) {
