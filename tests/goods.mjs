@@ -14,6 +14,7 @@ try {
     timezoneId: "Asia/Shanghai",
     reducedMotion: "reduce",
   };
+  await fromInsights(await browser.newPage(options));
   await firstGoods(await browser.newPage(options));
   const page = await browser.newPage(options);
   page.setDefaultTimeout(5000);
@@ -121,6 +122,48 @@ try {
   await server.close();
 }
 
+async function fromInsights(page) {
+  page.setDefaultTimeout(5000);
+  const tap = (name) => page.getByRole("button", { name, exact: true }).tap();
+  const scope = page.locator(".insights:visible .scopeLine");
+  const name = page.locator('.layer:not([inert]) input[name="name"]');
+  const paid = page.locator('.layer:not([inert]) input[name="paid"]');
+  await page.goto(server.resolvedUrls.local[0]);
+  await tap("统计");
+  await tap("统计筛选");
+  await tap("全部时间");
+  await tap("应用");
+  const before = await scope.innerText();
+  assert.match(before, /全部时间 .* 0 件/);
+  await tap("去记一物");
+  await tap("关闭");
+  assert.equal(await scope.innerText(), before);
+  await tap("查看总账");
+  await tap("好物视角");
+
+  // A different library section must not choose the editor or its draft key.
+  await tap("物品");
+  await tap("消耗");
+  await tap("统计");
+  await tap("去记一物");
+  await name.fill("测试耳机");
+  await paid.fill("128");
+  await tap("关闭");
+  assert.equal(await scope.innerText(), before);
+  await tap("去记一物");
+  assert.equal(await name.inputValue(), "测试耳机");
+  assert.equal(await paid.inputValue(), "128");
+  await tap("保存");
+  await tap("查看");
+  await tap("返回");
+  assert.equal(await scope.innerText(), before.replace("0 件", "1 件"));
+  await page.reload();
+  const cards = page.locator(".goods .card");
+  await cards.first().waitFor();
+  assert.equal(await cards.count(), 1);
+  assert.match(await cards.innerText(), /测试耳机/);
+  await page.close();
+}
 
 async function firstGoods(page) {
   page.setDefaultTimeout(5000);

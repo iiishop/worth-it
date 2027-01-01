@@ -1270,10 +1270,7 @@ function Workspace({ broadcast }: { broadcast: () => void }) {
                       data={data}
                       today={today}
                       open={open}
-                      add={() => {
-                        navigate("物品");
-                        editor();
-                      }}
+                      add={() => editor(undefined, "durable")}
                       show={(v) => {
                         drill(v);
                         navigate("物品");
