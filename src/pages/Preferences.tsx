@@ -18,6 +18,13 @@ import {
   Trash2,
 } from "lucide-react";
 import { library } from "../data/library";
+import {
+  removeCategoryWithGuard,
+  StaleCategoryError,
+  summarizeCategoryRemoval,
+  type CategoryRemovalImpact,
+} from "../data/categoryRemoval";
+import { CategoryDeletePanel } from "../components/CategoryDeletePanel";
 import type { AppSettings, CategoryRecord } from "../domain/model";
 import { icons, Mark, categoryStyle, Choice } from "../components/Parts";
 import { Layer } from "../components/Layer";
@@ -44,7 +51,7 @@ type CategoryAction = { kind: "edit" | "delete"; category: CategoryRecord };
 class StaleCategory extends Error {}
 type Panel =
   | { kind: "edit"; category: CategoryRecord }
-  | { kind: "delete"; category: CategoryRecord; itemIds: string[] }
+  | { kind: "delete"; impact: CategoryRemovalImpact }
   | { kind: "preview"; file: Preview }
   | { kind: "reading" };
 const palette = [...icons.keys()];
@@ -253,8 +260,7 @@ export function Preferences({
     (i) => i.imageDataUrl && !i.imageDataUrl.startsWith("data:"),
   ).length;
   const deletion = panel?.kind === "delete" ? panel : undefined;
-  const target = deletion?.category;
-  const affected = deletion?.itemIds.length ?? 0;
+  const target = deletion?.impact.category;
   const active = !!panel,
     paused = useWorkspacePaused();
   useLayoutEffect(() => {
@@ -288,14 +294,7 @@ export function Preferences({
     set(
       kind === "edit"
         ? { kind, category }
-        : {
-            kind,
-            category,
-            itemIds: items
-              .filter((i) => i.categoryId === category.id)
-              .map((i) => i.id)
-              .sort(),
-          },
+        : { kind, impact: summarizeCategoryRemoval(category, data) },
     );
     fail("");
     tell("");
@@ -738,52 +737,29 @@ export function Preferences({
                 }
               />
             )}
-            {target && (
-              <>
-                <p>
-                  删除「{target.name}」？其中 {affected}{" "}
-                  件物品将移到「其他」，物品和照片都会保留。
-                </p>
-                <button
-                  className="danger"
-                  onClick={() =>
-                    run(
-                      "正在删除",
-                      async () => {
-                        await library.transaction(
-                          "rw",
-                          library.itemWriteTables,
-                          async () => {
-                            const current = await library.categories.get(
-                              target.id,
-                            );
-                            const members = await library.items
-                              .where("categoryId")
-                              .equals(target.id)
-                              .primaryKeys();
-                            if (
-                              JSON.stringify(current) !==
-                                JSON.stringify(target) ||
-                              JSON.stringify(members.sort()) !==
-                                JSON.stringify(deletion.itemIds)
-                            )
-                              throw new StaleCategory();
-                            if (affected)
-                              await library.moveToOtherAndRemove(target.id);
-                            else await library.removeCategory(target.id);
-                          },
-                        );
-                        removed(target.id);
-                        set(undefined);
-                        return "分类已删除";
-                      },
-                      "Warning",
-                    )
-                  }
-                >
-                  {affected ? "移入其他并删除" : "删除分类"}
-                </button>
-              </>
+            {deletion && (
+              <CategoryDeletePanel
+                impact={deletion.impact}
+                busy={!!busy}
+                confirm={() =>
+                  run(
+                    "正在删除",
+                    async () => {
+                      try {
+                        await removeCategoryWithGuard(deletion.impact);
+                      } catch (cause) {
+                        if (cause instanceof StaleCategoryError)
+                          throw new StaleCategory();
+                        throw cause;
+                      }
+                      removed(deletion.impact.category.id);
+                      set(undefined);
+                      return "分类已删除";
+                    },
+                    "Warning",
+                  )
+                }
+              />
             )}
             {panel.kind === "preview" && (
               <>
