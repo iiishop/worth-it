@@ -12,14 +12,14 @@
 .goodsHeader .leaveDraft {
   width: 36px;
 }
-.goodsTools {
+.goodsEntryTools {
   display: flex;
   align-items: center;
   justify-self: end;
   gap: 8px;
 }
-.goodsTools .soft,
-.goodsTools .editorType {
+.goodsEntryTools .soft,
+.goodsEntryTools .editorType {
   display: flex;
   gap: 5px;
   background: none;
@@ -374,7 +374,7 @@
   object-fit: cover;
   border-radius: 18px;
 }
-.goodsHeader .goodsTools .editorType {
+.goodsHeader .goodsEntryTools .editorType {
   border: none;
 }
 
@@ -408,4 +408,247 @@
 }
 .goodsNumber input:focus-visible {
   outline-offset: -2px;
+}
+
+.goodsTicket[data-photo="true"] .goodsIdentity {
+  background: linear-gradient(
+    165deg,
+    color-mix(in srgb, var(--brand) 20%, transparent),
+    transparent
+  );
+}
+.goodsTicket[data-compact="true"] .goodsIdentity {
+  grid-template-columns: 76px minmax(0, 1fr);
+  padding: 10px 16px;
+}
+.goodsTicket[data-compact="true"] .goodsIdentity > div {
+  padding: 0 0 0 12px;
+}
+.goodsTicket[data-compact="true"] .preview {
+  grid-column: 1;
+  width: 76px;
+  height: 50px;
+  border-radius: 12px;
+  flex-direction: row;
+}
+.goodsTicket[data-compact="true"] .swap,
+.goodsTicket[data-compact="true"] .goodsIdentity .selectRow {
+  display: none;
+}
+.goodsTicket[data-compact="true"] .goodsIdentity input[name="name"] {
+  font-size: 18px;
+  min-height: 28px;
+}
+.goodsTicket[data-compact="true"] .goodsIdentity input[name="skuSpec"] {
+  min-height: 24px;
+}
+.goodsTicket[data-compact="true"] .goodsPaid {
+  min-height: 65px;
+}
+.goodsTicket[data-compact="true"] .goodsEstimate {
+  min-height: 74px;
+  padding-block: 11px;
+}
+.goodsTicket[data-compact="true"] .goodsSources {
+  display: none;
+}
+.goodsHeader
+  ~ .editorFields:has(.scanReceipt[data-ready="true"][data-feedback="false"])
+  .goodsTicket {
+  order: -5;
+}
+.goodsHeader
+  ~ .editorFields
+  > .scanReceipt[data-ready="true"][data-feedback="false"] {
+  order: -4;
+  position: static;
+}
+.goodsReview {
+  background: var(--slot);
+  border-radius: 12px;
+  margin-bottom: 8px;
+  padding-inline: 9px;
+  flex-wrap: wrap;
+}
+.goodsReview small {
+  font-size: 12px;
+}
+.goodsReview button {
+  padding-inline: 4px;
+}
+.giftFields {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding-bottom: 10px;
+}
+.giftFields label {
+  font-size: 14px;
+}
+.giftFields input {
+  font-size: 15px;
+}
+.goodsPaid:has([aria-checked="true"]) {
+  min-height: 56px;
+}
+.goodsPaid .fxChip {
+  margin-left: auto;
+}
+.giftPrice {
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.giftPrice input[name] {
+  min-height: 42px;
+  margin: 0;
+  text-align: right;
+  padding: 0 10px;
+  font-size: 22px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.giftPrice small,
+.giftPrice em {
+  grid-column: 1/-1;
+}
+.giftEstimate {
+  background: linear-gradient(115deg, var(--petal), var(--raised));
+  min-height: 68px;
+  padding-block: 10px;
+}
+.giftEstimate .money {
+  color: var(--rose);
+  font-size: 22px;
+}
+.giftEstimate input[name="paid"] {
+  margin: 0;
+  padding: 0;
+  min-height: 0;
+  display: inline;
+  width: 4ch;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+}
+.goodsDock {
+  padding-top: 12px;
+}
+.goodsKeys {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+.goodsKeys button {
+  border-radius: 14px;
+  background: var(--raised);
+  font-size: 22px;
+  min-height: clamp(44px, 6dvh, 58px);
+  touch-action: manipulation;
+}
+.goodsKeys button:nth-child(4n) {
+  background: var(--selected);
+  color: var(--accent);
+  font-size: 16px;
+}
+.goodsKeys button:nth-child(12) {
+  grid-row: span 2;
+}
+.goodsKeys button:nth-child(13) {
+  grid-column: span 2;
+}
+.goodsCalendar {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  text-align: center;
+  color: var(--muted);
+}
+.goodsCalendar > div {
+  grid-column: 1/-1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--ink);
+}
+.goodsCalendar button {
+  min-height: 36px;
+  padding: 0;
+  border-radius: 12px;
+}
+.goodsCalendar button[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--accent);
+  font-weight: bold;
+}
+.goodsOriginal > div:nth-child(2) {
+  height: 20dvh;
+  overflow: auto;
+  border-radius: 12px;
+  background: var(--slot);
+  margin-bottom: 8px;
+}
+.goodsOriginal img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.goodsOriginal .primary {
+  width: 100%;
+}
+.editorFooter .goodsDock button {
+  min-width: 0;
+}
+
+.giftEstimate small {
+  white-space: nowrap;
+}
+.goodsTicket[data-gift="true"] .goodsIdentity > div {
+  padding-block: 8px;
+}
+.goodsTicket[data-gift="true"] .goodsPrice > label:has(.calendar) {
+  min-height: 50px;
+}
+.goodsTicket[data-gift="true"] .giftFields input {
+  min-height: 40px;
+  margin-top: 4px;
+}
+
+.goodsTicket[data-compact="true"][data-photo="false"] .preview {
+  flex-direction: column-reverse;
+  gap: 1px;
+}
+.editorFooter .goodsCalendar > div button {
+  padding-inline: 8px;
+  min-width: 44px;
+}
+
+.sheet:has(.goodsCalendar) .goodsTicket .calendar:focus-within span {
+  display: inline;
+}
+.sheet:has(.goodsCalendar) .goodsTicket .calendar input:focus {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  margin: 0;
+}
+.goodsTicket .calendar:has(input:focus-visible) {
+  outline: 1px solid var(--accent);
+}
+.goodsHeader ~ .editorFooter [role="alert"] {
+  margin-bottom: 8px;
+}
+
+.goodsHeader ~ .editorFooter .accountChip:disabled svg {
+  display: none;
+}
+.goodsTicket[data-gift="true"] .goodsPaid > button[role="switch"] {
+  margin-right: auto;
+}
+.goodsHeader ~ .editorFields .giftPrice input:placeholder-shown {
+  font-size: 16px;
+  font-weight: 400;
 }

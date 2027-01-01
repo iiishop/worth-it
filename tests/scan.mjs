@@ -286,7 +286,18 @@ try {
       skuSpec: "小号",
       imageRegion: { x: 0.125, y: 0.32, width: 0.15, height: 0.09 },
     };
-    const date = channel === "拼多多" ? "2026-01-01" : "2026-01-03";
+    const daysAgo = (days) =>
+      page.evaluate((n) => {
+        const date = new Date();
+        date.setDate(date.getDate() - n);
+        return date.toLocaleDateString("sv-SE");
+      }, days);
+    const date =
+      scenario === "correct"
+        ? await daysAgo(3)
+        : channel === "拼多多"
+          ? "2026-01-01"
+          : "2026-01-03";
     const cents =
       { 京东: 4160, 淘宝: 25960, 闲鱼: 67980, 拼多多: 1890 }[channel] ?? 8800;
     const order = {
@@ -440,7 +451,30 @@ try {
         assert(
           await field("paid").evaluate((el) => document.activeElement === el),
         );
-        await field("paid").fill("369");
+        await click("核对原图");
+        await click("修改实付");
+        for (const digit of "369") await click(digit);
+        assert.equal(await field("paid").inputValue(), "369");
+        const estimate = page.locator(".goodsEstimate .money .sr-only");
+        assert.match(await estimate.innerText(), /123/);
+        await field("date").click();
+        const earlier = await daysAgo(4);
+        if (date.slice(0, 7) !== earlier.slice(0, 7)) await click("上个月");
+        await click(earlier);
+        assert.match(await estimate.innerText(), /92.25/);
+        await field("date").click();
+        if (date.slice(0, 7) !== earlier.slice(0, 7)) await click("下个月");
+        await click(date);
+        const oldCover = await cover.getAttribute("src");
+        const chooser = page.waitForEvent("filechooser");
+        await click("封面操作");
+        await click("从相册换图");
+        await (await chooser).setFiles([]);
+        assert.equal(await cover.getAttribute("src"), oldCover);
+        assert.equal(await field("paid").inputValue(), "369");
+        await click("核对原图");
+        await page.getByAltText("当前识图原图").waitFor();
+        await click("返回填写");
       }
       if (camera || multi) await field("paid").fill("17");
       const image = await cover.getAttribute("src");

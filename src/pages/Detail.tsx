@@ -208,6 +208,7 @@ export function Detail({
   const request = useRef<AbortController | null>(null),
     timer = useRef<number>(0),
     copies = useRef(0);
+  const activeGift = item.isReceivedGift && item.status === "active";
   const c = cost(item, today),
     url = item.sourceUrl;
   const panel = useRef<HTMLDivElement>(null);
@@ -404,8 +405,15 @@ export function Detail({
   const purchaseRecord = (
     <ItemPurchase
       key={JSON.stringify([
-        item.id, item.createdAt, item.ownerId, item.purchasePrice, item.purchaseDate,
-        item.currency, item.baseCurrency, item.fxRateToBase, item.potBalanceId,
+        item.id,
+        item.createdAt,
+        item.ownerId,
+        item.purchasePrice,
+        item.purchaseDate,
+        item.currency,
+        item.baseCurrency,
+        item.fxRateToBase,
+        item.potBalanceId,
       ])}
       {...{ item, busy, refund, sourceOwner }}
     />
@@ -514,20 +522,38 @@ export function Detail({
             <Badge {...c} />
             {/* Image classification starts after entry and stops on exit.
                 Keep its slot stable in both directions of the home transition. */}
-            {material.controls ?? (source === "home" && hasMaterial && (
-              <button disabled aria-hidden style={{ visibility: "hidden" }}>
-                卡面工艺
-              </button>
-            ))}
+            {material.controls ??
+              (source === "home" && hasMaterial && (
+                <button disabled aria-hidden style={{ visibility: "hidden" }}>
+                  卡面工艺
+                </button>
+              ))}
           </div>
           <div className="dailyPair">
             {" "}
             <div className="display">
               <small>
-                <span>{item.status === "sold" ? "净日均" : "全额摊销日均"} · </span>
+                <span>
+                  {activeGift
+                    ? item.currentPrice === undefined
+                      ? "收礼"
+                      : "参考现价"
+                    : item.status === "sold"
+                      ? "净日均"
+                      : "全额摊销日均"}{" "}
+                  ·{" "}
+                </span>
                 <span data-anchor="days">陪伴 {c.days} 天</span>
               </small>
-              {c.days ? (
+              {activeGift ? (
+                <span data-anchor="metric">
+                  {item.currentPrice === undefined ? (
+                    "价值未填"
+                  ) : (
+                    <Money currency={item.currency} value={item.currentPrice} />
+                  )}
+                </span>
+              ) : c.days ? (
                 <span data-anchor="metric">
                   <ItemDaily {...c} />
                 </span>
@@ -536,24 +562,44 @@ export function Detail({
               )}
             </div>
           </div>
+          {item.isReceivedGift && (
+            <div className="row wrap">
+              <Labels item={item} />
+              <small>{chineseDate(item.purchaseDate)} 收到</small>
+            </div>
+          )}
           {purchaseRecord}
-          <Labels item={item} />
+          {!item.isReceivedGift && <Labels item={item} />}
           <dl className="costFacts">
-            <dt>购入价</dt>
+            {activeGift && !!c.days && (
+              <>
+                <dt>持有日均</dt>
+                <dd>
+                  <ItemDaily {...c} />
+                </dd>
+              </>
+            )}
+            <dt>{item.isReceivedGift ? "实付" : "购入价"}</dt>
             <dd>
               <Money currency={item.currency} value={item.purchasePrice} />
             </dd>
-            <dt>回血价</dt>
-            <dd>
-              <Money
-                currency={
-                  item.status === "sold"
-                    ? (item.resaleCurrency ?? item.currency)
-                    : item.currency
-                }
-                value={item.status === "sold" ? item.resalePrice : undefined}
-              />
-            </dd>
+            {!activeGift && (
+              <>
+                <dt>回血价</dt>
+                <dd>
+                  <Money
+                    currency={
+                      item.status === "sold"
+                        ? (item.resaleCurrency ?? item.currency)
+                        : item.currency
+                    }
+                    value={
+                      item.status === "sold" ? item.resalePrice : undefined
+                    }
+                  />
+                </dd>
+              </>
+            )}
             <dt>净成本</dt>
             <dd>
               <Money value={c.net} />
@@ -673,7 +719,7 @@ export function Detail({
                 </dd>
               </dl>
               <Valuation item={value} today={today} />
-              {value.status === "active" && (
+              {!item.isReceivedGift && value.status === "active" && (
                 <div className="estimate">
                   <small>{candidate ? "采用后 · " : ""}估算折旧日均</small>
                   <Money
@@ -847,7 +893,7 @@ export function Detail({
           )}
           <div className="provenance">
             <dl>
-              <dt>购买日期</dt>
+              <dt>{item.isReceivedGift ? "收到日期" : "购买日期"}</dt>
               <dd>{chineseDate(item.purchaseDate)}</dd>
               {date && (
                 <>

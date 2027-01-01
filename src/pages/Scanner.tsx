@@ -52,9 +52,11 @@ export function Scanner({
   linkEntry,
   triggerRef,
   importHost,
+  onPreview,
   cover,
 }: {
   triggerRef?: React.Ref<HTMLButtonElement>;
+  onPreview?: (source?: string) => void;
   importHost?: HTMLElement | null;
   cover: React.ReactNode;
   linkEntry: null | ((close: () => void) => React.ReactNode);
@@ -335,6 +337,10 @@ export function Scanner({
     };
   }, []);
   const preview = candidate ? undefined : source?.url;
+  useLayoutEffect(() => {
+    onPreview?.(preview);
+    return () => onPreview?.(undefined);
+  }, [preview, onPreview]);
   const scan = d.scan;
   const native = Capacitor.getPlatform() === "android";
   const title =
@@ -504,7 +510,7 @@ export function Scanner({
           <div className="row">
             {preview && (
               <button
-                aria-label="核对原图"
+                aria-label={onPreview ? "放大原图" : "核对原图"}
                 className="scanPreview"
                 onClick={() => open("view")}
               >

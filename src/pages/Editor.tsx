@@ -38,7 +38,7 @@ import { cost } from "../domain/cost";
 import { parseLink, extractShare } from "../services/linkParser";
 import { pulse } from "../services/haptics";
 import { compress } from "../services/photo";
-import { useQuiet } from "../theme/motion";
+import { controlSpring, useQuiet } from "../theme/motion";
 import {
   Display,
   chineseDate,
@@ -66,7 +66,13 @@ import {
 } from "./workflow";
 
 import "./editor.css";
-import { GoodsAmount, GoodsEstimate } from "./GoodsEntry";
+import { GoodsDock, type GoodsTool } from "./GoodsDock";
+import {
+  GoodsAmount,
+  GoodsEstimate,
+  GiftEstimate,
+  GiftFields,
+} from "./GoodsEntry";
 
 const entryNames = {
   durable: "记好物",
@@ -242,10 +248,44 @@ export function Editor({
   const foreign = currency !== baseCurrency;
   const { direction } = d.selection;
   const living = direction === "living";
-  const goods = living && d.kind === "durable" && !d.base;
+  const goods =
+    living && d.kind === "durable" && (!d.base || !!d.base.isReceivedGift);
   const importButton = useRef<HTMLButtonElement>(null);
   const [importHost, setImportHost] = useState<HTMLDivElement | null>(null);
   const gift = living && d.kind === "durable" && d.gift;
+  const [tool, setTool] = useState<GoodsTool>();
+  const [original, setOriginal] = useState<string>();
+  const compact = goods && !!tool;
+  const [thumbnail, setThumbnail] = useState(false);
+  const smallCover = compact || thumbnail;
+  const coverLayout = smallCover ? "thumbnail" : d.image ? "full" : "empty";
+  useLayoutEffect(() => {
+    if (!thumbnail) return;
+    // A system picker has no web coordinates. Paint the selected file in
+    // the in-app thumbnail first, then expand that same element.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setThumbnail(false));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [thumbnail, d.image]);
+  function finishTool() {
+    if (
+      document.activeElement instanceof HTMLInputElement &&
+      body.current?.contains(document.activeElement)
+    )
+      document.activeElement.blur();
+    setTool(undefined);
+  }
+  function correctAmount() {
+    setTool("paid");
+    paid.current?.focus({ preventScroll: true });
+    paid.current?.select();
+  }
+  useLayoutEffect(() => {
+    if (!goods || discard || (tool === "review" && !original))
+      setTool(undefined);
+    if (compact && tool !== "text") body.current?.scrollTo(0, 0);
+  }, [goods, compact, tool, original, discard]);
   const side = direction === "income" ? "收款账户" : "付款账户";
   const key = side + currency;
   const choice = d.paymentChoices[key];
@@ -434,6 +474,9 @@ export function Editor({
     try {
       const image = await compress(file);
       if (ticket === picture.current) {
+        if (goods && !quiet) setThumbnail(true);
+        if (goods && !body.current?.querySelector("input:focus"))
+          setTool(undefined);
         change({ image });
         setPhoto("");
         pulse();
@@ -581,7 +624,10 @@ export function Editor({
     </label>
   );
   const cover = (
-    <button
+    <motion.button
+      layout={goods && !quiet}
+      layoutDependency={coverLayout}
+      transition={controlSpring}
       type="button"
       className="preview"
       aria-label="封面操作"
@@ -603,7 +649,7 @@ export function Editor({
       ) : (
         <ImagePlus size={18} />
       )}
-    </button>
+    </motion.button>
   );
   const categoryButton = (
     <button
@@ -623,12 +669,21 @@ export function Editor({
   const dateField = (
     <label>
       {goods && <CalendarDays size={17} />}
-      {living && !daily ? "购买日期" : "交易日期"}
+      {gift ? "收到日期" : living && !daily ? "购买日期" : "交易日期"}
       <span className="calendar">
         <span aria-hidden>{chineseDate(d.date)}</span>
         <input
           name="date"
           type="date"
+          onClick={
+            goods
+              ? (e) => {
+                  e.preventDefault();
+                  e.currentTarget.blur();
+                  setTool("date");
+                }
+              : undefined
+          }
           value={d.date}
           onChange={(e) => change({ date: e.target.value })}
         />
@@ -636,7 +691,9 @@ export function Editor({
       <em>{errors.date}</em>
     </label>
   );
-  const unit = (
+  const unit = d.base ? (
+    currencyPrefix(currency, symbol)
+  ) : (
     <Unit
       symbol={goods ? currencyPrefix(currency, symbol) : undefined}
       label={living ? "购入币种" : "流水币种"}
@@ -691,6 +748,28 @@ export function Editor({
         </>
       )}
     </button>
+  );
+  const currentField = (
+    <label className={gift && goods ? "giftPrice" : undefined}>
+      {gift && goods ? "参考现价" : "参考现价 · " + currency}
+      <input
+        name="current"
+        inputMode="decimal"
+        placeholder="可选"
+        value={d.current}
+        onChange={(e) => change({ current: e.target.value, stamp: undefined })}
+      />
+      <em>{errors.current}</em>
+      {d.stamp !== undefined && (
+        <small>
+          采集于{" "}
+          {new Date(d.stamp).toLocaleString("zh-CN", {
+            dateStyle: "long",
+            timeStyle: "short",
+          })}
+        </small>
+      )}
+    </label>
   );
   const extras = (
     <>
@@ -759,28 +838,7 @@ export function Editor({
       )}
       {living && d.kind === "durable" && (
         <>
-          <label>
-            参考现价 · {currency}
-            <input
-              name="current"
-              inputMode="decimal"
-              placeholder="可选"
-              value={d.current}
-              onChange={(e) =>
-                change({ current: e.target.value, stamp: undefined })
-              }
-            />
-            <em>{errors.current}</em>
-            {d.stamp !== undefined && (
-              <small>
-                采集于{" "}
-                {new Date(d.stamp).toLocaleString("zh-CN", {
-                  dateStyle: "long",
-                  timeStyle: "short",
-                })}
-              </small>
-            )}
-          </label>
+          {!(goods && gift) && currentField}
           <label>
             商品链接
             <input
@@ -807,7 +865,7 @@ export function Editor({
     </>
   );
   return (
-    <Layer label={title} close={leave}>
+    <Layer label={title} close={compact ? finishTool : leave}>
       {!goods && <div className="handle" />}
       <header className={goods ? "editorHeader goodsHeader" : "editorHeader"}>
         <button
@@ -821,7 +879,12 @@ export function Editor({
         </button>
         <h2>{title}</h2>
         {goods && (
-          <div className="goodsTools" inert={busy}>
+          <div className="goodsEntryTools" inert={busy}>
+            {tool && tool !== "paid" && (
+              <button className="soft" onClick={finishTool}>
+                完成
+              </button>
+            )}
             <div ref={setImportHost} />
             {!discard && typeButton}
           </div>
@@ -848,7 +911,28 @@ export function Editor({
             layoutScroll
             ref={body}
             onFocus={(e) => {
-              if (e.target.matches("input,textarea")) pulse("Light", "field");
+              if (!e.target.matches("input,textarea")) return;
+              pulse("Light", "field");
+              if (!goods) return;
+              if (e.target === paid.current) setTool("paid");
+              else if (
+                e.target.closest(".goodsTicket") &&
+                !e.target.matches("[type=date]")
+              )
+                setTool("text");
+              else if (!e.target.matches("[type=date]")) setTool(undefined);
+            }}
+            onKeyDown={(event) => {
+              if (
+                compact &&
+                event.key === "Enter" &&
+                !event.nativeEvent.isComposing &&
+                event.target instanceof HTMLInputElement &&
+                event.target.type !== "date"
+              ) {
+                event.preventDefault();
+                finishTool();
+              }
             }}
             data-filled={d.scan?.applied.join(",")}
             inert={busy}
@@ -975,6 +1059,7 @@ export function Editor({
                 <Scanner
                   triggerRef={importButton}
                   importHost={goods ? importHost : undefined}
+                  onPreview={goods && !gift ? setOriginal : undefined}
                   cover={goods ? null : cover}
                   linkEntry={(close) => (
                     <button
@@ -1000,13 +1085,22 @@ export function Editor({
                 />
                 {goods && (
                   <>
-                    <section className="goodsTicket" data-photo={!!d.image}>
+                    <section
+                      className="goodsTicket"
+                      data-photo={!!d.image}
+                      data-gift={gift}
+                      data-compact={smallCover}
+                    >
                       <div className="goodsIdentity">
                         {cover}
-                        <div>
+                        <motion.div
+                          layout={quiet ? false : "position"}
+                          layoutDependency={coverLayout}
+                          transition={controlSpring}
+                        >
                           {identity}
                           {spec}
-                        </div>
+                        </motion.div>
                         {d.image && categoryButton}
                       </div>
                       {!d.image && (
@@ -1020,22 +1114,63 @@ export function Editor({
                           </button>
                         </div>
                       )}
-                      <div className="goodsPrice">
+                      <motion.div
+                        className="goodsPrice"
+                        layout={quiet ? false : "position"}
+                        layoutDependency={coverLayout}
+                        transition={controlSpring}
+                      >
+                        <div className="goodsPaid">
+                          {gift ? (
+                            <strong>礼物价值</strong>
+                          ) : (
+                            <label htmlFor="paid">实付</label>
+                          )}
+                          <button
+                            role="switch"
+                            aria-label="收到的礼物"
+                            aria-checked={gift}
+                            onClick={() => {
+                              pulse();
+                              finishTool();
+                              change({ gift: !d.gift });
+                            }}
+                          >
+                            <Gift size={15} />
+                            {gift ? "收礼 · 切回自购" : "收礼"}
+                          </button>
+                          {gift ? (
+                            unit
+                          ) : (
+                            <GoodsAmount
+                              input={paid}
+                              value={amount}
+                              prefix={unit}
+                              placeholder={formatCurrency(0, currency)}
+                              change={(paid) => change({ paid })}
+                            />
+                          )}
+                        </div>
+                        {gift && currentField}
                         {(d.scan || d.share) && (
                           <div className="between goodsReview">
                             <small>
-                              {d.manual.has("paid") ? "已手改 · " : ""}
-                              {d.scan ? "识图" : "分享文案"}
+                              {!gift && d.manual.has("paid") ? "已手改 · " : ""}
+                              {!gift && d.scan?.fields.paid
+                                ? "识别价 " +
+                                  currencyPrefix(currency, symbol) +
+                                  d.scan.fields.paid
+                                : d.scan
+                                  ? "识图"
+                                  : "分享文案"}
                             </small>
-                            {!gift && (
-                              <button
-                                onClick={() => {
-                                  paid.current?.focus();
-                                  paid.current?.select();
-                                }}
-                              >
-                                核对实付
+                            {original && !gift && (
+                              <button onClick={() => setTool("review")}>
+                                核对原图
                               </button>
+                            )}
+                            {!gift && (
+                              <button onClick={correctAmount}>核对实付</button>
                             )}
                             {d.share && (
                               <button onClick={() => expand(true)}>
@@ -1044,48 +1179,25 @@ export function Editor({
                             )}
                           </div>
                         )}
-                        <div className="goodsPaid">
-                          <label htmlFor="paid">实付</label>
-                          <button
-                            role="switch"
-                            aria-label="收到的礼物"
-                            aria-checked={gift}
-                            onClick={() => {
-                              pulse();
-                              change({ gift: !d.gift });
-                            }}
-                          >
-                            <Gift size={15} />
-                            收礼
-                          </button>
-                          <GoodsAmount
-                            input={paid}
-                            value={amount}
-                            prefix={unit}
-                            disabled={gift}
-                            placeholder={formatCurrency(0, currency)}
-                            change={(paid) => change({ paid })}
-                          />
-                        </div>
-                        {gift && (
-                          <label>
-                            谁送的
-                            <input
-                              placeholder="选填"
-                              value={d.from}
-                              onChange={(e) => change({ from: e.target.value })}
-                            />
-                          </label>
-                        )}
                         <em>{errors.paid}</em>
                         {currency === "JPY" && <small>日元不使用小数</small>}
                         {rate}
                         {dateField}
-                      </div>
-                      <GoodsEstimate
-                        computed={computed}
-                        previewDays={previewDays}
-                      />
+                        {gift && <GiftFields d={d} change={change} />}
+                      </motion.div>
+                      {gift ? (
+                        <GiftEstimate
+                          days={computed?.days}
+                          amount={amount}
+                          currency={currency}
+                          value={all.current ? undefined : item.currentPrice}
+                        />
+                      ) : (
+                        <GoodsEstimate
+                          computed={computed}
+                          previewDays={previewDays}
+                        />
+                      )}
                     </section>
                     {!d.image && categoryButton}
                   </>
@@ -1266,16 +1378,7 @@ export function Editor({
                     >
                       收到的礼物 <span className="toggle" />
                     </button>
-                    {d.gift && (
-                      <label>
-                        谁送的
-                        <input
-                          placeholder="选填"
-                          value={d.from}
-                          onChange={(e) => change({ from: e.target.value })}
-                        />
-                      </label>
-                    )}
+                    {d.gift && <GiftFields d={d} change={change} />}
                   </>
                 )}
                 {living && !d.base && d.kind === "consumable" && (
@@ -1560,10 +1663,12 @@ export function Editor({
                     : action === "保存"
                       ? d.base
                         ? "保存修改"
-                        : "保存好物"
+                        : gift
+                          ? "保存礼物"
+                          : "保存好物"
                       : action}
                 </span>
-                {!all.paid && (
+                {!gift && !all.paid && (
                   <small>
                     <Money
                       currency={currency}
@@ -1580,6 +1685,23 @@ export function Editor({
                 )}
               </button>
             </div>
+            {goods && tool && tool !== "text" && (
+              <GoodsDock
+                busy={busy}
+                tool={tool}
+                paid={paid}
+                date={d.date}
+                today={today}
+                source={original}
+                select={(date) => {
+                  change({ date });
+                  finishTool();
+                  pulse();
+                }}
+                edit={correctAmount}
+                done={finishTool}
+              />
+            )}
           </footer>
         </>
       )}

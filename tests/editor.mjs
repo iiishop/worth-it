@@ -169,7 +169,7 @@ try {
     }).observe(document.body, { childList: true, subtree: true });
   });
   await save("保存");
-  assert.equal(await page.evaluate(() => window.landed), 3);
+  assert.equal(await page.evaluate(() => window.landed), 4);
   await page.locator(".goodsLanding").waitFor({ state: "detached" });
   await open("日常收支 继续填写");
   assert.equal(await paid.inputValue(), "18");
@@ -188,6 +188,12 @@ try {
   assert.match(items[1].imageDataUrl, /^data:image\/jpeg/);
   await page.locator(".card").filter({ hasText: "合成耳机" }).first().waitFor();
   await tap("账本");
+  // The LA purchase can belong to the preceding month in the Shanghai ledger.
+  const ledgerMonth = await page.evaluate(() =>
+    new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7),
+  );
+  if (localDate.slice(0, 7) !== ledgerMonth)
+    await tap("选择月份", localDate.slice(0, 7));
   await page.locator(".entry").filter({ hasText: "午餐" }).first().waitFor();
   await shot("ledger");
   for (const [direction, action, amount] of [
