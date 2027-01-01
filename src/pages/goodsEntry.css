@@ -21,7 +21,9 @@
 .goodsEntryTools .soft,
 .goodsEntryTools .editorType {
   display: flex;
-  gap: 5px;
+  gap: 4px;
+  padding-inline: 3px;
+  white-space: nowrap;
   background: none;
   box-shadow: none;
   border: none;
@@ -583,16 +585,23 @@
   color: var(--accent);
   font-weight: bold;
 }
-.goodsOriginal > div:nth-child(2) {
+.goodsOriginal .orderImage {
   height: 20dvh;
   overflow: auto;
   border-radius: 12px;
   background: var(--slot);
   margin-bottom: 8px;
 }
-.goodsOriginal img {
+.orderImage button,
+.orderImage img {
   display: block;
   width: 100%;
+  height: 100%;
+  padding: 0;
+  object-fit: contain;
+}
+.orderImage button[aria-pressed="true"],
+.orderImage button[aria-pressed="true"] img {
   height: auto;
 }
 .goodsOriginal .primary {

@@ -87,6 +87,21 @@ function typeKey(el: HTMLInputElement, key: string) {
   pulse();
 }
 
+function OrderImage({ source }: { source: string }) {
+  const [zoom, setZoom] = useState(false);
+  return (
+    <div className="orderImage">
+      <button
+        aria-label={zoom ? "查看全图" : "放大查看"}
+        aria-pressed={zoom}
+        onClick={() => setZoom(!zoom)}
+      >
+        <img src={source} alt="当前识图原图" />
+      </button>
+    </div>
+  );
+}
+
 export function GoodsDock({
   busy,
   tool,
@@ -151,9 +166,7 @@ export function GoodsDock({
               <X size={18} />
             </button>
           </div>
-          <div>
-            <img src={source} alt="当前识图原图" />
-          </div>
+          {source && <OrderImage source={source} />}
           <button className="primary" onClick={edit}>
             修改实付
           </button>

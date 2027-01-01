@@ -466,8 +466,9 @@ export function validate(
     potBalanceId: durable && d.gift ? undefined : d.potBalanceId,
     isReceivedGift: durable && d.gift,
     giftFrom: durable && d.gift ? d.from.trim() || undefined : undefined,
-    giftOccasion:
-      durable && d.gift ? d.occasion.trim() || undefined : undefined,
+    ...(durable && d.gift && d.occasion.trim()
+      ? { giftOccasion: d.occasion.trim() }
+      : {}),
     quantity:
       d.kind === "consumable" ? d.quantity.trim() || undefined : undefined,
     reorderedFrom: d.kind === "consumable" ? d.base?.reorderedFrom : undefined,

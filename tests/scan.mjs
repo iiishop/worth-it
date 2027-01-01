@@ -445,7 +445,23 @@ try {
       if (scenario === "correct") {
         assert.equal(await field("paid").inputValue(), "399.00");
         await click("核对原图");
-        await page.getByAltText("当前识图原图").waitFor();
+        const original = page.getByAltText("当前识图原图");
+        await original.waitFor();
+        assert.equal(
+          await original.evaluate(
+            (img) =>
+              img.clientHeight <= img.closest(".orderImage").clientHeight,
+          ),
+          true,
+        );
+        await click("放大查看");
+        assert.equal(
+          await original.evaluate(
+            (img) => img.clientHeight > img.closest(".orderImage").clientHeight,
+          ),
+          true,
+        );
+        await click("查看全图");
         await page.keyboard.press("Escape");
         await click("核对实付");
         assert(
