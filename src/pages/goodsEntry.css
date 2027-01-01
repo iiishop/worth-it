@@ -5,7 +5,9 @@
   background: var(--canvas);
   padding-top: 4px;
 }
-.sheet .goodsHeader {
+.sheet .editorHeader.goodsHeader {
+  grid-template-columns: minmax(36px, 1fr) max-content minmax(max-content, 1fr);
+  column-gap: 8px;
   min-height: 52px;
   margin: 0;
 }
@@ -16,10 +18,11 @@
   display: flex;
   align-items: center;
   justify-self: end;
-  gap: 8px;
+  gap: 4px;
 }
 .goodsEntryTools .soft,
 .goodsEntryTools .editorType {
+  min-width: 38px;
   display: flex;
   gap: 4px;
   padding-inline: 3px;
@@ -377,6 +380,7 @@
   border-radius: 18px;
 }
 .goodsHeader .goodsEntryTools .editorType {
+  min-width: 38px;
   border: none;
 }
 

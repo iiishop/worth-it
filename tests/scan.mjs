@@ -447,6 +447,16 @@ try {
         await click("核对原图");
         const original = page.getByAltText("当前识图原图");
         await original.waitFor();
+        assert.ok(
+          await page
+            .locator(".goodsHeader")
+            .evaluate(
+              (header) =>
+                header.querySelector("h2").getBoundingClientRect().right <
+                header.querySelector(".goodsEntryTools").getBoundingClientRect()
+                  .left,
+            ),
+        );
         assert.equal(
           await original.evaluate(
             (img) =>
