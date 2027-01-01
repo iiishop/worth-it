@@ -6,6 +6,7 @@ import { RefreshCw } from "lucide-react";
 import { Sheet, Unit } from "../components/Exchange";
 import { library } from "../data/library";
 import { currencies, type Currency, type FxRecord } from "../domain/currency";
+import { describeSnapshotPlan } from "../domain/worthHistory";
 import { planBase } from "../services/exchange";
 import { refreshRate, fallback } from "../services/fxRates";
 import { pulse } from "../services/haptics";
@@ -190,7 +191,7 @@ export function ExchangeSettings({
           <Sheet label={"切换主币种 · " + target} close={cancel}>
             <p>
               新记录默认使用 {target}
-              。历史金额按原币换算，保留原锁值。旧快照仍按原单位显示。
+              。历史金额按原币换算并保留原锁值，净资产旧快照保留原币不换算、不并线。
             </p>
             {error ? (
               <em>{error}</em>
@@ -215,6 +216,9 @@ export function ExchangeSettings({
                     {source} · {n} 笔
                   </small>
                 ))}
+                {describeSnapshotPlan(plan.snapshots, target) && (
+                  <small>{describeSnapshotPlan(plan.snapshots, target)}</small>
+                )}
                 <small>
                   确认后固定本次换算依据，刷新汇率不会改变已记金额。
                 </small>

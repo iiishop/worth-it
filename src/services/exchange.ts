@@ -11,6 +11,7 @@ import {
 } from "../domain/currency";
 import { localDay } from "../domain/cost";
 import { itemSchema } from "../domain/model";
+import { summarizeSnapshotPlan } from "../domain/worthHistory";
 import { fetchFxRate } from "./fxProvider";
 import { fallback, refreshRate } from "./fxRates";
 
@@ -67,8 +68,21 @@ export async function planBase(
     db.cashFlows,
     db.netWorthSnapshots,
   ];
-  const before = await db.transaction("r", tables, () => snapshot(db));
+  const { before, snapshotRows } = await db.transaction(
+    "r",
+    tables,
+    async () => ({
+      before: await snapshot(db),
+      snapshotRows: await db.netWorthSnapshots.toArray(),
+    }),
+  );
   if (before.base === target) throw Error("主币种已变更");
+  const snapshots = summarizeSnapshotPlan(
+    snapshotRows,
+    before.base,
+    target,
+    localDay(new Date()),
+  );
   const sources = new Map<string, number>();
   const jobs = new Map<string, Promise<Quote>>();
   // Bound outstanding requests and stop starting new network work after
@@ -228,6 +242,7 @@ export async function planBase(
     from: before.base,
     example,
     sources: [...sources],
+    snapshots,
     apply: () =>
       db.transaction("rw", tables, async () => {
         signal?.throwIfAborted();

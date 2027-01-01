@@ -89,9 +89,11 @@ export function useInvestments(data: Snapshot | undefined, today: string) {
             settings.baseCurrency !== data.settings.baseCurrency
           )
             return [];
-          const history = (
-            await db.netWorthSnapshots.where("date").below(today).toArray()
-          ).filter(
+          const prior = await db.netWorthSnapshots
+            .where("date")
+            .below(today)
+            .toArray();
+          const hasSameBaseHistory = prior.some(
             (r) =>
               (r.baseCurrency ?? settings.baseCurrency) ===
               settings.baseCurrency,
@@ -100,16 +102,16 @@ export function useInvestments(data: Snapshot | undefined, today: string) {
             !data.items.length &&
             !data.flows.length &&
             !data.holdings.length &&
-            !history.length &&
+            !hasSameBaseHistory &&
             !(await db.accounts.filter((a) => !a.archived).count())
           ) {
             await db.netWorthSnapshots.delete(today);
-            return [];
+            return prior;
           }
           const row = await db.captureNetWorth(today);
           if (unpriced(data, row, today))
             await db.netWorthSnapshots.delete(today);
-          return [...history, row];
+          return [...prior, row];
         },
       );
       if (live) set({ data, today, rows });
