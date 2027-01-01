@@ -820,3 +820,58 @@ it("treats ID, not time or amount, as transfer identity", async () => {
   expect((await db.potBalances.get(b.id))?.balanceCents).toBe(5200);
   expect(await db.cashFlows.count()).toBe(0);
 });
+
+it("reopens after interrupted schema reads without replaying wallet debits", async () => {
+  const slot = await db.createAccount(card, "CNY", 10000);
+  const row = { ...item, purchasePrice: 1800, potBalanceId: slot.id };
+  await db.saveItem(row);
+  await db.charges.add({
+    id: "rent",
+    ownerId: "self",
+    name: "租金",
+    firstDue: "2024-03-01",
+    endInclusive: "2024-03-01",
+    unit: "month",
+    active: true,
+    autoPost: true,
+    skip: [],
+    currency: "CNY",
+    amountMinor: 300,
+    shareBps: 10000,
+    potBalanceId: slot.id,
+  });
+  const cold = new Library(db.name);
+  const original = IDBDatabase.prototype.transaction;
+  let interruptions = 0;
+  try {
+    IDBDatabase.prototype.transaction = function (...args) {
+      const tx = original.apply(this, args);
+      if (
+        this.name === db.name &&
+        tx.mode === "readonly" &&
+        tx.objectStoreNames.length === this.objectStoreNames.length
+      ) {
+        interruptions++;
+        tx.abort();
+      }
+      return tx;
+    };
+    try {
+      await expect(cold.initialize()).rejects.toThrow();
+      await expect(cold.initialize()).rejects.toThrow();
+    } finally {
+      IDBDatabase.prototype.transaction = original;
+    }
+    expect(interruptions).toBe(2);
+    expect((await db.potBalances.get(slot.id))?.balanceCents).toBe(8200);
+    expect(await db.postings.count()).toBe(0);
+    expect((await cold.initializeWithReport()).added).toBe(1);
+    expect((await cold.initializeWithReport()).added).toBe(0);
+    expect(await cold.items.toArray()).toEqual([row]);
+    expect(await cold.cashFlows.count()).toBe(1);
+    expect(await cold.postings.count()).toBe(1);
+    expect((await cold.potBalances.get(slot.id))?.balanceCents).toBe(7900);
+  } finally {
+    cold.close();
+  }
+});

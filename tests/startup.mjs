@@ -1,3 +1,4 @@
+import { checkStartupRecovery } from "./startupRecovery.mjs";
 import { checkCover, checkLiving, checkReturn } from "./startupLiving.mjs";
 import assert from "node:assert/strict";
 import { readFile, mkdtemp, rm } from "node:fs/promises";
@@ -60,6 +61,7 @@ async function refund(amount, left) {
 try {
   const browser = await chromium.launch();
   try {
+    await checkStartupRecovery(browser, url);
     const mobile = await browser.newPage({
       viewport: { width: 412, height: 892 },
       timezoneId: "Asia/Shanghai",

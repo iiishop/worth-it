@@ -558,6 +558,16 @@ export class Library extends Wallet {
     // Optional history lives on items. Keep legacy rows byte-for-byte intact
     // and prevent older strict readers from opening an upgraded database.
     this.version(9).stores({});
+    // Dexie can finish opening after an interrupted schema inspection
+    // without installing its table middleware. Reject before any seed writes
+    // so Dexie closes that incomplete connection.
+    this.on(
+      "ready",
+      () => {
+        if (!this.core) throw new Error("本地库未完成初始化");
+      },
+      true,
+    );
     this.on("populate", (tx) => tx.table("owners").bulkAdd(defaultOwners));
   }
   listOwners() {
@@ -631,6 +641,8 @@ export class Library extends Wallet {
     await this.initializeWithReport(lookup);
   }
   async initializeWithReport(lookup?: Lookup) {
+    // A failed open stays rejected until explicitly reopened. Respect close().
+    if (this.hasFailed() && !this.hasBeenClosed()) await this.open();
     await this.transaction("rw", this.categories, this.settings, async () => {
       for (const category of builtins) {
         if (!(await this.categories.get(category.id)))
